@@ -1,5 +1,5 @@
 import type { GameSession } from "../../core/session";
-import { Button, Eyebrow, Scoreboard } from "../components";
+import { Button, Eyebrow } from "../components";
 import { Icon } from "../icons";
 
 function standings(session: GameSession): { team: GameSession["teams"][number]; rank: number }[] {
@@ -54,8 +54,6 @@ export function Results({
         </h1>
         <p className="winner-score tabular">{topScore}</p>
       </section>
-
-      <Scoreboard teams={session.teams} />
 
       <section className="standings" aria-label="Итоговое положение">
         <Eyebrow>Итоги игры</Eyebrow>

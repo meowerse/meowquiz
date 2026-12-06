@@ -274,13 +274,19 @@ export function Notice({
   message,
   tone = "info",
   onDismiss,
+  inline = false,
 }: {
   message: string;
   tone?: "info" | "success" | "danger";
   onDismiss?: () => void;
+  /** Inline notices flow with content; toasts float above the current screen. */
+  inline?: boolean;
 }) {
   return (
-    <div className={`notice notice-${tone}`} role="status">
+    <div
+      className={`notice ${inline ? "notice-inline" : "notice-toast"} notice-${tone}`}
+      role="status"
+    >
       <span>{message}</span>
       {onDismiss ? (
         <button type="button" className="notice-close" onClick={onDismiss} aria-label="Скрыть">

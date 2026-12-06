@@ -193,19 +193,21 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
       </div>
 
       {view.teams.length > 0 ? (
-        <footer className="viewer-footer">
-          <div className="turn-chip">
-            <span className="turn-label">Ход</span>
-            {currentTeam ? (
-              <>
-                <span
-                  className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
-                  aria-hidden="true"
-                />
-                <span className="turn-team">{currentTeam.name}</span>
-              </>
-            ) : null}
-          </div>
+        <footer className={`viewer-footer ${view.stage === "results" ? "is-results" : ""}`.trim()}>
+          {view.stage !== "results" ? (
+            <div className="turn-chip">
+              <span className="turn-label">Ход</span>
+              {currentTeam ? (
+                <>
+                  <span
+                    className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
+                    aria-hidden="true"
+                  />
+                  <span className="turn-team">{currentTeam.name}</span>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <Scoreboard teams={view.teams} currentIndex={view.currentTeamIndex} />
         </footer>
       ) : null}

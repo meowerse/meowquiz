@@ -316,7 +316,12 @@ export function Editor({ onClose }: { onClose: () => void }) {
       </header>
 
       {notice ? (
-        <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
+        <Notice
+          inline
+          message={notice.message}
+          tone={notice.tone}
+          onDismiss={() => setNotice(null)}
+        />
       ) : null}
 
       <div className="editor-grid">
@@ -767,7 +772,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   {errors.length > 6 ? <p className="hint">И ещё {errors.length - 6}…</p> : null}
                 </Card>
               ) : (
-                <Notice tone="success" message="Набор готов к игре." />
+                <Notice inline tone="success" message="Набор готов к игре." />
               )}
             </>
           ) : (
