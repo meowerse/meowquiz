@@ -50,6 +50,25 @@ test("a choice question reveals the correct card to the audience on pick", async
   await expect(viewer.getByTestId("viewer-answer")).toBeVisible();
 });
 
+test("a wrong choice pick marks the picked card red and the correct card green", async ({
+  page,
+  context,
+}) => {
+  await startGame(page, { tile: "tile-0-0" });
+  const viewer = await context.newPage();
+  await viewer.goto("/#/viewer");
+  await expect(viewer.getByTestId("viewer-question")).toBeVisible();
+
+  await page.getByTestId("option-1").click();
+  await expect(viewer.getByTestId("viewer-option-1")).toHaveClass(/is-wrong/);
+  await expect(viewer.getByTestId("viewer-option-0")).toHaveClass(/is-correct/);
+  await expect(page.getByTestId("verdict-wrong")).toBeVisible();
+
+  await page.getByTestId("verdict-wrong").click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Счёт команд" }).getByText("100")).toHaveCount(0);
+});
+
 test("undo restores the cell and the score on both screens", async ({ page, context }) => {
   await startGame(page);
   const viewer = await context.newPage();
