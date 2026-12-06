@@ -1,7 +1,16 @@
 {
   "$schema": "https://biomejs.dev/schemas/1.9.4/schema.json",
   "files": {
-    "ignore": ["dist", "node_modules", "src/styles/tokens.gen.css", "src-tauri/target", "test-results", "playwright-report", "coverage", "src-tauri/gen"]
+    "ignore": [
+      "dist",
+      "node_modules",
+      "src/styles/tokens.gen.css",
+      "src-tauri/target",
+      "test-results",
+      "playwright-report",
+      "coverage",
+      "src-tauri/gen"
+    ]
   },
   "formatter": {
     "indentStyle": "space",
