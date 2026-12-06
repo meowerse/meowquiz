@@ -1,0 +1,142 @@
+import { assertSafePath, type StorageAdapter, type StorageInfo } from "../contracts/storage";
+
+/**
+ * Browser persistence on IndexedDB. Same-origin, async, and large enough for
+ * imported images — unlike localStorage, which would hit the ~5 MB quota.
+ */
+const DB_NAME = "meowquiz";
+const DB_VERSION = 1;
+const STORE = "files";
+
+type Entry = { kind: "text"; text: string } | { kind: "bytes"; bytes: ArrayBuffer };
+
+function request<T>(source: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    source.addEventListener("success", () => resolve(source.result));
+    source.addEventListener("error", () => reject(source.error ?? new Error("ошибка IndexedDB")));
+  });
+}
+
+function completed(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.addEventListener("complete", () => resolve());
+    tx.addEventListener("error", () => reject(tx.error ?? new Error("ошибка IndexedDB")));
+    tx.addEventListener("abort", () => reject(tx.error ?? new Error("транзакция прервана")));
+  });
+}
+
+export class BrowserStorage implements StorageAdapter {
+  private db: Promise<IDBDatabase> | null = null;
+
+  private open(): Promise<IDBDatabase> {
+    this.db ??= new Promise((resolve, reject) => {
+      const source = indexedDB.open(DB_NAME, DB_VERSION);
+      source.addEventListener("upgradeneeded", () => {
+        if (!source.result.objectStoreNames.contains(STORE)) source.result.createObjectStore(STORE);
+      });
+      source.addEventListener("success", () => resolve(source.result));
+      source.addEventListener("error", () =>
+        reject(source.error ?? new Error("не удалось открыть IndexedDB")),
+      );
+    });
+    return this.db;
+  }
+
+  private async run<T>(
+    mode: IDBTransactionMode,
+    work: (store: IDBObjectStore) => Promise<T>,
+  ): Promise<T> {
+    const db = await this.open();
+    const tx = db.transaction(STORE, mode);
+    const result = await work(tx.objectStore(STORE));
+    await completed(tx);
+    return result;
+  }
+
+  async info(): Promise<StorageInfo> {
+    return { root: "Браузерное хранилище (IndexedDB)", portable: false, fallback: true };
+  }
+
+  async readText(path: string): Promise<string | null> {
+    const entry = await this.run(
+      "readonly",
+      async (store) => (await request<Entry | undefined>(store.get(assertSafePath(path)))) ?? null,
+    );
+    if (entry?.kind === "text") return entry.text;
+    if (entry?.kind === "bytes") return new TextDecoder().decode(entry.bytes);
+    return null;
+  }
+
+  async writeTextAtomic(path: string, contents: string): Promise<void> {
+    await this.run("readwrite", async (store) => {
+      await request(
+        store.put({ kind: "text", text: contents } satisfies Entry, assertSafePath(path)),
+      );
+    });
+  }
+
+  async readBytes(path: string): Promise<Uint8Array | null> {
+    const entry = await this.run(
+      "readonly",
+      async (store) => (await request<Entry | undefined>(store.get(assertSafePath(path)))) ?? null,
+    );
+    if (entry?.kind === "bytes") return new Uint8Array(entry.bytes);
+    if (entry?.kind === "text") return new TextEncoder().encode(entry.text);
+    return null;
+  }
+
+  async writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void> {
+    const copy = bytes.slice().buffer;
+    await this.run("readwrite", async (store) => {
+      await request(
+        store.put({ kind: "bytes", bytes: copy } satisfies Entry, assertSafePath(path)),
+      );
+    });
+  }
+
+  async remove(path: string): Promise<void> {
+    const safe = assertSafePath(path);
+    await this.run("readwrite", async (store) => {
+      const keys = await request<IDBValidKey[]>(store.getAllKeys());
+      const targets = keys.filter(
+        (key) => typeof key === "string" && (key === safe || key.startsWith(`${safe}/`)),
+      );
+      for (const key of targets) store.delete(key);
+    });
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    const source = assertSafePath(from);
+    const target = assertSafePath(to);
+    await this.run("readwrite", async (store) => {
+      const keys = await request<IDBValidKey[]>(store.getAllKeys());
+      const moving = keys.filter(
+        (key): key is string =>
+          typeof key === "string" && (key === source || key.startsWith(`${source}/`)),
+      );
+      for (const key of moving) {
+        const entry = await request<Entry | undefined>(store.get(key));
+        if (!entry) continue;
+        store.put(entry, `${target}${key.slice(source.length)}`);
+        store.delete(key);
+      }
+    });
+  }
+
+  async list(path: string): Promise<string[]> {
+    const safe = assertSafePath(path);
+    const prefix = `${safe}/`;
+    return this.run("readonly", async (store) => {
+      const keys = await request<IDBValidKey[]>(store.getAllKeys());
+      const names = new Set<string>();
+      for (const key of keys) {
+        if (typeof key !== "string" || !key.startsWith(prefix)) continue;
+        const head = key.slice(prefix.length).split("/")[0];
+        if (head) names.add(head);
+      }
+      return [...names].toSorted();
+    });
+  }
+
+  async openFolder(): Promise<void> {}
+}

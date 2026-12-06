@@ -1,0 +1,310 @@
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import type { StorageAdapter } from "../contracts/storage";
+import type { Team } from "../contracts/session";
+import { parseRichText } from "../core/rich-text";
+import { readMediaBlob } from "../services/media";
+import { Icon, type IconName } from "./icons";
+
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "success";
+
+export function Button({
+  variant = "secondary",
+  icon,
+  children,
+  className = "",
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; icon?: IconName }) {
+  return (
+    <button {...rest} type="button" className={`button button-${variant} ${className}`.trim()}>
+      {icon ? <Icon name={icon} size={18} /> : null}
+      <span>{children}</span>
+    </button>
+  );
+}
+
+export function IconButton({
+  name,
+  label,
+  className = "",
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { name: IconName; label: string }) {
+  return (
+    <button
+      {...rest}
+      type="button"
+      className={`icon-button ${className}`.trim()}
+      aria-label={label}
+      title={label}
+    >
+      <Icon name={name} size={20} />
+    </button>
+  );
+}
+
+export function Eyebrow({ children }: { children: ReactNode }) {
+  return <p className="eyebrow">{children}</p>;
+}
+
+export function Card({
+  children,
+  tone = "surface",
+  className = "",
+}: {
+  children: ReactNode;
+  tone?: "surface" | "soft" | "accent";
+  className?: string;
+}) {
+  return <section className={`card card-${tone} ${className}`.trim()}>{children}</section>;
+}
+
+export function Stepper({
+  value,
+  min,
+  max,
+  onChange,
+  label,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+  label: string;
+}) {
+  return (
+    <div className="stepper" role="group" aria-label={label}>
+      <IconButton
+        name="minus"
+        label={`Уменьшить: ${label}`}
+        onClick={() => onChange(Math.max(min, value - 1))}
+        disabled={value <= min}
+      />
+      <output className="stepper-value" aria-live="polite">
+        {value}
+      </output>
+      <IconButton
+        name="plus"
+        label={`Увеличить: ${label}`}
+        onClick={() => onChange(Math.min(max, value + 1))}
+        disabled={value >= max}
+      />
+    </div>
+  );
+}
+
+export function TeamDot({ colorIndex }: { colorIndex: number }) {
+  return <span className={`team-dot team-dot-${(colorIndex % 5) + 1}`} aria-hidden="true" />;
+}
+
+export function Scoreboard({
+  teams,
+  currentIndex,
+  compact = false,
+}: {
+  teams: Team[];
+  currentIndex?: number;
+  compact?: boolean;
+}) {
+  return (
+    <ol
+      className={`scoreboard ${compact ? "scoreboard-compact" : ""}`.trim()}
+      aria-label="Счёт команд"
+    >
+      {teams.map((team, index) => (
+        <li
+          key={`${team.name}-${index}`}
+          className={`scoreboard-item ${index === currentIndex ? "is-active" : ""}`.trim()}
+        >
+          <TeamDot colorIndex={team.colorIndex} />
+          <span className="scoreboard-name">{team.name}</span>
+          <span className="scoreboard-score tabular">{team.score}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function InlineImage({
+  file,
+  size,
+  storage,
+  quizId,
+}: {
+  file: string;
+  size: "s" | "m" | "l";
+  storage: StorageAdapter;
+  quizId: string;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    void readMediaBlob(storage, quizId, file)
+      .then((blob) => {
+        if (!active || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (active) setUrl(null);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [file, storage, quizId]);
+
+  if (!url)
+    return <span className={`inline-image inline-image-${size} is-loading`} aria-hidden="true" />;
+  return (
+    <img
+      className={`inline-image inline-image-${size}`}
+      src={url}
+      alt="Изображение к вопросу"
+      loading="eager"
+    />
+  );
+}
+
+/** Renders literal text and inline image tokens; never injects HTML. */
+export function RichText({
+  text,
+  storage,
+  quizId,
+  className = "",
+}: {
+  text: string;
+  storage: StorageAdapter;
+  quizId: string;
+  className?: string;
+}) {
+  const runs = parseRichText(text);
+  return (
+    <span className={className}>
+      {runs.map((run, index) =>
+        run.kind === "text" ? (
+          <span key={index}>{run.text}</span>
+        ) : (
+          <InlineImage
+            key={`${run.file}-${index}`}
+            file={run.file}
+            size={run.size}
+            storage={storage}
+            quizId={quizId}
+          />
+        ),
+      )}
+    </span>
+  );
+}
+
+/**
+ * Native <dialog>: the browser supplies focus trapping, Esc and the backdrop.
+ * «Отмена» is focused first, never the destructive action.
+ */
+export function ConfirmDialog({
+  open,
+  title,
+  message,
+  confirmLabel = "Удалить",
+  cancelLabel = "Отмена",
+  tone = "danger",
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "danger" | "primary";
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.returnValue = "";
+      dialog.showModal();
+      cancelRef.current?.focus();
+    } else if (!open && dialog.open) {
+      // Never let a stale "ok" from a previous confirmation run the action again.
+      dialog.returnValue = "cancel";
+      dialog.close();
+    }
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      className="dialog"
+      aria-labelledby="confirm-title"
+      onCancel={onCancel}
+      onClose={() => {
+        if (ref.current?.returnValue === "ok") onConfirm();
+      }}
+    >
+      <form method="dialog" className="dialog-panel">
+        <h2 id="confirm-title" className="dialog-title">
+          {title}
+        </h2>
+        <p className="dialog-message">{message}</p>
+        <div className="dialog-actions">
+          <button ref={cancelRef} type="submit" value="cancel" className="button button-ghost">
+            {cancelLabel}
+          </button>
+          <button
+            type="submit"
+            value="ok"
+            className={`button ${tone === "danger" ? "button-danger" : "button-primary"}`}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+export function Notice({
+  message,
+  tone = "info",
+  onDismiss,
+}: {
+  message: string;
+  tone?: "info" | "success" | "danger";
+  onDismiss?: () => void;
+}) {
+  return (
+    <div className={`notice notice-${tone}`} role="status">
+      <span>{message}</span>
+      {onDismiss ? (
+        <button type="button" className="notice-close" onClick={onDismiss} aria-label="Скрыть">
+          <Icon name="x" size={16} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      {children}
+      {hint ? <span className="field-hint">{hint}</span> : null}
+    </label>
+  );
+}

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "meowquiz",
+  "productName": "MeowQuiz",
   "version": "0.1.0",
   "identifier": "dev.alxnko.meowquiz",
   "build": {
@@ -12,7 +12,8 @@
   "app": {
     "windows": [
       {
-        "title": "meowquiz",
+        "label": "main",
+        "title": "MeowQuiz",
         "width": 1280,
         "height": 720,
         "minWidth": 960,
@@ -23,6 +24,9 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"]
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "shortDescription": "Викторина для команд",
+    "longDescription": "MeowQuiz — викторина для 2–5 команд с отдельным экраном зрителей."
   }
 }

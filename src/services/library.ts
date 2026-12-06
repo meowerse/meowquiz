@@ -1,0 +1,178 @@
+import type { Quiz } from "../contracts/quiz";
+import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
+import { makeId } from "../core/ids";
+import {
+  cloneQuiz,
+  createDemoQuiz,
+  isPlayable,
+  parseQuiz,
+  serializeQuizText,
+  summaryText,
+  validateQuiz,
+} from "../core/quiz";
+
+export interface QuizSummary {
+  id: string;
+  title: string;
+  summary: string;
+  playable: boolean;
+  errors: string[];
+}
+
+function quizPath(id: string): string {
+  return `${DATA_LAYOUT.quizzes}/${makeId(id)}.json`;
+}
+
+/** A missing source is fine for case-only renames; the target may be the same file. */
+async function ignoreMissing(task: Promise<void>): Promise<void> {
+  try {
+    await task;
+  } catch {
+    return;
+  }
+}
+
+async function copyTree(storage: StorageAdapter, from: string, to: string): Promise<void> {
+  for (const name of await storage.list(from)) {
+    const bytes = await storage.readBytes(`${from}/${name}`);
+    if (bytes) {
+      await storage.writeBytesAtomic(`${to}/${name}`, bytes);
+    } else {
+      await copyTree(storage, `${from}/${name}`, `${to}/${name}`);
+    }
+  }
+}
+
+export class QuizLibrary {
+  private demo: Promise<void> | null = null;
+  private readonly storage: StorageAdapter;
+
+  constructor(storage: StorageAdapter) {
+    this.storage = storage;
+  }
+
+  async list(): Promise<QuizSummary[]> {
+    const summaries: QuizSummary[] = [];
+    for (const name of await this.storage.list(DATA_LAYOUT.quizzes)) {
+      if (!name.toLowerCase().endsWith(".json")) continue;
+      const id = name.slice(0, -5);
+      const text = await this.storage.readText(`${DATA_LAYOUT.quizzes}/${name}`);
+      if (text === null) continue;
+      try {
+        const quiz = parseQuiz(JSON.parse(text), id);
+        const errors = validateQuiz(quiz);
+        summaries.push({
+          id,
+          title: quiz.title,
+          summary: summaryText(quiz),
+          playable: isPlayable(quiz),
+          errors,
+        });
+      } catch {
+        // Corrupt files are left on disk and skipped, never rewritten.
+      }
+    }
+    return summaries.toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
+  }
+
+  async load(id: string): Promise<Quiz | null> {
+    const text = await this.storage.readText(quizPath(id));
+    if (text === null) return null;
+    try {
+      return parseQuiz(JSON.parse(text), makeId(id));
+    } catch {
+      return null;
+    }
+  }
+
+  async exists(id: string): Promise<boolean> {
+    return (await this.storage.readText(quizPath(id))) !== null;
+  }
+
+  /**
+   * Saves a quiz under an id derived from its title, resolving collisions.
+   * `draftMediaId` is the media folder owned by a brand-new draft; the editor
+   * passes it so imported images follow the final id without ever deleting
+   * media that belongs to an existing quiz with the same title.
+   */
+  async save(quiz: Quiz, previousId = "", draftMediaId = ""): Promise<{ quiz: Quiz; id: string }> {
+    const baseTitle = quiz.title.trim();
+    if (!baseTitle) throw new Error("Введите название набора");
+    const previous = previousId ? makeId(previousId) : "";
+    let title = baseTitle;
+    let id = makeId(title);
+    let suffix = 2;
+    while (id.toLowerCase() !== previous.toLowerCase() && (await this.exists(id))) {
+      title = `${baseTitle} (${suffix})`;
+      id = makeId(title);
+      suffix += 1;
+    }
+
+    const saved: Quiz = { ...cloneQuiz(quiz), id, title };
+
+    // Case-only renames must happen before the write: on a case-insensitive
+    // filesystem the old and new paths are the same file, and removing the
+    // "old" name afterwards would delete the freshly written data.
+    const caseOnly =
+      previous !== "" && previous !== id && previous.toLowerCase() === id.toLowerCase();
+    if (caseOnly) {
+      await ignoreMissing(this.storage.rename(quizPath(previous), quizPath(id)));
+      const mediaNames = await this.storage.list(`${DATA_LAYOUT.media}/${previous}`);
+      if (mediaNames.length > 0) {
+        await ignoreMissing(
+          this.storage.rename(`${DATA_LAYOUT.media}/${previous}`, `${DATA_LAYOUT.media}/${id}`),
+        );
+      }
+    }
+
+    await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+
+    if (!caseOnly) {
+      const sourceMedia = previous || draftMediaId;
+      if (sourceMedia && sourceMedia !== id) {
+        await copyTree(
+          this.storage,
+          `${DATA_LAYOUT.media}/${sourceMedia}`,
+          `${DATA_LAYOUT.media}/${id}`,
+        );
+        // Only delete a folder this save owns (the previous quiz, or an
+        // explicit draft media id). Never delete another quiz's media.
+        await this.storage.remove(`${DATA_LAYOUT.media}/${sourceMedia}`);
+      }
+      if (previous && previous !== id) {
+        await this.storage.remove(quizPath(previous));
+      }
+    }
+    return { quiz: saved, id };
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.storage.remove(quizPath(id));
+    await this.storage.remove(`${DATA_LAYOUT.media}/${makeId(id)}`);
+  }
+
+  async duplicate(id: string): Promise<string> {
+    const quiz = await this.load(id);
+    if (!quiz) throw new Error("Набор не найден");
+    const copy: Quiz = {
+      ...cloneQuiz(quiz),
+      id: "",
+      title: `${quiz.title} (копия)`,
+    };
+    const saved = await this.save(copy);
+    await copyTree(
+      this.storage,
+      `${DATA_LAYOUT.media}/${makeId(id)}`,
+      `${DATA_LAYOUT.media}/${saved.id}`,
+    );
+    return saved.id;
+  }
+
+  /** First launch ships one playable set so the app is usable immediately. */
+  async ensureDemo(): Promise<void> {
+    this.demo ??= (async () => {
+      if ((await this.list()).length === 0) await this.save(createDemoQuiz());
+    })();
+    await this.demo;
+  }
+}

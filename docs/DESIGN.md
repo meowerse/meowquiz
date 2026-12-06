@@ -22,7 +22,7 @@ That creates two hard requirements:
 Editorial minimalism with Apple clarity and Material 3 tonal discipline, stricter and warmer:
 
 - **Warm near-black canvas** (`#0B0C0F`) in dark mode, **warm paper** (`#F7F3EC`) in light mode.
-- **Warm off-white ink** (`#F4F1EA`) and **one amber accent** (`#F5B544` dark / `#B7791F` light).
+- **Warm off-white ink** (`#F4F1EA`) and **one amber accent** (`#F5B544` dark / `#8A5A12` light). The light accent is deepened from `#B7791F` so white button ink clears WCAG AA (`5.91:1`).
 - **Hairline structure** (`1px` borders), **zero card shadows**, **four disciplined radii** (`8 / 10 / 12 / 16`), **big confident type** (`Golos Text`).
 
 ---
@@ -30,6 +30,8 @@ Editorial minimalism with Apple clarity and Material 3 tonal discipline, stricte
 ## 2. Colour System (`DesignPalette`)
 
 Implemented in `res://src/ui/theme/design_palette.gd` (`class_name DesignPalette`). Screens must never invent hex colours; all fills, borders, hover/pressed shifts, and tinted states derive from `DesignPalette` and `ThemeFactory`.
+
+MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/tokens.json) and generates `src/styles/tokens.gen.css`. Graphite/neon presets are not shipped: the product identity is one amber accent on warm charcoal or warm paper.
 
 ### 2.1 Dark Mode (Shipped Default)
 
@@ -63,8 +65,8 @@ Implemented in `res://src/ui/theme/design_palette.gd` (`class_name DesignPalette
 | `text`       | `#15161A` | Primary ink                                                            | **16.35:1**              | **18.08:1**           |
 | `muted`      | `#6B675F` | Secondary ink                                                          | **5.09:1**               | **5.63:1**            |
 | `faint`      | `#928C82` | Placeholders, subtle metadata                                          | 3.06:1                   | 3.38:1                |
-| `accent`     | `#B7791F` | Deeper amber tuned for white surfaces                                  | **3.29:1**               | **3.64:1**            |
-| `accent_ink` | `#FFFFFF` | Ink on `accent` fill (16px SemiBold button CTA)                        | **3.64:1** (vs `accent`) | —                     |
+| `accent`     | `#8A5A12` | Deeper amber tuned for white surfaces and AA button ink                | **5.35:1**               | **5.91:1**            |
+| `accent_ink` | `#FFFFFF` | Ink on `accent` fill (16px SemiBold button CTA)                        | **5.91:1** (vs `accent`) | -                     |
 | `success`    | `#1F7A5C` | Correct answer, playable status                                        | 4.74:1                   | **5.25:1**            |
 | `danger`     | `#B3261E` | Wrong answer, destructive actions                                      | 5.91:1                   | **6.54:1**            |
 | `warning`    | `#F2B544` | Warning accent (pair with dark ink or icon, never small text on white) | —                        | —                     |

@@ -1,64 +1,61 @@
 /* Generated from design/tokens.json by scripts/gen-tokens.mjs. Do not edit. */
 :root {
-  --bg: #0a0a0b;
-  --surface: #121316;
-  --raised: #181a1e;
-  --line: #26282d;
-  --text: #e9e8e4;
-  --muted: #a3a19b;
-  --accent: #00ff82;
-  --accent-ink: #04140a;
-  --success: #37d67a;
-  --danger: #ff6b6b;
-}
-[data-theme="light"] {
-  --bg: #e9e8e4;
-  --surface: #ffffff;
-  --raised: #ffffff;
-  --line: #d9d6cf;
-  --text: #14140f;
-  --muted: #5f5c55;
-  --accent: #0a6e3c;
-  --accent-ink: #ffffff;
-  --success: #1c7a4c;
-  --danger: #b3261e;
-}
-[data-preset="quiet"] {
   --bg: #0b0c0f;
   --surface: #121419;
   --raised: #191c23;
+  --sunken: #08090c;
   --line: #262a33;
   --text: #f4f1ea;
   --muted: #a7a29a;
+  --faint: #6f6a62;
   --accent: #f5b544;
   --accent-ink: #1a1206;
   --success: #57c99b;
   --danger: #f06a6a;
+  --warning: #f2b544;
+  --info: #7aa7ff;
+  --focus: #ffd479;
+  --scrim: #000000a3;
+  --elevation: 0 12px 28px #0000006b;
 }
-[data-preset="quiet"][data-theme="light"] {
+[data-theme="light"] {
   --bg: #f7f3ec;
   --surface: #ffffff;
   --raised: #ffffff;
+  --sunken: #efe9de;
   --line: #e1d9cc;
   --text: #15161a;
   --muted: #6b675f;
+  --faint: #928c82;
   --accent: #8a5a12;
   --accent-ink: #ffffff;
   --success: #1f7a5c;
   --danger: #b3261e;
+  --warning: #f2b544;
+  --info: #2457c5;
+  --focus: #8a5a12;
+  --scrim: #15161a5c;
+  --elevation: 0 12px 28px #15161a29;
 }
 :root {
-  --radius-cell: 10px;
-  --radius-card: 12px;
-  --radius-button: 12px;
-  --radius-panel: 12px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;
   --space-lg: 16px;
   --space-xl: 24px;
   --space-xxl: 32px;
+  --space-xxxl: 48px;
+  --space-huge: 64px;
+  --team-1: #6c8cff;
+  --team-2: #ef5b6b;
+  --team-3: #ffc857;
+  --team-4: #3ddc97;
+  --team-5: #b98cff;
   --scrim-floor: 0.5;
-  --font-body: "Golos Text Variable", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --font-body: "Golos Text", system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
 }

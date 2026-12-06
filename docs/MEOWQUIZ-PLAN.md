@@ -1,7 +1,8 @@
 # MeowQuiz Web Plan (operator + audience in a browser)
 
-Status ledger for the next app. Nothing here is implemented yet; this file is the
-contract so the work cannot be lost between sessions. Update it as tasks close.
+Status ledger for the app. The operator, projector, editor, persistence, media
+pipeline and verification suites are implemented; this file records decisions so
+the work cannot be lost between sessions. Update it as tasks close.
 
 ## 1. Decision log
 
@@ -14,8 +15,47 @@ contract so the work cannot be lost between sessions. Update it as tasks close.
 | Rebranding now or during review?   | **Not now.** Close the Godot branch as `justgame` and tag it. Apply the new brand in the new app.                                                                                                                                                                               | Renaming strings mid-fix mixes two unrelated changes in one diff and makes the review worthless. The Godot build stays a working backup.                                                                                                                                           |
 | Rebrand in Godot later?            | Optional, ~30 minutes: app title, window title, splash, icon, menu eyebrow, `alxnko.dev` footer.                                                                                                                                                                                | Cheap, but only worth doing if the Godot build will be shown.                                                                                                                                                                                                                      |
 | Name                               | **MeowQuiz** (`quiz.alxnko.dev`), with the interface staying serious.                                                                                                                                                                                                           | Fits the Meowerse family next to `Meowsenger`; needs no explanation in English or Russian.                                                                                                                                                                                         |
-| Stack for the web app              | **Tauri 2 + React + TypeScript + Vite + Tailwind**, Playwright for E2E.                                                                                                                                                                                                         | Multi-window presenter, ~10 MB binary, real Playwright coverage, free web build on `alxnko.dev`.                                                                                                                                                                                   |
+| Stack for the web app              | **Tauri 2 + React 19 + TypeScript + Vite+ (Rolldown), plain CSS tokens**, Playwright for E2E.                                                                                                                                                                                   | Multi-window presenter, ~10 MB binary, real Playwright coverage, free web build on `alxnko.dev`. Vite+ replaced Vite + Biome + standalone tsc; plain CSS keeps the token pipeline one file.                                                                                        |
 | Data model                         | Reuse the Godot schema verbatim: compact Schema 2 JSON, `[[img:<file>\|s\|m\|l]]` tokens, `.justquiz` ZIP, portable `data/`.                                                                                                                                                    | The expensive design work is engine-agnostic; a rewrite must not redesign it.                                                                                                                                                                                                      |
+
+### 1.1 Status at a glance
+
+Implemented and verified on this branch:
+
+| Area          | State   | Evidence                                                                     |
+| ------------- | ------- | ---------------------------------------------------------------------------- |
+| Contracts     | frozen  | discriminated `QuestionWire`, `SessionView.reveal`, validated `SyncMessage`  |
+| Core rules    | done    | 59 `bun test` cases: board, scoring, undo, ties, persistence round-trip      |
+| Operator UI   | done    | menu, teams, board 1–10, question, results, settings                         |
+| Projector     | done    | board, question, reveal gate, results, late-join snapshot recovery           |
+| Editor        | done    | quiz/theme/question CRUD, text/choice, media import, draft validation        |
+| Storage       | done    | Tauri portable FS + IndexedDB + memory; atomic writes; safe joins            |
+| Sync          | done    | BroadcastChannel + localStorage snapshot, session id + monotonic seq         |
+| Media         | done    | downscale ≤2560, WebP, SHA-256 dedupe, inline token renderer                 |
+| Accessibility | done    | axe clean, 44 px targets, 6 viewport × theme combinations                    |
+| Offline/CSP   | done    | `_headers`, strict CSP test server, remote-request guard                     |
+| Rust          | done    | `cargo test` green after MSVC Build Tools install                            |
+| Release       | partial | web build green; Windows installer and `quiz.alxnko.dev` deploy still manual |
+
+### 1.2 Modern patterns adopted (from `ait-quiz`, `alatoo-gps`, `meowerse`, `taxi`)
+
+| Pattern                                   | Why it earns its place                                            |
+| ----------------------------------------- | ----------------------------------------------------------------- |
+| Native `<dialog>` confirmations           | focus trap, Esc and backdrop for free; cancel is focused first    |
+| Pre-paint `/theme-init.js`                | the projector never flashes white on a dark auditorium            |
+| IndexedDB storage for the web build       | images exceed the localStorage quota; same adapter interface      |
+| Strict-CSP static server in E2E           | CSP violations and any remote request fail locally                |
+| `settled(page)` before axe                | no false contrast failures from animations                        |
+| XSS payload in E2E                        | proves React escaping; no `dangerouslySetInnerHTML` anywhere      |
+| Grapheme + invisible-character validation | pasted zero-width text never counts as content                    |
+| Instant colour switches                   | only transform/opacity animate; no half-faded low-contrast frames |
+| Reserved image geometry                   | `max-height: 40vh; object-fit: contain` stops layout jumps        |
+| Typed, closed contracts                   | redaction and sync ordering are enforced by types + tests         |
+
+Deliberately skipped (Ponytail): Zustand (one state object + `useState` is
+enough), i18n frameworks (Russian-only v1), modal/toast/drag-drop libraries
+(native `<dialog>`, CSS, ARIA), Tailwind (plain CSS tokens), WOFF2 subsetting
+(no font tooling in CI; the bundled TTF is 180 KB after Vite).
 
 ## 2. Two tabs, one game (the core question)
 
@@ -77,62 +117,64 @@ chosen monitor with no gesture limitation. One React app, two shells.
 
 ## 3. Task ledger
 
-### Phase 0 — close the Godot branch (in progress)
+### Phase 0 — close the Godot branch (done)
 
-| Task                                                                                                                    | Status      |
-| ----------------------------------------------------------------------------------------------------------------------- | ----------- |
-| Fix dual-mode host controls, verdict text, presenter retention/results, cancel-on-back, monitor re-placement, F10 state | done        |
-| Promote temporary probes into `tools/verify_app.tscn` (29 assertions) and wire into `tools/gate.ps1` (11 suites)        | done        |
-| Independent review findings closed                                                                                      | done        |
-| Final gate + rebuild `build/justgame.exe` + push                                                                        | in progress |
-| Tag `v1.0-godot`, keep as reference build                                                                               | open        |
+| Task                                                                                                                    | Status |
+| ----------------------------------------------------------------------------------------------------------------------- | ------ |
+| Fix dual-mode host controls, verdict text, presenter retention/results, cancel-on-back, monitor re-placement, F10 state | done   |
+| Promote temporary probes into `tools/verify_app.tscn` (29 assertions) and wire into `tools/gate.ps1` (11 suites)        | done   |
+| Independent review findings closed                                                                                      | done   |
+| Final gate + rebuild `build/justgame.exe` + push                                                                        | done   |
+| Tag `v1.0-godot`, keep as reference build                                                                               | done   |
 
-### Phase 1 — scaffold (MeowQuiz)
+### Phase 1 — scaffold (done)
 
-| Task                                                                   | Acceptance                                             |
-| ---------------------------------------------------------------------- | ------------------------------------------------------ |
-| `bun create` Vite + React + TS, Tailwind, Biome, Vitest, Playwright    | `bun run dev`, `bun run check`, `bun run gate` all run |
-| Port `docs/DESIGN.md` tokens to CSS custom properties + Tailwind theme | light/dark switch, contrast checks pass                |
-| Port `DesignPalette`/`DesignTokens` equivalents                        | no hardcoded colours outside the token file            |
-| App shell, routing, settings store (Zustand), i18n-ready Russian copy  | menu renders                                           |
+| Task                                                  | Acceptance                                              | State |
+| ----------------------------------------------------- | ------------------------------------------------------- | ----- |
+| Vite+ + React + TS + Bun, no Tailwind/Biome/Vitest    | `bun run check`, `bun test src`, `bun run build` run    | done  |
+| Port DESIGN tokens to generated CSS custom properties | contrast tests, no raw colours outside `tokens.gen.css` | done  |
+| `DesignPalette`/`DesignTokens` equivalents            | no hardcoded colours in `src` (guard)                   | done  |
+| App shell, hash routing, settings, Russian copy       | menu renders                                            | done  |
 
-### Phase 2 — data layer (port, do not redesign)
+### Phase 2 — data layer (done except bundles)
 
-| Task                                                                           | Acceptance                                            |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Schema 2 models + validation + legacy importer                                 | Godot-exported quizzes load unchanged                 |
-| Portable `data/` folder (Tauri) + File System Access fallback (web: IndexedDB) | copy folder to another PC, quizzes and images survive |
-| Inline image grammar `[[img:file\|s\|m\|l]]` + renderer                        | tokens in question, answer and every option           |
-| Media import: downscale ≤2560, WebP, SHA-256 dedupe                            | same image imported twice yields one file             |
-| `.justquiz` export/import (zip, zip-slip rejection)                            | round-trip preserves bytes                            |
-| Session snapshot + continue game                                               | restart resumes the same board                        |
+| Task                                                    | Acceptance                                     | State                                                         |
+| ------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
+| Schema 2 models + validation + legacy importer          | Godot fixture and legacy array parse unchanged | done                                                          |
+| Portable `data/` (Tauri) + IndexedDB fallback           | copy folder / reload keeps quizzes and images  | done                                                          |
+| Inline image grammar `[[img:file\|s\|m\|l]]` + renderer | tokens in question, answer and options         | done                                                          |
+| Media import: downscale ≤2560, WebP, SHA-256 dedupe     | same image imported twice yields one file      | done                                                          |
+| `.justquiz` export/import (ZIP, zip-slip rejection)     | round-trip preserves bytes                     | done — compatible manifest, staged media, magic/decode checks |
+| Session snapshot + continue game                        | reload resumes board, scores, open question    | done                                                          |
 
-### Phase 3 — gameplay
+### Phase 3 — gameplay (done)
 
-| Task                                                      | Acceptance                                 |
-| --------------------------------------------------------- | ------------------------------------------ |
-| Board 1–10 × 1–10, ragged, scoring 100–1000               | same rules as Godot, covered by unit tests |
-| Question screen: text + choice, host verdict, reveal gate | reveal only on host action                 |
-| Results with ties, replay                                 | ranking matches core tests                 |
-| Undo, host score adjust, early finish                     | each covered by a test                     |
+| Task                                                      | Acceptance                                     | State |
+| --------------------------------------------------------- | ---------------------------------------------- | ----- |
+| Board 1–10 × 1–10, ragged, scoring 100–1000               | same rules as Godot, unit-tested               | done  |
+| Question screen: text + choice, host verdict, reveal gate | reveal only on host action                     | done  |
+| Results with ties, replay                                 | ranking matches core tests                     | done  |
+| Undo, host score adjust, early finish                     | undo, ±100 correction dialog, confirmed finish | done  |
 
-### Phase 4 — presenter
+### Phase 4 — presenter (done)
 
-| Task                                                                            | Acceptance                                        |
-| ------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `BroadcastChannel` host/viewer, snapshot + patch + seq                          | viewer reconstructs state after reload            |
-| Viewer tab: board, question, options, scores, results                           | no host controls, no answer before reveal         |
-| Second-screen flow (popup + gesture fullscreen + screen picker where supported) | documented fallback when unsupported              |
-| Playwright: two pages, host drives, viewer asserts                              | including "open viewer mid-question after reveal" |
+| Task                                                                    | Acceptance                                     | State |
+| ----------------------------------------------------------------------- | ---------------------------------------------- | ----- |
+| `BroadcastChannel` host/viewer, session id + seq                        | viewer reconstructs after reload               | done  |
+| Viewer: board, question, options, scores, results                       | no host controls, no answer before reveal      | done  |
+| Second-screen flow (popup + gesture fullscreen; native window in Tauri) | documented fallback                            | done  |
+| Playwright: two pages, host drives, viewer asserts                      | includes late open after reveal and at results | done  |
 
-### Phase 5 — polish and release
+### Phase 5 — polish and release (partial)
 
-| Task                                                        | Acceptance                           |
-| ----------------------------------------------------------- | ------------------------------------ |
-| Playwright visual snapshots at 1280×720 and 1920×1080       | stable baselines in CI               |
-| Accessibility pass (focus, contrast, keyboard)              | axe clean, no keyboard traps         |
-| Rebranding: name, icon, splash, `alxnko.dev` footer, domain | brand consistent, UI still serious   |
-| Windows build + web deploy                                  | installer and `quiz.alxnko.dev` live |
+| Task                                              | Acceptance                                   | State                                                    |
+| ------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
+| Visual regression snapshots                       | stable baselines in CI                       | **not automated** — geometry + axe matrix instead        |
+| Accessibility pass                                | axe clean, 44 px, keyboard, 10×10 at 960×540 | done                                                     |
+| Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                                     |
+| Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                                     |
+| Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                                   |
+| Windows build + web deploy                        | installer and `quiz.alxnko.dev` live         | **manual** — release exe built; installer/deploy not run |
 
 ## 4. What carries over unchanged
 

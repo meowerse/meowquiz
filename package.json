@@ -1,6 +1,6 @@
 {
   "name": "meowquiz",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,13 +8,15 @@
     "build": "vp build",
     "preview": "vp preview",
     "tokens": "bun scripts/gen-tokens.mjs",
+    "typecheck": "tsc --noEmit",
     "guards": "bun tools/check-colours.ts && bun tools/check-determinism.ts && bun tools/check-disables.ts && bun tools/check-tsconfig.ts",
     "test": "bun test src",
-    "check": "bun run tokens && vp check --deny-warnings && bun run guards",
+    "check": "bun run tokens && bun run typecheck && vp check --deny-warnings && bun run guards",
     "gate": "bun run check && bun run test && bun run build && playwright test",
     "e2e": "playwright test"
   },
   "dependencies": {
+    "fflate": "0.8.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -25,6 +27,7 @@
     "@types/react": "19.1.0",
     "@types/react-dom": "19.1.0",
     "@vitejs/plugin-react": "5.0.4",
+    "typescript": "7.0.2",
     "vite-plus": "1.8.0"
   },
   "packageManager": "bun@1.4.5",
