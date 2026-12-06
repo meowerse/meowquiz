@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/
+data/
+*.local
+.DS_Store
+Thumbs.db
+playwright-report/
+test-results/
+blob-report/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
