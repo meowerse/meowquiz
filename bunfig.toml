@@ -1,0 +1,7 @@
+[install]
+exact = true
+# 7-day supply-chain cooldown (seconds) before a new version may be installed.
+minimumReleaseAge = 604800
+
+[test]
+preload = ["./tools/test-preload.ts"]

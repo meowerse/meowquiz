@@ -91,7 +91,7 @@ chosen monitor with no gesture limitation. One React app, two shells.
 
 | Task | Acceptance |
 | --- | --- |
-| `pnpm create tauri-app` (React + TS), Tailwind, ESLint, Vitest, Playwright | `pnpm dev`, `pnpm test`, `pnpm e2e` all run |
+| `bun create` Vite + React + TS, Tailwind, Biome, Vitest, Playwright | `bun run dev`, `bun run check`, `bun run gate` all run |
 | Port `docs/DESIGN.md` tokens to CSS custom properties + Tailwind theme | light/dark switch, contrast checks pass |
 | Port `DesignPalette`/`DesignTokens` equivalents | no hardcoded colours outside the token file |
 | App shell, routing, settings store (Zustand), i18n-ready Russian copy | menu renders |

@@ -1,0 +1,62 @@
+import { describe, expect, test } from "vitest";
+import tokens from "../../design/tokens.json";
+
+type Colors = {
+  bg: string;
+  surface: string;
+  raised: string;
+  line: string;
+  text: string;
+  muted: string;
+  accent: string;
+  accentInk: string;
+  success: string;
+  danger: string;
+};
+type Preset = { dark: Colors; light: Colors };
+
+function channelValue(hex: string, offset: number): number {
+  const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+function luminance(hex: string): number {
+  const clean = hex.replace("#", "");
+  return (
+    0.2126 * channelValue(clean, 0) +
+    0.7152 * channelValue(clean, 2) +
+    0.0722 * channelValue(clean, 4)
+  );
+}
+
+function contrast(a: string, b: string): number {
+  const lighter = Math.max(luminance(a), luminance(b));
+  const darker = Math.min(luminance(a), luminance(b));
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+const presets = tokens.presets as Record<string, Preset>;
+
+for (const [presetName, preset] of Object.entries(presets)) {
+  for (const [mode, colors] of Object.entries(preset)) {
+    describe(`${presetName}/${mode}`, () => {
+      test("body text meets WCAG AA on the canvas", () => {
+        expect(contrast(colors.text, colors.bg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(colors.text, colors.surface)).toBeGreaterThanOrEqual(4.5);
+      });
+
+      test("muted text stays readable", () => {
+        expect(contrast(colors.muted, colors.bg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(colors.muted, colors.surface)).toBeGreaterThanOrEqual(4.5);
+      });
+
+      test("accent fill carries its ink", () => {
+        expect(contrast(colors.accentInk, colors.accent)).toBeGreaterThanOrEqual(4.5);
+      });
+    });
+  }
+}
+
+test("scrim floor is high enough to read over a bright photo", () => {
+  expect(tokens.scrimFloor).toBeGreaterThanOrEqual(0.5);
+});

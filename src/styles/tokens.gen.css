@@ -1,0 +1,64 @@
+/* Generated from design/tokens.json by scripts/gen-tokens.mjs. Do not edit. */
+:root {
+  --bg: #0a0a0b;
+  --surface: #121316;
+  --raised: #181a1e;
+  --line: #26282d;
+  --text: #e9e8e4;
+  --muted: #a3a19b;
+  --accent: #00ff82;
+  --accent-ink: #04140a;
+  --success: #37d67a;
+  --danger: #ff6b6b;
+}
+[data-theme="light"] {
+  --bg: #e9e8e4;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --line: #d9d6cf;
+  --text: #14140f;
+  --muted: #5f5c55;
+  --accent: #0a6e3c;
+  --accent-ink: #ffffff;
+  --success: #1c7a4c;
+  --danger: #b3261e;
+}
+[data-preset="quiet"] {
+  --bg: #0b0c0f;
+  --surface: #121419;
+  --raised: #191c23;
+  --line: #262a33;
+  --text: #f4f1ea;
+  --muted: #a7a29a;
+  --accent: #f5b544;
+  --accent-ink: #1a1206;
+  --success: #57c99b;
+  --danger: #f06a6a;
+}
+[data-preset="quiet"][data-theme="light"] {
+  --bg: #f7f3ec;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --line: #e1d9cc;
+  --text: #15161a;
+  --muted: #6b675f;
+  --accent: #8a5a12;
+  --accent-ink: #ffffff;
+  --success: #1f7a5c;
+  --danger: #b3261e;
+}
+:root {
+  --radius-cell: 10px;
+  --radius-card: 12px;
+  --radius-button: 12px;
+  --radius-panel: 12px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-xxl: 32px;
+  --scrim-floor: 0.5;
+  --font-body: 'Golos Text Variable', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+}

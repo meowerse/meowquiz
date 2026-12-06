@@ -12,6 +12,22 @@ The Godot predecessor lives at `alxnko/justgame` (tag `v1.0-godot`). Read its
 `docs/` for the settled rules and data formats. Do not port Godot code, only
 behaviour.
 
+## Always: the Ponytail ladder (mandatory)
+
+Every agent, every change, no exceptions: read the code you are about to touch,
+then take the first rung that holds — **does it need to exist → already in this
+repo → standard library → browser/Tauri native → installed dependency → one line
+→ minimum code**. Full ruleset: `docs/PONYTAIL.md`, also available as the
+`ponytail` skill.
+
+- No new dependency before the slice that needs it; if the platform covers it
+  (`BroadcastChannel`, `Intl`, `createImageBitmap`, `crypto.subtle`), do not add a
+  package.
+- Never cut validation, data-loss handling, security, accessibility or error
+  recovery to save lines.
+- Mark deliberate shortcuts with `// shortcut: <why, when to revisit>`.
+- Every reply ends with what was skipped or not checked.
+
 ## Architecture (strict)
 
 ```text
@@ -37,6 +53,12 @@ Rules:
   it belongs in shared TypeScript.
 
 ## Conventions
+
+Follow `docs/PONYTAIL.md`: understand the touching code first, then take the
+first rung that holds (needed at all → already here → standard library → browser
+or Tauri native → installed dependency → one line → minimum code). Never cut
+validation, data-loss handling, security or accessibility. No new dependency
+before the slice that needs it.
 
 - TypeScript strict, no `any` in `src/core`.
 - UI copy in Russian; identifiers, comments and docs in English.
