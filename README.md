@@ -26,6 +26,8 @@ desktop/browser UI problem, not a game-engine problem.
 - **Accessibility**: 44 px targets, 2 px focus rings, WCAG AA tokens, axe-clean
   menu and projector, `prefers-contrast` and `prefers-reduced-motion` support.
 - **Full parity audit**: [docs/PARITY.md](docs/PARITY.md).
+- **Brand rules**: [docs/BRAND.md](docs/BRAND.md) — mint cat, amber action,
+  app-first voice.
 
 ## Stack
 

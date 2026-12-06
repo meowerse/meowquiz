@@ -406,8 +406,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   data-testid="editor-title"
                 />
                 <p className="hint">
-                  {summaryText(draft)} ·{" "}
-                  {errors.length === 0 ? "набор готов" : `ошибок: ${errors.length}`}
+                  {summaryText(draft)}
+                  {errors.length > 0 ? ` · ошибок: ${errors.length}` : ""}
                 </p>
               </Card>
 
@@ -648,7 +648,6 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         >
                           Добавить изображение
                         </Button>
-                        <span className="hint">Вставьте токен [[img:файл|m]] в любой текст</span>
                       </div>
 
                       {question.type === "text" ? (
@@ -683,7 +682,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         </div>
                       ) : (
                         <fieldset className="options-editor">
-                          <legend className="field-label">Варианты (верный — радио)</legend>
+                          <legend className="field-label">Варианты</legend>
                           {question.options.map((option, optionIndex) => (
                             <div className="option-editor-row" key={optionIndex}>
                               <input
@@ -763,7 +762,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
               {errors.length > 0 ? (
                 <Card tone="soft" className="error-list">
-                  <Eyebrow>Что осталось заполнить</Eyebrow>
+                  <Eyebrow>Ошибки</Eyebrow>
                   <ul>
                     {errors.slice(0, 6).map((error, index) => (
                       <li key={index}>{error}</li>
@@ -771,14 +770,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   </ul>
                   {errors.length > 6 ? <p className="hint">И ещё {errors.length - 6}…</p> : null}
                 </Card>
-              ) : (
-                <Notice inline tone="success" message="Набор готов к игре." />
-              )}
+              ) : null}
             </>
           ) : (
             <Card className="editor-empty">
-              <Eyebrow>Редактор</Eyebrow>
-              <p className="muted">Выберите набор слева или создайте новый.</p>
+              <p className="muted">Набор не выбран.</p>
               <Button variant="primary" icon="plus" onClick={newQuiz}>
                 Новый набор
               </Button>

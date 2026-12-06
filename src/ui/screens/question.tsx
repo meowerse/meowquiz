@@ -46,7 +46,6 @@ export function Question({
       </header>
 
       <section className="question-stage" data-testid="question-stage">
-        <p className="eyebrow">Вопрос за {value}</p>
         <h1 className="question-text">
           <RichText text={question.text} storage={storage} quizId={quiz.id} />
         </h1>
@@ -86,7 +85,7 @@ export function Question({
 
         {session.reveal ? (
           <div className="answer-panel" data-testid="answer-panel">
-            <p className="eyebrow">Правильный ответ</p>
+            <p className="eyebrow">Ответ</p>
             <p className="answer-text">
               {question.type === "text" ? (
                 <RichText text={question.answer} storage={storage} quizId={quiz.id} />
@@ -107,7 +106,6 @@ export function Question({
             <Button variant="primary" icon="eye" onClick={onReveal} data-testid="reveal-answer">
               Показать ответ
             </Button>
-            <span className="hint">Ответ появится на экране зрителей только после этого шага.</span>
           </div>
         )}
 

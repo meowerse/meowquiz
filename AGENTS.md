@@ -54,7 +54,13 @@ Rules:
 - The correct answer must never reach the audience before an explicit host
   reveal. This is a hard rule, tested with Playwright.
 - `src-tauri/` stays thin. If a change requires heavy Rust, first check whether
-  it belongs in shared TypeScript.
+  it belongs to shared TypeScript.
+- **Window creation must be an `async` Tauri command on Windows.** A synchronous
+  command that calls `WebviewWindowBuilder::build()` deadlocks WebView2 and
+  leaves a blank viewer window; this is a documented Tauri limitation.
+- The projector is a dedicated `viewer.html` entry for the browser and a
+  pre-boot `__MEOWQUIZ_VIEWER__` flag for the Tauri `index.html` window. Never
+  rely on a hash alone for the second screen.
 
 ## Conventions
 

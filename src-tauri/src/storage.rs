@@ -224,8 +224,10 @@ pub fn open_data_folder() -> Result<(), String> {
     open_in_file_manager(root).map_err(|error| error.to_string())
 }
 
+/// Must be `async`: on Windows a synchronous command that builds a webview
+/// deadlocks WebView2 and leaves a blank projector window.
 #[tauri::command]
-pub fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Result<(), String> {
+pub async fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Result<(), String> {
     use tauri::Manager;
 
     if let Some(window) = app.get_webview_window("viewer") {
@@ -233,20 +235,16 @@ pub fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Result<(),
         return Ok(());
     }
 
-    let window = tauri::WebviewWindowBuilder::new(
-        &app,
-        "viewer",
-        tauri::WebviewUrl::App("index.html#/viewer".into()),
-    )
-    .title("MeowQuiz — экран зрителей")
-    .inner_size(1280.0, 720.0)
-    .min_inner_size(960.0, 540.0)
-    .fullscreen(fullscreen)
-    .build()
-    .map_err(|error| error.to_string())?;
-    // Hash routing is shared with the web build; set it after load so the
-    // viewer never depends on how the App URL variant treats a fragment.
-    let _ = window.eval("if (!location.hash.startsWith('#/viewer')) location.hash = '#/viewer';");
+    // Reuse the known-good index asset; the init script runs before React and
+    // selects the read-only viewer, so the projector never boots the operator UI.
+    tauri::WebviewWindowBuilder::new(&app, "viewer", tauri::WebviewUrl::App("index.html".into()))
+        .initialization_script("window.__MEOWQUIZ_VIEWER__ = true;")
+        .title("MeowQuiz — экран зрителей")
+        .inner_size(1280.0, 720.0)
+        .min_inner_size(960.0, 540.0)
+        .fullscreen(fullscreen)
+        .build()
+        .map_err(|error| error.to_string())?;
     Ok(())
 }
 

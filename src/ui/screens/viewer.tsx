@@ -3,6 +3,7 @@ import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
 import { applyBackgroundVars, readBackgroundBlob } from "../../services/backgrounds";
 import { Eyebrow, IconButton, RichText, Scoreboard } from "../components";
+import { BrandMark } from "../icons";
 import { useServices } from "../services-context";
 import { setViewerFullscreen } from "../../services/shell";
 
@@ -57,7 +58,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
   return (
     <section className="question-stage viewer-question" data-testid="viewer-question">
       <p className="eyebrow">
-        {theme?.name} · вопрос за {view.value}
+        {theme?.name} · {view.value}
       </p>
       <h1 className="question-text">
         <RichText text={question.text} storage={storage} quizId={view.quizId} />
@@ -94,14 +95,12 @@ function ViewerQuestion({ view }: { view: SessionView }) {
 
       {view.reveal ? (
         <div className="answer-panel" data-testid="viewer-answer">
-          <p className="eyebrow">Правильный ответ</p>
+          <p className="eyebrow">Ответ</p>
           <p className="answer-text">
             <RichText text={view.answerText} storage={storage} quizId={view.quizId} />
           </p>
         </div>
-      ) : (
-        <p className="viewer-waiting-hint">Ведущий откроет ответ после ответа команды.</p>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -158,7 +157,11 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
     return (
       <main className="viewer viewer-idle" data-testid="viewer-root">
         <div className="viewer-topbar">
-          <span className="brand-name">MEOWQUIZ · ЭКРАН ЗРИТЕЛЕЙ</span>
+          <div className="viewer-brand">
+            <BrandMark size={22} />
+            <span className="brand-name">MeowQuiz</span>
+          </div>
+          <span className="viewer-mode">Экран зрителей</span>
           <IconButton
             name="maximize"
             label="На весь экран"
@@ -166,9 +169,7 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
           />
         </div>
         <div className="viewer-idle-body" data-testid="viewer-waiting">
-          <Eyebrow>Экран зрителей</Eyebrow>
-          <h1 className="viewer-display">Ждём начала игры</h1>
-          <p className="viewer-lead">Ведущий скоро откроет поле. Это окно можно не трогать.</p>
+          <h1 className="viewer-display">Ожидание игры</h1>
         </div>
       </main>
     );
@@ -177,8 +178,12 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   return (
     <main className="viewer" data-testid="viewer-root" data-stage={view.stage}>
       <header className="viewer-topbar">
-        <span className="brand-name">{view.quiz.title}</span>
-        <span className="viewer-mode">ЭКРАН ЗРИТЕЛЕЙ</span>
+        <div className="viewer-brand">
+          <BrandMark size={22} />
+          <span className="brand-name">MeowQuiz</span>
+          <span className="viewer-quiz">{view.quiz.title}</span>
+        </div>
+        <span className="viewer-mode">Экран зрителей</span>
         <IconButton
           name="maximize"
           label="На весь экран"

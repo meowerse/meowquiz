@@ -56,7 +56,6 @@ export function Results({
       </section>
 
       <section className="standings" aria-label="Итоговое положение">
-        <Eyebrow>Итоги игры</Eyebrow>
         <ol className="standings-list">
           {rows.map(({ team, rank }) => (
             <li key={team.name} className="standings-row">

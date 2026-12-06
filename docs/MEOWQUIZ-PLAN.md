@@ -22,20 +22,20 @@ the work cannot be lost between sessions. Update it as tasks close.
 
 Implemented and verified on this branch:
 
-| Area          | State   | Evidence                                                                     |
-| ------------- | ------- | ---------------------------------------------------------------------------- |
-| Contracts     | frozen  | discriminated `QuestionWire`, `SessionView.reveal`, validated `SyncMessage`  |
-| Core rules    | done    | 59 `bun test` cases: board, scoring, undo, ties, persistence round-trip      |
-| Operator UI   | done    | menu, teams, board 1–10, question, results, settings                         |
-| Projector     | done    | board, question, reveal gate, results, late-join snapshot recovery           |
-| Editor        | done    | quiz/theme/question CRUD, text/choice, media import, draft validation        |
-| Storage       | done    | Tauri portable FS + IndexedDB + memory; atomic writes; safe joins            |
-| Sync          | done    | BroadcastChannel + localStorage snapshot, session id + monotonic seq         |
-| Media         | done    | downscale ≤2560, WebP, SHA-256 dedupe, inline token renderer                 |
-| Accessibility | done    | axe clean, 44 px targets, 6 viewport × theme combinations                    |
-| Offline/CSP   | done    | `_headers`, strict CSP test server, remote-request guard                     |
-| Rust          | done    | `cargo test` green after MSVC Build Tools install                            |
-| Release       | partial | web build green; Windows installer and `quiz.alxnko.dev` deploy still manual |
+| Area          | State  | Evidence                                                                               |
+| ------------- | ------ | -------------------------------------------------------------------------------------- |
+| Contracts     | frozen | discriminated `QuestionWire`, `SessionView.reveal`, validated `SyncMessage`            |
+| Core rules    | done   | 59 `bun test` cases: board, scoring, undo, ties, persistence round-trip                |
+| Operator UI   | done   | menu, teams, board 1–10, question, results, settings                                   |
+| Projector     | done   | board, question, reveal gate, results, late-join snapshot recovery                     |
+| Editor        | done   | quiz/theme/question CRUD, text/choice, media import, draft validation                  |
+| Storage       | done   | Tauri portable FS + IndexedDB + memory; atomic writes; safe joins                      |
+| Sync          | done   | BroadcastChannel + localStorage snapshot, session id + monotonic seq                   |
+| Media         | done   | downscale ≤2560, WebP, SHA-256 dedupe, inline token renderer                           |
+| Accessibility | done   | axe clean, 44 px targets, 6 viewport × theme combinations                              |
+| Offline/CSP   | done   | `_headers`, strict CSP test server, remote-request guard                               |
+| Rust          | done   | `cargo test` green after MSVC Build Tools install                                      |
+| Release       | ready  | web build, Windows exe and NSIS installer green; `quiz.alxnko.dev` deploy still manual |
 
 ### 1.2 Modern patterns adopted (from `ait-quiz`, `alatoo-gps`, `meowerse`, `taxi`)
 
@@ -167,14 +167,15 @@ chosen monitor with no gesture limitation. One React app, two shells.
 
 ### Phase 5 — polish and release (partial)
 
-| Task                                              | Acceptance                                   | State                                                    |
-| ------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
-| Visual regression snapshots                       | stable baselines in CI                       | **not automated** — geometry + axe matrix instead        |
-| Accessibility pass                                | axe clean, 44 px, keyboard, 10×10 at 960×540 | done                                                     |
-| Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                                     |
-| Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                                     |
-| Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                                   |
-| Windows build + web deploy                        | installer and `quiz.alxnko.dev` live         | **manual** — release exe built; installer/deploy not run |
+| Task                                              | Acceptance                                   | State                                             |
+| ------------------------------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| Visual regression snapshots                       | stable baselines in CI                       | **not automated** — geometry + axe matrix instead |
+| Accessibility pass                                | axe clean, 44 px, keyboard, 10×10 at 960×540 | done                                              |
+| Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                              |
+| Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                              |
+| Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                            |
+| Windows exe + NSIS installer                      | verified native operator + projector windows | done — `MeowQuiz_0.2.0_x64-setup.exe`             |
+| Web deploy                                        | `quiz.alxnko.dev` live                       | **manual** — no domain access in this environment |
 
 ## 4. What carries over unchanged
 

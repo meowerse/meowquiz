@@ -6,7 +6,7 @@ test("a full game reaches shared results and can restart", async ({ page, contex
   await expect(page.getByTestId("board-grid")).toBeVisible();
 
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await expect(viewer.getByTestId("viewer-board")).toBeVisible();
 
   for (let theme = 0; theme < 5; theme += 1) {
@@ -27,7 +27,7 @@ test("a full game reaches shared results and can restart", async ({ page, contex
 
   // Opened after the game ended: the projector still recovers the results.
   const late = await context.newPage();
-  await late.goto("/#/viewer");
+  await late.goto("/viewer.html");
   await expect(late.getByTestId("viewer-results")).toContainText("3900");
 
   await page.getByTestId("play-again").click();

@@ -22,7 +22,7 @@ That creates two hard requirements:
 Editorial minimalism with Apple clarity and Material 3 tonal discipline, stricter and warmer:
 
 - **Warm near-black canvas** (`#0B0C0F`) in dark mode, **warm paper** (`#F7F3EC`) in light mode.
-- **Warm off-white ink** (`#F4F1EA`) and **one amber accent** (`#F5B544` dark / `#8A5A12` light). The light accent is deepened from `#B7791F` so white button ink clears WCAG AA (`5.91:1`).
+- **Warm off-white ink** (`#F4F1EA`) and **one amber action accent** (`#F5B544` in both themes, with warm ink `#1A1206`). Links use `#8A5A12` on light paper for AA. The mint cat mark is brand identity, not an action colour.
 - **Hairline structure** (`1px` borders), **zero card shadows**, **four disciplined radii** (`8 / 10 / 12 / 16`), **big confident type** (`Golos Text`).
 
 ---
@@ -55,23 +55,24 @@ MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/
 
 ### 2.2 Light Mode
 
-| Token        | Hex       | Role                                                                   | Contrast vs `bg`         | Contrast vs `surface` |
-| ------------ | --------- | ---------------------------------------------------------------------- | ------------------------ | --------------------- |
-| `bg`         | `#F7F3EC` | Warm paper canvas                                                      | —                        | —                     |
-| `surface`    | `#FFFFFF` | Primary cards, panels, secondary buttons                               | 1.11:1                   | —                     |
-| `raised`     | `#FFFFFF` | Board tiles, choice cards, dialogs                                     | 1.11:1                   | —                     |
-| `sunken`     | `#EFE9DE` | Inputs, recessed panels, item lists                                    | —                        | —                     |
-| `line`       | `#E1D9CC` | 1px hairline borders, dividers                                         | 1.26:1                   | 1.39:1                |
-| `text`       | `#15161A` | Primary ink                                                            | **16.35:1**              | **18.08:1**           |
-| `muted`      | `#6B675F` | Secondary ink                                                          | **5.09:1**               | **5.63:1**            |
-| `faint`      | `#928C82` | Placeholders, subtle metadata                                          | 3.06:1                   | 3.38:1                |
-| `accent`     | `#8A5A12` | Deeper amber tuned for white surfaces and AA button ink                | **5.35:1**               | **5.91:1**            |
-| `accent_ink` | `#FFFFFF` | Ink on `accent` fill (16px SemiBold button CTA)                        | **5.91:1** (vs `accent`) | -                     |
-| `success`    | `#1F7A5C` | Correct answer, playable status                                        | 4.74:1                   | **5.25:1**            |
-| `danger`     | `#B3261E` | Wrong answer, destructive actions                                      | 5.91:1                   | **6.54:1**            |
-| `warning`    | `#F2B544` | Warning accent (pair with dark ink or icon, never small text on white) | —                        | —                     |
-| `info`       | `#2457C5` | Informational status                                                   | 5.85:1                   | **6.47:1**            |
-| `focus`      | `#8A5A12` | 2px keyboard focus ring                                                | 5.36:1                   | 5.93:1                |
+| Token         | Hex       | Role                                                                   | Contrast vs `bg`          | Contrast vs `surface` |
+| ------------- | --------- | ---------------------------------------------------------------------- | ------------------------- | --------------------- |
+| `bg`          | `#F7F3EC` | Warm paper canvas                                                      | —                         | —                     |
+| `surface`     | `#FFFFFF` | Primary cards, panels, secondary buttons                               | 1.11:1                    | —                     |
+| `raised`      | `#FFFFFF` | Board tiles, choice cards, dialogs                                     | 1.11:1                    | —                     |
+| `sunken`      | `#EFE9DE` | Inputs, recessed panels, item lists                                    | —                         | —                     |
+| `line`        | `#E1D9CC` | 1px hairline borders, dividers                                         | 1.26:1                    | 1.39:1                |
+| `text`        | `#15161A` | Primary ink                                                            | **16.35:1**               | **18.08:1**           |
+| `muted`       | `#6B675F` | Secondary ink                                                          | **5.09:1**                | **5.63:1**            |
+| `faint`       | `#928C82` | Placeholders, subtle metadata                                          | 3.06:1                    | 3.38:1                |
+| `accent`      | `#F5B544` | Amber action fill with warm dark ink                                   | —                         | —                     |
+| `accent_ink`  | `#1A1206` | Warm ink on the amber fill                                             | **10.22:1** (vs `accent`) | -                     |
+| `accent_text` | `#8A5A12` | Links and accent text on light paper                                   | **5.35:1**                | **5.91:1**            |
+| `success`     | `#1F7A5C` | Correct answer, playable status                                        | 4.74:1                    | **5.25:1**            |
+| `danger`      | `#B3261E` | Wrong answer, destructive actions                                      | 5.91:1                    | **6.54:1**            |
+| `warning`     | `#F2B544` | Warning accent (pair with dark ink or icon, never small text on white) | —                         | —                     |
+| `info`        | `#2457C5` | Informational status                                                   | 5.85:1                    | **6.47:1**            |
+| `focus`       | `#8A5A12` | 2px keyboard focus ring                                                | 5.36:1                    | 5.93:1                |
 
 ### 2.3 Auto Mode, Custom Backgrounds & Panel Opacity
 

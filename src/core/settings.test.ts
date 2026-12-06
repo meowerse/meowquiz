@@ -9,7 +9,7 @@ describe("settings", () => {
       teamCount: 5,
     });
     expect(normalizeSettings({ themeMode: "neon", teamCount: 1 })).toMatchObject({
-      themeMode: "auto",
+      themeMode: "dark",
       teamCount: 2,
     });
     expect(normalizeSettings({ themeMode: "dark", reducedMotion: true }).reducedMotion).toBe(true);

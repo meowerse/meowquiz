@@ -18,7 +18,7 @@ test("a stage wallpaper is applied and mirrored to the projector", async ({ page
   await page.getByTestId("start-game").click();
   await page.getByTestId("start-quiz").click();
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await expect
     .poll(() =>
       viewer.evaluate(() =>
@@ -52,6 +52,6 @@ test("an imported image renders for the operator and the projector", async ({ pa
   await expect(image).toHaveJSProperty("complete", true);
 
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await expect(viewer.locator('img[alt="Изображение к вопросу"]')).toBeVisible();
 });

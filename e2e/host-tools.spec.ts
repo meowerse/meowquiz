@@ -5,7 +5,7 @@ test("host adjusts a score and can finish the game early", async ({ page }) => {
   await page.getByRole("button", { name: "К полю" }).click();
   await page.getByRole("button", { name: "Изменить счёт" }).click();
 
-  const scores = page.getByRole("dialog", { name: "Счёт команд" });
+  const scores = page.getByRole("dialog", { name: "Счёт" });
   await expect(scores).toBeVisible();
   await scores.getByRole("button", { name: "Плюс 100: Альфа" }).click();
   await expect(scores.locator(".score-edit-value").first()).toHaveText("100");

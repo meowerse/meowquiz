@@ -24,7 +24,7 @@ test("operator drives the projector and the answer appears only after reveal", a
 
   // A projector opened after the reveal recovers the current state instantly.
   const late = await context.newPage();
-  await late.goto("/#/viewer");
+  await late.goto("/viewer.html");
   await expect(late.getByTestId("viewer-answer")).toContainText("1453");
 
   await page.getByTestId("verdict-correct").click();
@@ -40,7 +40,7 @@ test("a choice question reveals the correct card to the audience on pick", async
 }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
   await expect(viewer.getByTestId("viewer-option-0")).not.toHaveClass(/is-correct/);
 
@@ -56,7 +56,7 @@ test("a wrong choice pick marks the picked card red and the correct card green",
 }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
 
   await page.getByTestId("option-1").click();
@@ -72,7 +72,7 @@ test("a wrong choice pick marks the picked card red and the correct card green",
 test("undo restores the cell and the score on both screens", async ({ page, context }) => {
   await startGame(page);
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await page.getByTestId("reveal-answer").click();
   await page.getByTestId("verdict-correct").click();
   await expect(page.getByTestId("board-grid")).toBeVisible();

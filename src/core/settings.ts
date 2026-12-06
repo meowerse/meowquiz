@@ -21,7 +21,7 @@ const BACKGROUND_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
 
 export const DEFAULT_SETTINGS: Settings = {
   schema: 1,
-  themeMode: "auto",
+  themeMode: "dark",
   preset: "quiet",
   teamCount: 2,
   reducedMotion: false,

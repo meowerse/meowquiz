@@ -8,7 +8,9 @@ import { ServicesProvider } from "./ui/services-context";
 import "./styles/base.css";
 
 function isViewerRoute(): boolean {
-  return globalThis.location.hash.startsWith("#/viewer");
+  const nativeViewer =
+    (globalThis as unknown as Record<string, unknown>)["__MEOWQUIZ_VIEWER__"] === true;
+  return nativeViewer || globalThis.location.hash.startsWith("#/viewer");
 }
 
 export function App() {

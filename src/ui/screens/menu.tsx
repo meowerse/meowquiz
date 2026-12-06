@@ -3,7 +3,8 @@ import type { Settings, ThemeMode } from "../../core/settings";
 import { importBackground } from "../../services/backgrounds";
 import type { QuizSummary } from "../../services/library";
 import { openDataFolder } from "../../services/shell";
-import { Button, Card, Eyebrow, Field, IconButton, Notice, Stepper } from "../components";
+import { Button, Card, Field, IconButton, Notice, Stepper } from "../components";
+import { BrandMark } from "../icons";
 import { useServices } from "../services-context";
 
 export function SettingsDialog({
@@ -22,10 +23,17 @@ export function SettingsDialog({
   const { storage } = useServices();
   const [error, setError] = useState("");
   const themeOptions: { value: ThemeMode; label: string }[] = [
-    { value: "auto", label: "Как в системе" },
+    { value: "auto", label: "Система" },
     { value: "dark", label: "Тёмная" },
     { value: "light", label: "Светлая" },
   ];
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+  }, [open]);
 
   const onBackground = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0];
@@ -46,13 +54,6 @@ export function SettingsDialog({
     onChange({ ...settings, backgroundImage: "" });
   };
 
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
-  }, [open]);
-
   return (
     <dialog ref={ref} className="dialog" aria-labelledby="settings-title" onCancel={onClose}>
       <form method="dialog" className="dialog-panel">
@@ -60,7 +61,7 @@ export function SettingsDialog({
           Настройки
         </h2>
         <fieldset className="radio-group">
-          <legend className="field-label">Оформление</legend>
+          <legend className="field-label">Тема</legend>
           {themeOptions.map((option) => (
             <label key={option.value} className="radio-row">
               <input
@@ -93,11 +94,11 @@ export function SettingsDialog({
           <span>Экран зрителей на весь экран</span>
         </label>
 
-        <fieldset className="radio-group">
-          <legend className="field-label">Фон сцены</legend>
+        <div className="field">
+          <span className="field-label">Фон</span>
           <div className="media-row">
             <Button variant="ghost" icon="image" onClick={() => backgroundInput.current?.click()}>
-              Загрузить фон
+              Загрузить
             </Button>
             {settings.backgroundImage ? (
               <Button variant="danger" icon="trash" onClick={removeBackground}>
@@ -105,13 +106,10 @@ export function SettingsDialog({
               </Button>
             ) : null}
           </div>
-          <p className="field-hint" title={settings.backgroundImage}>
-            {settings.backgroundImage ? "Фон загружен" : "Обычный фон без изображения"}
-          </p>
           {settings.backgroundImage ? (
             <label className="field">
-              <span className="field-label">
-                Затемнение: {Math.round(settings.backgroundDim * 100)}%
+              <span className="field-hint">
+                Затемнение {Math.round(settings.backgroundDim * 100)}%
               </span>
               <input
                 type="range"
@@ -126,7 +124,7 @@ export function SettingsDialog({
             </label>
           ) : null}
           {error ? <p className="field-error">{error}</p> : null}
-        </fieldset>
+        </div>
 
         <input
           ref={backgroundInput}
@@ -182,53 +180,43 @@ export function Menu({
   const selected = quizzes.find((quiz) => quiz.id === selectedId) ?? null;
 
   return (
-    <main className="app">
+    <main className="app app-menu">
       <a className="skip-link" href="#main">
         Перейти к содержимому
       </a>
       <header className="toolbar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true" />
-          <span className="brand-name">MEOWQUIZ</span>
+          <BrandMark size={26} />
+          <span className="brand-name">MeowQuiz</span>
         </div>
         <div className="toolbar-actions">
           <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
-          <IconButton name="monitor" label="Открыть экран зрителей" onClick={onOpenViewer} />
+          <IconButton name="monitor" label="Экран зрителей" onClick={onOpenViewer} />
           <IconButton name="settings" label="Настройки" onClick={onSettings} />
         </div>
       </header>
 
-      <div className="menu-grid" id="main">
-        <section className="menu-left">
-          <Eyebrow>Викторина для 2–5 команд</Eyebrow>
-          <h1 className="display">Викторина для своих</h1>
-          <p className="lead muted">
-            Один ведущий, большой экран и знакомая механика: выбирайте тему и стоимость, отвечайте и
-            забирайте очки.
-          </p>
+      <section className="menu-panel" id="main">
+        <h1 className="title">Новая игра</h1>
 
-          {resume ? (
-            <Card tone="accent" className="resume-card">
-              <Eyebrow>Незаконченная игра</Eyebrow>
-              <p className="resume-title">{resume.title}</p>
-              <p className="hint">
-                Отвечено {resume.answered} из {resume.total}
-              </p>
+        {resume ? (
+          <Card tone="accent" className="resume-card">
+            <div className="resume-row">
+              <div>
+                <p className="resume-title">{resume.title}</p>
+                <p className="hint">
+                  {resume.answered} / {resume.total}
+                </p>
+              </div>
               <Button variant="primary" icon="play" onClick={onResume}>
                 Продолжить
               </Button>
-            </Card>
-          ) : null}
-
-          <p className="hint">
-            Откройте экран зрителей на втором мониторе — он покажет поле, вопрос и итоги, но никогда
-            не раскроет ответ раньше ведущего.
-          </p>
-        </section>
+            </div>
+          </Card>
+        ) : null}
 
         <Card className="launch-card">
-          <Eyebrow>Запуск игры</Eyebrow>
-          <Field label="Набор вопросов">
+          <Field label="Набор">
             <select
               className="input"
               value={selectedId}
@@ -244,19 +232,11 @@ export function Menu({
               ))}
             </select>
           </Field>
-          <p className="hint">
-            {selected ? selected.summary : "Создайте первый набор в редакторе"}
-          </p>
+          <p className="hint">{selected ? selected.summary : "Создайте набор в редакторе"}</p>
 
           <div className="launch-row">
-            <span className="field-label">Команд</span>
-            <Stepper
-              value={teamCount}
-              min={2}
-              max={5}
-              onChange={onTeamCount}
-              label="Количество команд"
-            />
+            <span className="field-label">Команды</span>
+            <Stepper value={teamCount} min={2} max={5} onChange={onTeamCount} label="Команды" />
           </div>
 
           <Button
@@ -268,30 +248,24 @@ export function Menu({
           >
             Начать игру
           </Button>
-          <Button variant="secondary" icon="settings" onClick={onEditor} data-testid="open-editor">
-            Редактор наборов
-          </Button>
-          <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-            Открыть экран зрителей
-          </Button>
+          <div className="menu-secondary">
+            <Button
+              variant="secondary"
+              icon="settings"
+              onClick={onEditor}
+              data-testid="open-editor"
+            >
+              Редактор
+            </Button>
+            <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
+              Экран зрителей
+            </Button>
+          </div>
           {selected && !selected.playable ? (
-            <Notice
-              inline
-              tone="danger"
-              message="В наборе есть незаполненные вопросы — откройте редактор и завершите его."
-            />
+            <Notice inline tone="danger" message="Набор не готов. Заполните его в редакторе." />
           ) : null}
         </Card>
-      </div>
-
-      <footer className="app-footer">
-        <span className="hint">
-          alxnko.dev ·{" "}
-          <a href="https://alxnko.dev" target="_blank" rel="noreferrer">
-            сайт (откроется в новой вкладке)
-          </a>
-        </span>
-      </footer>
+      </section>
     </main>
   );
 }

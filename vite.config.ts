@@ -1,8 +1,20 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 
+const root = fileURLToPath(new URL(".", import.meta.url));
+
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(root, "index.html"),
+        viewer: resolve(root, "viewer.html"),
+      },
+    },
+  },
   server: { port: 5173 },
   preview: { port: 4173, host: "127.0.0.1" },
   test: {

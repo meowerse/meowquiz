@@ -29,8 +29,7 @@ export async function openViewer(fullscreen = true): Promise<void> {
     await invoke<void>("open_viewer_window", { fullscreen });
     return;
   }
-  const url = new URL(globalThis.location.href);
-  url.hash = "#/viewer";
+  const url = new URL("viewer.html", globalThis.location.href);
   const opened = globalThis.open(url.toString(), "meowquiz-viewer", "popup,width=1280,height=720");
   if (!opened) throw new Error("Браузер заблокировал окно зрителей — разрешите всплывающие окна");
 }

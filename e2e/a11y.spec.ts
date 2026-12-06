@@ -11,7 +11,7 @@ test("menu has no WCAG A/AA violations", async ({ page }) => {
 });
 
 test("viewer waiting screen has no WCAG A/AA violations", async ({ page }) => {
-  await page.goto("/#/viewer");
+  await page.goto("/viewer.html");
   await settled(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
