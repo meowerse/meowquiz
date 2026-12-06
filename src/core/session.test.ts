@@ -49,6 +49,15 @@ describe("round flow and scoring", () => {
     expect(session.reveal).toBe(false);
   });
 
+  test("resolving the same question twice never double-scores", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    expect(session.resolve(true)).toBe(100);
+    expect(session.resolve(true)).toBe(0);
+    expect(teamAt(session, 0).score).toBe(100);
+    expect(session.answeredCount).toBe(1);
+  });
+
   test("a wrong answer marks the cell played but awards nothing", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
     session.openQuestion(1, 2);

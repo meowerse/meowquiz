@@ -188,25 +188,11 @@ a {
   color: var(--muted);
 }
 
-.display {
-  font-size: clamp(40px, 5.2vw, 64px);
-  font-weight: 700;
-  line-height: 1.04;
-  letter-spacing: -0.02em;
-  max-width: 14ch;
-}
-
 .title {
   font-size: clamp(28px, 3.2vw, 36px);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.02em;
-}
-
-.lead {
-  font-size: clamp(16px, 1.5vw, 19px);
-  line-height: 1.5;
-  max-width: 48ch;
 }
 
 .muted {
@@ -218,15 +204,6 @@ a {
   font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
-}
-
-.app-footer {
-  margin-top: auto;
-  padding-top: 8px;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
 }
 
 /* ---------------------------------------------------------------- controls */
@@ -1186,11 +1163,6 @@ button.option-card:hover:not(:disabled) {
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: -0.02em;
-}
-
-.viewer-lead {
-  font-size: clamp(17px, 1.8vw, 24px);
-  color: var(--muted);
 }
 
 .viewer-results {
