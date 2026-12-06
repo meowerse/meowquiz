@@ -276,6 +276,7 @@ export function Menu({
           </Button>
           {selected && !selected.playable ? (
             <Notice
+              inline
               tone="danger"
               message="В наборе есть незаполненные вопросы — откройте редактор и завершите его."
             />
