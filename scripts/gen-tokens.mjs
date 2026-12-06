@@ -7,25 +7,27 @@ const tokens = JSON.parse(readFileSync(resolve(here, "../design/tokens.json"), "
 
 const cssVar = (name) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
-function block(selector, colors) {
-  const lines = Object.entries(colors).map(([key, value]) => `  --${cssVar(key)}: ${value};`);
+function block(selector, entries) {
+  const lines = Object.entries(entries)
+    .filter(([key]) => key !== "elevation")
+    .map(([key, value]) => `  --${cssVar(key)}: ${value};`);
+  lines.push(`  --elevation: ${entries.elevation};`);
   return `${selector} {\n${lines.join("\n")}\n}`;
 }
 
-const { graphite, quiet } = tokens.presets;
+const preset = tokens.presets.quiet;
 
 const out = [
   "/* Generated from design/tokens.json by scripts/gen-tokens.mjs. Do not edit. */",
-  block(":root", graphite.dark),
-  block('[data-theme="light"]', graphite.light),
-  block('[data-preset="quiet"]', quiet.dark),
-  block('[data-preset="quiet"][data-theme="light"]', quiet.light),
+  block(":root", preset.dark),
+  block('[data-theme="light"]', preset.light),
   ":root {",
   ...Object.entries(tokens.radius).map(([key, value]) => `  --radius-${key}: ${value}px;`),
   ...Object.entries(tokens.space).map(([key, value]) => `  --space-${key}: ${value}px;`),
+  ...tokens.teams.map((color, index) => `  --team-${index + 1}: ${color};`),
   `  --scrim-floor: ${tokens.scrimFloor};`,
-  "  --font-body: 'Golos Text Variable', system-ui, sans-serif;",
-  "  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;",
+  '  --font-body: "Golos Text", system-ui, sans-serif;',
+  "  --font-mono: ui-monospace, monospace;",
   "}",
   "",
 ].join("\n");

@@ -1,0 +1,131 @@
+import { idleView, type SessionView } from "../contracts/session";
+import {
+  isSyncMessage,
+  SYNC_CHANNEL,
+  SYNC_PROTOCOL_VERSION,
+  SYNC_STORAGE_KEY,
+  type SyncMessage,
+} from "../contracts/sync";
+import { newSessionId } from "../core/ids";
+import type { GameSession } from "../core/session";
+import { createSessionView } from "./protocol";
+
+const HEARTBEAT_MS = 3000;
+
+/**
+ * Authoritative host side. Every publish goes to BroadcastChannel and to a
+ * localStorage snapshot, so a projector opened later (or in another webview)
+ * recovers immediately even if it misses the live message. A lightweight
+ * heartbeat lets viewers distinguish a live host from a crashed or competing
+ * tab, and `bye` releases the projector on a normal close.
+ */
+export class HostLink {
+  private readonly channel: BroadcastChannel | null;
+  private readonly epoch = newSessionId();
+  private sessionId = newSessionId();
+  private seq = 0;
+  private makeView: ((seq: number) => SessionView) | null = null;
+  private last: SyncMessage | null = null;
+  private heartbeat: ReturnType<typeof globalThis.setInterval> | null = null;
+
+  constructor() {
+    if (typeof BroadcastChannel === "undefined") {
+      this.channel = null;
+    } else {
+      this.channel = new BroadcastChannel(SYNC_CHANNEL);
+      this.channel.addEventListener("message", this.handleMessage);
+    }
+    this.heartbeat = globalThis.setInterval(() => this.emit(), HEARTBEAT_MS);
+    globalThis.addEventListener("pagehide", this.handlePageHide);
+    globalThis.document?.addEventListener("visibilitychange", this.handleVisibility);
+  }
+
+  private readonly handleMessage = (event: MessageEvent<unknown>): void => {
+    if (!isSyncMessage(event.data) || event.data.type !== "hello") return;
+    if (event.data.version !== SYNC_PROTOCOL_VERSION) {
+      this.channel?.postMessage({
+        type: "bye",
+        epoch: this.epoch,
+        sessionId: this.sessionId,
+      } satisfies SyncMessage);
+      return;
+    }
+    if (this.last) this.channel?.postMessage(this.last);
+  };
+
+  private readonly handlePageHide = (): void => {
+    this.channel?.postMessage({
+      type: "bye",
+      epoch: this.epoch,
+      sessionId: this.sessionId,
+    } satisfies SyncMessage);
+    this.stop();
+  };
+
+  private readonly handleVisibility = (): void => {
+    if (document.visibilityState === "visible") this.emit();
+  };
+
+  publish(
+    session: GameSession | null,
+    appearance: { themeMode: "dark" | "light"; backgroundImage: string; backgroundDim: number },
+  ): void {
+    if (session && session.sessionId !== this.sessionId) {
+      this.sessionId = session.sessionId;
+      this.seq = 0;
+    }
+    this.makeView = session
+      ? (seq) =>
+          createSessionView(
+            session,
+            seq,
+            appearance.themeMode,
+            appearance.backgroundImage,
+            appearance.backgroundDim,
+          )
+      : (seq) => {
+          const view = idleView(this.sessionId, seq, appearance.themeMode);
+          return {
+            ...view,
+            backgroundImage: appearance.backgroundImage,
+            backgroundDim: appearance.backgroundDim,
+          };
+        };
+    this.emit();
+  }
+
+  private emit(): void {
+    if (!this.makeView) return;
+    this.seq += 1;
+    const message: SyncMessage = {
+      type: "snapshot",
+      version: SYNC_PROTOCOL_VERSION,
+      epoch: this.epoch,
+      sessionId: this.sessionId,
+      seq: this.seq,
+      view: this.makeView(this.seq),
+    };
+    this.last = message;
+    this.channel?.postMessage(message);
+    try {
+      localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(message));
+    } catch {
+      // Storage can be full or blocked; the live channel still works.
+    }
+  }
+
+  private stop(): void {
+    if (this.heartbeat !== null) {
+      globalThis.clearInterval(this.heartbeat);
+      this.heartbeat = null;
+    }
+    this.channel?.removeEventListener("message", this.handleMessage);
+    this.channel?.close();
+    globalThis.removeEventListener("pagehide", this.handlePageHide);
+    globalThis.document?.removeEventListener("visibilitychange", this.handleVisibility);
+  }
+
+  destroy(): void {
+    this.stop();
+  }
+}

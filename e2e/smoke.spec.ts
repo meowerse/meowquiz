@@ -1,15 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, openMenu, test } from "./fixtures";
 
-test("app shell renders the landing screen", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("app-shell")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Начать игру" })).toBeVisible();
+test("menu renders with the seeded demo set and no remote requests", async ({ page }) => {
+  const response = await page.goto("/");
+  expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
+  expect(response?.headers()["x-content-type-options"]).toBe("nosniff");
+  await expect(page.getByTestId("start-game")).toBeEnabled();
+  await expect(page.getByRole("heading", { name: "Викторина для своих" })).toBeVisible();
+  await expect(page.getByTestId("quiz-select")).toHaveValue("Демо-набор");
 });
 
-test("primary action is at least 44px tall", async ({ page }) => {
-  await page.goto("/");
-  const button = page.getByRole("button", { name: "Начать игру" });
-  const box = await button.boundingBox();
+test("the primary action is at least 44px tall", async ({ page }) => {
+  await openMenu(page);
+  const box = await page.getByTestId("start-game").boundingBox();
   expect(box).not.toBeNull();
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+});
+
+test("the viewer route shows the waiting screen", async ({ page }) => {
+  await page.goto("/#/viewer");
+  await expect(page.getByTestId("viewer-root")).toBeVisible();
+  await expect(page.getByTestId("viewer-waiting")).toBeVisible();
 });

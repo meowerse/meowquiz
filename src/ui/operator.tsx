@@ -1,0 +1,351 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { StorageAdapter } from "../contracts/storage";
+import type { Quiz } from "../contracts/quiz";
+import { GameSession } from "../core/session";
+import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
+import { QuizLibrary, type QuizSummary } from "../services/library";
+import { clearSession, loadWorkspace, saveSession, saveSettings } from "../services/persistence";
+import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
+import { applyTheme, openViewer, prefersDark, toggleFullscreen } from "../services/shell";
+import { HostLink } from "../sync/host";
+import { Notice } from "./components";
+import { Board } from "./screens/board";
+import { Editor } from "./screens/editor";
+import { Menu, SettingsDialog } from "./screens/menu";
+import { Question } from "./screens/question";
+import { Results } from "./screens/results";
+import { TeamSetup } from "./screens/team-setup";
+import { ScoreDialog } from "./score-dialog";
+import { ServicesProvider } from "./services-context";
+
+let sharedHost: HostLink | null = null;
+
+function sessionHost(): HostLink {
+  sharedHost ??= new HostLink();
+  return sharedHost;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Не удалось выполнить действие";
+}
+
+type NoticeState = { message: string; tone: "info" | "success" | "danger" } | null;
+
+export function OperatorApp({ storage }: { storage: StorageAdapter }) {
+  const [library] = useState(() => new QuizLibrary(storage));
+  const [ready, setReady] = useState(false);
+  const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [selectedId, setSelectedId] = useState("");
+  const [screen, setScreen] = useState<"menu" | "teams" | "editor">("menu");
+  const [pendingQuiz, setPendingQuiz] = useState<Quiz | null>(null);
+  const [session, setSession] = useState<GameSession | null>(null);
+  const [savedSession, setSavedSession] = useState<GameSession | null>(null);
+  const [version, setVersion] = useState(0);
+  const [notice, setNotice] = useState<NoticeState>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scoresOpen, setScoresOpen] = useState(false);
+  const [, setThemeTick] = useState(0);
+  const writes = useRef<Promise<void>>(Promise.resolve());
+
+  const theme = resolveThemeMode(settings.themeMode, prefersDark());
+  const bump = (): void => setVersion((current) => current + 1);
+
+  const refreshQuizzes = useCallback(async (): Promise<void> => {
+    try {
+      setQuizzes(await library.list());
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    }
+  }, [library]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        await library.ensureDemo();
+        const [list, workspace] = await Promise.all([library.list(), loadWorkspace(storage)]);
+        if (!active) return;
+        setQuizzes(list);
+        setSettings(workspace.settings);
+        setSavedSession(workspace.session);
+        setSelectedId((current) => {
+          if (current) return current;
+          const fromSettings = list.find((item) => item.id === workspace.settings.lastQuizId);
+          return fromSettings?.id ?? list[0]?.id ?? "";
+        });
+      } catch (error) {
+        if (active) setNotice({ message: messageOf(error), tone: "danger" });
+      } finally {
+        if (active) setReady(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [library, storage]);
+
+  useEffect(() => {
+    if (!ready) return;
+    sessionHost().publish(session, {
+      themeMode: theme,
+      backgroundImage: settings.backgroundImage,
+      backgroundDim: settings.backgroundDim,
+    });
+  }, [session, version, theme, settings.backgroundImage, settings.backgroundDim, ready]);
+
+  useEffect(() => {
+    if (!session) return;
+    writes.current = writes.current
+      .then(() => saveSession(storage, session))
+      .catch((error: unknown) => {
+        setNotice({ message: messageOf(error), tone: "danger" });
+      });
+  }, [session, version, storage]);
+
+  useEffect(() => {
+    applyTheme(settings.themeMode);
+  }, [settings.themeMode, theme]);
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    applyBackgroundVars(null, 0);
+    if (!settings.backgroundImage) return undefined;
+    void readBackgroundBlob(storage, settings.backgroundImage).then((blob) => {
+      if (!active || !blob) return;
+      objectUrl = URL.createObjectURL(blob);
+      applyBackgroundVars(objectUrl, settings.backgroundDim);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      applyBackgroundVars(null, 0);
+    };
+  }, [storage, settings.backgroundImage, settings.backgroundDim]);
+
+  useEffect(() => {
+    const query = globalThis.matchMedia("(prefers-color-scheme: dark)");
+    const handler = (): void => setThemeTick((tick) => tick + 1);
+    query.addEventListener("change", handler);
+    return () => query.removeEventListener("change", handler);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "F11" || (event.altKey && event.key === "Enter")) {
+        event.preventDefault();
+        void toggleFullscreen().catch((error: unknown) => {
+          setNotice({ message: messageOf(error), tone: "danger" });
+        });
+      }
+    };
+    globalThis.addEventListener("keydown", onKey);
+    return () => globalThis.removeEventListener("keydown", onKey);
+  }, []);
+
+  const updateSettings = (next: Settings): void => {
+    setSettings(next);
+    void saveSettings(storage, next).catch((error: unknown) =>
+      setNotice({ message: messageOf(error), tone: "danger" }),
+    );
+  };
+
+  const startGame = async (): Promise<void> => {
+    const summary = quizzes.find((quiz) => quiz.id === selectedId);
+    if (!summary?.playable) {
+      setNotice({ message: "Завершите набор в редакторе перед запуском", tone: "danger" });
+      return;
+    }
+    try {
+      const quiz = await library.load(selectedId);
+      if (!quiz) {
+        setNotice({ message: "Набор не найден", tone: "danger" });
+        return;
+      }
+      setPendingQuiz(quiz);
+      setScreen("teams");
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    }
+  };
+
+  const beginGame = (names: string[]): void => {
+    if (!pendingQuiz) return;
+    const next = GameSession.create(pendingQuiz, names);
+    setSession(next);
+    setSavedSession(null);
+    setPendingQuiz(null);
+    setScreen("menu");
+    bump();
+    updateSettings({ ...settings, lastQuizId: next.quiz.id, teamCount: names.length });
+  };
+
+  const toMenu = (): void => {
+    if (session) setSavedSession(session);
+    setSession(null);
+    setScoresOpen(false);
+    setScreen("menu");
+    bump();
+  };
+
+  const toMenuAndClear = (): void => {
+    setSession(null);
+    setSavedSession(null);
+    setScreen("menu");
+    bump();
+    writes.current = writes.current
+      .then(() => clearSession(storage))
+      .catch((error: unknown) => {
+        setNotice({ message: messageOf(error), tone: "danger" });
+      });
+  };
+
+  const restart = (): void => {
+    if (!session) return;
+    session.restart();
+    bump();
+  };
+
+  const openProjector = (): void => {
+    void openViewer(settings.presenterFullscreen).catch((error: unknown) =>
+      setNotice({ message: messageOf(error), tone: "danger" }),
+    );
+  };
+
+  if (!ready) {
+    return (
+      <main className="app app-loading">
+        <span className="brand-name">MEOWQUIZ</span>
+        <p className="muted">Загрузка…</p>
+      </main>
+    );
+  }
+
+  const stage = session?.stage ?? "board";
+
+  return (
+    <ServicesProvider storage={storage}>
+      {notice ? (
+        <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
+      ) : null}
+
+      {screen === "editor" ? (
+        <Editor
+          onClose={() => {
+            setScreen("menu");
+            void refreshQuizzes();
+          }}
+        />
+      ) : screen === "teams" && pendingQuiz ? (
+        <TeamSetup
+          quizTitle={pendingQuiz.title}
+          teamCount={settings.teamCount}
+          onBack={() => {
+            setPendingQuiz(null);
+            setScreen("menu");
+          }}
+          onStart={beginGame}
+        />
+      ) : session ? (
+        stage === "question" ? (
+          <Question
+            session={session}
+            onReveal={() => {
+              session.revealAnswer();
+              bump();
+            }}
+            onPick={(index) => {
+              session.pickOption(index);
+              bump();
+            }}
+            onResolve={(correct) => {
+              session.resolve(correct);
+              bump();
+            }}
+            onCancel={() => {
+              session.cancelQuestion();
+              bump();
+            }}
+            onOpenViewer={openProjector}
+          />
+        ) : stage === "results" ? (
+          <Results
+            session={session}
+            onRestart={restart}
+            onMenu={toMenuAndClear}
+            onOpenViewer={openProjector}
+            onScores={() => setScoresOpen(true)}
+          />
+        ) : (
+          <Board
+            session={session}
+            onOpen={(themeIndex, questionIndex) => {
+              session.openQuestion(themeIndex, questionIndex);
+              bump();
+            }}
+            onUndo={() => {
+              session.undoLastResolution();
+              bump();
+            }}
+            onMenu={toMenu}
+            onOpenViewer={openProjector}
+            onSettings={() => setSettingsOpen(true)}
+            onScores={() => setScoresOpen(true)}
+            onFullscreen={() => {
+              void toggleFullscreen().catch((error: unknown) =>
+                setNotice({ message: messageOf(error), tone: "danger" }),
+              );
+            }}
+          />
+        )
+      ) : (
+        <Menu
+          quizzes={quizzes}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          teamCount={settings.teamCount}
+          onTeamCount={(count) => updateSettings({ ...settings, teamCount: count })}
+          onStart={() => void startGame()}
+          onEditor={() => setScreen("editor")}
+          onOpenViewer={openProjector}
+          resume={
+            savedSession && !savedSession.isFinished()
+              ? {
+                  title: savedSession.quiz.title,
+                  answered: savedSession.answeredCount,
+                  total: savedSession.totalQuestions,
+                }
+              : null
+          }
+          onResume={() => {
+            if (!savedSession) return;
+            setSession(savedSession);
+            setSavedSession(null);
+            bump();
+          }}
+          onSettings={() => setSettingsOpen(true)}
+          onFullscreen={() => {
+            void toggleFullscreen().catch((error: unknown) =>
+              setNotice({ message: messageOf(error), tone: "danger" }),
+            );
+          }}
+        />
+      )}
+
+      <ScoreDialog
+        open={scoresOpen}
+        session={session}
+        onChange={bump}
+        onClose={() => setScoresOpen(false)}
+      />
+
+      <SettingsDialog
+        open={settingsOpen}
+        settings={settings}
+        onChange={updateSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </ServicesProvider>
+  );
+}

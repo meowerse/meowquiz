@@ -1,0 +1,126 @@
+import type { ReactNode } from "react";
+
+export type IconName =
+  | "back"
+  | "check"
+  | "chevronLeft"
+  | "chevronRight"
+  | "copy"
+  | "download"
+  | "eye"
+  | "eyeOff"
+  | "image"
+  | "maximize"
+  | "minus"
+  | "monitor"
+  | "play"
+  | "plus"
+  | "search"
+  | "settings"
+  | "trash"
+  | "trophy"
+  | "undo"
+  | "upload"
+  | "users"
+  | "x";
+
+const PATHS: Record<IconName, ReactNode> = {
+  back: <path d="M15 18l-6-6 6-6" />,
+  check: <path d="M4 12l5 5L20 6" />,
+  chevronLeft: <path d="M15 18l-6-6 6-6" />,
+  chevronRight: <path d="M9 6l6 6-6 6" />,
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="1.5" />
+      <path d="M5 15V5h10" />
+    </>
+  ),
+  download: <path d="M12 3v12M7 11l5 5 5-5M4 21h16" />,
+  eye: (
+    <>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M3 3l18 18" />
+      <path d="M10.6 5.2A10.9 10.9 0 0112 5c6.4 0 10 7 10 7a17.6 17.6 0 01-3.2 4.1M6.3 6.4A17.4 17.4 0 002 12s3.6 7 10 7a10.6 10.6 0 004.3-.9" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="8.5" cy="9" r="1.5" />
+      <path d="M21 16l-5-5-9 9" />
+    </>
+  ),
+  maximize: <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />,
+  minus: <path d="M5 12h14" />,
+  monitor: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </>
+  ),
+  play: <path d="M8 5l11 7-11 7V5z" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-2.9 1.2V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-2.9-1.2l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00-1.2-2.9H3a2 2 0 110-4h.1a1.7 1.7 0 001.2-2.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 002.9-1.2V3a2 2 0 114 0v.1a1.7 1.7 0 002.9 1.2l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 001.2 2.9H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+    </>
+  ),
+  trash: <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" />,
+  trophy: (
+    <>
+      <path d="M8 4h8v4a4 4 0 01-8 0V4z" />
+      <path d="M8 6H4v1a4 4 0 004 4M16 6h4v1a4 4 0 01-4 4M12 12v6M8 21h8" />
+    </>
+  ),
+  undo: <path d="M9 7L4 12l5 5M4 12h9a6 6 0 016 6" />,
+  upload: <path d="M12 16V4M7 9l5-5 5 5M4 21h16" />,
+  users: (
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0113 0M16 4.6a3.5 3.5 0 010 6.8M18 20a6.5 6.5 0 00-2-4.7" />
+    </>
+  ),
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+};
+
+export function Icon({
+  name,
+  size = 20,
+  label,
+}: {
+  name: IconName;
+  size?: number;
+  label?: string;
+}) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      focusable="false"
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}

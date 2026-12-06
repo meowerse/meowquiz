@@ -8,24 +8,63 @@ This is the successor to the frozen Godot build (`alxnko/justgame`, tag
 `v1.0-godot`, single-screen only). It exists because the two-screen feature is a
 desktop/browser UI problem, not a game-engine problem.
 
+## What works
+
+- **Operator**: menu, team setup, 1–10 × 1–10 board, text and choice questions,
+  reveal gate, verdicts, undo, score correction, early finish, results, restart.
+- **Editor**: quiz list, title, themes, questions, text/choice toggle, images in
+  prompt/answer/options, drafts, validation, delete confirmation, `.justquiz`
+  export and import.
+- **Audience**: a read-only projector that can be opened at any moment — menu,
+  board, mid-question, after reveal, after a pick, or on results — with the
+  operator’s theme and stage wallpaper.
+- **Persistence**: quizzes, settings and an active session (including the open
+  question) survive reloads; desktop uses a portable `data/` folder, the web
+  build uses IndexedDB.
+- **Offline**: no CDN, no analytics, no remote requests; bundled Golos Text and
+  a strict CSP served by the E2E server.
+- **Accessibility**: 44 px targets, 2 px focus rings, WCAG AA tokens, axe-clean
+  menu and projector, `prefers-contrast` and `prefers-reduced-motion` support.
+- **Full parity audit**: [docs/PARITY.md](docs/PARITY.md).
+
 ## Stack
 
-- **Tauri 2** shell with a deliberately thin Rust layer (portable `data/`, atomic
-  writes, monitor placement).
-- **React + TypeScript + Vite**, run with **Bun**.
-- **Tailwind** with the Quiet Stage tokens in `docs/DESIGN.md`.
-- **BroadcastChannel** for operator ↔ audience synchronisation.
-- **Playwright** for end-to-end tests, Vitest for rules.
+- **Tauri 2** shell with a deliberately thin Rust layer: portable `data/`, safe
+  joins, atomic writes, and native viewer-window creation.
+- **React 19 + TypeScript + Vite+ (Rolldown)**, run with **Bun**.
+- **Plain CSS custom properties** generated from [`design/tokens.json`](design/tokens.json)
+  (Quiet Stage), not Tailwind.
+- **BroadcastChannel** plus a localStorage snapshot for the operator ↔ audience
+  link, sequenced and session-scoped.
+- **bun test** for pure rules and **Playwright** for the two-window flow,
+  accessibility matrix and strict-CSP/offline checks.
 
-## Status
+## Commands
 
-Planning. The full task ledger, decisions and acceptance criteria live in
-[docs/MEOWQUIZ-PLAN.md](docs/MEOWQUIZ-PLAN.md). Nothing in this repository is
-implemented yet.
+```bash
+bun install
+bun run dev      # Vite dev server
+bun run build    # production web build
+bun run check    # tokens + formatting + lint + types + guards
+bun run test     # pure unit tests (bun test)
+bun run e2e      # Playwright (build first)
+bun run gate     # check + test + build + e2e
+```
 
-## Carried over from the Godot build
+Desktop:
 
-- `docs/DESIGN.md` — Quiet Stage palette, type scale, component rules.
-- `docs/MEDIA.md` — media pipeline, `.justquiz` bundle format, security rules.
-- `docs/SAVE_FORMAT.md` — schema 2, migration matrix.
-- `assets/fonts/GolosText-Variable.ttf` (OFL) — Russian and Kyrgyz coverage.
+```bash
+cd src-tauri && cargo test
+bunx tauri build   # requires the Tauri CLI
+```
+
+## Docs
+
+- [docs/MEOWQUIZ-PLAN.md](docs/MEOWQUIZ-PLAN.md) — decisions, task ledger and
+  the modern patterns adopted or deliberately skipped.
+- [docs/DESIGN.md](docs/DESIGN.md) — Quiet Stage palette, type scale, component
+  rules.
+- [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — schema 2 (frozen Godot contract).
+- [docs/MEDIA.md](docs/MEDIA.md) — images, bundles and security rules.
+
+`assets/fonts/GolosText-Variable.ttf` is licensed under the SIL OFL 1.1.

@@ -1,0 +1,214 @@
+import { useEffect } from "react";
+import type { SessionView } from "../../contracts/session";
+import { useViewerSession } from "../../sync/viewer";
+import { applyBackgroundVars, readBackgroundBlob } from "../../services/backgrounds";
+import { Eyebrow, IconButton, RichText, Scoreboard } from "../components";
+import { useServices } from "../services-context";
+import { setViewerFullscreen } from "../../services/shell";
+
+const LETTERS = ["A", "B", "C", "D", "E", "F"];
+
+function ViewerBoard({ view }: { view: SessionView }) {
+  if (!view.quiz) return null;
+  const themes = view.quiz.themes;
+  const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
+  const cells = [
+    ...themes.map((theme, index) => (
+      <div className="board-header" key={`theme-${index}`} title={theme.name}>
+        {theme.name}
+      </div>
+    )),
+    ...Array.from({ length: rows }).flatMap((_, questionIndex) =>
+      themes.map((theme, themeIndex) => {
+        const question = theme.questions[questionIndex];
+        const key = `${themeIndex}-${questionIndex}`;
+        if (!question) return <div className="board-tile is-empty" key={key} aria-hidden="true" />;
+        const answered = view.answered.includes(`${themeIndex}:${questionIndex}`);
+        return (
+          <div
+            className={`board-tile ${answered ? "is-answered" : ""}`.trim()}
+            key={key}
+            aria-label={`${theme.name}, вопрос за ${(questionIndex + 1) * 100}`}
+          >
+            <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
+          </div>
+        );
+      }),
+    ),
+  ];
+  return (
+    <div
+      className="board-grid"
+      data-testid="viewer-board"
+      data-columns={themes.length}
+      data-rows={rows}
+    >
+      {cells}
+    </div>
+  );
+}
+
+function ViewerQuestion({ view }: { view: SessionView }) {
+  const { storage } = useServices();
+  const theme = view.open ? view.quiz?.themes[view.open.themeIndex] : null;
+  const question = view.open ? theme?.questions[view.open.questionIndex] : null;
+  if (!question) return null;
+  const isChoice = question.type === "choice";
+  return (
+    <section className="question-stage viewer-question" data-testid="viewer-question">
+      <p className="eyebrow">
+        {theme?.name} · вопрос за {view.value}
+      </p>
+      <h1 className="question-text">
+        <RichText text={question.text} storage={storage} quizId={view.quizId} />
+      </h1>
+
+      {isChoice ? (
+        <div className="options-grid">
+          {question.options.map((option, index) => {
+            const state =
+              view.reveal && view.correctOption === index
+                ? "is-correct"
+                : view.reveal && view.pickedOption === index
+                  ? "is-wrong"
+                  : view.reveal
+                    ? "is-dim"
+                    : "";
+            return (
+              <div
+                className={`option-card ${state}`.trim()}
+                key={index}
+                data-testid={`viewer-option-${index}`}
+              >
+                <span className="option-key" aria-hidden="true">
+                  {LETTERS[index] ?? String(index + 1)}
+                </span>
+                <span className="option-text">
+                  <RichText text={option} storage={storage} quizId={view.quizId} />
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {view.reveal ? (
+        <div className="answer-panel" data-testid="viewer-answer">
+          <p className="eyebrow">Правильный ответ</p>
+          <p className="answer-text">
+            <RichText text={view.answerText} storage={storage} quizId={view.quizId} />
+          </p>
+        </div>
+      ) : (
+        <p className="viewer-waiting-hint">Ведущий откроет ответ после ответа команды.</p>
+      )}
+    </section>
+  );
+}
+
+function ViewerResults({ view }: { view: SessionView }) {
+  const ranked = view.teams.toSorted((a, b) => b.score - a.score);
+  const top = ranked[0]?.score ?? 0;
+  const winners = ranked.filter((team) => team.score === top);
+  return (
+    <section className="results-screen viewer-results" data-testid="viewer-results">
+      <Eyebrow>{winners.length > 1 ? "Ничья" : "Победитель"}</Eyebrow>
+      <h1 className="winner-name">
+        {winners.length > 1 ? winners.map((team) => team.name).join(" и ") : winners[0]?.name}
+      </h1>
+      <p className="winner-score tabular">{top}</p>
+      <ol className="standings-list">
+        {ranked.map((team, index) => (
+          <li key={team.name} className="standings-row">
+            <span className="rank tabular">#{index + 1}</span>
+            <span className={`team-dot team-dot-${(team.colorIndex % 5) + 1}`} aria-hidden="true" />
+            <span className="standings-name">{team.name}</span>
+            <span className="standings-score tabular">{team.score}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
+  const view = useViewerSession(fallbackTheme);
+  const { storage } = useServices();
+  const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | null = null;
+    applyBackgroundVars(null, 0);
+    const name = view?.backgroundImage ?? "";
+    if (!name) return undefined;
+    void readBackgroundBlob(storage, name).then((blob) => {
+      if (!active || !blob) return;
+      objectUrl = URL.createObjectURL(blob);
+      applyBackgroundVars(objectUrl, view?.backgroundDim ?? 0.6);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      applyBackgroundVars(null, 0);
+    };
+  }, [storage, view?.backgroundImage, view?.backgroundDim]);
+
+  if (!view || view.stage === "idle" || !view.quiz) {
+    return (
+      <main className="viewer viewer-idle" data-testid="viewer-root">
+        <div className="viewer-topbar">
+          <span className="brand-name">MEOWQUIZ · ЭКРАН ЗРИТЕЛЕЙ</span>
+          <IconButton
+            name="maximize"
+            label="На весь экран"
+            onClick={() => void setViewerFullscreen(true)}
+          />
+        </div>
+        <div className="viewer-idle-body" data-testid="viewer-waiting">
+          <Eyebrow>Экран зрителей</Eyebrow>
+          <h1 className="viewer-display">Ждём начала игры</h1>
+          <p className="viewer-lead">Ведущий скоро откроет поле. Это окно можно не трогать.</p>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="viewer" data-testid="viewer-root" data-stage={view.stage}>
+      <header className="viewer-topbar">
+        <span className="brand-name">{view.quiz.title}</span>
+        <span className="viewer-mode">ЭКРАН ЗРИТЕЛЕЙ</span>
+        <IconButton
+          name="maximize"
+          label="На весь экран"
+          onClick={() => void setViewerFullscreen(true)}
+        />
+      </header>
+
+      <div className="viewer-body" aria-live="polite">
+        {view.stage === "question" ? <ViewerQuestion view={view} /> : null}
+        {view.stage === "board" ? <ViewerBoard view={view} /> : null}
+        {view.stage === "results" ? <ViewerResults view={view} /> : null}
+      </div>
+
+      {view.teams.length > 0 ? (
+        <footer className="viewer-footer">
+          <div className="turn-chip">
+            <span className="turn-label">Ход</span>
+            {currentTeam ? (
+              <>
+                <span
+                  className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
+                  aria-hidden="true"
+                />
+                <span className="turn-team">{currentTeam.name}</span>
+              </>
+            ) : null}
+          </div>
+          <Scoreboard teams={view.teams} currentIndex={view.currentTeamIndex} />
+        </footer>
+      ) : null}
+    </main>
+  );
+}

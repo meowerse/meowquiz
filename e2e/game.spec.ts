@@ -1,0 +1,80 @@
+import { expect, startGame, test } from "./fixtures";
+
+test("operator drives the projector and the answer appears only after reveal", async ({
+  page,
+  context,
+}) => {
+  await startGame(page);
+  await expect(page.getByTestId("question-stage")).toContainText("Константинополь");
+  await expect(page.getByTestId("answer-panel")).toHaveCount(0);
+
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Экран зрителей" }).click(),
+  ]);
+  await viewer.waitForLoadState();
+  await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
+  await expect(viewer.getByTestId("viewer-answer")).toHaveCount(0);
+  await expect(viewer.getByText("1453")).toHaveCount(0);
+  await expect(viewer.getByRole("list", { name: "Счёт команд" }).getByText("Альфа")).toBeVisible();
+
+  await page.getByTestId("reveal-answer").click();
+  await expect(page.getByTestId("answer-panel")).toContainText("1453");
+  await expect(viewer.getByTestId("viewer-answer")).toContainText("1453");
+
+  // A projector opened after the reveal recovers the current state instantly.
+  const late = await context.newPage();
+  await late.goto("/#/viewer");
+  await expect(late.getByTestId("viewer-answer")).toContainText("1453");
+
+  await page.getByTestId("verdict-correct").click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expect(viewer.getByTestId("viewer-board")).toBeVisible();
+  await expect(viewer.locator(".scoreboard")).toContainText("200");
+  await expect(viewer.getByRole("list", { name: "Счёт команд" }).getByText("Бета")).toBeVisible();
+});
+
+test("a choice question reveals the correct card to the audience on pick", async ({
+  page,
+  context,
+}) => {
+  await startGame(page, { tile: "tile-0-0" });
+  const viewer = await context.newPage();
+  await viewer.goto("/#/viewer");
+  await expect(viewer.getByTestId("viewer-question")).toBeVisible();
+  await expect(viewer.getByTestId("viewer-option-0")).not.toHaveClass(/is-correct/);
+
+  await page.getByTestId("option-0").click();
+  await expect(viewer.getByTestId("viewer-option-0")).toHaveClass(/is-correct/);
+  await expect(page.getByTestId("verdict-correct")).toBeVisible();
+  await expect(viewer.getByTestId("viewer-answer")).toBeVisible();
+});
+
+test("undo restores the cell and the score on both screens", async ({ page, context }) => {
+  await startGame(page);
+  const viewer = await context.newPage();
+  await viewer.goto("/#/viewer");
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expect(viewer.locator(".scoreboard")).toContainText("200");
+
+  await page.getByTestId("undo").click();
+  await expect(viewer.locator(".scoreboard")).not.toContainText("200");
+  await page.getByTestId("tile-0-1").click();
+  await expect(page.getByTestId("question-stage")).toBeVisible();
+});
+
+test("team names are rendered as text, never as HTML", async ({ page }) => {
+  await startGame(page, {
+    teams: ['<img src=x onerror="window.__xss=1">', "<b>bold</b>"],
+    tile: "tile-0-0",
+  });
+  await expect(page.locator('img[src="x"]')).toHaveCount(0);
+  await expect(page.locator("b")).toHaveCount(0);
+  const injected = await page.evaluate(
+    () => (window as unknown as Record<string, number | undefined>)["__xss"] ?? null,
+  );
+  expect(injected).toBeNull();
+  await expect(page.getByText('<img src=x onerror="window.__xss=1">').first()).toBeVisible();
+});

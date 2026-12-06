@@ -20,5 +20,5 @@
     "incremental": true,
     "types": ["vite/client", "bun"]
   },
-  "include": ["src"]
+  "include": ["src", "tools"]
 }

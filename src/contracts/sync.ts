@@ -3,28 +3,133 @@ import type { SessionView } from "./session";
 /** Host -> audience protocol. The host is authoritative; viewers only apply. */
 
 export const SYNC_CHANNEL = "meowquiz-session";
+export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
 export const SYNC_PROTOCOL_VERSION = 1;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
-  | { type: "snapshot"; version: number; seq: number; view: SessionView }
-  | { type: "patch"; version: number; seq: number; view: SessionView }
-  | { type: "bye" };
+  | {
+      type: "snapshot";
+      version: number;
+      /** Host process id; a reload resets `seq`, so viewers compare this too. */
+      epoch: string;
+      sessionId: string;
+      seq: number;
+      view: SessionView;
+    }
+  | {
+      type: "patch";
+      version: number;
+      epoch: string;
+      sessionId: string;
+      seq: number;
+      view: SessionView;
+    }
+  | { type: "bye"; epoch: string; sessionId: string };
 
-export function isSyncMessage(value: unknown): value is SyncMessage {
-  if (typeof value !== "object" || value === null) return false;
-  const candidate = value as { type?: unknown };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isSafeSeq(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isStage(value: unknown): boolean {
+  return value === "idle" || value === "board" || value === "question" || value === "results";
+}
+
+function isTeamList(value: unknown): boolean {
   return (
-    candidate.type === "hello" ||
-    candidate.type === "snapshot" ||
-    candidate.type === "patch" ||
-    candidate.type === "bye"
+    Array.isArray(value) &&
+    value.every(
+      (team) =>
+        isRecord(team) &&
+        typeof team.name === "string" &&
+        typeof team.score === "number" &&
+        Number.isFinite(team.score) &&
+        typeof team.colorIndex === "number",
+    )
   );
 }
 
-/** True when a message must be applied (newer sequence, or a full snapshot). */
+function isAudienceQuiz(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isRecord(value) || typeof value.title !== "string" || !Array.isArray(value.themes)) {
+    return false;
+  }
+  return value.themes.every(
+    (theme) =>
+      isRecord(theme) &&
+      typeof theme.name === "string" &&
+      Array.isArray(theme.questions) &&
+      theme.questions.every(
+        (question) =>
+          isRecord(question) &&
+          (question.type === "text" || question.type === "choice") &&
+          typeof question.text === "string" &&
+          Array.isArray(question.options),
+      ),
+  );
+}
+
+export function isSessionView(value: unknown): value is SessionView {
+  if (!isRecord(value)) return false;
+  if (typeof value.sessionId !== "string" || !isSafeSeq(value.seq)) return false;
+  if (!isStage(value.stage) || !isAudienceQuiz(value.quiz)) return false;
+  if (typeof value.quizId !== "string" || !isTeamList(value.teams)) return false;
+  if (!Number.isSafeInteger(value.currentTeamIndex)) return false;
+  if (!Array.isArray(value.answered) || !value.answered.every((k) => typeof k === "string")) {
+    return false;
+  }
+  if (value.open !== null) {
+    if (!isRecord(value.open)) return false;
+    if (!Number.isSafeInteger(value.open.themeIndex)) return false;
+    if (!Number.isSafeInteger(value.open.questionIndex)) return false;
+  }
+  if (value.pickedOption !== null && !Number.isSafeInteger(value.pickedOption)) return false;
+  if (typeof value.value !== "number" || typeof value.totalQuestions !== "number") return false;
+  if (value.themeMode !== "dark" && value.themeMode !== "light") return false;
+  if (typeof value.backgroundImage !== "string") return false;
+  if (typeof value.backgroundDim !== "number") return false;
+  if (value.reveal === true) {
+    return (
+      typeof value.answerText === "string" &&
+      (value.correctOption === null || Number.isSafeInteger(value.correctOption))
+    );
+  }
+  return value.reveal === false;
+}
+
+export function isSyncMessage(value: unknown): value is SyncMessage {
+  if (!isRecord(value)) return false;
+  switch (value.type) {
+    case "hello":
+      return typeof value.version === "number";
+    case "snapshot":
+    case "patch":
+      return (
+        value.version === SYNC_PROTOCOL_VERSION &&
+        typeof value.epoch === "string" &&
+        value.epoch.length > 0 &&
+        typeof value.sessionId === "string" &&
+        isSafeSeq(value.seq) &&
+        isSessionView(value.view)
+      );
+    case "bye":
+      return typeof value.epoch === "string" && typeof value.sessionId === "string";
+    default:
+      return false;
+  }
+}
+
+/**
+ * Orders messages inside one host/session. Snapshots are accepted at equal or
+ * newer sequence numbers (re-applying one is idempotent); patches must be
+ * strictly newer so a late delivery can never regress the viewer. Host
+ * identity and takeover are handled by `sync/latch.ts`.
+ */
 export function shouldApply(lastSeq: number, message: SyncMessage): boolean {
-  if (message.type === "snapshot") return true;
-  if (message.type === "patch") return message.seq > lastSeq;
-  return false;
+  if (message.type !== "snapshot" && message.type !== "patch") return false;
+  return message.type === "snapshot" ? message.seq >= lastSeq : message.seq > lastSeq;
 }

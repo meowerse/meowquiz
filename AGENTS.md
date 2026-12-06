@@ -31,20 +31,24 @@ repo → standard library → browser/Tauri native → installed dependency → 
 ## Architecture (strict)
 
 ```text
-src/            React app: screens, components, state, presenter sync
-src/core/       Pure TypeScript: models, scoring, validation, rich-text tokens
-src/storage/    Storage adapter interface (Tauri adapter | OPFS adapter)
-src-tauri/      Thin Rust: portable data root + atomic file commands (~120 lines)
+src/contracts/  Frozen wire types: quiz, session view, sync protocol, storage
+src/core/       Pure TypeScript: models, scoring, validation, rich-text, ids
+src/services/   Storage adapters (Tauri FS | IndexedDB | memory), library, media
+src/sync/       BroadcastChannel host link, viewer hook, audience view builder
+src/ui/         React screens, components, native dialogs, editor helpers
+src-tauri/      Thin Rust: portable root, safe joins, atomic writes, viewer window
 docs/           Design, media and save-format contracts
-e2e/            Playwright specs, including the two-window presenter flow
+e2e/            Playwright specs, including the two-window projector flow
+public/         Pre-paint theme script, manifest, favicon, security headers
+tools/          Guards, token generator, strict-CSP static server
 ```
 
 Rules:
 
-- `src/core/` is pure TS. No DOM, no storage, no window APIs. It must run in
-  Vitest and in a Web Worker.
+- `src/core/` and `src/contracts/` are pure TS. No DOM, no storage, no window
+  APIs. They run under `bun test`.
 - UI never touches the filesystem directly. Everything goes through the storage
-  adapter; on desktop it calls Tauri commands, on web it uses OPFS/IndexedDB.
+  adapter; on desktop it calls Tauri commands, on web it uses IndexedDB.
 - The audience window is a read-only replica. It never mutates game state; it
   applies sequenced patches from the host and asks for a snapshot on reconnect.
 - The correct answer must never reach the audience before an explicit host
@@ -73,31 +77,45 @@ before the slice that needs it.
 ```bash
 bun install
 bun run dev          # Vite dev server
-bun run tauri dev    # desktop shell
-bun run test         # Vitest unit rules
-bun run e2e          # Playwright, includes the operator + audience flow
-bun run build        # web build
-bun run tauri build  # portable desktop build
+bun run check        # tokens + vp check (format/lint/types) + guards
+bun run test         # bun test src (pure rules and contracts)
+bun run e2e          # Playwright, includes the two-window flow
+bun run build        # production web build
+bun run gate         # check + test + build + e2e
+```
+
+Desktop commands (Rust toolchain required):
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+bunx tauri build
 ```
 
 ## Verification gates
 
 A change is done only with command output:
 
-- `bun run test` and `bun run e2e` green.
+- `bun run check` (tokens + `tsc --noEmit` + Oxfmt/Oxlint + guards),
+  `bun run test`, `bun run build` and `bunx playwright test` all exit 0.
 - Presenter specs cover: open before a game, mid-question before reveal, after
-  reveal, after a pick, on results, and viewer reload → snapshot.
-- Geometry checks at 1280x720 and 1920x1080: no clipped text, no overflow, no
-  controls smaller than 44x44.
+  reveal, after a pick, on results, and a viewer opened late (snapshot recovery).
+- Every E2E test fails on uncaught errors, console/CSP errors and any request
+  that leaves localhost (`e2e/fixtures.ts`).
+- Geometry checks at 960x540, 1280x720 and 1920x1080 × dark/light: no horizontal
+  overflow, no control smaller than 44x44, axe clean.
+- Rust storage tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
 - Portable build: `./data` is created beside the executable and survives a copy
   to another folder.
 
 ## Work ownership
 
-- `src/core/`, `src/storage/`, `src/screens/<screen>/`, `src/presenter/`,
+- `src/core/`, `src/services/`, `src/sync/`, `src/ui/screens/<screen>/`,
   `src-tauri/`, `docs/` are separate slices. One owner per slice at a time.
-- Shared integration points (`src/app/*`, `vite.config.ts`, `tauri.conf.json`)
+- Shared integration points (`src/contracts/*`, `src/App.tsx`,
+  `src/ui/operator.tsx`, `vite.config.ts`, `tsconfig.json`, `tauri.conf.json`)
   have a single owner: the orchestrator.
+- Builders run only their slice's fast check (`vp check` + `bun test <path>`);
+  the orchestrator runs the single full gate after integration.
 
 ## Git hygiene
 

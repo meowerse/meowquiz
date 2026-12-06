@@ -1,0 +1,157 @@
+import { describe, expect, test } from "bun:test";
+import { assertSafePath } from "../contracts/storage";
+import { createBlankQuiz } from "../core/quiz";
+import { GameSession } from "../core/session";
+import { DEFAULT_SETTINGS } from "../core/settings";
+import { QuizLibrary } from "./library";
+import { MemoryStorage } from "./memory";
+import { clearSession, loadWorkspace, saveSession, saveSettings } from "./persistence";
+
+const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
+
+describe("path guard", () => {
+  test("rejects traversal, absolute and empty paths", () => {
+    expect(() => assertSafePath("../x")).toThrow();
+    expect(() => assertSafePath("/etc/passwd")).toThrow();
+    expect(() => assertSafePath("C:/Windows/x")).toThrow();
+    expect(() => assertSafePath("")).toThrow();
+    expect(() => assertSafePath("quizzes/../x.json")).toThrow();
+    expect(assertSafePath("quizzes\\demo.json")).toBe("quizzes/demo.json");
+  });
+});
+
+describe("quiz library", () => {
+  test("first launch seeds one playable demo", async () => {
+    const library = new QuizLibrary(new MemoryStorage());
+    await library.ensureDemo();
+    await library.ensureDemo();
+    const list = await library.list();
+    expect(list).toHaveLength(1);
+    expect(list[0]?.playable).toBe(true);
+    const loaded = await library.load(list[0]?.id ?? "");
+    expect(loaded?.title).toBe("Демо-набор");
+  });
+
+  test("saves drafts, keeps them visible and marks them not playable", async () => {
+    const library = new QuizLibrary(new MemoryStorage());
+    const saved = await library.save(createBlankQuiz("Черновик"));
+    expect(saved.id).toBe("Черновик");
+    const list = await library.list();
+    expect(list[0]).toMatchObject({ id: "Черновик", playable: false });
+    expect(list[0]?.errors.length).toBeGreaterThan(0);
+  });
+
+  test("resolves title collisions with a numeric suffix", async () => {
+    const library = new QuizLibrary(new MemoryStorage());
+    const first = await library.save(createBlankQuiz("Тест"));
+    const second = await library.save(createBlankQuiz("Тест"));
+    expect(first.quiz.title).toBe("Тест");
+    expect(second.quiz.title).toBe("Тест (2)");
+    expect(second.id).toBe("Тест (2)");
+    expect(await library.list()).toHaveLength(2);
+  });
+
+  test("renaming moves media and removes the old file", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const first = await library.save(createBlankQuiz("Старый"));
+    await storage.writeBytesAtomic(`media/${first.id}/pic.webp`, bytes(1, 2, 3));
+    const renamed = await library.save({ ...first.quiz, title: "Новый" }, first.id);
+    expect(renamed.id).toBe("Новый");
+    expect(await storage.readBytes(`media/${renamed.id}/pic.webp`)).toEqual(bytes(1, 2, 3));
+    expect(await storage.readBytes(`media/${first.id}/pic.webp`)).toBeNull();
+    expect(await storage.readText(`quizzes/${first.id}.json`)).toBeNull();
+  });
+
+  test("draft media follows a collided title without touching the existing quiz", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const existing = await library.save(createBlankQuiz("Новый"));
+    await storage.writeBytesAtomic(`media/${existing.id}/existing.webp`, bytes(1));
+    await storage.writeBytesAtomic("media/draft-x/pic.webp", bytes(9));
+    const saved = await library.save(createBlankQuiz("Новый"), "", "draft-x");
+    expect(saved.id).toBe("Новый (2)");
+    expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toEqual(bytes(9));
+    expect(await storage.readBytes("media/draft-x/pic.webp")).toBeNull();
+    expect(await storage.readBytes(`media/${existing.id}/existing.webp`)).toEqual(bytes(1));
+  });
+
+  test("saving a new draft never deletes media it does not own", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const existing = await library.save(createBlankQuiz("Новый"));
+    await storage.writeBytesAtomic(`media/${existing.id}/existing.webp`, bytes(3));
+    const saved = await library.save(createBlankQuiz("Новый"));
+    expect(saved.id).toBe("Новый (2)");
+    expect(await storage.readBytes(`media/${existing.id}/existing.webp`)).toEqual(bytes(3));
+  });
+
+  test("case-only rename keeps one quiz file and its media", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const first = await library.save(createBlankQuiz("Тест"));
+    await storage.writeBytesAtomic(`media/${first.id}/pic.webp`, bytes(7));
+    const renamed = await library.save({ ...first.quiz, title: "тест" }, first.id);
+    expect(renamed.id).toBe("тест");
+    expect(await library.list()).toHaveLength(1);
+    expect(await storage.readBytes(`media/${renamed.id}/pic.webp`)).toEqual(bytes(7));
+    expect((await library.load("тест"))?.title).toBe("тест");
+  });
+
+  test("duplicate copies the quiz and its media", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const original = await library.save(createBlankQuiz("Копия"));
+    await storage.writeBytesAtomic(`media/${original.id}/pic.webp`, bytes(4, 5));
+    const copyId = await library.duplicate(original.id);
+    expect(copyId).toBe("Копия (копия)");
+    expect(await storage.readBytes(`media/${copyId}/pic.webp`)).toEqual(bytes(4, 5));
+    expect((await library.list()).length).toBe(2);
+  });
+
+  test("delete removes the quiz and its media", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const saved = await library.save(createBlankQuiz("Удалить"));
+    await storage.writeBytesAtomic(`media/${saved.id}/pic.webp`, bytes(1));
+    await library.remove(saved.id);
+    expect(await library.list()).toEqual([]);
+    expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toBeNull();
+  });
+
+  test("corrupt JSON is skipped but never overwritten", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    await storage.writeTextAtomic("quizzes/broken.json", "{not json");
+    expect(await library.list()).toEqual([]);
+    expect(await storage.readText("quizzes/broken.json")).toBe("{not json");
+  });
+});
+
+describe("workspace persistence", () => {
+  test("settings round-trip with defaults for missing fields", async () => {
+    const storage = new MemoryStorage();
+    expect(await loadWorkspace(storage)).toEqual({ settings: DEFAULT_SETTINGS, session: null });
+    await saveSettings(storage, { ...DEFAULT_SETTINGS, themeMode: "light", teamCount: 4 });
+    const workspace = await loadWorkspace(storage);
+    expect(workspace.settings.themeMode).toBe("light");
+    expect(workspace.settings.teamCount).toBe(4);
+  });
+
+  test("an active session resumes with scores and board state", async () => {
+    const storage = new MemoryStorage();
+    const quiz = await new QuizLibrary(storage).save(createBlankQuiz("Сессия"));
+    const session = GameSession.create(quiz.quiz, ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    await saveSession(storage, session);
+
+    const workspace = await loadWorkspace(storage);
+    expect(workspace.session).not.toBeNull();
+    expect(workspace.session?.answeredCount).toBe(1);
+    expect(workspace.session?.teams[0]?.score).toBe(100);
+
+    await clearSession(storage);
+    expect((await loadWorkspace(storage)).session).toBeNull();
+  });
+});

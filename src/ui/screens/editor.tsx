@@ -1,0 +1,820 @@
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import type { Question, Quiz } from "../../contracts/quiz";
+import { makeId, newSessionId } from "../../core/ids";
+import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
+import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
+import { importImage } from "../../services/media";
+import { downloadBytes } from "../../services/shell";
+import { QuizLibrary, type QuizSummary } from "../../services/library";
+import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice } from "../components";
+import { moveItem, replaceOption } from "../editor-helpers";
+import { useServices } from "../services-context";
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "Не удалось выполнить действие";
+}
+
+export function Editor({ onClose }: { onClose: () => void }) {
+  const { storage } = useServices();
+  const [library] = useState(() => new QuizLibrary(storage));
+  const [summaries, setSummaries] = useState<QuizSummary[]>([]);
+  const [draft, setDraft] = useState<Quiz | null>(null);
+  const [previousId, setPreviousId] = useState("");
+  const [mediaId, setMediaId] = useState("");
+  const [activeTheme, setActiveTheme] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: "info" | "success" | "danger";
+  } | null>(null);
+  const [search, setSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [confirm, setConfirm] = useState<{
+    title: string;
+    message: string;
+    run: () => void;
+  } | null>(null);
+  const [pendingImage, setPendingImage] = useState<{
+    theme: number;
+    question: number;
+    field: "text" | "answer" | "option";
+    option?: number;
+  } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const bundleInput = useRef<HTMLInputElement>(null);
+
+  const refresh = useCallback(async (): Promise<QuizSummary[]> => {
+    const list = await library.list();
+    setSummaries(list);
+    return list;
+  }, [library]);
+
+  const openQuiz = useCallback(
+    async (id: string): Promise<void> => {
+      const quiz = await library.load(id);
+      if (!quiz) return;
+      setDraft(cloneQuiz(quiz));
+      setPreviousId(id);
+      setMediaId(id);
+      setActiveTheme(0);
+      setDirty(false);
+    },
+    [library],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void refresh().then((list) => {
+      const first = list[0];
+      if (active && first) void openQuiz(first.id);
+    });
+    return () => {
+      active = false;
+    };
+  }, [refresh, openQuiz]);
+
+  const updateDraft = (next: Quiz): void => {
+    setDraft(next);
+    setDirty(true);
+  };
+
+  const updateQuestion = (
+    themeIndex: number,
+    questionIndex: number,
+    updater: (question: Question) => Question,
+  ): void => {
+    setDraft((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        themes: current.themes.map((theme, currentTheme) =>
+          currentTheme !== themeIndex
+            ? theme
+            : {
+                ...theme,
+                questions: theme.questions.map((question, currentQuestion) =>
+                  currentQuestion !== questionIndex ? question : updater(question),
+                ),
+              },
+        ),
+      };
+    });
+    setDirty(true);
+  };
+
+  const save = async (): Promise<void> => {
+    if (!draft || saving) return;
+    setSaving(true);
+    try {
+      const saved = await library.save(draft, previousId, previousId ? "" : mediaId);
+      setDraft(saved.quiz);
+      setPreviousId(saved.id);
+      setMediaId(saved.id);
+      setDirty(false);
+      setNotice({ message: "Набор сохранён", tone: "success" });
+      await refresh();
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runNewQuiz = (): void => {
+    setDraft(createBlankQuiz());
+    setPreviousId("");
+    setMediaId(`draft-${newSessionId()}`);
+    setActiveTheme(0);
+    setDirty(true);
+    setNotice({ message: "Новый черновик — заполните вопросы и сохраните", tone: "info" });
+  };
+
+  const newQuiz = (): void => {
+    if (dirty) {
+      setConfirm({
+        title: "Создать новый набор?",
+        message: "Несохранённые изменения будут потеряны.",
+        run: runNewQuiz,
+      });
+    } else {
+      runNewQuiz();
+    }
+  };
+
+  const removeQuiz = (): void => {
+    if (!previousId) return;
+    const id = previousId;
+    setConfirm({
+      title: "Удалить набор?",
+      message: `«${draft?.title ?? id}» будет удалён вместе с изображениями. Это нельзя отменить.`,
+      run: () => {
+        void library
+          .remove(id)
+          .then(async () => {
+            setDraft(null);
+            setPreviousId("");
+            setMediaId("");
+            setDirty(false);
+            setNotice({ message: "Набор удалён", tone: "info" });
+            const list = await refresh();
+            const first = list[0];
+            if (first) await openQuiz(first.id);
+          })
+          .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
+      },
+    });
+  };
+
+  const duplicate = (): void => {
+    if (!previousId) return;
+    const sourceId = previousId;
+    const run = (): void => {
+      void library
+        .duplicate(sourceId)
+        .then(async (id) => {
+          await refresh();
+          await openQuiz(id);
+          setNotice({ message: "Копия создана", tone: "success" });
+        })
+        .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
+    };
+    if (dirty) {
+      setConfirm({
+        title: "Дублировать сохранённую версию?",
+        message: "Несохранённые изменения текущего набора будут потеряны.",
+        run,
+      });
+    } else {
+      run();
+    }
+  };
+
+  const exportBundle = async (): Promise<void> => {
+    if (!draft) return;
+    try {
+      const bundle = await exportQuizBundle(storage, draft, previousId || mediaId);
+      downloadBytes(bundle.bytes, bundle.filename);
+      setNotice({ message: "Набор экспортирован в .justquiz", tone: "success" });
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    }
+  };
+
+  const onBundleFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const run = async (): Promise<void> => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const imported = await importQuizBundle(storage, library, bytes);
+        await refresh();
+        await openQuiz(imported.id);
+        setNotice({ message: `Импортирован «${imported.quiz.title}»`, tone: "success" });
+      } catch (error) {
+        setNotice({ message: messageOf(error), tone: "danger" });
+      }
+    };
+    if (dirty) {
+      setConfirm({
+        title: "Импортировать набор?",
+        message: "Несохранённые изменения будут потеряны.",
+        run: () => void run(),
+      });
+    } else {
+      await run();
+    }
+  };
+
+  const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !pendingImage || !draft) return;
+    const target = pendingImage;
+    setPendingImage(null);
+    try {
+      const imported = await importImage(
+        storage,
+        mediaId || previousId || makeId(draft.title),
+        file,
+      );
+      updateQuestion(target.theme, target.question, (question) => {
+        if (target.field === "text") {
+          return { ...question, text: `${question.text} ${imported.token}`.trim() };
+        }
+        if (target.field === "answer" && question.type === "text") {
+          return { ...question, answer: `${question.answer} ${imported.token}`.trim() };
+        }
+        if (
+          target.field === "option" &&
+          question.type === "choice" &&
+          target.option !== undefined
+        ) {
+          const current = question.options[target.option] ?? "";
+          return {
+            ...question,
+            options: replaceOption(
+              question.options,
+              target.option,
+              `${current} ${imported.token}`.trim(),
+            ),
+          };
+        }
+        return question;
+      });
+      setNotice({ message: "Изображение добавлено", tone: "success" });
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    }
+  };
+
+  const errors = draft ? validateQuiz(draft) : [];
+  const filtered = summaries.filter((summary) =>
+    summary.title.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const theme = draft?.themes[activeTheme] ?? draft?.themes[0] ?? null;
+
+  return (
+    <main className="app editor-screen">
+      <header className="toolbar">
+        <Button
+          variant="ghost"
+          icon="back"
+          onClick={() => {
+            if (dirty) {
+              setConfirm({
+                title: "Выйти без сохранения?",
+                message: "Несохранённые изменения будут потеряны.",
+                run: onClose,
+              });
+            } else {
+              onClose();
+            }
+          }}
+        >
+          Меню
+        </Button>
+        <div className="toolbar-title-group">
+          <span className="toolbar-title">Редактор</span>
+          {draft ? (
+            <span className={`badge ${isPlayable(draft) ? "badge-ok" : "badge-warn"}`}>
+              {isPlayable(draft) ? "Готов к игре" : "Черновик"}
+            </span>
+          ) : null}
+        </div>
+        <div className="toolbar-actions">
+          <Button
+            variant="primary"
+            icon="check"
+            onClick={() => void save()}
+            disabled={!draft || saving}
+            data-testid="editor-save"
+          >
+            Сохранить
+          </Button>
+        </div>
+      </header>
+
+      {notice ? (
+        <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
+      ) : null}
+
+      <div className="editor-grid">
+        <aside className="editor-sidebar" aria-label="Наборы">
+          <div className="search-row">
+            <input
+              className="input"
+              type="search"
+              placeholder="Поиск набора"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              aria-label="Поиск набора"
+            />
+          </div>
+          <ul className="quiz-list" data-testid="editor-list">
+            {filtered.map((summary) => (
+              <li key={summary.id}>
+                <button
+                  type="button"
+                  className={`quiz-list-item ${summary.id === previousId ? "is-active" : ""}`.trim()}
+                  onClick={() => {
+                    if (dirty && summary.id !== previousId) {
+                      setConfirm({
+                        title: "Открыть другой набор?",
+                        message: "Несохранённые изменения будут потеряны.",
+                        run: () => void openQuiz(summary.id),
+                      });
+                    } else {
+                      void openQuiz(summary.id);
+                    }
+                  }}
+                >
+                  <span className="quiz-list-title">{summary.title}</span>
+                  <span className="quiz-list-meta">
+                    {summary.summary}
+                    {summary.playable ? "" : " · черновик"}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="editor-sidebar-actions">
+            <Button variant="secondary" icon="plus" onClick={newQuiz} data-testid="editor-new">
+              Новый
+            </Button>
+            <IconButton
+              name="copy"
+              label="Дублировать набор"
+              onClick={duplicate}
+              disabled={!previousId}
+            />
+            <IconButton
+              name="trash"
+              label="Удалить набор"
+              onClick={removeQuiz}
+              disabled={!previousId}
+            />
+            <IconButton
+              name="upload"
+              label="Импортировать .justquiz"
+              onClick={() => bundleInput.current?.click()}
+            />
+            <IconButton
+              name="download"
+              label="Экспортировать .justquiz"
+              onClick={() => void exportBundle()}
+              disabled={!draft}
+            />
+          </div>
+        </aside>
+
+        <section className="editor-main">
+          {draft && theme ? (
+            <>
+              <Card className="editor-title-card">
+                <Eyebrow>Название набора</Eyebrow>
+                <input
+                  className="input editor-title"
+                  value={draft.title}
+                  onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
+                  aria-label="Название набора"
+                  data-testid="editor-title"
+                />
+                <p className="hint">
+                  {summaryText(draft)} ·{" "}
+                  {errors.length === 0 ? "набор готов" : `ошибок: ${errors.length}`}
+                </p>
+              </Card>
+
+              <div className="theme-tabs" role="tablist" aria-label="Темы">
+                {draft.themes.map((item, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    role="tab"
+                    aria-selected={index === activeTheme}
+                    className={`theme-tab ${index === activeTheme ? "is-active" : ""}`.trim()}
+                    onClick={() => setActiveTheme(index)}
+                  >
+                    {item.name || `Тема ${index + 1}`}
+                  </button>
+                ))}
+                <IconButton
+                  name="plus"
+                  label="Добавить тему"
+                  disabled={draft.themes.length >= 10}
+                  onClick={() => {
+                    const themes = [
+                      ...draft.themes,
+                      {
+                        name: `Тема ${draft.themes.length + 1}`,
+                        questions: Array.from({ length: 5 }, (): Question => ({
+                          type: "text",
+                          text: "",
+                          answer: "",
+                        })),
+                      },
+                    ];
+                    updateDraft({ ...draft, themes });
+                    setActiveTheme(themes.length - 1);
+                  }}
+                />
+              </div>
+
+              <Card className="editor-theme-head">
+                <input
+                  className="input"
+                  value={theme.name}
+                  onChange={(event) =>
+                    updateDraft({
+                      ...draft,
+                      themes: draft.themes.map((item, index) =>
+                        index === activeTheme ? { ...item, name: event.target.value } : item,
+                      ),
+                    })
+                  }
+                  aria-label="Название темы"
+                  data-testid="editor-theme-name"
+                />
+                <Button
+                  variant="ghost"
+                  icon="chevronLeft"
+                  disabled={activeTheme === 0}
+                  onClick={() => {
+                    const themes = moveItem(draft.themes, activeTheme, -1);
+                    updateDraft({ ...draft, themes });
+                    setActiveTheme(Math.max(0, activeTheme - 1));
+                  }}
+                >
+                  Влево
+                </Button>
+                <Button
+                  variant="ghost"
+                  icon="chevronRight"
+                  disabled={activeTheme >= draft.themes.length - 1}
+                  onClick={() => {
+                    const themes = moveItem(draft.themes, activeTheme, 1);
+                    updateDraft({ ...draft, themes });
+                    setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
+                  }}
+                >
+                  Вправо
+                </Button>
+                <Button
+                  variant="danger"
+                  icon="trash"
+                  disabled={draft.themes.length <= 1}
+                  onClick={() =>
+                    setConfirm({
+                      title: "Удалить тему?",
+                      message: `Тема «${theme.name}» и все её вопросы будут удалены.`,
+                      run: () => {
+                        updateDraft({
+                          ...draft,
+                          themes: draft.themes.filter((_, index) => index !== activeTheme),
+                        });
+                        setActiveTheme(0);
+                      },
+                    })
+                  }
+                >
+                  Удалить тему
+                </Button>
+              </Card>
+
+              <div className="question-list">
+                {theme.questions.map((question, questionIndex) => {
+                  const label = `Тема ${activeTheme + 1}, вопрос ${questionIndex + 1}`;
+                  return (
+                    <Card key={questionIndex} className="editor-question">
+                      <div className="editor-question-head">
+                        <span className="question-number tabular">{questionIndex + 1}</span>
+                        <span className="value-chip tabular">{(questionIndex + 1) * 100} б.</span>
+                        <div className="type-toggle" role="group" aria-label={`Тип: ${label}`}>
+                          <button
+                            type="button"
+                            className={`type-option ${question.type === "text" ? "is-active" : ""}`.trim()}
+                            aria-pressed={question.type === "text"}
+                            onClick={() =>
+                              updateQuestion(activeTheme, questionIndex, (current) =>
+                                current.type === "text"
+                                  ? current
+                                  : { type: "text", text: current.text, answer: "" },
+                              )
+                            }
+                          >
+                            Текст
+                          </button>
+                          <button
+                            type="button"
+                            className={`type-option ${question.type === "choice" ? "is-active" : ""}`.trim()}
+                            aria-pressed={question.type === "choice"}
+                            onClick={() =>
+                              updateQuestion(activeTheme, questionIndex, (current) =>
+                                current.type === "choice"
+                                  ? current
+                                  : {
+                                      type: "choice",
+                                      text: current.text,
+                                      options: ["", "", "", ""],
+                                      correctIndex: 0,
+                                    },
+                              )
+                            }
+                          >
+                            Выбор
+                          </button>
+                        </div>
+                        <div className="editor-question-tools">
+                          <IconButton
+                            name="chevronLeft"
+                            label="Выше"
+                            disabled={questionIndex === 0}
+                            onClick={() => {
+                              setDraft({
+                                ...draft,
+                                themes: draft.themes.map((item, index) =>
+                                  index !== activeTheme
+                                    ? item
+                                    : {
+                                        ...item,
+                                        questions: moveItem(item.questions, questionIndex, -1),
+                                      },
+                                ),
+                              });
+                              setDirty(true);
+                            }}
+                          />
+                          <IconButton
+                            name="chevronRight"
+                            label="Ниже"
+                            disabled={questionIndex >= theme.questions.length - 1}
+                            onClick={() => {
+                              setDraft({
+                                ...draft,
+                                themes: draft.themes.map((item, index) =>
+                                  index !== activeTheme
+                                    ? item
+                                    : {
+                                        ...item,
+                                        questions: moveItem(item.questions, questionIndex, 1),
+                                      },
+                                ),
+                              });
+                              setDirty(true);
+                            }}
+                          />
+                          <IconButton
+                            name="trash"
+                            label={`Удалить вопрос ${questionIndex + 1}`}
+                            disabled={theme.questions.length <= 1}
+                            onClick={() =>
+                              setConfirm({
+                                title: "Удалить вопрос?",
+                                message: `${label} будет удалён.`,
+                                run: () => {
+                                  updateDraft({
+                                    ...draft,
+                                    themes: draft.themes.map((item, index) =>
+                                      index !== activeTheme
+                                        ? item
+                                        : {
+                                            ...item,
+                                            questions: item.questions.filter(
+                                              (_, position) => position !== questionIndex,
+                                            ),
+                                          },
+                                    ),
+                                  });
+                                },
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <label className="field">
+                        <span className="field-label">Вопрос</span>
+                        <textarea
+                          className="input textarea"
+                          rows={question.type === "text" ? 3 : 2}
+                          value={question.text}
+                          onChange={(event) =>
+                            updateQuestion(activeTheme, questionIndex, (current) => ({
+                              ...current,
+                              text: event.target.value,
+                            }))
+                          }
+                          data-testid={`editor-question-${questionIndex}`}
+                        />
+                      </label>
+                      <div className="media-row">
+                        <Button
+                          variant="ghost"
+                          icon="image"
+                          onClick={() => {
+                            setPendingImage({
+                              theme: activeTheme,
+                              question: questionIndex,
+                              field: "text",
+                            });
+                            fileInput.current?.click();
+                          }}
+                        >
+                          Добавить изображение
+                        </Button>
+                        <span className="hint">Вставьте токен [[img:файл|m]] в любой текст</span>
+                      </div>
+
+                      {question.type === "text" ? (
+                        <div className="field">
+                          <span className="field-label">Ответ</span>
+                          <div className="answer-row">
+                            <input
+                              className="input"
+                              value={question.answer}
+                              onChange={(event) =>
+                                updateQuestion(activeTheme, questionIndex, (current) =>
+                                  current.type === "text"
+                                    ? { ...current, answer: event.target.value }
+                                    : current,
+                                )
+                              }
+                              data-testid={`editor-answer-${questionIndex}`}
+                            />
+                            <IconButton
+                              name="image"
+                              label={`Картинка в ответ ${questionIndex + 1}`}
+                              onClick={() => {
+                                setPendingImage({
+                                  theme: activeTheme,
+                                  question: questionIndex,
+                                  field: "answer",
+                                });
+                                fileInput.current?.click();
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <fieldset className="options-editor">
+                          <legend className="field-label">Варианты (верный — радио)</legend>
+                          {question.options.map((option, optionIndex) => (
+                            <div className="option-editor-row" key={optionIndex}>
+                              <input
+                                type="radio"
+                                name={`correct-${activeTheme}-${questionIndex}`}
+                                checked={question.correctIndex === optionIndex}
+                                onChange={() =>
+                                  updateQuestion(activeTheme, questionIndex, (current) =>
+                                    current.type === "choice"
+                                      ? { ...current, correctIndex: optionIndex }
+                                      : current,
+                                  )
+                                }
+                                aria-label={`Верный вариант ${optionIndex + 1}`}
+                              />
+                              <input
+                                className="input"
+                                value={option}
+                                placeholder={`Вариант ${optionIndex + 1}`}
+                                onChange={(event) =>
+                                  updateQuestion(activeTheme, questionIndex, (current) =>
+                                    current.type === "choice"
+                                      ? {
+                                          ...current,
+                                          options: replaceOption(
+                                            current.options,
+                                            optionIndex,
+                                            event.target.value,
+                                          ),
+                                        }
+                                      : current,
+                                  )
+                                }
+                              />
+                              <IconButton
+                                name="image"
+                                label={`Картинка в вариант ${optionIndex + 1}`}
+                                onClick={() => {
+                                  setPendingImage({
+                                    theme: activeTheme,
+                                    question: questionIndex,
+                                    field: "option",
+                                    option: optionIndex,
+                                  });
+                                  fileInput.current?.click();
+                                }}
+                              />
+                            </div>
+                          ))}
+                        </fieldset>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+
+              <Button
+                variant="secondary"
+                icon="plus"
+                disabled={theme.questions.length >= 10}
+                onClick={() =>
+                  updateDraft({
+                    ...draft,
+                    themes: draft.themes.map((item, index) =>
+                      index !== activeTheme
+                        ? item
+                        : {
+                            ...item,
+                            questions: [...item.questions, { type: "text", text: "", answer: "" }],
+                          },
+                    ),
+                  })
+                }
+              >
+                Добавить вопрос
+              </Button>
+
+              {errors.length > 0 ? (
+                <Card tone="soft" className="error-list">
+                  <Eyebrow>Что осталось заполнить</Eyebrow>
+                  <ul>
+                    {errors.slice(0, 6).map((error, index) => (
+                      <li key={index}>{error}</li>
+                    ))}
+                  </ul>
+                  {errors.length > 6 ? <p className="hint">И ещё {errors.length - 6}…</p> : null}
+                </Card>
+              ) : (
+                <Notice tone="success" message="Набор готов к игре." />
+              )}
+            </>
+          ) : (
+            <Card className="editor-empty">
+              <Eyebrow>Редактор</Eyebrow>
+              <p className="muted">Выберите набор слева или создайте новый.</p>
+              <Button variant="primary" icon="plus" onClick={newQuiz}>
+                Новый набор
+              </Button>
+            </Card>
+          )}
+        </section>
+      </div>
+
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        className="visually-hidden"
+        data-testid="question-image-input"
+        onChange={(event) => void onFile(event)}
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+      <input
+        ref={bundleInput}
+        type="file"
+        accept=".justquiz,application/zip"
+        className="visually-hidden"
+        data-testid="bundle-input"
+        onChange={(event) => void onBundleFile(event)}
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+
+      <ConfirmDialog
+        open={confirm !== null}
+        title={confirm?.title ?? ""}
+        message={confirm?.message ?? ""}
+        confirmLabel="Подтвердить"
+        onConfirm={() => {
+          const action = confirm;
+          setConfirm(null);
+          action?.run();
+        }}
+        onCancel={() => setConfirm(null)}
+      />
+    </main>
+  );
+}

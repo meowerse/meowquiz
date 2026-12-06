@@ -1,18 +1,21 @@
-/** Frozen contracts for quiz content. Wave 1/2 slices build against these. */
+/** Frozen quiz content contracts. Schema 2, byte-compatible with the Godot build. */
 
 export type QuestionType = "text" | "choice";
 
-export interface Question {
-  type: QuestionType;
-  /** May contain inline image tokens: [[img:<file>|s|m|l]] */
+export interface TextQuestion {
+  type: "text";
   text: string;
-  /** Plain answer text with the same token grammar. */
   answer: string;
-  /** Only for choice questions; 2-6 entries. */
+}
+
+export interface ChoiceQuestion {
+  type: "choice";
+  text: string;
   options: string[];
-  /** Index into options for choice questions, -1 otherwise. */
   correctIndex: number;
 }
+
+export type Question = TextQuestion | ChoiceQuestion;
 
 export interface Theme {
   name: string;
@@ -20,33 +23,45 @@ export interface Theme {
 }
 
 export interface Quiz {
-  /** Schema 2, same value as the Godot build. */
+  /** Schema 2, same value as the frozen Godot build. */
   schema: 2;
+  /** Runtime only: derived from the file name, never written to disk. */
   id: string;
   title: string;
   version: string;
   themes: Theme[];
 }
 
-export interface RichTextToken {
-  kind: "text" | "image";
-  text: string;
-  file: string;
-  size: "s" | "m" | "l";
+/**
+ * On-disk shape. The id lives in the file name, questions store `correct`
+ * instead of `correctIndex`, and a text question has no `options` key at all.
+ */
+export type QuestionWire =
+  | { type: "text"; text: string; answer: string }
+  | { type: "choice"; text: string; options: string[]; correct: number };
+
+export interface ThemeWire {
+  name: string;
+  questions: QuestionWire[];
 }
 
-/** Wire shape: Godot exports snake_case `correct`. Map to `correctIndex` at parse. */
-export interface QuestionWire {
-  type: QuestionType;
-  text: string;
-  answer: string;
-  options: string[];
-  correct: number;
+export interface QuizWire {
+  schema: 2;
+  title: string;
+  version: string;
+  themes: ThemeWire[];
 }
 
 export const QUIZ_LIMITS = {
+  schema: 2,
   minThemes: 1,
   maxThemes: 10,
-  questionsPerTheme: { min: 1, max: 10 },
+  minQuestions: 1,
+  maxQuestions: 10,
+  options: 4,
   pointsPerStep: 100,
+  minTeams: 2,
+  maxTeams: 5,
 } as const;
+
+export const CURRENT_CONTENT_VERSION = "1.0.0";

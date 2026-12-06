@@ -24,4 +24,20 @@ export const DATA_LAYOUT = {
   media: "media",
   backgrounds: "backgrounds",
   session: "session.json",
+  legacyBackup: "_legacy_backup",
 } as const;
+
+/** Reject traversal, absolute paths and empty segments before any adapter call. */
+export function assertSafePath(path: string): string {
+  const normalised = path.replace(/\\/g, "/").trim();
+  if (!normalised || normalised.startsWith("/") || /^[A-Za-z]:/.test(normalised)) {
+    throw new Error(`недопустимый путь: ${path}`);
+  }
+  const segments = normalised.split("/");
+  for (const segment of segments) {
+    if (!segment || segment === "." || segment === "..") {
+      throw new Error(`недопустимый путь: ${path}`);
+    }
+  }
+  return segments.join("/");
+}

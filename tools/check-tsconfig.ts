@@ -20,9 +20,11 @@ if (missing.length > 0) {
 }
 
 const includes = config.include ?? [];
-if (!includes.includes("src")) {
-  console.error('TSCONFIG must include "src"');
-  process.exit(1);
+for (const directory of ["src", "tools"]) {
+  if (!includes.includes(directory)) {
+    console.error(`TSCONFIG must include "${directory}"`);
+    process.exit(1);
+  }
 }
 
 const SKIP = new Set(["node_modules", "dist", ".git", "src-tauri"]);

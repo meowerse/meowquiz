@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import tokens from "../../design/tokens.json";
 
 type Colors = {
@@ -59,4 +60,44 @@ for (const [presetName, preset] of Object.entries(presets)) {
 
 test("scrim floor is high enough to read over a bright photo", () => {
   expect(tokens.scrimFloor).toBeGreaterThanOrEqual(0.5);
+});
+
+test("both modes ship every colour role the UI uses", () => {
+  const preset = presets.quiet;
+  expect(preset).toBeDefined();
+  const required = [
+    "bg",
+    "surface",
+    "raised",
+    "sunken",
+    "line",
+    "text",
+    "muted",
+    "faint",
+    "accent",
+    "accentInk",
+    "success",
+    "danger",
+    "warning",
+    "info",
+    "focus",
+    "scrim",
+    "elevation",
+  ];
+  for (const mode of ["dark", "light"] as const) {
+    const colors = preset?.[mode];
+    expect(colors).toBeDefined();
+    if (!colors) continue;
+    for (const key of required) expect(colors).toHaveProperty(key);
+  }
+});
+
+test("the web manifest stays in sync with the tokens", () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../../public/site.webmanifest", import.meta.url), "utf8"),
+  ) as { background_color: string; theme_color: string };
+  const dark = presets.quiet?.dark;
+  if (!dark) throw new Error("quiet/dark tokens missing");
+  expect(manifest.background_color).toBe(dark.bg);
+  expect(manifest.theme_color).toBe(dark.bg);
 });

@@ -1,5 +1,12 @@
 # Save Format & Persistence Architecture
 
+> The section below is the frozen Godot `v1.0-godot` contract. MeowQuiz reads the
+> same quiz schema 2 and tolerates extra legacy keys (`id`, `options: []`,
+> `correct: -1`) on load, but writes only the documented keys. MeowQuiz's own
+> `settings.json` is a separate schema (`themeMode`, `preset`, `teamCount`,
+> `reducedMotion`, `lastQuizId`); the 15-key settings sample below documents the
+> frozen Godot build.
+
 All persistence in `justgame` is owned by the `Saves` autoload (`src/services/save_store.gd`, `class_name SaveStore`), backed by `MediaStore` (`src/services/media_store.gd`) and `QuizBundle` (`src/services/quiz_bundle.gd`). UI screens never access `FileAccess` or `DirAccess` directly.
 
 ## Portable Storage Layout
@@ -13,7 +20,7 @@ By default, `SaveStore` uses a portable `data/` directory so quizzes, images, ba
 
 ```text
 <storage_root>/                     # <project>/data, <exe_dir>/data, or user://justgame_data
-├── settings.json                   # Application preferences (compact 16-key JSON)
+├── settings.json                   # Application preferences (compact 15-key JSON)
 ├── session.json                    # Reserved for future active-session persistence
 ├── quizzes/
 │   └── <id>.json                   # User quizzes (compact schema-2 JSON)
@@ -91,13 +98,15 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - `panel_opacity`: clamped to `[0.55, 1.0]` (default `0.96`).
 - `background_image`: sanitized bare filename under `backgrounds/` (default `""`).
 - `background_dim`: clamped to `[0.0, 0.85]` (default `0.35`).
+- `presenter_fullscreen`: `bool` (default `true`) — request fullscreen when the presenter window opens.
+- `presenter_screen`: `int` monitor index for the presenter window (`-1` = current/default monitor).
 - `ui_scale`: clamped to `[0.8, 1.4]` (default `1.0`).
 - `team_count`: clamped to `[2, 5]` (default `2`).
 - `window_size`: `[w, h]` clamped to `[960, 540]..[7680, 4320]` (default `[1280, 720]`).
 - `window_position`: `[x, y]` (`[-1, -1]` = center; supports negative multi-monitor coordinates within `[-16384, 16384]`).
 - `reduced_motion`: `bool` (default `false`).
 
-Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the 16-key compact format on first open.
+Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the 15-key compact format on first open.
 
 ## Migration Order & Legacy Compatibility
 
@@ -119,7 +128,7 @@ Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent
 | Legacy dict quiz                 | Dictionary missing `"schema"`, `schema != 2`, or extra `"id"` key                                                                               | `QuizSet.from_variant()`            | Rewritten in place as compact schema-2 dict                                         |
 | Legacy question shapes           | `{"type": 0, "text", "answer": "..."}` or `{"type": 1, "text", "answer": [...], "correct": N}` or `{"type": 1, "options": [...], "correct": N}` | `QuestionData.from_variant()`       | Rewritten as `"type": "text"` or `"type": "choice"` with `"options"` + `"correct"`  |
 | Pre-optimization pretty schema-2 | Tab/newline-formatted schema-2 JSON                                                                                                             | `load_quiz()` / `load_settings()`   | Compacted in place on first open; subsequent opens perform 0 writes                 |
-| Legacy / partial settings        | `{"color": {"r", "g", "b"}}` or 5-key/partial settings dict                                                                                     | `AppSettings.from_variant()`        | Rewritten in place as compact 16-key settings JSON                                  |
+| Legacy / partial settings        | `{"color": {"r", "g", "b"}}` or 5-key/partial settings dict                                                                                     | `AppSettings.from_variant()`        | Rewritten in place as compact 15-key settings JSON                                  |
 | Legacy `user://` & flat `./data` | `user://quizzes/*.json`, `user://settings.json`, `data/*.json`, `data/settings`                                                                 | `_migrate_legacy_data()` on startup | Imported to portable `<storage_root>`; never overwrites newer files; idempotent     |
 | Corrupt JSON / invalid structure | Syntax error, empty file, wrong theme/question count                                                                                            | `load_quiz()` / `load_settings()`   | **Never rewritten** — left untouched on disk; skipped by `list_quizzes()`           |
 
@@ -127,7 +136,7 @@ Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent
 
 We intentionally use **compact UTF-8 JSON** (`JSON.stringify(data)`) instead of binary formats for on-disk quizzes and settings:
 
-1. **Filesystem block floor**: A full 25-question quiz is **2,249 bytes** in compact JSON (**-35.9%**) and the 16-key `settings.json` is **366 bytes** (**-15.1%**) — well under a single 4 KB filesystem allocation unit.
+1. **Filesystem block floor**: A full 25-question quiz is **2,249 bytes** in compact JSON (**-35.9%**) and the 15-key `settings.json` is **366 bytes** (**-15.1%**) — well under a single 4 KB filesystem allocation unit.
 2. **Human-readability, shareability, and safety**: Plain UTF-8 JSON avoids binary lock-in and untrusted `Object` deserialization risks. For single-file distribution with images, use `.justquiz` ZIP bundles (`QuizBundle`, documented in [MEDIA.md](MEDIA.md)).
 3. **Deterministic diffing and skip-identical writes**: `JSON.stringify(data)` sorts keys deterministically, enabling exact string comparison to skip no-op writes completely.
 
@@ -137,7 +146,7 @@ We intentionally use **compact UTF-8 JSON** (`JSON.stringify(data)`) instead of 
 | :---------------------------------------------------- | ------------: | ------: | ---------: |
 | Default 25-question quiz (`QuizSet.create_default()`) |       3,508 B | 2,249 B | **-35.9%** |
 | Legacy pretty array quiz → compact schema-2           |       3,852 B | 3,187 B | **-17.3%** |
-| App settings (16-key `AppSettings`)                   |         431 B |   366 B | **-15.1%** |
+| App settings (15-key `AppSettings`)                   |         431 B |   366 B | **-15.1%** |
 
 ## Atomic Write Guarantees & Lifecycle Operations
 
