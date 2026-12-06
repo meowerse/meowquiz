@@ -92,6 +92,7 @@ export function isSessionView(value: unknown): value is SessionView {
   if (value.themeMode !== "dark" && value.themeMode !== "light") return false;
   if (typeof value.backgroundImage !== "string") return false;
   if (typeof value.backgroundDim !== "number") return false;
+  if (typeof value.reducedMotion !== "boolean") return false;
   if (value.reveal === true) {
     return (
       typeof value.answerText === "string" &&

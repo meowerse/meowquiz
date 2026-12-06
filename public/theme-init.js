@@ -1,8 +1,9 @@
 /* Pre-paint theme: runs before CSS so the projector never flashes white. */
 (function () {
   try {
-    const mode = localStorage.getItem("meowquiz:theme-mode") || "dark";
     const stored = localStorage.getItem("meowquiz:theme");
+    const mode =
+      localStorage.getItem("meowquiz:theme-mode") || (stored === "light" ? "light" : "dark");
     const dark =
       mode === "auto"
         ? window.matchMedia("(prefers-color-scheme: dark)").matches

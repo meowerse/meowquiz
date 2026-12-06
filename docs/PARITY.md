@@ -61,10 +61,10 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | Projector recovery after host reload          | n/a                               | **better** — session resume + host epoch latch                 |
 | Second operator tab cannot hijack projector   | n/a                               | **better** — heartbeat + lease                                 |
 | Fullscreen on projector                       | yes                               | yes (button, native fullscreen in Tauri)                       |
-| Fullscreen operator (`F11` / `Alt+Enter`)     | yes                               | yes (button + shortcuts; native in Tauri)                      |
+| Fullscreen operator (`F11` / `Alt+Enter`)     | yes                               | yes (shortcuts; window state is not persisted)                 |
 | Theme dark/light/auto, pre-paint              | yes                               | **better** — `/theme-init.js`, no white flash                  |
 | Reduced motion                                | yes                               | yes                                                            |
-| 44 px targets, focus rings, keyboard          | yes                               | yes                                                            |
+| 44 px targets, focus rings, keyboard          | yes                               | yes - F10, Esc, Space, 1-4, F11/Alt+Enter                      |
 | axe / WCAG AA at three viewports × two themes | n/a                               | **better** — automated Playwright + axe matrix                 |
 | Offline, no CDN, strict CSP                   | n/a                               | **better** — `_headers`, CSP test server, remote-request guard |
 | XSS-safe text                                 | Godot labels                      | **better** — React escaping proven with payload E2E            |
@@ -79,8 +79,8 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | `background_image`                | yes              | yes                                                                                             |
 | `background_dim`                  | 0–0.85           | yes, floored at 0.5 for contrast                                                                |
 | `fullscreen`                      | yes              | yes (`F11`, `Alt+Enter`)                                                                        |
-| `presenter_fullscreen`            | yes              | yes                                                                                             |
-| `presenter_screen`                | monitor index    | **dropped** — native window can be moved; fullscreen opens on the current monitor               |
+| `presenter_fullscreen`            | yes              | yes, opt-in (default windowed so the operator is never covered)                                 |
+| `presenter_screen`                | monitor index    | **dropped** — viewer opens windowed; drag it to the projector and press fullscreen              |
 | `last_quiz_id`                    | yes              | yes                                                                                             |
 | `accent` custom                   | yes              | **dropped** — one curated amber, every state AA-tested                                          |
 | `background` custom colour        | yes              | **dropped** — theme modes + wallpaper replace arbitrary canvas colour                           |
@@ -97,8 +97,8 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
   personalisation.
 - **Panel opacity**: Quiet Stage explicitly forbids glassmorphism. Opaque
   panels plus a floored dim overlay are clearer on a projector.
-- **UI scale / window geometry**: browsers and Tauri already scale and remember
-  windows; duplicating that in CSS caused the Godot pain this rewrite removes.
+- **UI scale / window geometry**: UI scale comes from browser/OS zoom; window
+  geometry is OS-managed and not persisted by 0.2.0 (no state plugin).
 - **Flat `./data/*.json` legacy migration**: the frozen build already writes
   `data/quizzes/<id>.json`, which MeowQuiz reads directly. Only pre-quizzes
   layouts would need a one-off converter; not worth the permanent surface.
@@ -111,9 +111,9 @@ A feature is only "yes" above when a command proves it:
 
 ```bash
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
-bun test src         # rules, contracts, storage, bundles, latch (78 tests)
+bun test src         # rules, contracts, storage, bundles, latch (82 tests)
 bun run build        # production web build
-bunx playwright test # 29 two-window / axe / CSP / media / resume tests
+bunx playwright test # 32 two-window / axe / CSP / media / keyboard tests
 cargo test --manifest-path src-tauri/Cargo.toml   # 4 Rust storage tests
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 ```

@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lastQuizId: "",
   backgroundImage: "",
   backgroundDim: 0.6,
-  presenterFullscreen: true,
+  presenterFullscreen: false,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -38,31 +38,36 @@ function clamp(value: number, min: number, max: number): number {
 /** Loads partial or legacy settings with defaults; never throws. */
 export function normalizeSettings(raw: unknown): Settings {
   const input = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-  const mode = input.themeMode;
+  // Accept the frozen Godot snake_case settings as well as the MeowQuiz keys.
+  const mode = input.themeMode ?? input.theme_mode;
   const themeMode: ThemeMode =
     mode === "dark" || mode === "light" || mode === "auto" ? mode : DEFAULT_SETTINGS.themeMode;
+  const rawTeamCount = input.teamCount ?? input.team_count;
   const teamCount =
-    typeof input.teamCount === "number" && Number.isFinite(input.teamCount)
-      ? clamp(Math.round(input.teamCount), QUIZ_LIMITS.minTeams, QUIZ_LIMITS.maxTeams)
+    typeof rawTeamCount === "number" && Number.isFinite(rawTeamCount)
+      ? clamp(Math.round(rawTeamCount), QUIZ_LIMITS.minTeams, QUIZ_LIMITS.maxTeams)
       : DEFAULT_SETTINGS.teamCount;
+  const rawBackground = input.backgroundImage ?? input.background_image;
   const backgroundImage =
-    typeof input.backgroundImage === "string" && BACKGROUND_NAME.test(input.backgroundImage)
-      ? input.backgroundImage
-      : "";
+    typeof rawBackground === "string" && BACKGROUND_NAME.test(rawBackground) ? rawBackground : "";
+  const rawDim = input.backgroundDim ?? input.background_dim;
   const backgroundDim =
-    typeof input.backgroundDim === "number" && Number.isFinite(input.backgroundDim)
-      ? clamp(input.backgroundDim, 0.5, 0.85)
+    typeof rawDim === "number" && Number.isFinite(rawDim)
+      ? clamp(rawDim, 0.5, 0.85)
       : DEFAULT_SETTINGS.backgroundDim;
   return {
     schema: 1,
     themeMode,
     preset: "quiet",
     teamCount,
-    reducedMotion: input.reducedMotion === true,
-    lastQuizId: typeof input.lastQuizId === "string" ? input.lastQuizId : "",
+    reducedMotion: (input.reducedMotion ?? input.reduced_motion) === true,
+    lastQuizId:
+      typeof (input.lastQuizId ?? input.last_quiz_id) === "string"
+        ? ((input.lastQuizId ?? input.last_quiz_id) as string)
+        : "",
     backgroundImage,
     backgroundDim,
-    presenterFullscreen: input.presenterFullscreen !== false,
+    presenterFullscreen: (input.presenterFullscreen ?? input.presenter_fullscreen) === true,
   };
 }
 

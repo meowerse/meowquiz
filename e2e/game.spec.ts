@@ -84,6 +84,25 @@ test("undo restores the cell and the score on both screens", async ({ page, cont
   await expect(page.getByTestId("question-stage")).toBeVisible();
 });
 
+test("question keyboard shortcuts work", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-1" });
+  await page.keyboard.press("Space");
+  await expect(page.getByTestId("answer-panel")).toBeVisible();
+  await page.keyboard.press("1");
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+
+  await page.getByTestId("tile-0-2").click();
+  await expect(page.getByTestId("question-stage")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+
+  await page.getByTestId("tile-0-0").click();
+  await page.keyboard.press("1");
+  await expect(page.getByTestId("verdict-correct")).toBeVisible();
+  await page.keyboard.press("1");
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+});
+
 test("team names are rendered as text, never as HTML", async ({ page }) => {
   await startGame(page, {
     teams: ['<img src=x onerror="window.__xss=1">', "<b>bold</b>"],

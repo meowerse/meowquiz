@@ -23,12 +23,13 @@ The mark is decorative: `aria-hidden`, never the only label for a control.
 
 Amber is the single action/brand accent, in both themes, with warm dark ink:
 
-| Token                      | Dark      | Light     |
-| -------------------------- | --------- | --------- |
-| `accent` (fill)            | `#F5B544` | `#F5B544` |
-| `accentInk` (text on fill) | `#1A1206` | `#1A1206` |
-| `accentText` (links)       | `#F5B544` | `#8A5A12` |
-| `focus`                    | `#FFD479` | `#8A5A12` |
+| Token                       | Dark      | Light     |
+| --------------------------- | --------- | --------- |
+| `accent` (fill)             | `#F5B544` | `#F5B544` |
+| `accentInk` (text on fill)  | `#1A1206` | `#1A1206` |
+| `accentText` (links)        | `#F5B544` | `#8A5A12` |
+| `control` (borders, radios) | `#F5B544` | `#8A5A12` |
+| `focus`                     | `#FFD479` | `#8A5A12` |
 
 Never put white text on amber; it fails AA. Never use mint as a second action
 colour — green is reserved for “correct”.

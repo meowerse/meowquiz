@@ -1,7 +1,12 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+
+/// Serializes native viewer creation so a double click cannot build two
+/// windows with the same label and orphan the first one.
+static VIEWER_OPENING: AtomicBool = AtomicBool::new(false);
 
 use serde::Serialize;
 
@@ -234,18 +239,26 @@ pub async fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Resu
         let _ = window.set_focus();
         return Ok(());
     }
+    if VIEWER_OPENING.swap(true, Ordering::SeqCst) {
+        return Err("Экран зрителей уже открывается".to_string());
+    }
 
     // Reuse the known-good index asset; the init script runs before React and
     // selects the read-only viewer, so the projector never boots the operator UI.
-    tauri::WebviewWindowBuilder::new(&app, "viewer", tauri::WebviewUrl::App("index.html".into()))
-        .initialization_script("window.__MEOWQUIZ_VIEWER__ = true;")
-        .title("MeowQuiz — экран зрителей")
-        .inner_size(1280.0, 720.0)
-        .min_inner_size(960.0, 540.0)
-        .fullscreen(fullscreen)
-        .build()
-        .map_err(|error| error.to_string())?;
-    Ok(())
+    let result = tauri::WebviewWindowBuilder::new(
+        &app,
+        "viewer",
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .initialization_script("window.__MEOWQUIZ_VIEWER__ = true;")
+    .title("MeowQuiz — экран зрителей")
+    .inner_size(1280.0, 720.0)
+    .min_inner_size(960.0, 540.0)
+    .fullscreen(fullscreen)
+    .build()
+    .map_err(|error| format!("Не удалось открыть экран зрителей: {error}"));
+    VIEWER_OPENING.store(false, Ordering::SeqCst);
+    result.map(|_| ())
 }
 
 #[tauri::command]

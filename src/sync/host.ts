@@ -68,7 +68,12 @@ export class HostLink {
 
   publish(
     session: GameSession | null,
-    appearance: { themeMode: "dark" | "light"; backgroundImage: string; backgroundDim: number },
+    appearance: {
+      themeMode: "dark" | "light";
+      backgroundImage: string;
+      backgroundDim: number;
+      reducedMotion: boolean;
+    },
   ): void {
     if (session && session.sessionId !== this.sessionId) {
       this.sessionId = session.sessionId;
@@ -82,6 +87,7 @@ export class HostLink {
             appearance.themeMode,
             appearance.backgroundImage,
             appearance.backgroundDim,
+            appearance.reducedMotion,
           )
       : (seq) => {
           const view = idleView(this.sessionId, seq, appearance.themeMode);
@@ -89,6 +95,7 @@ export class HostLink {
             ...view,
             backgroundImage: appearance.backgroundImage,
             backgroundDim: appearance.backgroundDim,
+            reducedMotion: appearance.reducedMotion,
           };
         };
     this.emit();

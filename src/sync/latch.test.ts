@@ -21,6 +21,7 @@ function idleViewStub() {
     themeMode: "dark" as const,
     backgroundImage: "",
     backgroundDim: 0.6,
+    reducedMotion: false,
     reveal: false as const,
   };
 }

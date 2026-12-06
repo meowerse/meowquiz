@@ -68,6 +68,7 @@ MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/
 | `accent`      | `#F5B544` | Amber action fill with warm dark ink                                   | —                         | —                     |
 | `accent_ink`  | `#1A1206` | Warm ink on the amber fill                                             | **10.22:1** (vs `accent`) | -                     |
 | `accent_text` | `#8A5A12` | Links and accent text on light paper                                   | **5.35:1**                | **5.91:1**            |
+| `control`     | `#8A5A12` | Hover/focus borders, radios, sliders (3:1 UI floor)                    | **5.35:1**                | **5.91:1**            |
 | `success`     | `#1F7A5C` | Correct answer, playable status                                        | 4.74:1                    | **5.25:1**            |
 | `danger`      | `#B3261E` | Wrong answer, destructive actions                                      | 5.91:1                    | **6.54:1**            |
 | `warning`     | `#F2B544` | Warning accent (pair with dark ink or icon, never small text on white) | —                         | —                     |

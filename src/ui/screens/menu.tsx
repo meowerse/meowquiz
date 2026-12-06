@@ -248,19 +248,9 @@ export function Menu({
           >
             Начать игру
           </Button>
-          <div className="menu-secondary">
-            <Button
-              variant="secondary"
-              icon="settings"
-              onClick={onEditor}
-              data-testid="open-editor"
-            >
-              Редактор
-            </Button>
-            <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-              Экран зрителей
-            </Button>
-          </div>
+          <Button variant="secondary" icon="settings" onClick={onEditor} data-testid="open-editor">
+            Редактор
+          </Button>
           {selected && !selected.playable ? (
             <Notice inline tone="danger" message="Набор не готов. Заполните его в редакторе." />
           ) : null}

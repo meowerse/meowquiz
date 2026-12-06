@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, openMenu, settled, test } from "./fixtures";
+import { expect, openMenu, settled, startGame, test } from "./fixtures";
 
 test("menu has no WCAG A/AA violations", async ({ page }) => {
   await openMenu(page);
@@ -17,6 +17,31 @@ test("viewer waiting screen has no WCAG A/AA violations", async ({ page }) => {
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze();
   expect(results.violations).toEqual([]);
+});
+
+test("board and question have no WCAG A/AA violations", async ({ page, context }) => {
+  await startGame(page);
+  await settled(page);
+  const question = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(question.violations).toEqual([]);
+
+  await page.getByRole("button", { name: "К полю" }).click();
+  await settled(page);
+  const board = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(board.violations).toEqual([]);
+
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer.html");
+  await expect(viewer.getByTestId("viewer-board")).toBeVisible();
+  await settled(viewer);
+  const projector = await new AxeBuilder({ page: viewer })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(projector.violations).toEqual([]);
 });
 
 test("dialog keeps focus on cancel and traps focus", async ({ page }) => {

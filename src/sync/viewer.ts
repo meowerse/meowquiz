@@ -93,6 +93,7 @@ export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView |
     document.documentElement.dataset.theme = mode;
     document.documentElement.dataset.preset = "quiet";
     document.documentElement.style.colorScheme = mode;
+    document.documentElement.dataset.reducedMotion = view?.reducedMotion ? "true" : "false";
   }, [view, fallbackTheme]);
 
   return view;

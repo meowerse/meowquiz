@@ -7,21 +7,13 @@ import { Viewer } from "./ui/screens/viewer";
 import { ServicesProvider } from "./ui/services-context";
 import "./styles/base.css";
 
-function isViewerRoute(): boolean {
-  const nativeViewer =
-    (globalThis as unknown as Record<string, unknown>)["__MEOWQUIZ_VIEWER__"] === true;
-  return nativeViewer || globalThis.location.hash.startsWith("#/viewer");
+function isNativeViewer(): boolean {
+  return (globalThis as unknown as Record<string, unknown>)["__MEOWQUIZ_VIEWER__"] === true;
 }
 
 export function App() {
-  const [viewer, setViewer] = useState(isViewerRoute);
+  const [viewer] = useState(isNativeViewer);
   const [storage] = useState<StorageAdapter>(createStorage);
-
-  useEffect(() => {
-    const onHash = (): void => setViewer(isViewerRoute());
-    globalThis.addEventListener("hashchange", onHash);
-    return () => globalThis.removeEventListener("hashchange", onHash);
-  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.preset = "quiet";

@@ -9,6 +9,7 @@ import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds
 import { applyTheme, openViewer, prefersDark, toggleFullscreen } from "../services/shell";
 import { HostLink } from "../sync/host";
 import { Notice } from "./components";
+import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
 import { Editor } from "./screens/editor";
 import { Menu, SettingsDialog } from "./screens/menu";
@@ -47,6 +48,8 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const [scoresOpen, setScoresOpen] = useState(false);
   const [, setThemeTick] = useState(0);
   const writes = useRef<Promise<void>>(Promise.resolve());
+  const viewerOpening = useRef(false);
+  const openProjectorRef = useRef<() => void>(() => undefined);
 
   const theme = resolveThemeMode(settings.themeMode, prefersDark());
   const bump = (): void => setVersion((current) => current + 1);
@@ -91,8 +94,17 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       themeMode: theme,
       backgroundImage: settings.backgroundImage,
       backgroundDim: settings.backgroundDim,
+      reducedMotion: settings.reducedMotion,
     });
-  }, [session, version, theme, settings.backgroundImage, settings.backgroundDim, ready]);
+  }, [
+    session,
+    version,
+    theme,
+    settings.backgroundImage,
+    settings.backgroundDim,
+    settings.reducedMotion,
+    ready,
+  ]);
 
   useEffect(() => {
     if (!session) return;
@@ -105,7 +117,8 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
 
   useEffect(() => {
     applyTheme(settings.themeMode);
-  }, [settings.themeMode, theme]);
+    document.documentElement.dataset.reducedMotion = settings.reducedMotion ? "true" : "false";
+  }, [settings.themeMode, settings.reducedMotion, theme]);
 
   useEffect(() => {
     let active = true;
@@ -138,6 +151,9 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         void toggleFullscreen().catch((error: unknown) => {
           setNotice({ message: messageOf(error), tone: "danger" });
         });
+      } else if (event.key === "F10") {
+        event.preventDefault();
+        openProjectorRef.current();
       }
     };
     globalThis.addEventListener("keydown", onKey);
@@ -208,16 +224,21 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   };
 
   const openProjector = (): void => {
-    void openViewer(settings.presenterFullscreen).catch((error: unknown) =>
-      setNotice({ message: messageOf(error), tone: "danger" }),
-    );
+    if (viewerOpening.current) return;
+    viewerOpening.current = true;
+    void openViewer(settings.presenterFullscreen)
+      .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }))
+      .finally(() => {
+        viewerOpening.current = false;
+      });
   };
+  openProjectorRef.current = openProjector;
 
   if (!ready) {
     return (
       <main className="app app-loading">
-        <span className="brand-name">MEOWQUIZ</span>
-        <p className="muted">Загрузка…</p>
+        <BrandMark size={34} />
+        <span className="brand-name">MeowQuiz</span>
       </main>
     );
   }

@@ -48,6 +48,7 @@ interface SessionViewBase {
   /** Stage wallpaper file under `backgrounds/`, empty for the plain canvas. */
   backgroundImage: string;
   backgroundDim: number;
+  reducedMotion: boolean;
 }
 
 /**
@@ -97,6 +98,7 @@ export function idleView(
     themeMode,
     backgroundImage: "",
     backgroundDim: 0.6,
+    reducedMotion: false,
     reveal: false,
   };
 }

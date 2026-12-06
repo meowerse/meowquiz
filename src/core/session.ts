@@ -269,7 +269,20 @@ export class GameSession {
     const quiz = parseQuiz(state.quiz, state.quizId);
     if (validateStructure(quiz).length > 0) return null;
     const answered = Array.isArray(state.answered)
-      ? state.answered.filter((key): key is string => typeof key === "string")
+      ? state.answered.filter((key): key is string => {
+          if (typeof key !== "string") return false;
+          const parts = key.split(":");
+          const themeText = parts[0];
+          const questionText = parts[1];
+          if (themeText === undefined || questionText === undefined) return false;
+          const themeIndex = Number(themeText);
+          const questionIndex = Number(questionText);
+          return (
+            Number.isInteger(themeIndex) &&
+            Number.isInteger(questionIndex) &&
+            questionAt(quiz, themeIndex, questionIndex) !== null
+          );
+        })
       : [];
     const session = new GameSession(quiz, teams, state.sessionId, answered);
     session.currentTeamIndex = Math.min(

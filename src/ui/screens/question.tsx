@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { GameSession } from "../../core/session";
 import { Button, IconButton, RichText, Scoreboard } from "../components";
 import { useServices } from "../services-context";
@@ -22,8 +23,43 @@ export function Question({
   const { storage } = useServices();
   const { quiz } = session;
   const question = session.currentQuestion;
+  const choice = question?.type === "choice" ? question : null;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("dialog")) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancel();
+        return;
+      }
+      if (target?.closest("button, a, input, select, textarea, [role='button']")) return;
+      if (!session.reveal) {
+        if (event.key === " " || event.key === "Enter") {
+          event.preventDefault();
+          onReveal();
+          return;
+        }
+        if (choice && /^[1-6]$/.test(event.key)) {
+          event.preventDefault();
+          onPick(Number(event.key) - 1);
+        }
+        return;
+      }
+      if (event.key === "1") {
+        event.preventDefault();
+        onResolve(true);
+      } else if (event.key === "2") {
+        event.preventDefault();
+        onResolve(false);
+      }
+    };
+    globalThis.addEventListener("keydown", onKey);
+    return () => globalThis.removeEventListener("keydown", onKey);
+  }, [choice, onCancel, onPick, onReveal, onResolve, session.reveal]);
+
   if (!question) return null;
-  const choice = question.type === "choice" ? question : null;
   const value = session.currentValue();
 
   return (

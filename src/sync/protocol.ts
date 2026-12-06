@@ -9,6 +9,7 @@ export function createSessionView(
   themeMode: "dark" | "light",
   backgroundImage = "",
   backgroundDim = 0.6,
+  reducedMotion = false,
 ): SessionView {
   const base = {
     sessionId: session.sessionId,
@@ -26,6 +27,7 @@ export function createSessionView(
     themeMode,
     backgroundImage,
     backgroundDim,
+    reducedMotion,
   } as const;
 
   const question = session.currentQuestion;

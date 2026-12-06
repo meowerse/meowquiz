@@ -48,6 +48,14 @@ test("a 10x10 board fits 960x540 without clipping", async ({ page }) => {
       document.documentElement.scrollHeight <= window.innerHeight + 1,
   );
   expect(fits).toBe(true);
+
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const fitsLarge = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth <= window.innerWidth + 1 &&
+      document.documentElement.scrollHeight <= window.innerHeight + 1,
+  );
+  expect(fitsLarge).toBe(true);
 });
 
 test("a quiz exports and re-imports as .justquiz", async ({ page }, testInfo) => {

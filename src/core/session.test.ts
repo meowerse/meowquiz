@@ -198,4 +198,15 @@ describe("persistence round trip", () => {
     expect(GameSession.fromState({ schema: 9 })).toBeNull();
     expect(GameSession.fromState({ schema: 1, sessionId: "s", quizId: "q", teams: [] })).toBeNull();
   });
+
+  test("corrupt answered keys cannot inflate progress", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    const state = session.toState();
+    state.answered = ["0:0", "99:0", "nope", "0:0"];
+    state.open = null;
+    const restored = GameSession.fromState(state);
+    expect(restored).not.toBeNull();
+    expect(restored?.answeredCount).toBe(1);
+    expect(restored?.isFinished()).toBe(false);
+  });
 });

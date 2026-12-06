@@ -125,23 +125,42 @@ export class QuizLibrary {
       }
     }
 
-    await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+    if (caseOnly) {
+      await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+      return { quiz: saved, id };
+    }
 
-    if (!caseOnly) {
-      const sourceMedia = previous || draftMediaId;
-      if (sourceMedia && sourceMedia !== id) {
+    // Stage media first so a failed copy never leaves a quiz JSON pointing at
+    // missing images; the old quiz stays intact until the new JSON is written.
+    const sourceMedia = previous || draftMediaId;
+    const copyMedia = sourceMedia !== "" && sourceMedia !== id;
+    if (copyMedia) {
+      try {
         await copyTree(
           this.storage,
           `${DATA_LAYOUT.media}/${sourceMedia}`,
           `${DATA_LAYOUT.media}/${id}`,
         );
-        // Only delete a folder this save owns (the previous quiz, or an
-        // explicit draft media id). Never delete another quiz's media.
-        await this.storage.remove(`${DATA_LAYOUT.media}/${sourceMedia}`);
+      } catch (error) {
+        await this.storage.remove(`${DATA_LAYOUT.media}/${id}`);
+        throw error;
       }
-      if (previous && previous !== id) {
-        await this.storage.remove(quizPath(previous));
-      }
+    }
+
+    try {
+      await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+    } catch (error) {
+      if (copyMedia) await this.storage.remove(`${DATA_LAYOUT.media}/${id}`);
+      throw error;
+    }
+
+    if (copyMedia) {
+      // Only delete a folder this save owns (the previous quiz, or an explicit
+      // draft media id). Never delete another quiz's media.
+      await this.storage.remove(`${DATA_LAYOUT.media}/${sourceMedia}`);
+    }
+    if (previous && previous !== id) {
+      await this.storage.remove(quizPath(previous));
     }
     return { quiz: saved, id };
   }
