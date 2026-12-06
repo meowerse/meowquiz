@@ -59,6 +59,6 @@
   --space-xl: 24px;
   --space-xxl: 32px;
   --scrim-floor: 0.5;
-  --font-body: 'Golos Text Variable', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --font-body: "Golos Text Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 }

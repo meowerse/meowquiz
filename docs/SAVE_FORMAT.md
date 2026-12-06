@@ -113,15 +113,15 @@ Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent
 
 ### Conversion Matrix
 
-| Source | Input Shape | Loaded By | In-Place / Migration Action |
-| :--- | :--- | :--- | :--- |
-| Legacy array quiz | `[version, [theme_name, q1..q5] ×5]` or `[[theme_name, q1..q5] ×5]` | `QuizSet.from_variant()` | Rewritten in place as compact schema-2 dict (`title` defaults to filename basename) |
-| Legacy dict quiz | Dictionary missing `"schema"`, `schema != 2`, or extra `"id"` key | `QuizSet.from_variant()` | Rewritten in place as compact schema-2 dict |
-| Legacy question shapes | `{"type": 0, "text", "answer": "..."}` or `{"type": 1, "text", "answer": [...], "correct": N}` or `{"type": 1, "options": [...], "correct": N}` | `QuestionData.from_variant()` | Rewritten as `"type": "text"` or `"type": "choice"` with `"options"` + `"correct"` |
-| Pre-optimization pretty schema-2 | Tab/newline-formatted schema-2 JSON | `load_quiz()` / `load_settings()` | Compacted in place on first open; subsequent opens perform 0 writes |
-| Legacy / partial settings | `{"color": {"r", "g", "b"}}` or 5-key/partial settings dict | `AppSettings.from_variant()` | Rewritten in place as compact 16-key settings JSON |
-| Legacy `user://` & flat `./data` | `user://quizzes/*.json`, `user://settings.json`, `data/*.json`, `data/settings` | `_migrate_legacy_data()` on startup | Imported to portable `<storage_root>`; never overwrites newer files; idempotent |
-| Corrupt JSON / invalid structure | Syntax error, empty file, wrong theme/question count | `load_quiz()` / `load_settings()` | **Never rewritten** — left untouched on disk; skipped by `list_quizzes()` |
+| Source                           | Input Shape                                                                                                                                     | Loaded By                           | In-Place / Migration Action                                                         |
+| :------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------- | :---------------------------------------------------------------------------------- |
+| Legacy array quiz                | `[version, [theme_name, q1..q5] ×5]` or `[[theme_name, q1..q5] ×5]`                                                                             | `QuizSet.from_variant()`            | Rewritten in place as compact schema-2 dict (`title` defaults to filename basename) |
+| Legacy dict quiz                 | Dictionary missing `"schema"`, `schema != 2`, or extra `"id"` key                                                                               | `QuizSet.from_variant()`            | Rewritten in place as compact schema-2 dict                                         |
+| Legacy question shapes           | `{"type": 0, "text", "answer": "..."}` or `{"type": 1, "text", "answer": [...], "correct": N}` or `{"type": 1, "options": [...], "correct": N}` | `QuestionData.from_variant()`       | Rewritten as `"type": "text"` or `"type": "choice"` with `"options"` + `"correct"`  |
+| Pre-optimization pretty schema-2 | Tab/newline-formatted schema-2 JSON                                                                                                             | `load_quiz()` / `load_settings()`   | Compacted in place on first open; subsequent opens perform 0 writes                 |
+| Legacy / partial settings        | `{"color": {"r", "g", "b"}}` or 5-key/partial settings dict                                                                                     | `AppSettings.from_variant()`        | Rewritten in place as compact 16-key settings JSON                                  |
+| Legacy `user://` & flat `./data` | `user://quizzes/*.json`, `user://settings.json`, `data/*.json`, `data/settings`                                                                 | `_migrate_legacy_data()` on startup | Imported to portable `<storage_root>`; never overwrites newer files; idempotent     |
+| Corrupt JSON / invalid structure | Syntax error, empty file, wrong theme/question count                                                                                            | `load_quiz()` / `load_settings()`   | **Never rewritten** — left untouched on disk; skipped by `list_quizzes()`           |
 
 ## Compact JSON vs. Binary / Compression
 
@@ -133,11 +133,11 @@ We intentionally use **compact UTF-8 JSON** (`JSON.stringify(data)`) instead of 
 
 ### Measured Storage Sizes (`tools/verify_persistence.gd`)
 
-| Payload | Pretty (`\t`) | Compact | Delta |
-| :--- | ---: | ---: | ---: |
-| Default 25-question quiz (`QuizSet.create_default()`) | 3,508 B | 2,249 B | **-35.9%** |
-| Legacy pretty array quiz → compact schema-2 | 3,852 B | 3,187 B | **-17.3%** |
-| App settings (16-key `AppSettings`) | 431 B | 366 B | **-15.1%** |
+| Payload                                               | Pretty (`\t`) | Compact |      Delta |
+| :---------------------------------------------------- | ------------: | ------: | ---------: |
+| Default 25-question quiz (`QuizSet.create_default()`) |       3,508 B | 2,249 B | **-35.9%** |
+| Legacy pretty array quiz → compact schema-2           |       3,852 B | 3,187 B | **-17.3%** |
+| App settings (16-key `AppSettings`)                   |         431 B |   366 B | **-15.1%** |
 
 ## Atomic Write Guarantees & Lifecycle Operations
 
@@ -164,15 +164,15 @@ High-frequency UI controls call `Saves.schedule_settings_save()`, which arms a o
 
 Benchmarked on Windows (Godot 4.7.2 console, headless, `tools/verify_persistence.gd` & `tools/verify_media.gd`):
 
-| Operation | Measured Time | Notes |
-| :--- | ---: | :--- |
-| Atomic compact save ×100 quizzes | **274.80 ms** | ~2.75 ms/quiz |
-| `list_quizzes()` ×100 uncached (warm OS) | **135.40 ms** | 100 reads + JSON parses + validations |
-| `list_quizzes()` ×100 cached (`mtime + size` + `clone()`) | **36.95 ms** | **3.66× faster** (~98 ms saved) |
-| 50 image imports (`512×384` PNG → WebP) | **1,681.52 ms** | ~33.63 ms/img |
-| 100 media texture cache hits (32-entry LRU) | **1.99 ms** | ~19.86 µs/hit |
-| `.justquiz` bundle export (10 images, `8,131 B`) | **11.14 ms** | Atomic `.tmp` rename |
-| `.justquiz` bundle import (10 images, `8,131 B`) | **24.94 ms** | Zip-Slip + image decode + staged commit |
+| Operation                                                 |   Measured Time | Notes                                   |
+| :-------------------------------------------------------- | --------------: | :-------------------------------------- |
+| Atomic compact save ×100 quizzes                          |   **274.80 ms** | ~2.75 ms/quiz                           |
+| `list_quizzes()` ×100 uncached (warm OS)                  |   **135.40 ms** | 100 reads + JSON parses + validations   |
+| `list_quizzes()` ×100 cached (`mtime + size` + `clone()`) |    **36.95 ms** | **3.66× faster** (~98 ms saved)         |
+| 50 image imports (`512×384` PNG → WebP)                   | **1,681.52 ms** | ~33.63 ms/img                           |
+| 100 media texture cache hits (32-entry LRU)               |     **1.99 ms** | ~19.86 µs/hit                           |
+| `.justquiz` bundle export (10 images, `8,131 B`)          |    **11.14 ms** | Atomic `.tmp` rename                    |
+| `.justquiz` bundle import (10 images, `8,131 B`)          |    **24.94 ms** | Zip-Slip + image decode + staged commit |
 
 `SaveStore` keeps an in-memory `(mtime, size, path, id) -> QuizSet` cache returning independent `.clone()` instances, with explicit case-insensitive invalidation on mutations and Git's racy-second guard (`mtime < now_sec`).
 

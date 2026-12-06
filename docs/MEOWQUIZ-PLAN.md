@@ -5,17 +5,17 @@ contract so the work cannot be lost between sessions. Update it as tasks close.
 
 ## 1. Decision log
 
-| Question | Decision | Why |
-| --- | --- | --- |
-| Godot or web + Tauri? | **Godot is frozen as the reference build `v1.0-godot`. MeowQuiz is built in Tauri 2 + React and becomes the product.** | The remaining Godot pain (105 MB exe, hand-rolled UI harness, `.tres` theming, second-window hacks) is structural, not fixable by more patches. The spec, schema and design are already engine-agnostic, so a rewrite reuses the expensive thinking and drops the engine friction. |
-| Godot presenter (two screens) | **Experimental, not a release feature.** The same presenter renders correctly in a debug scene and comes up empty in the exported build, which points at native child-window / borderless / content-scale behaviour in the export path. Two-screen product work moves to Tauri. | A feature that cannot be reproduced reliably in the shipped binary must not be claimed as working, and chasing engine-level window compositing is the worst possible use of time before a rewrite. |
-| What the frozen Godot build is for | Single-screen play, editor, portable data, `.justquiz`, and as a rules reference. | It is genuinely good at all of those; only the projector window is unreliable. |
-| Delete the Godot project? | **No.** Tag it, keep the working `.exe`, keep `rewrite/godot-4-7` for archaeology. | It is a proven fallback for a real event, and it documents the rules and bug fixes the new app must reproduce. |
-| Rebranding now or during review? | **Not now.** Close the Godot branch as `justgame` and tag it. Apply the new brand in the new app. | Renaming strings mid-fix mixes two unrelated changes in one diff and makes the review worthless. The Godot build stays a working backup. |
-| Rebrand in Godot later? | Optional, ~30 minutes: app title, window title, splash, icon, menu eyebrow, `alxnko.dev` footer. | Cheap, but only worth doing if the Godot build will be shown. |
-| Name | **MeowQuiz** (`quiz.alxnko.dev`), with the interface staying serious. | Fits the Meowerse family next to `Meowsenger`; needs no explanation in English or Russian. |
-| Stack for the web app | **Tauri 2 + React + TypeScript + Vite + Tailwind**, Playwright for E2E. | Multi-window presenter, ~10 MB binary, real Playwright coverage, free web build on `alxnko.dev`. |
-| Data model | Reuse the Godot schema verbatim: compact Schema 2 JSON, `[[img:<file>\|s\|m\|l]]` tokens, `.justquiz` ZIP, portable `data/`. | The expensive design work is engine-agnostic; a rewrite must not redesign it. |
+| Question                           | Decision                                                                                                                                                                                                                                                                        | Why                                                                                                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Godot or web + Tauri?              | **Godot is frozen as the reference build `v1.0-godot`. MeowQuiz is built in Tauri 2 + React and becomes the product.**                                                                                                                                                          | The remaining Godot pain (105 MB exe, hand-rolled UI harness, `.tres` theming, second-window hacks) is structural, not fixable by more patches. The spec, schema and design are already engine-agnostic, so a rewrite reuses the expensive thinking and drops the engine friction. |
+| Godot presenter (two screens)      | **Experimental, not a release feature.** The same presenter renders correctly in a debug scene and comes up empty in the exported build, which points at native child-window / borderless / content-scale behaviour in the export path. Two-screen product work moves to Tauri. | A feature that cannot be reproduced reliably in the shipped binary must not be claimed as working, and chasing engine-level window compositing is the worst possible use of time before a rewrite.                                                                                 |
+| What the frozen Godot build is for | Single-screen play, editor, portable data, `.justquiz`, and as a rules reference.                                                                                                                                                                                               | It is genuinely good at all of those; only the projector window is unreliable.                                                                                                                                                                                                     |
+| Delete the Godot project?          | **No.** Tag it, keep the working `.exe`, keep `rewrite/godot-4-7` for archaeology.                                                                                                                                                                                              | It is a proven fallback for a real event, and it documents the rules and bug fixes the new app must reproduce.                                                                                                                                                                     |
+| Rebranding now or during review?   | **Not now.** Close the Godot branch as `justgame` and tag it. Apply the new brand in the new app.                                                                                                                                                                               | Renaming strings mid-fix mixes two unrelated changes in one diff and makes the review worthless. The Godot build stays a working backup.                                                                                                                                           |
+| Rebrand in Godot later?            | Optional, ~30 minutes: app title, window title, splash, icon, menu eyebrow, `alxnko.dev` footer.                                                                                                                                                                                | Cheap, but only worth doing if the Godot build will be shown.                                                                                                                                                                                                                      |
+| Name                               | **MeowQuiz** (`quiz.alxnko.dev`), with the interface staying serious.                                                                                                                                                                                                           | Fits the Meowerse family next to `Meowsenger`; needs no explanation in English or Russian.                                                                                                                                                                                         |
+| Stack for the web app              | **Tauri 2 + React + TypeScript + Vite + Tailwind**, Playwright for E2E.                                                                                                                                                                                                         | Multi-window presenter, ~10 MB binary, real Playwright coverage, free web build on `alxnko.dev`.                                                                                                                                                                                   |
+| Data model                         | Reuse the Godot schema verbatim: compact Schema 2 JSON, `[[img:<file>\|s\|m\|l]]` tokens, `.justquiz` ZIP, portable `data/`.                                                                                                                                                    | The expensive design work is engine-agnostic; a rewrite must not redesign it.                                                                                                                                                                                                      |
 
 ## 2. Two tabs, one game (the core question)
 
@@ -34,12 +34,12 @@ operator tab ──BroadcastChannel("meowquiz-session")──▶ audience tab
 
 Message protocol (versioned, sequence-numbered):
 
-| Message | Direction | Payload |
-| --- | --- | --- |
-| `hello` | viewer → host | protocol version, wants snapshot |
-| `snapshot` | host → viewer | full serialized session + stage + reveal flags |
-| `patch` | host → viewer | `{seq, stage, themeIndex, questionIndex, reveal, picked, scores}` |
-| `bye` | either | tab closing |
+| Message    | Direction     | Payload                                                           |
+| ---------- | ------------- | ----------------------------------------------------------------- |
+| `hello`    | viewer → host | protocol version, wants snapshot                                  |
+| `snapshot` | host → viewer | full serialized session + stage + reveal flags                    |
+| `patch`    | host → viewer | `{seq, stage, themeIndex, questionIndex, reveal, picked, scores}` |
+| `bye`      | either        | tab closing                                                       |
 
 Rules that make it robust:
 
@@ -79,60 +79,60 @@ chosen monitor with no gesture limitation. One React app, two shells.
 
 ### Phase 0 — close the Godot branch (in progress)
 
-| Task | Status |
-| --- | --- |
-| Fix dual-mode host controls, verdict text, presenter retention/results, cancel-on-back, monitor re-placement, F10 state | done |
-| Promote temporary probes into `tools/verify_app.tscn` (29 assertions) and wire into `tools/gate.ps1` (11 suites) | done |
-| Independent review findings closed | done |
-| Final gate + rebuild `build/justgame.exe` + push | in progress |
-| Tag `v1.0-godot`, keep as reference build | open |
+| Task                                                                                                                    | Status      |
+| ----------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Fix dual-mode host controls, verdict text, presenter retention/results, cancel-on-back, monitor re-placement, F10 state | done        |
+| Promote temporary probes into `tools/verify_app.tscn` (29 assertions) and wire into `tools/gate.ps1` (11 suites)        | done        |
+| Independent review findings closed                                                                                      | done        |
+| Final gate + rebuild `build/justgame.exe` + push                                                                        | in progress |
+| Tag `v1.0-godot`, keep as reference build                                                                               | open        |
 
 ### Phase 1 — scaffold (MeowQuiz)
 
-| Task | Acceptance |
-| --- | --- |
-| `bun create` Vite + React + TS, Tailwind, Biome, Vitest, Playwright | `bun run dev`, `bun run check`, `bun run gate` all run |
-| Port `docs/DESIGN.md` tokens to CSS custom properties + Tailwind theme | light/dark switch, contrast checks pass |
-| Port `DesignPalette`/`DesignTokens` equivalents | no hardcoded colours outside the token file |
-| App shell, routing, settings store (Zustand), i18n-ready Russian copy | menu renders |
+| Task                                                                   | Acceptance                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------ |
+| `bun create` Vite + React + TS, Tailwind, Biome, Vitest, Playwright    | `bun run dev`, `bun run check`, `bun run gate` all run |
+| Port `docs/DESIGN.md` tokens to CSS custom properties + Tailwind theme | light/dark switch, contrast checks pass                |
+| Port `DesignPalette`/`DesignTokens` equivalents                        | no hardcoded colours outside the token file            |
+| App shell, routing, settings store (Zustand), i18n-ready Russian copy  | menu renders                                           |
 
 ### Phase 2 — data layer (port, do not redesign)
 
-| Task | Acceptance |
-| --- | --- |
-| Schema 2 models + validation + legacy importer | Godot-exported quizzes load unchanged |
+| Task                                                                           | Acceptance                                            |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Schema 2 models + validation + legacy importer                                 | Godot-exported quizzes load unchanged                 |
 | Portable `data/` folder (Tauri) + File System Access fallback (web: IndexedDB) | copy folder to another PC, quizzes and images survive |
-| Inline image grammar `[[img:file\|s\|m\|l]]` + renderer | tokens in question, answer and every option |
-| Media import: downscale ≤2560, WebP, SHA-256 dedupe | same image imported twice yields one file |
-| `.justquiz` export/import (zip, zip-slip rejection) | round-trip preserves bytes |
-| Session snapshot + continue game | restart resumes the same board |
+| Inline image grammar `[[img:file\|s\|m\|l]]` + renderer                        | tokens in question, answer and every option           |
+| Media import: downscale ≤2560, WebP, SHA-256 dedupe                            | same image imported twice yields one file             |
+| `.justquiz` export/import (zip, zip-slip rejection)                            | round-trip preserves bytes                            |
+| Session snapshot + continue game                                               | restart resumes the same board                        |
 
 ### Phase 3 — gameplay
 
-| Task | Acceptance |
-| --- | --- |
-| Board 1–10 × 1–10, ragged, scoring 100–1000 | same rules as Godot, covered by unit tests |
-| Question screen: text + choice, host verdict, reveal gate | reveal only on host action |
-| Results with ties, replay | ranking matches core tests |
-| Undo, host score adjust, early finish | each covered by a test |
+| Task                                                      | Acceptance                                 |
+| --------------------------------------------------------- | ------------------------------------------ |
+| Board 1–10 × 1–10, ragged, scoring 100–1000               | same rules as Godot, covered by unit tests |
+| Question screen: text + choice, host verdict, reveal gate | reveal only on host action                 |
+| Results with ties, replay                                 | ranking matches core tests                 |
+| Undo, host score adjust, early finish                     | each covered by a test                     |
 
 ### Phase 4 — presenter
 
-| Task | Acceptance |
-| --- | --- |
-| `BroadcastChannel` host/viewer, snapshot + patch + seq | viewer reconstructs state after reload |
-| Viewer tab: board, question, options, scores, results | no host controls, no answer before reveal |
-| Second-screen flow (popup + gesture fullscreen + screen picker where supported) | documented fallback when unsupported |
-| Playwright: two pages, host drives, viewer asserts | including "open viewer mid-question after reveal" |
+| Task                                                                            | Acceptance                                        |
+| ------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `BroadcastChannel` host/viewer, snapshot + patch + seq                          | viewer reconstructs state after reload            |
+| Viewer tab: board, question, options, scores, results                           | no host controls, no answer before reveal         |
+| Second-screen flow (popup + gesture fullscreen + screen picker where supported) | documented fallback when unsupported              |
+| Playwright: two pages, host drives, viewer asserts                              | including "open viewer mid-question after reveal" |
 
 ### Phase 5 — polish and release
 
-| Task | Acceptance |
-| --- | --- |
-| Playwright visual snapshots at 1280×720 and 1920×1080 | stable baselines in CI |
-| Accessibility pass (focus, contrast, keyboard) | axe clean, no keyboard traps |
-| Rebranding: name, icon, splash, `alxnko.dev` footer, domain | brand consistent, UI still serious |
-| Windows build + web deploy | installer and `quiz.alxnko.dev` live |
+| Task                                                        | Acceptance                           |
+| ----------------------------------------------------------- | ------------------------------------ |
+| Playwright visual snapshots at 1280×720 and 1920×1080       | stable baselines in CI               |
+| Accessibility pass (focus, contrast, keyboard)              | axe clean, no keyboard traps         |
+| Rebranding: name, icon, splash, `alxnko.dev` footer, domain | brand consistent, UI still serious   |
+| Windows build + web deploy                                  | installer and `quiz.alxnko.dev` live |
 
 ## 4. What carries over unchanged
 
@@ -156,15 +156,15 @@ Chosen after comparing a full-Rust Tauri app, a Tauri + Bun sidecar, and a
 shared-TypeScript design. The Rust layer stays deliberately tiny so agents almost
 never need to touch it after scaffolding.
 
-| Layer | Technology | Responsibility |
-| --- | --- | --- |
-| Shell | Tauri 2 (Rust) | Window creation, multi-monitor placement, portable storage commands |
-| App | React + TypeScript + Vite, run with **Bun** | Every screen, state, presenter sync, editor |
-| Styling | Tailwind + CSS custom properties | Quiet Stage tokens, light/dark, frosted panels |
-| Images | `createImageBitmap` + `OffscreenCanvas.convertToBlob({type:"image/webp"})` in a Web Worker | Downscale and WebP encode without Rust crates |
-| Bundles | `fflate` | `.justquiz` ZIP in ~8 KB, zip-slip checks in TypeScript |
-| Sync | `BroadcastChannel` | Operator ↔ audience windows and tabs |
-| Tests | Vitest + **Playwright** | Unit rules, real clicks, DOM geometry, screenshots |
+| Layer   | Technology                                                                                 | Responsibility                                                      |
+| ------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Shell   | Tauri 2 (Rust)                                                                             | Window creation, multi-monitor placement, portable storage commands |
+| App     | React + TypeScript + Vite, run with **Bun**                                                | Every screen, state, presenter sync, editor                         |
+| Styling | Tailwind + CSS custom properties                                                           | Quiet Stage tokens, light/dark, frosted panels                      |
+| Images  | `createImageBitmap` + `OffscreenCanvas.convertToBlob({type:"image/webp"})` in a Web Worker | Downscale and WebP encode without Rust crates                       |
+| Bundles | `fflate`                                                                                   | `.justquiz` ZIP in ~8 KB, zip-slip checks in TypeScript             |
+| Sync    | `BroadcastChannel`                                                                         | Operator ↔ audience windows and tabs                                |
+| Tests   | Vitest + **Playwright**                                                                    | Unit rules, real clicks, DOM geometry, screenshots                  |
 
 Rust surface (about 120 lines, written once):
 `get_storage_info`, `read_bytes`, `write_bytes_atomic` (tmp + rename + rollback),
