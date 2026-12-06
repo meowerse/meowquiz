@@ -50,6 +50,7 @@ Both `Saves.import_media(quiz_id, source_path)` and `Saves.import_background(sou
 - `Saves.load_background_texture(filename) -> Texture2D`
 
 Behavior:
+
 - Validates `quiz_id` and bare `filename` before touching disk; invalid names return `null`.
 - Checks `FileAccess.file_exists(path)` before reading so missing files return `null` cleanly with zero engine errors.
 - Decoded `ImageTexture` instances are stored in an in-memory **32-entry LRU cache** (`MediaStore.MAX_CACHE_ENTRIES = 32`).
@@ -121,12 +122,12 @@ Security and integrity checks run **before** any file is written to disk:
 
 Measured on Windows (Godot 4.7.2 console, headless):
 
-| Operation | Measured Time | Notes |
-| :--- | ---: | :--- |
-| 50 image imports (`512×384` PNG → WebP) | **1,681.52 ms** | ~33.63 ms/image (decode + WebP encode + SHA-256 + atomic write) |
-| 100 media texture cache hits | **1.99 ms** | ~19.86 µs/hit (in-memory LRU hit) |
-| `.justquiz` export (25 questions + 10 images, `8,131 B`) | **11.14 ms** | Includes ref scan, ZIP pack, atomic rename |
-| `.justquiz` import (25 questions + 10 images, `8,131 B`) | **24.94 ms** | Includes Zip-Slip check, image decode validation, staged commit |
+| Operation                                                |   Measured Time | Notes                                                           |
+| :------------------------------------------------------- | --------------: | :-------------------------------------------------------------- |
+| 50 image imports (`512×384` PNG → WebP)                  | **1,681.52 ms** | ~33.63 ms/image (decode + WebP encode + SHA-256 + atomic write) |
+| 100 media texture cache hits                             |     **1.99 ms** | ~19.86 µs/hit (in-memory LRU hit)                               |
+| `.justquiz` export (25 questions + 10 images, `8,131 B`) |    **11.14 ms** | Includes ref scan, ZIP pack, atomic rename                      |
+| `.justquiz` import (25 questions + 10 images, `8,131 B`) |    **24.94 ms** | Includes Zip-Slip check, image decode validation, staged commit |
 
 Run verification with:
 

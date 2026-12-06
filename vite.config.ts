@@ -1,8 +1,50 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   plugins: [react()],
   server: { port: 5173 },
   preview: { port: 4173, host: "127.0.0.1" },
+  test: {
+    include: ["src/**/*.test.ts"],
+    environment: "node",
+  },
+  lint: {
+    ignorePatterns: [
+      "dist/**",
+      "node_modules/**",
+      "src-tauri/target/**",
+      "src-tauri/gen/**",
+      "playwright-report/**",
+      "test-results/**",
+      "coverage/**",
+    ],
+    categories: { correctness: "error", suspicious: "error" },
+    rules: {
+      "no-explicit-any": "error",
+      "no-floating-promises": "error",
+      "no-misused-promises": "error",
+      "no-unsafe-assignment": "error",
+      "no-unsafe-call": "error",
+      "no-unsafe-member-access": "error",
+      "no-unsafe-return": "error",
+      "no-non-null-assertion": "error",
+      "no-console": "error",
+      eqeqeq: "error",
+      "no-var": "error",
+      "prefer-const": "error",
+    },
+    overrides: [
+      {
+        files: ["tools/**/*.ts", "scripts/**/*.mjs"],
+        rules: { "no-console": "off" },
+      },
+    ],
+  },
+  fmt: {
+    semi: true,
+    singleQuote: false,
+    printWidth: 100,
+    trailingComma: "all",
+  },
 });
