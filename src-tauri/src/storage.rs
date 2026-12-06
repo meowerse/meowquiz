@@ -104,7 +104,7 @@ pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "data".to_string());
-    let tmp = target.with_file_name(format!("{file_name}.tmp"));
+    let tmp = target.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
     {
         let mut file = fs::File::create(&tmp).map_err(|error| error.to_string())?;
         file.write_all(&bytes).map_err(|error| error.to_string())?;
@@ -114,7 +114,7 @@ pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
     if target.exists() {
         let backup = target.with_file_name(format!("{file_name}.bak"));
         let _ = fs::remove_file(&backup);
-        ## Copy, do not move: the live file must exist at every instant.
+        // Copy, do not move: the live file must exist at every instant.
         fs::copy(&target, &backup).map_err(|error| error.to_string())?;
         match fs::rename(&tmp, &target) {
             Ok(_) => {

@@ -35,7 +35,8 @@ for (const file of walk(join(ROOT, "src"))) {
     .replace(/\/\/.*$/gm, "");
   for (const match of text.matchAll(HEX)) {
     const line = text.slice(0, match.index ?? 0).split("\n").length;
-    if (ALLOW.test(text)) continue;
+    const lineText = text.split("\n")[line - 1] ?? "";
+    if (ALLOW.test(lineText)) continue;
     findings.push(`${file.replace(`${ROOT}\\`, "").replace(`${ROOT}/`, "")}:${line} ${match[0]}`);
   }
   for (const match of text.matchAll(FUNCS)) {

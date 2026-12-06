@@ -3,7 +3,7 @@ export function App() {
     <main className="app-shell" data-testid="app-shell">
       <header className="app-header">
         <span className="eyebrow">MEOWQUIZ</span>
-        <h1 className="display">Своя игра</h1>
+        <h1 className="display">MeowQuiz</h1>
         <p className="muted">Викторина для 2–5 команд. Выберите набор и начните игру.</p>
       </header>
       <section className="card">
