@@ -786,7 +786,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept=".png,.jpg,.jpeg,.webp,.bmp"
         className="visually-hidden"
         data-testid="question-image-input"
         onChange={(event) => void onFile(event)}

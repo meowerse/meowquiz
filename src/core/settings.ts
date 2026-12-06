@@ -61,10 +61,10 @@ export function normalizeSettings(raw: unknown): Settings {
     preset: "quiet",
     teamCount,
     reducedMotion: (input.reducedMotion ?? input.reduced_motion) === true,
-    lastQuizId:
-      typeof (input.lastQuizId ?? input.last_quiz_id) === "string"
-        ? ((input.lastQuizId ?? input.last_quiz_id) as string)
-        : "",
+    lastQuizId: (() => {
+      const value = input.lastQuizId ?? input.last_quiz_id;
+      return typeof value === "string" ? value : "";
+    })(),
     backgroundImage,
     backgroundDim,
     presenterFullscreen: (input.presenterFullscreen ?? input.presenter_fullscreen) === true,

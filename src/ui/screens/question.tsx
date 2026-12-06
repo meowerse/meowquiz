@@ -41,7 +41,7 @@ export function Question({
           onReveal();
           return;
         }
-        if (choice && /^[1-6]$/.test(event.key)) {
+        if (choice && /^[1-4]$/.test(event.key)) {
           event.preventDefault();
           onPick(Number(event.key) - 1);
         }

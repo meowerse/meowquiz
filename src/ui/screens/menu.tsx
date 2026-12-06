@@ -129,7 +129,7 @@ export function SettingsDialog({
         <input
           ref={backgroundInput}
           type="file"
-          accept="image/*"
+          accept=".png,.jpg,.jpeg,.webp,.bmp"
           className="visually-hidden"
           data-testid="background-input"
           onChange={(event) => void onBackground(event)}

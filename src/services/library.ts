@@ -10,6 +10,7 @@ import {
   summaryText,
   validateQuiz,
 } from "../core/quiz";
+import { refsFromQuiz } from "../core/rich-text";
 
 export interface QuizSummary {
   id: string;
@@ -154,6 +155,14 @@ export class QuizLibrary {
       throw error;
     }
 
+    try {
+      const keep = new Set(refsFromQuiz(saved));
+      for (const name of await this.storage.list(`${DATA_LAYOUT.media}/${id}`)) {
+        if (!keep.has(name)) await this.storage.remove(`${DATA_LAYOUT.media}/${id}/${name}`);
+      }
+    } catch {
+      // Pruning is best-effort; a failed orphan removal must not fail the save.
+    }
     if (copyMedia) {
       // Only delete a folder this save owns (the previous quiz, or an explicit
       // draft media id). Never delete another quiz's media.

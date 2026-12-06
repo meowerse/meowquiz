@@ -111,7 +111,7 @@ A feature is only "yes" above when a command proves it:
 
 ```bash
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
-bun test src         # rules, contracts, storage, bundles, latch (82 tests)
+bun test src         # rules, contracts, storage, bundles, latch (83 tests)
 bun run build        # production web build
 bunx playwright test # 32 two-window / axe / CSP / media / keyboard tests
 cargo test --manifest-path src-tauri/Cargo.toml   # 4 Rust storage tests
