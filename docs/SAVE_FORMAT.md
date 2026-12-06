@@ -75,7 +75,6 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
   "fullscreen": false,
   "last_quiz_id": "",
   "panel_opacity": 0.96,
-  "presenter_enabled": false,
   "presenter_fullscreen": true,
   "presenter_screen": -1,
   "reduced_motion": false,
@@ -94,7 +93,6 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - `background_dim`: clamped to `[0.0, 0.85]` (default `0.35`).
 - `ui_scale`: clamped to `[0.8, 1.4]` (default `1.0`).
 - `team_count`: clamped to `[2, 5]` (default `2`).
-- `presenter_enabled`: `bool` (default `false`); `presenter_screen`: `int` (`-1` = auto, clamped `[-1, 32]`); `presenter_fullscreen`: `bool` (default `true`).
 - `window_size`: `[w, h]` clamped to `[960, 540]..[7680, 4320]` (default `[1280, 720]`).
 - `window_position`: `[x, y]` (`[-1, -1]` = center; supports negative multi-monitor coordinates within `[-16384, 16384]`).
 - `reduced_motion`: `bool` (default `false`).

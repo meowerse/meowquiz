@@ -1,0 +1,27 @@
+/** Storage boundary. UI never touches the filesystem; it uses this adapter. */
+
+export interface StorageInfo {
+  root: string;
+  portable: boolean;
+  fallback: boolean;
+}
+
+export interface StorageAdapter {
+  info(): Promise<StorageInfo>;
+  readText(path: string): Promise<string | null>;
+  writeTextAtomic(path: string, contents: string): Promise<void>;
+  readBytes(path: string): Promise<Uint8Array | null>;
+  writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void>;
+  remove(path: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  list(path: string): Promise<string[]>;
+  openFolder(): Promise<void>;
+}
+
+export const DATA_LAYOUT = {
+  settings: "settings.json",
+  quizzes: "quizzes",
+  media: "media",
+  backgrounds: "backgrounds",
+  session: "session.json",
+} as const;

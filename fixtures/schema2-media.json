@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "id": "media-demo",
+  "title": "Демо с картинками",
+  "version": "1.0.0",
+  "themes": [
+    {
+      "name": "История",
+      "questions": [
+        {
+          "type": "text",
+          "text": "Кто изображён на портрете? [[img:0123456789abcdef01234567.webp|m]]",
+          "answer": "Пётр I",
+          "options": [],
+          "correct": -1
+        },
+        {
+          "type": "choice",
+          "text": "Выберите флаг России",
+          "answer": "",
+          "options": [
+            "[[img:fedcba9876543210fedcba98.webp]]",
+            "Флаг США",
+            "Флаг Франции",
+            "Флаг Японии"
+          ],
+          "correct": 0
+        }
+      ]
+    }
+  ]
+}
