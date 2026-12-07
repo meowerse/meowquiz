@@ -15,6 +15,23 @@ function seeded(): MemoryStorage {
   return storage;
 }
 
+function backupArchiveWith(files: string[]): Uint8Array {
+  return zipSync({
+    "backup.json": [
+      strToU8(
+        JSON.stringify({
+          format: "meowquiz.backup",
+          format_version: 1,
+          created_at: "2026-01-01",
+          files,
+        }),
+      ),
+      { level: 6 },
+    ],
+    "quizzes/a.json": [strToU8("{}"), { level: 6 }],
+  });
+}
+
 describe("portable backup", () => {
   test("round-trips quizzes, media, wallpaper, settings and the session", async () => {
     const source = seeded();
@@ -128,6 +145,21 @@ describe("portable backup", () => {
       ],
     });
     await expect(restoreBackup(target, manifestFile)).rejects.toThrow("backup.json не может быть");
+    expect(target.files.size).toBe(0);
+  });
+
+  test("rejects duplicate, case-only and oversized manifests before writing", async () => {
+    const target = new MemoryStorage();
+    await expect(
+      restoreBackup(target, backupArchiveWith(["quizzes/a.json", "quizzes/a.json"])),
+    ).rejects.toThrow("Повторяющийся файл");
+    await expect(
+      restoreBackup(target, backupArchiveWith(["quizzes/a.json", "quizzes/A.json"])),
+    ).rejects.toThrow("регистром");
+    const tooMany = Array.from({ length: 6001 }, () => "quizzes/a.json");
+    await expect(restoreBackup(target, backupArchiveWith(tooMany))).rejects.toThrow(
+      "слишком много файлов",
+    );
     expect(target.files.size).toBe(0);
   });
 

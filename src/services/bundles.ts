@@ -9,6 +9,7 @@ import type { QuizLibrary } from "./library";
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_MEDIA = 16 * 1024 * 1024;
 const MAX_ARCHIVE = 64 * 1024 * 1024;
+const MAX_ENTRIES = 400;
 const MEDIA_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
 
 interface Manifest {
@@ -124,10 +125,25 @@ export async function importQuizBundle(
     throw new Error("Архив пустой или слишком большой");
   }
   let files: Record<string, Uint8Array>;
+  let seen = 0;
+  let count = 0;
   try {
-    files = unzipSync(archive);
-  } catch {
-    throw new Error("Не удалось прочитать ZIP-архив");
+    // Central-directory filter: a tiny deflate bomb cannot allocate past the
+    // archive cap before the size checks below run.
+    files = unzipSync(archive, {
+      filter: (file) => {
+        count += 1;
+        seen += file.originalSize;
+        if (count > MAX_ENTRIES) throw new Error("В архиве слишком много файлов");
+        if (file.originalSize > MAX_ARCHIVE || seen > MAX_ARCHIVE) {
+          throw new Error("Архив слишком большой после распаковки");
+        }
+        return true;
+      },
+    });
+  } catch (error) {
+    if (error instanceof Error && /Архив|архиве/.test(error.message)) throw error;
+    throw new Error("Не удалось прочитать ZIP-архив", { cause: error });
   }
 
   let total = 0;

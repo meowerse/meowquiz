@@ -6,6 +6,15 @@ import { MemoryStorage } from "./memory";
 
 const encoder = new TextEncoder();
 
+class FlakyStorage extends MemoryStorage {
+  failMedia = true;
+
+  override async writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void> {
+    if (this.failMedia && path.startsWith("media/_con/")) throw new Error("disk full");
+    await super.writeBytesAtomic(path, bytes);
+  }
+}
+
 function put(storage: MemoryStorage, path: string, value: unknown): void {
   storage.files.set(
     path,
@@ -130,6 +139,56 @@ describe("legacy Godot import", () => {
       (legacy.themes as Array<{ questions: Array<{ type: string }> }>)[0]?.questions[0]?.type,
     ).toBe("choice");
     expect(storage.files.get("quizzes/broken.json")).toEqual(encoder.encode("{oops"));
+  });
+
+  test("copies media before writing so a failed copy can be retried", async () => {
+    const storage = new FlakyStorage();
+    put(storage, "con.json", LEGACY_DICT);
+    storage.files.set("media/con/pic.webp", new Uint8Array([7]));
+
+    const first = await migrateLegacyData(storage);
+    expect(first.imported).toEqual([]);
+    expect(storage.files.has("quizzes/_con.json")).toBe(false);
+    expect(storage.files.has("con.json")).toBe(true);
+
+    storage.failMedia = false;
+    const second = await migrateLegacyData(storage);
+    expect(second.imported).toEqual(["_con"]);
+    expect(second.mediaCopied).toEqual(["_con"]);
+    expect(storage.files.get("media/_con/pic.webp")).toEqual(new Uint8Array([7]));
+    expect(storage.files.has("_legacy_backup/con.json")).toBe(true);
+  });
+
+  test("rewriting a sanitised filename also moves its media folder", async () => {
+    const storage = new MemoryStorage();
+    storage.files.set(
+      "quizzes/con.json",
+      encoder.encode(
+        JSON.stringify(
+          {
+            schema: 2,
+            title: "Con",
+            version: "1.0.0",
+            themes: [
+              {
+                name: "Тема",
+                questions: [{ type: "text", text: "Вопрос", answer: "Ответ" }],
+              },
+            ],
+          },
+          null,
+          2,
+        ),
+      ),
+    );
+    storage.files.set("media/con/pic.webp", new Uint8Array([9, 9]));
+
+    const report = await migrateLegacyData(storage);
+    expect(report.rewritten).toEqual(["con"]);
+    expect(report.mediaCopied).toEqual(["_con"]);
+    expect(storage.files.get("media/_con/pic.webp")).toEqual(new Uint8Array([9, 9]));
+    expect(storage.files.get("media/con/pic.webp")).toEqual(new Uint8Array([9, 9]));
+    expect(readJson(storage, "quizzes/con.json").title).toBe("Con");
   });
 
   test("keeps media next to a schema-2 flat quiz and preserves inline tokens", async () => {

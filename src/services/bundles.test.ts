@@ -167,4 +167,14 @@ describe(".justquiz bundles", () => {
     expect(await storage.list("media")).toEqual([]);
     expect(quiz.title).toBe("Битый");
   });
+
+  test("rejects an archive with too many entries before reading them", async () => {
+    const entries: Record<string, Uint8Array> = {};
+    for (let index = 0; index < 401; index += 1) {
+      entries[`f${index}.json`] = strToU8("{}");
+    }
+    await expect(
+      importQuizBundle(new MemoryStorage(), new QuizLibrary(new MemoryStorage()), zipSync(entries)),
+    ).rejects.toThrow("слишком много файлов");
+  });
 });

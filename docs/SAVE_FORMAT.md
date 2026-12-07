@@ -128,7 +128,7 @@ Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent
    - If `<storage_root>/settings.json` does not exist and `user://settings.json` exists, imports and upgrades it.
    - If `<storage_root>/quizzes/` contains no `.json` files yet, imports all structurally valid `user://quizzes/*.json` files in compact schema-2 format. Original `user://` files are left untouched.
 2. **Legacy flat `./data` directories** (portable root `<storage_root>` itself, plus executable-dir `./data` and `res://data`):
-   - Converts flat `<dir>/<id>.json` (old game layout) to `<storage_root>/quizzes/<id>.json` (skipping `settings.json` and any existing target quiz).
+   - Converts flat `<dir>/<id>.json` (old game layout) to `<storage_root>/quizzes/<id>.json` (skipping `settings.json`, `session.json`, `backup.json`, `manifest.json`, `quiz.json` and any existing target; bundle-looking names are reported as skipped).
    - Converts `<dir>/settings` or `<dir>/settings.json` into `<storage_root>/settings.json` when the target does not exist yet.
    - When migrating flat files located directly inside the active portable root (`<storage_root>`), moves the legacy source file into `<storage_root>/_legacy_backup/` **only after** the converted target file is written successfully.
 

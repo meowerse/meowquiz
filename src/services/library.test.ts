@@ -59,6 +59,20 @@ describe("quiz library", () => {
     expect(await library.list()).toHaveLength(2);
   });
 
+  test("a maximum-length title still gets a unique collision suffix", async () => {
+    const library = new QuizLibrary(new MemoryStorage());
+    const longTitle = "ж".repeat(80);
+    const first = await library.save(quizWithImage(longTitle));
+    const second = await library.save(quizWithImage(longTitle));
+    expect(second.id).not.toBe(first.id);
+    expect(second.id.length).toBeLessThanOrEqual(80);
+    expect(second.quiz.title.endsWith("(2)")).toBe(true);
+    const third = await library.save(quizWithImage(longTitle));
+    expect(third.id).not.toBe(first.id);
+    expect(third.id).not.toBe(second.id);
+    expect(await library.list()).toHaveLength(3);
+  });
+
   test("renaming moves media and removes the old file", async () => {
     const storage = new MemoryStorage();
     const library = new QuizLibrary(storage);

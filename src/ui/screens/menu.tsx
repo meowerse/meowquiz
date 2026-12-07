@@ -372,17 +372,19 @@ export function SettingsDialog({
                   нажмите «На весь экран».
                 </p>
               )}
-              <Switch
-                checked={settings.presenterFullscreen}
-                onChange={(value) => onChange({ ...settings, presenterFullscreen: value })}
-                label="Открывать на весь экран"
-                hint={
-                  monitors.length > 1
-                    ? "Рекомендуется, когда проектор на втором экране"
-                    : "Сработает, когда подключён второй экран"
-                }
-                testId="presenter-fullscreen"
-              />
+              {native ? (
+                <Switch
+                  checked={settings.presenterFullscreen}
+                  onChange={(value) => onChange({ ...settings, presenterFullscreen: value })}
+                  label="Открывать на весь экран"
+                  hint={
+                    monitors.length > 1
+                      ? "Рекомендуется, когда проектор на втором экране"
+                      : "Сработает, когда подключён второй экран"
+                  }
+                  testId="presenter-fullscreen"
+                />
+              ) : null}
             </section>
 
             <section className="settings-section" aria-labelledby="settings-background">

@@ -16,14 +16,6 @@ import type { QuizLibrary } from "./library";
  * `_legacy_backup/` only after the converted file is safely written.
  */
 export const LEGACY_BACKUP_DIR = "_legacy_backup";
-const SKIP_FILES = new Set([
-  "settings.json",
-  "settings",
-  "session.json",
-  "backup.json",
-  "manifest.json",
-  "quiz.json",
-]);
 const MAX_LEGACY_FILE = 8 * 1024 * 1024;
 
 export interface LegacyReport {
@@ -130,7 +122,15 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
 
   for (const name of names) {
     const lower = name.toLowerCase();
-    if (SKIP_FILES.has(lower) || !lower.endsWith(".json")) continue;
+    // Canonical root files and the extension-less legacy settings are handled
+    // above or by the app itself, not as quizzes.
+    if (lower === "settings.json" || lower === "settings" || lower === "session.json") continue;
+    if (!lower.endsWith(".json")) continue;
+    if (lower === "backup.json" || lower === "manifest.json" || lower === "quiz.json") {
+      // Almost always an unpacked bundle, but report it instead of hiding it.
+      report.skipped.push(name);
+      continue;
+    }
     const sourceId = makeId(name.slice(0, -5));
     if (!sourceId) continue;
     const target = `${DATA_LAYOUT.quizzes}/${sourceId}.json`;
@@ -152,10 +152,9 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
         report.skipped.push(name);
         continue;
       }
-      await storage.writeTextAtomic(target, serializeQuizText(quiz));
 
-      // Old layouts already store media under `media/<filename id>`; only copy
-      // when sanitising changed the folder name.
+      // Copy media before writing the JSON: a failed copy must leave no target,
+      // so the next boot retries instead of locking in a broken quiz.
       const originalId = name.slice(0, -5);
       if (originalId !== sourceId) {
         const sourceMedia = `${DATA_LAYOUT.media}/${originalId}`;
@@ -164,6 +163,7 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
           report.mediaCopied.push(sourceId);
         }
       }
+      await storage.writeTextAtomic(target, serializeQuizText(quiz));
       await archive(storage, name, report);
       report.imported.push(sourceId);
     } catch {
@@ -184,15 +184,26 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
       quizNames.map(async (name) => {
         const id = name.slice(0, -5);
         const path = `${DATA_LAYOUT.quizzes}/${name}`;
+        const targetId = makeId(id);
         try {
           const text = await storage.readText(path);
-          // Fast path: our own compact writer always starts with a sorted
-          // schema key and has no newlines, so untouched libraries cost no parse.
-          if (text !== null && text.startsWith('{"schema":2') && !text.includes("\n")) return;
           const raw = parseJson(text);
           if (raw === null) return;
-          const quiz = { ...cloneQuiz(parseQuiz(raw, makeId(id))), id: makeId(id) };
-          if (!quiz.title.trim()) quiz.title = makeId(id);
+          // A sanitised filename (e.g. `con`) must own the same media folder
+          // the runtime id will look up.
+          if (targetId !== id) {
+            const sourceMedia = `${DATA_LAYOUT.media}/${id}`;
+            const targetMedia = `${DATA_LAYOUT.media}/${targetId}`;
+            if (
+              (await storage.list(targetMedia)).length === 0 &&
+              (await storage.list(sourceMedia)).length > 0
+            ) {
+              await copyMediaTree(storage, sourceMedia, targetMedia);
+              report.mediaCopied.push(targetId);
+            }
+          }
+          const quiz = { ...cloneQuiz(parseQuiz(raw, targetId)), id: targetId };
+          if (!quiz.title.trim()) quiz.title = targetId;
           if (validateStructure(quiz).length > 0) return;
           const canonical = serializeQuizText(quiz);
           if (canonical !== text) {

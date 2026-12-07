@@ -132,9 +132,9 @@ A feature is only "yes" above when a command proves it:
 
 ```bash
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
-bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (109 tests)
+bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (114 tests)
 bun run build        # production web build
 bunx playwright test # 48 two-window / split cockpit / legacy / axe / CSP / media / keyboard tests
-cargo test --manifest-path src-tauri/Cargo.toml   # 4 Rust storage tests
+cargo test --manifest-path src-tauri/Cargo.toml   # 5 Rust tests (storage, monitors, atomic writes)
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 ```

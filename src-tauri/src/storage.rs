@@ -1,12 +1,18 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::sync::OnceLock;
 
 /// Serializes native viewer creation so a double click cannot build two
 /// windows with the same label and orphan the first one.
 static VIEWER_OPENING: AtomicBool = AtomicBool::new(false);
+
+/// Every atomic write takes this lock: two settings writes (or a backup restore
+/// overlapping a settings write) must never race on the same target.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use serde::Serialize;
 
@@ -139,9 +145,9 @@ pub fn read_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// Write to `<name>.<pid>.tmp`, fsync, then swap into place. The previous file
-/// is copied to `.bak` first so a failed swap never destroys the only copy.
-/// Every error path removes the temp file.
+/// Write to `<name>.<pid>.<seq>.tmp`, fsync, then swap into place. The previous
+/// file is copied to a per-write `.bak` first so a failed swap never destroys
+/// the only copy. Every error path removes the temp file.
 #[tauri::command]
 pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
     let (root, _, _) = data_root();
@@ -150,11 +156,22 @@ pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
 
+    // One writer at a time; concurrent restores and debounced settings saves are
+    // both normal and must not observe each other's half-written temp file.
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+
     let file_name = target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "data".to_string());
-    let tmp = target.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
+    let stamp = format!(
+        "{}.{}",
+        std::process::id(),
+        WRITE_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    let tmp = target.with_file_name(format!("{file_name}.{stamp}.tmp"));
 
     let write_result = (|| -> Result<(), String> {
         let mut file = fs::File::create(&tmp).map_err(|error| error.to_string())?;
@@ -167,7 +184,7 @@ pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
     }
 
     if target.exists() {
-        let backup = target.with_file_name(format!("{file_name}.bak"));
+        let backup = target.with_file_name(format!("{file_name}.{stamp}.bak"));
         let _ = fs::remove_file(&backup);
         if let Err(error) = fs::copy(&target, &backup) {
             let _ = fs::remove_file(&tmp);

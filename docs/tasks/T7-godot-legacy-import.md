@@ -32,7 +32,10 @@
 
 - `bun test src/services/legacy.test.ts`: array/dict conversion, media
   preservation, settings migration, idempotence, no overwrite, corrupt/invalid
-  files untouched, editor import.
+  files untouched, editor import, media copied before the quiz write with a
+  retry after a failed copy, and sanitised `quizzes/` ids moving their media.
+- `bun test src/services/bundles.test.ts`: `.justquiz` entry-count guard rejects
+  a bomb before decompression.
 - `e2e/legacy.spec.ts`: browser IndexedDB flat files imported on reload, notice,
   archive key, light theme, playable quiz; editor import of a single JSON.
 - Media tokens survive the rewrite; old `.justquiz` bundles continue to import.

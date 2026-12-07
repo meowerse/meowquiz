@@ -192,7 +192,7 @@ export async function restoreBackup(
       },
     });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Архив")) throw error;
+    if (error instanceof Error && /Архив|архиве/.test(error.message)) throw error;
     throw new Error("Не удалось прочитать ZIP-архив", { cause: error });
   }
   const names = Object.keys(files);
@@ -202,6 +202,18 @@ export async function restoreBackup(
   if (!manifestBytes) throw new Error("В архиве нет backup.json");
   const manifest = parseManifest(manifestBytes);
   const declared = new Set(manifest.files);
+  if (manifest.files.length > MAX_ENTRIES) throw new Error("В копии слишком много файлов");
+  const exact = new Set<string>();
+  const lowered = new Set<string>();
+  for (const name of manifest.files) {
+    if (exact.has(name)) throw new Error(`Повторяющийся файл: ${name}`);
+    exact.add(name);
+    const key = name.toLowerCase();
+    // Cross-platform restore: two names differing only by case would silently
+    // collapse into one file on Windows/macOS.
+    if (lowered.has(key)) throw new Error(`Пути различаются только регистром: ${name}`);
+    lowered.add(key);
+  }
 
   // Validate every declared file (and its path) before the first write so a
   // corrupt archive can never leave a partially restored library.

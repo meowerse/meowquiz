@@ -1,6 +1,6 @@
 import type { Quiz } from "../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
-import { makeId } from "../core/ids";
+import { makeId, MAX_ID_LENGTH } from "../core/ids";
 import {
   cloneQuiz,
   createDemoQuiz,
@@ -111,9 +111,17 @@ export class QuizLibrary {
     let id = makeId(title);
     let suffix = 2;
     while (id.toLowerCase() !== previous.toLowerCase() && (await this.exists(id))) {
-      title = `${baseTitle} (${suffix})`;
+      // A plain `title (n)` can truncate back to the same 80-char id forever;
+      // reserve room for the suffix so every attempt is a new filename.
+      const tail = ` (${suffix})`;
+      const stem =
+        baseTitle.length > MAX_ID_LENGTH - tail.length
+          ? baseTitle.slice(0, MAX_ID_LENGTH - tail.length).trimEnd()
+          : baseTitle;
+      title = `${stem}${tail}`;
       id = makeId(title);
       suffix += 1;
+      if (suffix > 10_000) throw new Error("Не удалось подобрать имя набора");
     }
 
     const saved: Quiz = { ...cloneQuiz(quiz), id, title };
