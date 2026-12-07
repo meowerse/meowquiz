@@ -501,6 +501,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         onChange={updateSettings}
         onToggleViewer={openProjector}
         onRestored={reloadWorkspace}
+        onBeforeRestore={() => writes.current}
         onClose={() => setSettingsOpen(false)}
       />
     </ServicesProvider>

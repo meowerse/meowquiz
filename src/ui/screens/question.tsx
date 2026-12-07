@@ -183,7 +183,14 @@ export function Question({
           {session.currentTeam ? (
             <span className="turn-chip turn-chip-inline">{session.currentTeam.name}</span>
           ) : null}
-          <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
+          <IconButton
+            name="monitor"
+            label="Проектор"
+            onClick={(event) => {
+              event.currentTarget.blur();
+              onOpenViewer();
+            }}
+          />
         </div>
       </header>
 

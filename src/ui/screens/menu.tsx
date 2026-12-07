@@ -114,6 +114,7 @@ export function SettingsDialog({
   onChange,
   onToggleViewer,
   onRestored,
+  onBeforeRestore,
   onClose,
 }: {
   open: boolean;
@@ -123,6 +124,8 @@ export function SettingsDialog({
   onChange: (settings: Settings) => void;
   onToggleViewer: () => void;
   onRestored: () => Promise<void>;
+  /** Flush queued session writes before the archive replaces session.json. */
+  onBeforeRestore: () => Promise<void>;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -215,6 +218,7 @@ export function SettingsDialog({
     setMessage("");
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      await onBeforeRestore();
       const result = await restoreBackup(storage, bytes);
       await onRestored();
       setMessage(
