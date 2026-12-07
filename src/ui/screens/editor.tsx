@@ -620,6 +620,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   icon="chevronLeft"
                   disabled={activeTheme === 0}
                   onClick={() => {
+                    lastTarget.current = null;
                     const themes = moveItem(draft.themes, activeTheme, -1);
                     updateDraft({ ...draft, themes });
                     setActiveTheme(Math.max(0, activeTheme - 1));
@@ -632,6 +633,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   icon="chevronRight"
                   disabled={activeTheme >= draft.themes.length - 1}
                   onClick={() => {
+                    lastTarget.current = null;
                     const themes = moveItem(draft.themes, activeTheme, 1);
                     updateDraft({ ...draft, themes });
                     setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
@@ -710,6 +712,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             label="Выше"
                             disabled={questionIndex === 0}
                             onClick={() => {
+                              lastTarget.current = null;
                               setDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
@@ -729,6 +732,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             label="Ниже"
                             disabled={questionIndex >= theme.questions.length - 1}
                             onClick={() => {
+                              lastTarget.current = null;
                               setDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
@@ -752,6 +756,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                 title: "Удалить вопрос?",
                                 message: `${label} будет удалён.`,
                                 run: () => {
+                                  lastTarget.current = null;
                                   updateDraft({
                                     ...draft,
                                     themes: draft.themes.map((item, index) =>
