@@ -23,12 +23,21 @@ describe("settings", () => {
     expect(normalizeSettings({ backgroundDim: 0.1 }).backgroundDim).toBe(0.5);
     expect(normalizeSettings({ backgroundDim: 9 }).backgroundDim).toBe(0.85);
     expect(normalizeSettings({ presenterFullscreen: true }).presenterFullscreen).toBe(true);
-    expect(normalizeSettings({ presenterFullscreen: false }).presenterFullscreen).toBe(false);
+    expect(
+      normalizeSettings({ presenterFullscreen: false, presenterFullscreenMigrated: true })
+        .presenterFullscreen,
+    ).toBe(false);
+    // Old false values predate the fullscreen default and are migrated once.
+    expect(normalizeSettings({ presenterFullscreen: false }).presenterFullscreen).toBe(true);
     expect(normalizeSettings({ presenterMonitor: 2 }).presenterMonitor).toBe(2);
     expect(normalizeSettings({ presenterMonitor: -5 }).presenterMonitor).toBe(-1);
     expect(normalizeSettings({ presenterMonitor: 99 }).presenterMonitor).toBe(15);
     expect(normalizeSettings({ presenterMonitor: 1.5 }).presenterMonitor).toBe(-1);
-    expect(normalizeSettings({ presenter_fullscreen: false }).presenterFullscreen).toBe(false);
+    expect(normalizeSettings({ presenter_fullscreen: false }).presenterFullscreen).toBe(true);
+    expect(
+      normalizeSettings({ presenter_fullscreen: false, presenter_fullscreen_migrated: true })
+        .presenterFullscreen,
+    ).toBe(false);
     expect(normalizeSettings({ presenter_screen: 2 }).presenterMonitor).toBe(2);
     expect(normalizeSettings({ presenter_screen: 40 }).presenterMonitor).toBe(15);
     expect(normalizeSettings({ color: { r: 0.1, g: 0.2, b: 0.3 } }).backgroundColor).toBe(

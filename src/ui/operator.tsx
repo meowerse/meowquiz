@@ -14,9 +14,14 @@ import {
   importGodotUserData,
   isMainWindowFullscreen,
   isMainWindowMaximized,
+  isMainWindowMinimized,
   isTauri,
+  isViewerFullscreen,
   isViewerOpen,
+  listMonitors,
+  openViewer,
   prefersDark,
+  setViewerFullscreen,
   setWindowGeometry,
   toggleFullscreen,
   toggleViewer,
@@ -223,12 +228,20 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     if (!isTauri()) return undefined;
     let active = true;
     const timer = globalThis.setInterval(() => {
-      void isViewerOpen().then((open) => {
+      void (async () => {
+        const open = await isViewerOpen();
         if (!active) return;
         // The native window is authoritative on Windows: BroadcastChannel may
         // not deliver viewer->host pings across separate WebView2 windows.
         setViewerConnected(open);
-      });
+        if (!open) return;
+        const monitors = await listMonitors();
+        // Unplugging the second display must not leave the projector covering
+        // the operator on a single screen.
+        if (active && monitors.length === 1 && (await isViewerFullscreen())) {
+          await setViewerFullscreen(false);
+        }
+      })();
     }, 2500);
     return () => {
       active = false;
@@ -258,6 +271,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       void (async () => {
         if (await isMainWindowFullscreen()) return;
         if (await isMainWindowMaximized()) return;
+        if (await isMainWindowMinimized()) return;
         const geometry = await getWindowGeometry();
         if (!active || !geometry) return;
         const key = `${geometry.width}x${geometry.height}@${geometry.x},${geometry.y}`;
@@ -315,6 +329,28 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       setNotice({ message: messageOf(error), tone: "danger" }),
     );
   };
+
+  // Fullscreen/monitor changes from Settings apply to an already open projector,
+  // without re-applying (and flashing) when a viewer merely connects.
+  const lastProjectorSettings = useRef({
+    fullscreen: settings.presenterFullscreen,
+    monitor: settings.presenterMonitor,
+  });
+  useEffect(() => {
+    const previous = lastProjectorSettings.current;
+    const changed =
+      previous.fullscreen !== settings.presenterFullscreen ||
+      previous.monitor !== settings.presenterMonitor;
+    lastProjectorSettings.current = {
+      fullscreen: settings.presenterFullscreen,
+      monitor: settings.presenterMonitor,
+    };
+    if (!changed || !viewerConnected || !isTauri()) return;
+    void openViewer({
+      fullscreen: settings.presenterFullscreen,
+      monitor: settings.presenterMonitor,
+    }).catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
+  }, [settings.presenterFullscreen, settings.presenterMonitor, viewerConnected]);
 
   /** Re-reads everything after a backup restore (or a manual data change). */
   const reloadWorkspace = async (): Promise<void> => {

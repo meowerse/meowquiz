@@ -91,6 +91,16 @@ export async function isMainWindowMaximized(): Promise<boolean> {
   }
 }
 
+export async function isMainWindowMinimized(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    return await invoke<boolean>("window_is_minimized", { label: "main" });
+  } catch {
+    return false;
+  }
+}
+
 export interface GodotImportSummary {
   projects: number;
   quizzes: number;
@@ -136,6 +146,8 @@ export async function openViewer(options: ViewerOptions = {}): Promise<void> {
   const opened = globalThis.open(url.toString(), "meowquiz-viewer", "popup,width=1280,height=720");
   if (!opened) throw new Error("Браузер заблокировал окно зрителей — разрешите всплывающие окна");
   browserViewer = opened;
+  // The host keeps operating the board; do not leave focus on the projector.
+  globalThis.focus();
 }
 
 export async function closeViewer(): Promise<void> {
