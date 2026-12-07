@@ -2754,3 +2754,206 @@ input[type="range"] {
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }
+
+.editor-screen.is-drop-target {
+  outline: 2px dashed var(--control);
+  outline-offset: -8px;
+}
+
+.editor-screen textarea.input {
+  min-height: 56px;
+  resize: vertical;
+}
+
+/* ------------------------------------------------- parity settings: v0.4 */
+
+html {
+  zoom: var(--ui-scale, 1);
+}
+
+:root {
+  --panel-opacity: 0.96;
+  --panel-raised: color-mix(in srgb, var(--raised) calc(var(--panel-opacity) * 100%), transparent);
+  --panel-surface: color-mix(
+    in srgb,
+    var(--surface) calc(var(--panel-opacity) * 100%),
+    transparent
+  );
+}
+
+.card {
+  background-color: var(--panel-surface);
+}
+
+.dialog-panel,
+.settings-header,
+.settings-footer,
+.notice,
+.host-rail {
+  background-color: var(--panel-raised);
+}
+
+.card-soft {
+  background-color: color-mix(
+    in srgb,
+    var(--sunken) calc(var(--panel-opacity) * 100%),
+    transparent
+  );
+}
+
+.card-accent {
+  background-color: color-mix(in srgb, var(--accent) 8%, var(--panel-surface));
+}
+
+.host-card {
+  background-color: color-mix(in srgb, var(--accent) 6%, var(--panel-surface));
+}
+
+.timer-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.timer-chip.is-finished {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--line));
+  color: var(--danger);
+}
+
+.viewer-status-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.viewer-timer {
+  min-height: 40px;
+  font-size: calc(clamp(14px, 1.1vw, 20px) * var(--presenter-scale, 1));
+}
+
+.host-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 9%, var(--sunken));
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.host-notes span {
+  color: var(--warning);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.stats-grid div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+
+.stats-grid dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stats-grid dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.background-preview-hint {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--scrim);
+  color: var(--text);
+  font-size: 11px;
+  opacity: 0.75;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.background-preview.is-dragging {
+  border-color: var(--control);
+  outline: 2px dashed var(--control);
+  outline-offset: -4px;
+}
+
+/* Projector type scale mirrors Godot's presenter_scale. */
+.viewer .question-text {
+  font-size: calc(clamp(32px, 4vw, 76px) * var(--presenter-scale, 1));
+}
+
+.viewer .question-stage > .eyebrow {
+  font-size: calc(clamp(13px, 1vw, 18px) * var(--presenter-scale, 1));
+}
+
+.viewer .answer-text {
+  font-size: calc(clamp(28px, 3.4vw, 52px) * var(--presenter-scale, 1));
+}
+
+.viewer .option-card {
+  min-height: calc(84px * var(--presenter-scale, 1));
+  font-size: calc(clamp(20px, 2vw, 30px) * var(--presenter-scale, 1));
+}
+
+.viewer .scoreboard-name,
+.viewer .scoreboard-score {
+  font-size: calc(clamp(14px, 1.1vw, 20px) * var(--presenter-scale, 1));
+}
+
+.viewer .turn-chip {
+  font-size: calc(clamp(13px, 1vw, 17px) * var(--presenter-scale, 1));
+}
+
+.viewer .verdict-award {
+  font-size: calc(clamp(72px, 11vw, 148px) * var(--presenter-scale, 1));
+}
+
+.viewer .verdict-mark {
+  width: calc(clamp(120px, 16vw, 180px) * var(--presenter-scale, 1));
+  height: calc(clamp(120px, 16vw, 180px) * var(--presenter-scale, 1));
+}
+
+.viewer-display {
+  font-size: calc(clamp(40px, 6vw, 80px) * var(--presenter-scale, 1));
+}

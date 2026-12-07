@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_SETTINGS, normalizeSettings, resolveThemeMode } from "./settings";
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  resolveThemeMode,
+  serializeSettings,
+} from "./settings";
 
 describe("settings", () => {
   test("normalizes partial and legacy input with defaults", () => {
@@ -69,6 +74,35 @@ describe("settings", () => {
       accentColor: "",
       backgroundColor: "",
     });
+  });
+
+  test("normalizes parity settings and window geometry", () => {
+    expect(normalizeSettings({ panel_opacity: 0.2 }).panelOpacity).toBe(0.55);
+    expect(normalizeSettings({ panelOpacity: 2 }).panelOpacity).toBe(1);
+    expect(normalizeSettings({ presenter_scale: 3 }).presenterScale).toBe(2);
+    expect(normalizeSettings({ ui_scale: 0.5 }).uiScale).toBe(0.8);
+    expect(normalizeSettings({ timer_seconds: 45.7 }).timerSeconds).toBe(46);
+    expect(normalizeSettings({ timerSeconds: -5 }).timerSeconds).toBe(0);
+    expect(normalizeSettings({ window_size: [100, 100] })).toMatchObject({
+      windowWidth: 960,
+      windowHeight: 540,
+    });
+    expect(normalizeSettings({ window_position: [-200, 300] })).toMatchObject({
+      windowX: -200,
+      windowY: 300,
+    });
+    expect(normalizeSettings({ windowWidth: 90_000 }).windowWidth).toBe(7680);
+    const parsed = normalizeSettings({
+      panelOpacity: 0.7,
+      presenterScale: 1.5,
+      uiScale: 1.2,
+      timerSeconds: 90,
+      windowWidth: 1600,
+      windowHeight: 900,
+      windowX: 40,
+      windowY: 20,
+    });
+    expect(normalizeSettings(JSON.parse(serializeSettings(parsed)))).toEqual(parsed);
   });
 
   test("resolves auto against the system preference", () => {

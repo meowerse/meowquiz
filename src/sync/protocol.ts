@@ -14,6 +14,9 @@ export function createSessionView(
   accentColor = "",
   focusColor = "",
   verdict: VerdictInfo | null = null,
+  panelOpacity = 0.96,
+  presenterScale = 1,
+  now = Date.now(),
 ): SessionView {
   const base = {
     sessionId: session.sessionId,
@@ -34,7 +37,13 @@ export function createSessionView(
     backgroundColor,
     accentColor,
     focusColor,
+    panelOpacity,
+    presenterScale,
     reducedMotion,
+    timerDuration: session.timerDuration,
+    timerEndsAt: session.timerDeadline,
+    timerRemaining: session.timerRemaining(now),
+    timerRunning: session.timerRunning,
     verdict,
   } as const;
 

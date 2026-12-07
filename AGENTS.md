@@ -88,6 +88,7 @@ bun run test         # bun test src (pure rules and contracts)
 bun run e2e          # Playwright, includes the two-window flow
 bun run build        # production web build
 bun run gate         # check + test + build + e2e
+bun run bench        # data-path benchmark (list, palette, migration, backup, stats)
 ```
 
 Desktop commands (Rust toolchain required):
@@ -110,6 +111,8 @@ A change is done only with command output:
 - Geometry checks at 960x540, 1280x720 and 1920x1080 × dark/light: no horizontal
   overflow, no control smaller than 44x44, axe clean.
 - Rust storage tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
+- Benchmarks: `bun run bench` prints list, palette, migration, backup and stats timings.
+- Cross-platform CI (`web-cross`, `rust-cross`) runs check/tests/build on Ubuntu and macOS.
 - Portable build: `./data` is created beside the executable and survives a copy
   to another folder.
 

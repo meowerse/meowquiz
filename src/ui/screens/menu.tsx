@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { StorageAdapter, StorageInfo } from "../../contracts/storage";
 import { defaultBase } from "../../core/palette";
 import { DEFAULT_SETTINGS, type Settings, type ThemeMode } from "../../core/settings";
@@ -10,8 +10,11 @@ import {
   isTauri,
   listMonitors,
   openDataFolder,
+  openViewer,
+  saveExportFile,
   type MonitorInfo,
 } from "../../services/shell";
+import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
 
@@ -138,6 +141,9 @@ export function SettingsDialog({
   const [busy, setBusy] = useState<"" | "export" | "import">("");
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [stats, setStats] = useState<StorageStats | null>(null);
+  const [lastExport, setLastExport] = useState("");
+  const [dragging, setDragging] = useState(false);
   const previewUrl = useBackgroundPreview(storage, settings.backgroundImage);
   const base = defaultBase(theme);
   const native = isTauri();
@@ -159,16 +165,27 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     void listMonitors().then(setMonitors);
+    void loadStorageStats(storage)
+      .then(setStats)
+      .catch(() => setStats(null));
+    void storage
+      .list("exports")
+      .then((names) => {
+        const backups = names.filter((name) => name.toLowerCase().endsWith(".mquiz")).toSorted();
+        setLastExport(backups.at(-1) ?? "");
+      })
+      .catch(() => setLastExport(""));
     void storage
       .info()
       .then(setInfo)
       .catch(() => setInfo(null));
   }, [open, storage]);
 
-  const onBackground = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
+  const acceptBackground = async (file: File): Promise<void> => {
+    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
+      setError("Перетащите изображение: PNG, JPEG или WebP");
+      return;
+    }
     try {
       const name = await importBackground(storage, file);
       setError("");
@@ -176,6 +193,19 @@ export function SettingsDialog({
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "Не удалось загрузить фон");
     }
+  };
+
+  const onBackground = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) await acceptBackground(file);
+  };
+
+  const onDropBackground = async (event: DragEvent<HTMLDivElement>): Promise<void> => {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) await acceptBackground(file);
   };
 
   const removeBackground = (): void => {
@@ -198,12 +228,46 @@ export function SettingsDialog({
     setMessage("");
     try {
       const backup = await exportBackup(storage);
-      downloadBytes(backup.bytes, backup.filename);
-      setMessage(
-        `Резервная копия: ${backup.files} файлов, ${(backup.size / 1024 / 1024).toFixed(1)} МБ`,
-      );
+      if (native) {
+        const path = await saveExportFile(backup.bytes, backup.filename);
+        setLastExport(backup.filename);
+        setMessage(`Сохранено: ${path ?? `exports/${backup.filename}`}`);
+      } else {
+        downloadBytes(backup.bytes, backup.filename);
+        setMessage(
+          `Резервная копия: ${backup.files} файлов, ${(backup.size / 1024 / 1024).toFixed(1)} МБ`,
+        );
+      }
     } catch (exportError) {
       setError(exportError instanceof Error ? exportError.message : "Не удалось создать копию");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const onRestoreExport = async (): Promise<void> => {
+    if (!lastExport) return;
+    setBusy("import");
+    setError("");
+    setMessage("");
+    try {
+      const bytes = await storage.readBytes(`exports/${lastExport}`);
+      if (!bytes) throw new Error("Копия не найдена");
+      await onBeforeRestore();
+      const result = await restoreBackup(storage, bytes);
+      await onRestored();
+      setMessage(
+        `Восстановлено: ${result.quizzes} ${plural(
+          result.quizzes,
+          "набор",
+          "набора",
+          "наборов",
+        )}${result.settings ? " · настройки" : ""}${result.session ? " · сохранённая игра" : ""}`,
+      );
+    } catch (restoreError) {
+      setError(
+        restoreError instanceof Error ? restoreError.message : "Не удалось восстановить копию",
+      );
     } finally {
       setBusy("");
     }
@@ -324,6 +388,71 @@ export function SettingsDialog({
               <p className="field-hint">
                 Контраст текста, кнопок и фокуса проверяется автоматически для любого цвета.
               </p>
+              <label className="field">
+                <span className="field-label">
+                  Прозрачность панелей · {Math.round(settings.panelOpacity * 100)}%
+                </span>
+                <input
+                  type="range"
+                  className="range"
+                  min="0.55"
+                  max="1"
+                  step="0.01"
+                  value={settings.panelOpacity}
+                  onChange={(event) =>
+                    onChange({ ...settings, panelOpacity: Number(event.target.value) })
+                  }
+                  data-testid="panel-opacity"
+                />
+                <span className="field-hint">
+                  Меньше — сильнее виден фон сцены; текст остаётся читаемым.
+                </span>
+              </label>
+              <label className="field">
+                <span className="field-label">
+                  Масштаб интерфейса · {Math.round(settings.uiScale * 100)}%
+                </span>
+                <input
+                  type="range"
+                  className="range"
+                  min="0.8"
+                  max="1.4"
+                  step="0.05"
+                  value={settings.uiScale}
+                  onChange={(event) =>
+                    onChange({ ...settings, uiScale: Number(event.target.value) })
+                  }
+                  data-testid="ui-scale"
+                />
+                <span className="field-hint">Кнопки и текст на экране ведущего.</span>
+              </label>
+            </section>
+
+            <section className="settings-section" aria-labelledby="settings-game">
+              <h3 className="settings-heading" id="settings-game">
+                Игра
+              </h3>
+              <label className="field">
+                <span className="field-label">Таймер вопроса</span>
+                <select
+                  className="input"
+                  value={settings.timerSeconds}
+                  onChange={(event) =>
+                    onChange({ ...settings, timerSeconds: Number(event.target.value) })
+                  }
+                  data-testid="timer-seconds"
+                >
+                  <option value={0}>Выключен</option>
+                  {[30, 60, 90, 120, 180, 300].map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {seconds} секунд
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">
+                  Запускается ведущим вручную на экране вопроса; очки не меняет.
+                </span>
+              </label>
             </section>
 
             <section className="settings-section" aria-labelledby="settings-projector">
@@ -345,6 +474,20 @@ export function SettingsDialog({
                   {viewerConnected ? "Закрыть экран" : "Открыть экран"}
                 </Button>
               </p>
+              {viewerConnected && native ? (
+                <Button
+                  variant="ghost"
+                  icon="monitor"
+                  onClick={() =>
+                    void openViewer({
+                      fullscreen: settings.presenterFullscreen,
+                      monitor: settings.presenterMonitor,
+                    })
+                  }
+                >
+                  Переместить на выбранный монитор
+                </Button>
+              ) : null}
               {native ? (
                 <label className="field">
                   <span className="field-label">Монитор</span>
@@ -389,13 +532,40 @@ export function SettingsDialog({
                   testId="presenter-fullscreen"
                 />
               ) : null}
+              <label className="field">
+                <span className="field-label">
+                  Масштаб текста проектора · {Math.round(settings.presenterScale * 100)}%
+                </span>
+                <input
+                  type="range"
+                  className="range"
+                  min="0.8"
+                  max="2"
+                  step="0.05"
+                  value={settings.presenterScale}
+                  onChange={(event) =>
+                    onChange({ ...settings, presenterScale: Number(event.target.value) })
+                  }
+                  data-testid="presenter-scale"
+                />
+                <span className="field-hint">Для больших залов текст можно увеличить до 200%.</span>
+              </label>
             </section>
 
             <section className="settings-section" aria-labelledby="settings-background">
               <h3 className="settings-heading" id="settings-background">
                 Фон сцены
               </h3>
-              <div className="background-preview" data-testid="background-preview">
+              <div
+                className={`background-preview ${dragging ? "is-dragging" : ""}`.trim()}
+                data-testid="background-preview"
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(event) => void onDropBackground(event)}
+              >
                 {previewUrl ? (
                   <>
                     <img src={previewUrl} alt="Предпросмотр фона" />
@@ -408,6 +578,7 @@ export function SettingsDialog({
                 ) : (
                   <span className="background-preview-empty">Без картинки · чистый фон</span>
                 )}
+                <span className="background-preview-hint">Перетащите картинку сюда</span>
               </div>
               <div className="media-row">
                 <Button
@@ -471,6 +642,17 @@ export function SettingsDialog({
                 >
                   {busy === "import" ? "Восстановление…" : "Восстановить"}
                 </Button>
+                {native && lastExport ? (
+                  <Button
+                    variant="ghost"
+                    icon="upload"
+                    onClick={() => void onRestoreExport()}
+                    disabled={busy !== ""}
+                    data-testid="restore-last-export"
+                  >
+                    Восстановить последнюю
+                  </Button>
+                ) : null}
                 {native ? (
                   <Button variant="ghost" icon="monitor" onClick={() => void openDataFolder()}>
                     Папка данных
@@ -482,6 +664,37 @@ export function SettingsDialog({
                   {info.portable ? "Портативная папка" : "Папка пользователя"}: {info.root}
                 </p>
               ) : null}
+              {stats ? (
+                <dl className="stats-grid" data-testid="storage-stats">
+                  <div>
+                    <dt>Наборы</dt>
+                    <dd>
+                      {stats.quizzes.files} · {formatBytes(stats.quizzes.bytes)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Изображения</dt>
+                    <dd>
+                      {stats.media.files} · {formatBytes(stats.media.bytes)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Фоны</dt>
+                    <dd>
+                      {stats.backgrounds.files} · {formatBytes(stats.backgrounds.bytes)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Всего</dt>
+                    <dd>
+                      {stats.totalFiles} файлов · {formatBytes(stats.totalBytes)}
+                    </dd>
+                  </div>
+                </dl>
+              ) : null}
+              <Button variant="ghost" onClick={() => void loadStorageStats(storage).then(setStats)}>
+                Обновить сведения
+              </Button>
               {message ? <p className="field-hint settings-ok">{message}</p> : null}
             </section>
 

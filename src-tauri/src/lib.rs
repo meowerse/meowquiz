@@ -16,6 +16,12 @@ pub fn run() {
             storage::viewer_window_open,
             storage::viewer_is_fullscreen,
             storage::list_monitors,
+            storage::measure_dir,
+            storage::import_godot_user_data,
+            storage::get_window_geometry,
+            storage::set_window_geometry,
+            storage::save_export,
+            storage::window_is_fullscreen,
             storage::set_viewer_fullscreen,
             storage::toggle_window_fullscreen,
         ])

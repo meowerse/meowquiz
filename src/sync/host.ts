@@ -100,6 +100,8 @@ export class HostLink {
       backgroundColor: string;
       accentColor: string;
       focusColor: string;
+      panelOpacity: number;
+      presenterScale: number;
       reducedMotion: boolean;
     },
     verdict: { correct: boolean; awarded: number; teamName: string } | null = null,
@@ -121,6 +123,8 @@ export class HostLink {
             appearance.accentColor,
             appearance.focusColor,
             verdict,
+            appearance.panelOpacity,
+            appearance.presenterScale,
           )
       : (seq) => {
           const view = idleView(this.sessionId, seq, appearance.themeMode);
@@ -131,6 +135,8 @@ export class HostLink {
             backgroundColor: appearance.backgroundColor,
             accentColor: appearance.accentColor,
             focusColor: appearance.focusColor,
+            panelOpacity: appearance.panelOpacity,
+            presenterScale: appearance.presenterScale,
             reducedMotion: appearance.reducedMotion,
           };
         };

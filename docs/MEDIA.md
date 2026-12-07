@@ -33,7 +33,7 @@ Questions (`text`, `answer`, and `options[*]`) remain plain strings inside schem
 
 `<file>` is strictly a bare filename matching `^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:webp|png|jpg|jpeg)$` (max 128 chars, no path separators, no `..`, no leading dot, no drive colons). Malformed or unsafe tokens are treated as literal text.
 
-The MeowQuiz editor inserts a token at the caret in the question, answer or any option, so images can sit before, between or after words. Choose `S`, `M` or `L` in the question card before importing.
+The MeowQuiz editor inserts a token at the caret in the question, answer or any option, so images can sit before, between or after words. Choose `S`, `M` or `L` in the question card before importing. Images can also be dropped onto the editor; the token goes into the last focused field. Optional host-only `notes` live in the same quiz JSON, travel inside `.justquiz`, and never reach the projector payload.
 
 ## Image Import Pipeline (`MediaStore`)
 

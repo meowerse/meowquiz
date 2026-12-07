@@ -1,4 +1,9 @@
-import { assertSafePath, type StorageAdapter, type StorageInfo } from "../contracts/storage";
+import {
+  assertSafePath,
+  type StorageAdapter,
+  type StorageInfo,
+  type StorageMeasure,
+} from "../contracts/storage";
 import { getTauriInvoke } from "./shell";
 import { BrowserStorage } from "./browser-storage";
 import { MemoryStorage } from "./memory";
@@ -57,6 +62,10 @@ export class TauriStorage implements StorageAdapter {
 
   async listRoot(): Promise<string[]> {
     return this.invoke<string[]>("list_root");
+  }
+
+  async measure(path: string): Promise<StorageMeasure> {
+    return this.invoke<StorageMeasure>("measure_dir", { path: assertSafePath(path) });
   }
 
   async openFolder(): Promise<void> {

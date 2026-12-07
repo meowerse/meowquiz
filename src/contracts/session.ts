@@ -57,7 +57,16 @@ interface SessionViewBase {
   backgroundColor: string;
   accentColor: string;
   focusColor: string;
+  /** Panel fill opacity over the wallpaper (0.55–1). */
+  panelOpacity: number;
+  /** Projector typography multiplier (0.8–2). */
+  presenterScale: number;
   reducedMotion: boolean;
+  /** Host-controlled countdown for the open question. */
+  timerDuration: number;
+  timerEndsAt: number | null;
+  timerRemaining: number;
+  timerRunning: boolean;
   /** Present only while the host keeps the resolved verdict on screen. */
   verdict: VerdictInfo | null;
 }
@@ -112,7 +121,13 @@ export function idleView(
     backgroundColor: "",
     accentColor: "",
     focusColor: "",
+    panelOpacity: 0.96,
+    presenterScale: 1,
     reducedMotion: false,
+    timerDuration: 0,
+    timerEndsAt: null,
+    timerRemaining: 0,
+    timerRunning: false,
     verdict: null,
     reveal: false,
   };

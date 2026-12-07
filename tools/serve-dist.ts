@@ -73,3 +73,9 @@ const server = Bun.serve({
 });
 
 console.log(`meowquiz test server on http://127.0.0.1:${server.port}`);
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+  process.on(signal, () => {
+    void server.stop(true).finally(() => process.exit(0));
+  });
+}

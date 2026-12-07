@@ -1,10 +1,79 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { GameSession } from "../../core/session";
 import { Button, IconButton, RichText, Scoreboard } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
+
+function clockLabel(remainingMs: number): string {
+  const total = Math.ceil(Math.max(0, remainingMs) / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function TimerControl({
+  session,
+  timerSeconds,
+  onStart,
+  onPause,
+  onResume,
+  onReset,
+}: {
+  session: GameSession;
+  timerSeconds: number;
+  onStart: () => void;
+  onPause: () => void;
+  onResume: () => void;
+  onReset: () => void;
+}) {
+  const [clock, setClock] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!session.timerRunning) {
+      setClock(Date.now());
+      return undefined;
+    }
+    const tick = globalThis.setInterval(() => setClock(Date.now()), 250);
+    return () => globalThis.clearInterval(tick);
+  }, [session.timerRunning, session.timerDeadline]);
+
+  if (session.timerDuration === 0 && timerSeconds <= 0) return null;
+
+  if (session.timerDuration === 0) {
+    return (
+      <Button variant="ghost" icon="timer" onClick={onStart} data-testid="timer-start">
+        Таймер {timerSeconds} с
+      </Button>
+    );
+  }
+
+  const remaining = Math.max(
+    0,
+    Math.min(session.timerRemaining(clock), session.timerDuration * 1000),
+  );
+  return (
+    <span className="timer-group">
+      <span
+        className={`timer-chip tabular ${remaining <= 0 ? "is-finished" : ""}`.trim()}
+        data-testid="operator-timer"
+      >
+        <Icon name="timer" size={16} />
+        {clockLabel(remaining)}
+      </span>
+      {session.timerRunning ? (
+        <IconButton name="pause" label="Пауза таймера" onClick={onPause} />
+      ) : (
+        <IconButton
+          name="play"
+          label="Продолжить таймер"
+          onClick={onResume}
+          disabled={remaining <= 0}
+        />
+      )}
+      <IconButton name="refresh" label="Сбросить таймер" onClick={onReset} />
+    </span>
+  );
+}
 
 /**
  * Host question screen. Without a projector it is the familiar full stage.
@@ -20,6 +89,11 @@ export function Question({
   onCancel,
   onOpenViewer,
   viewerConnected,
+  timerSeconds,
+  onTimerStart,
+  onTimerPause,
+  onTimerResume,
+  onTimerReset,
 }: {
   session: GameSession;
   onReveal: () => void;
@@ -28,6 +102,11 @@ export function Question({
   onCancel: () => void;
   onOpenViewer: () => void;
   viewerConnected: boolean;
+  timerSeconds: number;
+  onTimerStart: () => void;
+  onTimerPause: () => void;
+  onTimerResume: () => void;
+  onTimerReset: () => void;
 }) {
   const { storage } = useServices();
   const { quiz } = session;
@@ -183,6 +262,14 @@ export function Question({
           {session.currentTeam ? (
             <span className="turn-chip turn-chip-inline">{session.currentTeam.name}</span>
           ) : null}
+          <TimerControl
+            session={session}
+            timerSeconds={timerSeconds}
+            onStart={onTimerStart}
+            onPause={onTimerPause}
+            onResume={onTimerResume}
+            onReset={onTimerReset}
+          />
           <IconButton
             name="monitor"
             label="Проектор"
@@ -223,6 +310,12 @@ export function Question({
             <p className="host-answer-text">
               <RichText text={answerText} storage={storage} quizId={quiz.id} />
             </p>
+            {question.notes ? (
+              <p className="host-notes" data-testid="host-notes">
+                <span>Заметка</span>
+                {question.notes}
+              </p>
+            ) : null}
             <div className="host-card-actions">
               {revealButton}
               {verdictButtons}
@@ -244,6 +337,12 @@ export function Question({
               <p className="answer-text">
                 <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
               </p>
+              {question.notes ? (
+                <p className="host-notes" data-testid="host-notes">
+                  <span>Заметка ведущего</span>
+                  {question.notes}
+                </p>
+              ) : null}
             </div>
           ) : (
             <div className="question-actions">{revealButton}</div>

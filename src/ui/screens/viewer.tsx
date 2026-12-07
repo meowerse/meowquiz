@@ -11,6 +11,11 @@ import { Verdict } from "./verdict";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
+function clockLabel(remainingMs: number): string {
+  const total = Math.ceil(Math.max(0, remainingMs) / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 function ViewerBoard({ view }: { view: SessionView }) {
   if (!view.quiz) return null;
   const themes = view.quiz.themes;
@@ -175,6 +180,24 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   const view = useViewerSession(fallbackTheme);
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!view?.timerRunning) return undefined;
+    const timer = globalThis.setInterval(() => setTick((value) => value + 1), 250);
+    return () => globalThis.clearInterval(timer);
+  }, [view?.timerRunning, view?.timerEndsAt]);
+
+  const timerRemaining = view
+    ? Math.max(
+        0,
+        Math.min(
+          view.timerRunning && view.timerEndsAt
+            ? view.timerEndsAt - Date.now()
+            : view.timerRemaining,
+          view.timerDuration * 1000,
+        ),
+      )
+    : 0;
 
   useEffect(() => {
     if (!view) return;
@@ -184,15 +207,19 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
         backgroundColor: view.backgroundColor,
         accentColor: view.accentColor,
         focusColor: view.focusColor,
+        panelOpacity: view.panelOpacity,
       },
       false,
     );
     document.documentElement.dataset.reducedMotion = view.reducedMotion ? "true" : "false";
+    document.documentElement.style.setProperty("--presenter-scale", String(view.presenterScale));
   }, [
     view?.themeMode,
     view?.backgroundColor,
     view?.accentColor,
     view?.focusColor,
+    view?.panelOpacity,
+    view?.presenterScale,
     view?.reducedMotion,
   ]);
 
@@ -256,17 +283,30 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
       {view.teams.length > 0 && view.stage !== "verdict" ? (
         <footer className={`viewer-footer ${view.stage === "results" ? "is-results" : ""}`.trim()}>
           {view.stage !== "results" ? (
-            <div className="turn-chip">
-              <span className="turn-label">Ход</span>
-              {currentTeam ? (
-                <>
-                  <span
-                    className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
-                    aria-hidden="true"
-                  />
-                  <span className="turn-team">{currentTeam.name}</span>
-                </>
+            <div className="viewer-status-row">
+              {view.stage === "question" && view.timerDuration > 0 ? (
+                <span
+                  className={`timer-chip viewer-timer tabular ${
+                    timerRemaining <= 0 ? "is-finished" : ""
+                  }`.trim()}
+                  data-testid="viewer-timer"
+                >
+                  <Icon name="timer" size={16} />
+                  {clockLabel(timerRemaining)}
+                </span>
               ) : null}
+              <div className="turn-chip">
+                <span className="turn-label">Ход</span>
+                {currentTeam ? (
+                  <>
+                    <span
+                      className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
+                      aria-hidden="true"
+                    />
+                    <span className="turn-team">{currentTeam.name}</span>
+                  </>
+                ) : null}
+              </div>
             </div>
           ) : null}
           <Scoreboard teams={view.teams} currentIndex={view.currentTeamIndex} />

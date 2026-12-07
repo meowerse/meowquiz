@@ -17,12 +17,15 @@ export type IconName =
   | "minimize"
   | "minus"
   | "monitor"
+  | "pause"
   | "play"
   | "plus"
+  | "refresh"
   | "search"
   | "settings"
   | "thumbDown"
   | "thumbUp"
+  | "timer"
   | "trash"
   | "trophy"
   | "undo"
@@ -78,8 +81,26 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 20h8M12 16v4" />
     </>
   ),
+  pause: (
+    <>
+      <rect x="7" y="5" width="3.5" height="14" rx="1" />
+      <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+    </>
+  ),
   play: <path d="M8 5l11 7-11 7V5z" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 10-2.3 5.7" />
+      <path d="M20 5v6h-6" />
+    </>
+  ),
+  timer: (
+    <>
+      <circle cx="12" cy="13" r="8" />
+      <path d="M12 9v4l2.5 2M9 2h6" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />

@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
 import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
 import { importLegacyQuiz } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
-import { downloadBytes } from "../../services/shell";
+import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
 import { insertTokenAt, moveItem, replaceOption } from "../editor-helpers";
@@ -52,6 +52,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     start?: number;
     end?: number;
   } | null>(null);
+  const lastTarget = useRef<{
+    theme: number;
+    question: number;
+    field: "text" | "answer" | "option";
+    option?: number;
+  } | null>(null);
+  const [draggingImage, setDraggingImage] = useState(false);
   const [imageSize, setImageSize] = useState<ImageSize>("m");
   const selection = useRef<{ key: string; start: number; end: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -124,6 +131,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
         key,
         start: element.selectionStart ?? 0,
         end: element.selectionEnd ?? 0,
+      };
+      const [theme, question, field, option] = key.split(":");
+      lastTarget.current = {
+        theme: Number(theme),
+        question: Number(question),
+        field: field as "text" | "answer" | "option",
+        ...(option ? { option: Number(option) } : {}),
       };
     };
 
@@ -243,8 +257,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!draft) return;
     try {
       const bundle = await exportQuizBundle(storage, draft, previousId || mediaId);
-      downloadBytes(bundle.bytes, bundle.filename);
-      setNotice({ message: "Набор экспортирован в .justquiz", tone: "success" });
+      if (isTauri()) {
+        const path = await saveExportFile(bundle.bytes, bundle.filename);
+        setNotice({ message: `Набор сохранён: ${path ?? bundle.filename}`, tone: "success" });
+      } else {
+        downloadBytes(bundle.bytes, bundle.filename);
+        setNotice({ message: "Набор экспортирован в .justquiz", tone: "success" });
+      }
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
@@ -283,12 +302,18 @@ export function Editor({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || !pendingImage || !draft) return;
-    const target = pendingImage;
-    setPendingImage(null);
+  const insertImageFile = async (
+    file: File,
+    target: {
+      theme: number;
+      question: number;
+      field: "text" | "answer" | "option";
+      option?: number;
+      start?: number;
+      end?: number;
+    },
+  ): Promise<void> => {
+    if (!draft) return;
     try {
       const imported = await importImage(
         storage,
@@ -332,6 +357,35 @@ export function Editor({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !pendingImage) return;
+    const target = pendingImage;
+    setPendingImage(null);
+    await insertImageFile(file, target);
+  };
+
+  const onDropImage = async (event: DragEvent<HTMLElement>): Promise<void> => {
+    event.preventDefault();
+    setDraggingImage(false);
+    const file = event.dataTransfer.files?.[0];
+    if (!file || !draft) return;
+    if (!file.type.startsWith("image/")) {
+      setNotice({ message: "Перетащите изображение PNG, JPEG или WebP", tone: "info" });
+      return;
+    }
+    const remembered = lastTarget.current;
+    if (!remembered) {
+      setNotice({
+        message: "Сначала щёлкните в поле вопроса, ответа или варианта, затем перетащите картинку",
+        tone: "info",
+      });
+      return;
+    }
+    await insertImageFile(file, withCaret(remembered));
+  };
+
   const errors = draft ? validateQuiz(draft) : [];
   const filtered = summaries.filter((summary) =>
     summary.title.toLowerCase().includes(search.trim().toLowerCase()),
@@ -339,7 +393,19 @@ export function Editor({ onClose }: { onClose: () => void }) {
   const theme = draft?.themes[activeTheme] ?? draft?.themes[0] ?? null;
 
   return (
-    <main className="app editor-screen">
+    <main
+      className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDraggingImage(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDraggingImage(false);
+      }}
+      onDrop={(event) => void onDropImage(event)}
+    >
       <header className="toolbar">
         <Button
           variant="ghost"
@@ -874,6 +940,22 @@ export function Editor({ onClose }: { onClose: () => void }) {
                           ))}
                         </fieldset>
                       )}
+                      <label className="field">
+                        <span className="field-label">Заметка для ведущего</span>
+                        <textarea
+                          className="input"
+                          rows={2}
+                          value={question.notes ?? ""}
+                          placeholder="Видна только на экране ведущего"
+                          onChange={(event) =>
+                            updateQuestion(activeTheme, questionIndex, (current) => ({
+                              ...current,
+                              notes: event.target.value,
+                            }))
+                          }
+                          data-testid={`editor-notes-${activeTheme}-${questionIndex}`}
+                        />
+                      </label>
                     </Card>
                   );
                 })}

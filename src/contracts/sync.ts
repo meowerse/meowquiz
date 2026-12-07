@@ -4,7 +4,7 @@ import type { SessionView } from "./session";
 
 export const SYNC_CHANNEL = "meowquiz-session";
 export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
-export const SYNC_PROTOCOL_VERSION = 3;
+export const SYNC_PROTOCOL_VERSION = 4;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
@@ -104,6 +104,18 @@ export function isSessionView(value: unknown): value is SessionView {
   if (typeof value.backgroundColor !== "string") return false;
   if (typeof value.accentColor !== "string") return false;
   if (typeof value.focusColor !== "string") return false;
+  if (typeof value.panelOpacity !== "number" || !Number.isFinite(value.panelOpacity)) return false;
+  if (typeof value.presenterScale !== "number" || !Number.isFinite(value.presenterScale)) {
+    return false;
+  }
+  if (typeof value.timerDuration !== "number" || !Number.isFinite(value.timerDuration)) {
+    return false;
+  }
+  if (value.timerEndsAt !== null && !Number.isFinite(value.timerEndsAt)) return false;
+  if (typeof value.timerRemaining !== "number" || !Number.isFinite(value.timerRemaining)) {
+    return false;
+  }
+  if (typeof value.timerRunning !== "boolean") return false;
   if (typeof value.reducedMotion !== "boolean") return false;
   if (value.verdict !== null) {
     if (!isRecord(value.verdict)) return false;

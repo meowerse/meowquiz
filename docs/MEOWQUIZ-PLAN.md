@@ -174,7 +174,7 @@ chosen monitor with no gesture limitation. One React app, two shells.
 | Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                              |
 | Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                              |
 | Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                            |
-| Windows exe + NSIS installer                      | verified native operator + projector windows | done - `MeowQuiz_0.3.0_x64-setup.exe`             |
+| Windows exe + NSIS installer                      | verified native operator + projector windows | done - `MeowQuiz_0.4.0_x64-setup.exe`             |
 | Web deploy                                        | `quiz.alxnko.dev` live                       | **manual** — no domain access in this environment |
 
 ## 4. What carries over unchanged

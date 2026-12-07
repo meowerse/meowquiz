@@ -42,6 +42,64 @@ export async function listMonitors(): Promise<MonitorInfo[]> {
   }
 }
 
+export interface WindowGeometry {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+
+export async function getWindowGeometry(label = "main"): Promise<WindowGeometry | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<WindowGeometry>("get_window_geometry", { label });
+  } catch {
+    return null;
+  }
+}
+
+export async function setWindowGeometry(geometry: WindowGeometry, label = "main"): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  await invoke<void>("set_window_geometry", {
+    label,
+    width: geometry.width,
+    height: geometry.height,
+    x: geometry.x,
+    y: geometry.y,
+  });
+}
+
+export async function isMainWindowFullscreen(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return Boolean(document.fullscreenElement);
+  try {
+    return await invoke<boolean>("window_is_fullscreen", { label: "main" });
+  } catch {
+    return false;
+  }
+}
+
+export interface GodotImportSummary {
+  projects: number;
+  quizzes: number;
+  media: number;
+  backgrounds: number;
+  settings: boolean;
+}
+
+/** Copies a Godot `user://justgame` tree into the portable root (native only). */
+export async function importGodotUserData(): Promise<GodotImportSummary | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<GodotImportSummary>("import_godot_user_data");
+  } catch {
+    return null;
+  }
+}
+
 export interface ViewerOptions {
   fullscreen?: boolean;
   monitor?: number;
@@ -148,6 +206,16 @@ export function downloadBytes(bytes: Uint8Array, filename: string): void {
   anchor.download = filename;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Desktop export: writes into `data/exports/` so the file is portable and never
+ * hidden behind a WebView download prompt. Returns the absolute path.
+ */
+export async function saveExportFile(bytes: Uint8Array, filename: string): Promise<string | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  return invoke<string>("save_export", { filename, bytes: Array.from(bytes) });
 }
 
 /** F11 / Alt+Enter on the operator window, native in Tauri and browser. */

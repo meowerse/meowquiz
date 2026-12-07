@@ -17,7 +17,14 @@ export interface StorageAdapter {
   list(path: string): Promise<string[]>;
   /** Top-level names in the data root; used by legacy import, never traversal. */
   listRoot(): Promise<string[]>;
+  /** Recursive file count and byte size for a directory (storage stats). */
+  measure(path: string): Promise<StorageMeasure>;
   openFolder(): Promise<void>;
+}
+
+export interface StorageMeasure {
+  files: number;
+  bytes: number;
 }
 
 export const DATA_LAYOUT = {

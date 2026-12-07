@@ -1,4 +1,4 @@
-# MeowQuiz — Web Design Spec (v0.3)
+# MeowQuiz — Web Design Spec (v0.4)
 
 Visual and interaction rules for the React/Tauri build. The frozen Godot design
 system lives in `alxnko/justgame` at tag `v1.0-godot` and is **not** a source of
@@ -64,6 +64,10 @@ Shown when a projector is connected (`viewerConnected`):
   pill reads «Не видно зрителям» or «Открыто зрителям».
 - Choice options carry a host-only «верный» tag.
 - Controls live in the host card: «Показать ответ», «Верно +N», «Неверно».
+- The host card shows optional per-question notes («Заметка»), written in the
+  editor and never included in the audience payload.
+- A host-controlled timer chip (`30–300 с`) can start, pause, resume and reset;
+  the projector mirrors the same countdown above the turn chip.
 - After a verdict the operator gets a **docked bar** (thumb, team, `+N`,
   «Отменить», «Дальше»), not a fullscreen takeover. The projector celebrates
   full-bleed and waits for «Дальше».
@@ -75,16 +79,20 @@ Keyboard: `Space` reveal, `1/2` verdict, `1–4` pick an option, `Esc` back,
 
 ## 6. Settings
 
-Five visual sections, no debug-form look:
+Six visual sections, no debug-form look:
 
 1. **Внешний вид** — segmented `Система | Тёмная | Светлая`, motion switch, three
-   colour pickers with «Авто» reset, guardrail note.
-2. **Экран зрителей** — live connection status, open/close action, monitor
-   picker (native only, `Авто · второй экран` by default), fullscreen switch.
-3. **Фон сцены** — 16:9 preview with the real scrim, upload/remove, dim slider.
-4. **Данные** — portable backup export/restore, data folder (native only), path
-   and portability state.
-5. **Горячие клавиши** — compact two-column reference.
+   colour pickers with «Авто» reset, panel opacity (55–100%), operator UI scale
+   (80–140%).
+2. **Игра** — question timer (off / 30–300 s), host-started.
+3. **Экран зрителей** — live connection status, open/close/move action, monitor
+   picker (native only, `Авто · второй экран` by default), fullscreen switch,
+   projector text scale (80–200%).
+4. **Фон сцены** — 16:9 preview with the real scrim, drag-and-drop or upload,
+   remove, dim slider.
+5. **Данные** — portable backup export/restore, storage stats, data folder
+   (native only), path and portability state.
+6. **Горячие клавиши** — compact two-column reference.
 
 Switches are real `role="switch"` buttons; theme choice is a segmented control.
 

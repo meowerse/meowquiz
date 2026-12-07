@@ -30,6 +30,10 @@ export interface SessionState {
   open: { themeIndex: number; questionIndex: number } | null;
   reveal: boolean;
   pickedOption: number | null;
+  /** Optional host-controlled countdown, persisted across reloads. */
+  timerDuration?: number;
+  timerDeadline?: number | null;
+  timerRemainingMs?: number;
   updatedAt: number;
 }
 
@@ -57,6 +61,9 @@ export class GameSession {
   open: { themeIndex: number; questionIndex: number } | null = null;
   reveal = false;
   pickedOption: number | null = null;
+  timerDuration = 0;
+  timerDeadline: number | null = null;
+  timerRemainingMs = 0;
   private lastUndo: UndoRecord | null = null;
 
   private constructor(quiz: Quiz, teams: Team[], sessionId: string, answered: string[]) {
@@ -86,6 +93,7 @@ export class GameSession {
     this.answered.clear();
     this.lastUndo = null;
     this.currentTeamIndex = 0;
+    this.clearTimer();
     this.clearOpen();
   }
 
@@ -147,7 +155,50 @@ export class GameSession {
     this.open = { themeIndex, questionIndex };
     this.reveal = false;
     this.pickedOption = null;
+    this.clearTimer();
     return true;
+  }
+
+  /** Starts the optional countdown for the open question. */
+  startTimer(seconds: number, now = Date.now()): boolean {
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 300) return false;
+    this.timerDuration = Math.round(seconds);
+    this.timerRemainingMs = this.timerDuration * 1000;
+    this.timerDeadline = now + this.timerRemainingMs;
+    return true;
+  }
+
+  pauseTimer(now = Date.now()): void {
+    if (this.timerDeadline === null) return;
+    this.timerRemainingMs = Math.max(0, this.timerDeadline - now);
+    this.timerDeadline = null;
+  }
+
+  resumeTimer(now = Date.now()): boolean {
+    if (this.timerDeadline !== null || this.timerRemainingMs <= 0) return false;
+    this.timerDeadline = now + this.timerRemainingMs;
+    return true;
+  }
+
+  resetTimer(): void {
+    this.timerDeadline = null;
+    this.timerRemainingMs = this.timerDuration * 1000;
+  }
+
+  clearTimer(): void {
+    this.timerDuration = 0;
+    this.timerDeadline = null;
+    this.timerRemainingMs = 0;
+  }
+
+  get timerRunning(): boolean {
+    return this.timerDeadline !== null;
+  }
+
+  timerRemaining(now = Date.now()): number {
+    return this.timerDeadline === null
+      ? this.timerRemainingMs
+      : Math.max(0, this.timerDeadline - now);
   }
 
   /** Text mode: the host exposes the answer colour-free, on purpose. */
@@ -250,6 +301,9 @@ export class GameSession {
       open: this.open ? { ...this.open } : null,
       reveal: this.reveal,
       pickedOption: this.pickedOption,
+      timerDuration: this.timerDuration,
+      timerDeadline: this.timerDeadline,
+      timerRemainingMs: this.timerRemainingMs,
       updatedAt: now,
     };
   }
@@ -322,6 +376,21 @@ export class GameSession {
         ) {
           session.pickedOption = rawPick;
         }
+        const duration = Math.min(
+          Math.max(Math.round(Number(state.timerDuration ?? 0)) || 0, 0),
+          300,
+        );
+        if (duration > 0) {
+          session.timerDuration = duration;
+          session.timerRemainingMs = Math.min(
+            Math.max(Number(state.timerRemainingMs ?? duration * 1000) || 0, 0),
+            duration * 1000,
+          );
+          const deadline = state.timerDeadline;
+          if (typeof deadline === "number" && Number.isFinite(deadline) && deadline > 0) {
+            session.timerDeadline = deadline;
+          }
+        }
       }
     }
     return session;
@@ -331,5 +400,6 @@ export class GameSession {
     this.open = null;
     this.reveal = false;
     this.pickedOption = null;
+    this.clearTimer();
   }
 }

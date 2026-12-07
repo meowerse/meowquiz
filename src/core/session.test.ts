@@ -130,6 +130,33 @@ describe("undo, score adjust and finish", () => {
     expect(GameSession.fromState(session.toState())?.currentTeam?.name).toBe("B");
   });
 
+  test("the optional timer starts, pauses, resumes and survives a reload", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    expect(session.startTimer(60, 1_000)).toBe(true);
+    expect(session.timerRunning).toBe(true);
+    expect(session.timerRemaining(11_000)).toBe(50_000);
+    session.pauseTimer(11_000);
+    expect(session.timerRunning).toBe(false);
+    expect(session.timerRemaining(99_999)).toBe(50_000);
+    expect(session.resumeTimer(20_000)).toBe(true);
+    expect(session.timerRemaining(30_000)).toBe(40_000);
+
+    const restored = GameSession.fromState(session.toState(30_000));
+    expect(restored?.timerDuration).toBe(60);
+    expect(restored?.timerDeadline).toBe(70_000);
+    expect(restored?.timerRemaining(40_000)).toBe(30_000);
+
+    session.resetTimer();
+    expect(session.timerRunning).toBe(false);
+    expect(session.timerRemaining(1)).toBe(60_000);
+    session.resolve(false);
+    expect(session.timerDuration).toBe(0);
+    expect(session.timerRunning).toBe(false);
+    expect(session.startTimer(0)).toBe(false);
+    expect(session.startTimer(999)).toBe(false);
+  });
+
   test("playing every question finishes the game and produces standings", () => {
     const quiz = createDemoQuiz();
     const session = GameSession.create(quiz, ["A", "B"]);

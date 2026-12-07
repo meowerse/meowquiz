@@ -10,9 +10,13 @@ import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
 import {
+  getWindowGeometry,
+  importGodotUserData,
+  isMainWindowFullscreen,
   isTauri,
   isViewerOpen,
   prefersDark,
+  setWindowGeometry,
   toggleFullscreen,
   toggleViewer,
 } from "../services/shell";
@@ -62,6 +66,9 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const writes = useRef<Promise<void>>(Promise.resolve());
   const viewerOpening = useRef(false);
   const openProjectorRef = useRef<() => void>(() => undefined);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const geometryApplied = useRef(false);
 
   const theme = resolveThemeMode(settings.themeMode, prefersDark());
   const bump = (): void => setVersion((current) => current + 1);
@@ -80,6 +87,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       try {
         // One-time Godot import runs before the demo seed, so a migrated quiz
         // means the built-in demo is not created at all.
+        const godot = await importGodotUserData();
         const migration = await migrateLegacyData(storage);
         await library.ensureDemo();
         const [list, workspace] = await Promise.all([library.list(), loadWorkspace(storage)]);
@@ -87,12 +95,13 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         setQuizzes(list);
         setSettings(workspace.settings);
         setSavedSession(workspace.session);
-        if (migration.imported.length > 0) {
+        const totalImported = migration.imported.length + (godot?.quizzes ?? 0);
+        if (totalImported > 0) {
           setNotice({
-            message: `Импортировано из старой версии: ${migration.imported.length}`,
+            message: `Импортировано из старой версии: ${totalImported}`,
             tone: "success",
           });
-        } else if (migration.settings) {
+        } else if (migration.settings || godot?.settings) {
           setNotice({ message: "Старые настройки обновлены", tone: "info" });
         }
         setSelectedId((current) => {
@@ -122,6 +131,8 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         backgroundColor: settings.backgroundColor,
         accentColor: settings.accentColor,
         focusColor: settings.focusColor,
+        panelOpacity: settings.panelOpacity,
+        presenterScale: settings.presenterScale,
         reducedMotion: settings.reducedMotion,
       },
       verdict,
@@ -136,6 +147,8 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     settings.backgroundColor,
     settings.accentColor,
     settings.focusColor,
+    settings.panelOpacity,
+    settings.presenterScale,
     settings.reducedMotion,
     ready,
   ]);
@@ -156,16 +169,20 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         backgroundColor: settings.backgroundColor,
         accentColor: settings.accentColor,
         focusColor: settings.focusColor,
+        panelOpacity: settings.panelOpacity,
       },
       true,
       settings.themeMode,
     );
     document.documentElement.dataset.reducedMotion = settings.reducedMotion ? "true" : "false";
+    document.documentElement.style.setProperty("--ui-scale", String(settings.uiScale));
   }, [
     theme,
     settings.backgroundColor,
     settings.accentColor,
     settings.focusColor,
+    settings.panelOpacity,
+    settings.uiScale,
     settings.reducedMotion,
   ]);
 
@@ -217,6 +234,58 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       globalThis.clearInterval(timer);
     };
   }, []);
+
+  // Window geometry is owned by the OS while running; persist it so a portable
+  // copy opens on the same monitor, and restore it once after settings load.
+  useEffect(() => {
+    if (!ready || !isTauri() || geometryApplied.current) return;
+    geometryApplied.current = true;
+    const current = settingsRef.current;
+    void setWindowGeometry({
+      width: current.windowWidth,
+      height: current.windowHeight,
+      x: current.windowX,
+      y: current.windowY,
+    }).catch(() => undefined);
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready || !isTauri()) return undefined;
+    let active = true;
+    let last = "";
+    const timer = globalThis.setInterval(() => {
+      void (async () => {
+        if (await isMainWindowFullscreen()) return;
+        const geometry = await getWindowGeometry();
+        if (!active || !geometry) return;
+        const key = `${geometry.width}x${geometry.height}@${geometry.x},${geometry.y}`;
+        if (key === last) return;
+        last = key;
+        const current = settingsRef.current;
+        if (
+          current.windowWidth === geometry.width &&
+          current.windowHeight === geometry.height &&
+          current.windowX === geometry.x &&
+          current.windowY === geometry.y
+        ) {
+          return;
+        }
+        const next: Settings = {
+          ...current,
+          windowWidth: geometry.width,
+          windowHeight: geometry.height,
+          windowX: geometry.x,
+          windowY: geometry.y,
+        };
+        setSettings(next);
+        void saveSettings(storage, next).catch(() => undefined);
+      })();
+    }, 2000);
+    return () => {
+      active = false;
+      globalThis.clearInterval(timer);
+    };
+  }, [ready, storage]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -381,6 +450,23 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
           <Question
             session={session}
             viewerConnected={viewerConnected}
+            timerSeconds={settings.timerSeconds}
+            onTimerStart={() => {
+              session.startTimer(settings.timerSeconds);
+              bump();
+            }}
+            onTimerPause={() => {
+              session.pauseTimer();
+              bump();
+            }}
+            onTimerResume={() => {
+              session.resumeTimer();
+              bump();
+            }}
+            onTimerReset={() => {
+              session.resetTimer();
+              bump();
+            }}
             onReveal={() => {
               session.revealAnswer();
               bump();

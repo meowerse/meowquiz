@@ -6,6 +6,8 @@ export interface TextQuestion {
   type: "text";
   text: string;
   answer: string;
+  /** Host-only note; never copied to the audience payload. */
+  notes?: string;
 }
 
 export interface ChoiceQuestion {
@@ -13,6 +15,8 @@ export interface ChoiceQuestion {
   text: string;
   options: string[];
   correctIndex: number;
+  /** Host-only note; never copied to the audience payload. */
+  notes?: string;
 }
 
 export type Question = TextQuestion | ChoiceQuestion;
@@ -37,8 +41,8 @@ export interface Quiz {
  * instead of `correctIndex`, and a text question has no `options` key at all.
  */
 export type QuestionWire =
-  | { type: "text"; text: string; answer: string }
-  | { type: "choice"; text: string; options: string[]; correct: number };
+  | { type: "text"; text: string; answer: string; notes?: string }
+  | { type: "choice"; text: string; options: string[]; correct: number; notes?: string };
 
 export interface ThemeWire {
   name: string;

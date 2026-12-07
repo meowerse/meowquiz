@@ -7,6 +7,8 @@ export interface AppearanceInput {
   backgroundColor: string;
   accentColor: string;
   focusColor: string;
+  /** Panel fill opacity over the wallpaper; omitted keeps the CSS default. */
+  panelOpacity?: number;
 }
 
 export interface BasePalette {
@@ -210,6 +212,10 @@ export function resolveAppearance(
     vars["--accent-text"] = accentText;
     vars["--control"] = control;
     vars["--focus"] = focus;
+  }
+
+  if (input.panelOpacity !== undefined && Number.isFinite(input.panelOpacity)) {
+    vars["--panel-opacity"] = String(Math.min(Math.max(input.panelOpacity, 0.55), 1));
   }
 
   return { mode, vars };

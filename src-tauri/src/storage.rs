@@ -34,6 +34,307 @@ pub struct MonitorInfo {
     pub primary: bool,
 }
 
+#[derive(Serialize, Default)]
+pub struct GodotImport {
+    pub projects: u32,
+    pub quizzes: u32,
+    pub media: u32,
+    pub backgrounds: u32,
+    pub settings: bool,
+}
+
+fn copy_file_if_missing(source: &Path, target: &Path) -> std::io::Result<bool> {
+    if target.exists() {
+        return Ok(false);
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::copy(source, target)?;
+    Ok(true)
+}
+
+fn copy_tree_if_missing(source: &Path, target: &Path) -> std::io::Result<u32> {
+    if !source.is_dir() {
+        return Ok(0);
+    }
+    let mut copied = 0;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if file_type.is_dir() {
+            copied += copy_tree_if_missing(&from, &to)?;
+        } else if copy_file_if_missing(&from, &to)? {
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// Import a Godot `user://` project directory without ever overwriting newer
+/// data. Quizzes land where the normal migration already looks, so canonical
+/// rewriting and `_legacy_backup` behave exactly as for a copied `data/` tree.
+fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
+    if let Ok(entries) = fs::read_dir(source) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                continue;
+            }
+            if entry
+                .file_type()
+                .map(|kind| kind.is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let lower = name.to_lowercase();
+            if !lower.ends_with(".json") || lower == "settings.json" || lower == "session.json" {
+                continue;
+            }
+            if copy_file_if_missing(&path, &root.join(&name)).unwrap_or(false) {
+                summary.quizzes += 1;
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(source.join("quizzes")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.to_lowercase().ends_with(".json") || name.to_lowercase() == "settings.json" {
+                continue;
+            }
+            if entry
+                .file_type()
+                .map(|kind| kind.is_symlink())
+                .unwrap_or(true)
+            {
+                continue;
+            }
+            if copy_file_if_missing(&entry.path(), &root.join("quizzes").join(&name))
+                .unwrap_or(false)
+            {
+                summary.quizzes += 1;
+            }
+        }
+    }
+    let settings_target = root.join("settings.json");
+    if !settings_target.exists() {
+        for name in ["settings.json", "settings"] {
+            let from = source.join(name);
+            if !from.is_file() {
+                continue;
+            }
+            let target = if name == "settings.json" {
+                settings_target.clone()
+            } else {
+                root.join("settings")
+            };
+            if copy_file_if_missing(&from, &target).unwrap_or(false) {
+                summary.settings = true;
+            }
+            break;
+        }
+    }
+    summary.media += copy_tree_if_missing(&source.join("media"), &root.join("media")).unwrap_or(0);
+    summary.backgrounds +=
+        copy_tree_if_missing(&source.join("backgrounds"), &root.join("backgrounds")).unwrap_or(0);
+}
+
+fn godot_user_roots() -> Vec<PathBuf> {
+    if let Ok(value) = std::env::var("MEOWQUIZ_GODOT_USER_ROOT") {
+        return vec![PathBuf::from(value)];
+    }
+    let mut roots = Vec::new();
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        roots.push(PathBuf::from(&appdata).join("Godot").join("app_userdata"));
+        roots.push(PathBuf::from(&appdata).join("godot").join("app_userdata"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let base = PathBuf::from(home);
+        roots.push(
+            base.join("Library")
+                .join("Application Support")
+                .join("Godot")
+                .join("app_userdata"),
+        );
+        roots.push(base.join(".local/share/godot/app_userdata"));
+        roots.push(base.join(".local/share/Godot/app_userdata"));
+    }
+    roots
+}
+
+/// Finds `justgame` projects in Godot's `user://` locations. Returns zero work
+/// on a machine that never ran the Godot build.
+#[tauri::command]
+pub fn import_godot_user_data() -> Result<GodotImport, String> {
+    let (root, _, _) = data_root();
+    let mut summary = GodotImport::default();
+    for base in godot_user_roots() {
+        let Ok(entries) = fs::read_dir(&base) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.eq_ignore_ascii_case("justgame") {
+                continue;
+            }
+            summary.projects += 1;
+            import_project(&entry.path(), root, &mut summary);
+            // Godot's read-only fallback writes into `user://justgame_data`.
+            let nested = entry.path().join("justgame_data");
+            if nested.is_dir() {
+                import_project(&nested, root, &mut summary);
+            }
+        }
+    }
+    Ok(summary)
+}
+
+#[derive(Serialize)]
+pub struct WindowGeometry {
+    pub width: u32,
+    pub height: u32,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Serialize)]
+pub struct DirMeasure {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+fn measure_tree(target: &Path, files: &mut u64, bytes: &mut u64) -> std::io::Result<()> {
+    for entry in fs::read_dir(target)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            continue;
+        }
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            measure_tree(&entry.path(), files, bytes)?;
+        } else {
+            *files += 1;
+            *bytes += metadata.len();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn measure_dir(path: String) -> Result<DirMeasure, String> {
+    let (root, _, _) = data_root();
+    let target = safe_join(root, &path)?;
+    let mut files = 0;
+    let mut bytes = 0;
+    if target.exists() {
+        measure_tree(&target, &mut files, &mut bytes).map_err(|error| error.to_string())?;
+    }
+    Ok(DirMeasure { files, bytes })
+}
+
+fn clamp_geometry(width: i64, height: i64, x: i64, y: i64) -> (u32, u32, i32, i32) {
+    (
+        width.clamp(960, 7680) as u32,
+        height.clamp(540, 4320) as u32,
+        x.clamp(-16384, 16384) as i32,
+        y.clamp(-16384, 16384) as i32,
+    )
+}
+
+#[tauri::command]
+pub fn get_window_geometry(app: tauri::AppHandle, label: String) -> Result<WindowGeometry, String> {
+    use tauri::Manager;
+
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("окно не найдено: {label}"))?;
+    let size = window.inner_size().map_err(|error| error.to_string())?;
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    Ok(WindowGeometry {
+        width: size.width,
+        height: size.height,
+        x: position.x,
+        y: position.y,
+    })
+}
+
+#[tauri::command]
+pub fn set_window_geometry(
+    app: tauri::AppHandle,
+    label: String,
+    width: i64,
+    height: i64,
+    x: i64,
+    y: i64,
+) -> Result<(), String> {
+    use tauri::Manager;
+
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("окно не найдено: {label}"))?;
+    let (width, height, x, y) = clamp_geometry(width, height, x, y);
+    window
+        .set_size(tauri::PhysicalSize::new(width, height))
+        .map_err(|error| error.to_string())?;
+    // A portable save can place the window on a monitor that no longer exists.
+    let visible = window
+        .available_monitors()
+        .map(|monitors| {
+            monitors.iter().any(|monitor| {
+                let position = monitor.position();
+                let size = monitor.size();
+                x >= position.x - 8
+                    && x < position.x + size.width as i32 - 64
+                    && y >= position.y - 8
+                    && y < position.y + size.height as i32 - 64
+            })
+        })
+        .unwrap_or(false);
+    if x <= -1 || y <= -1 || !visible {
+        window.center().map_err(|error| error.to_string())
+    } else {
+        window
+            .set_position(tauri::PhysicalPosition::new(x, y))
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn export_extension_ok(filename: &str) -> bool {
+    let lower = filename.to_lowercase();
+    lower.ends_with(".mquiz") || lower.ends_with(".justquiz")
+}
+
+#[tauri::command]
+pub fn save_export(filename: String, bytes: Vec<u8>) -> Result<String, String> {
+    let (root, _, _) = data_root();
+    if !export_extension_ok(&filename) {
+        return Err("недопустимое расширение экспорта".to_string());
+    }
+    let relative = format!("exports/{filename}");
+    let target = safe_join(root, &relative)?;
+    write_bytes_atomic(relative, bytes)?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn window_is_fullscreen(app: tauri::AppHandle, label: String) -> bool {
+    use tauri::Manager;
+    app.get_webview_window(&label)
+        .and_then(|window| window.is_fullscreen().ok())
+        .unwrap_or(false)
+}
+
 /// `requested` is -1 for "pick automatically". The automatic choice is the
 /// first secondary monitor (the projector), falling back to the primary one on
 /// a single-screen laptop where a fullscreen window would hide the operator.
@@ -472,6 +773,63 @@ mod tests {
     }
 
     #[test]
+    fn godot_user_project_is_copied_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("meowquiz-godot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let project = base.join("justgame");
+        let root = base.join("root");
+        fs::create_dir_all(project.join("quizzes")).unwrap();
+        fs::create_dir_all(project.join("media").join("demo")).unwrap();
+        fs::create_dir_all(project.join("backgrounds")).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(root.join("quizzes")).unwrap();
+        fs::write(project.join("quizzes").join("demo.json"), b"{}").unwrap();
+        fs::write(project.join("media").join("demo").join("pic.webp"), b"img").unwrap();
+        fs::write(project.join("backgrounds").join("bg.webp"), b"bg").unwrap();
+        fs::write(project.join("settings.json"), b"{}").unwrap();
+        fs::write(project.join("legacy.json"), b"[]").unwrap();
+        fs::write(root.join("quizzes").join("demo.json"), b"newer").unwrap();
+
+        let mut summary = super::GodotImport::default();
+        super::import_project(&project, &root, &mut summary);
+        assert_eq!(summary.media, 1);
+        assert_eq!(summary.backgrounds, 1);
+        assert_eq!(summary.quizzes, 1);
+        assert!(summary.settings);
+        // An existing newer quiz is never overwritten.
+        assert_eq!(
+            fs::read(root.join("quizzes").join("demo.json")).unwrap(),
+            b"newer".to_vec()
+        );
+        assert!(root.join("legacy.json").exists());
+        assert_eq!(
+            fs::read(root.join("media").join("demo").join("pic.webp")).unwrap(),
+            b"img".to_vec()
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn window_geometry_is_clamped() {
+        let (w, h, x, y) = super::clamp_geometry(100, 100, -99_999, 99_999);
+        assert_eq!((w, h), (960, 540));
+        assert_eq!((x, y), (-16384, 16384));
+        let (w, h, x, y) = super::clamp_geometry(90_000, 90_000, 100, -100);
+        assert_eq!((w, h), (7680, 4320));
+        assert_eq!((x, y), (100, -100));
+    }
+
+    #[test]
+    fn export_names_are_restricted() {
+        assert!(super::export_extension_ok(
+            "meowquiz-backup-2026-12-07.mquiz"
+        ));
+        assert!(super::export_extension_ok("Набор.justquiz"));
+        assert!(!super::export_extension_ok("settings.json"));
+        assert!(!super::export_extension_ok("backup.mquiz.exe"));
+    }
+
+    #[test]
     fn rejects_traversal_and_absolute_paths() {
         let root = std::path::Path::new("data");
         assert!(safe_join(root, "../evil.json").is_err());
@@ -528,6 +886,9 @@ mod tests {
             vec!["demo.json".to_string()]
         );
         assert!(super::list_root().unwrap().contains(&"quizzes".to_string()));
+        let measured = super::measure_dir("quizzes".to_string()).unwrap();
+        assert_eq!(measured.files, 1);
+        assert_eq!(measured.bytes, 3);
 
         super::rename_entry(path.clone(), "quizzes/renamed.json".to_string()).unwrap();
         assert_eq!(super::read_bytes(path).unwrap(), None);

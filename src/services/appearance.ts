@@ -14,6 +14,7 @@ const VARS = [
   "--accent-text",
   "--control",
   "--focus",
+  "--panel-opacity",
 ];
 
 /**

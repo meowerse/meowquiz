@@ -74,29 +74,31 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 
 ## Settings matrix (Godot `AppSettings` → MeowQuiz)
 
-| Setting                           | Godot            | MeowQuiz                                                                                        |
-| --------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
-| `theme_mode`                      | auto/dark/light  | yes                                                                                             |
-| `team_count`                      | 2–5              | yes                                                                                             |
-| `reduced_motion`                  | yes              | yes                                                                                             |
-| `background_image`                | yes              | yes                                                                                             |
-| `background_dim`                  | 0–0.85           | yes, floored at 0.5 for contrast                                                                |
-| `fullscreen`                      | yes              | yes (`F11`, `Alt+Enter`)                                                                        |
-| `presenter_fullscreen`            | yes              | yes — default on, but a single-screen laptop stays windowed                                     |
-| `presenter_screen`                | monitor index    | yes — `-1` auto (first secondary), explicit monitor picker in settings                          |
-| Legacy `{"color": {r,g,b}}`       | yes              | yes — converted to a guarded custom canvas on first load                                        |
-| Legacy flat `settings` (no ext)   | yes              | yes — imported once and archived to `_legacy_backup/`                                           |
-| `last_quiz_id`                    | yes              | yes                                                                                             |
-| `accent` custom                   | yes              | yes — optional, guarded to keep ink/links/focus AA on any canvas                                |
-| `background` custom colour        | yes              | yes — optional, derives surface/text/muted with contrast checks                                 |
-| `panel_opacity`                   | yes              | **dropped** — DESIGN bans translucent/frosted panels; opaque cards stay readable over wallpaper |
-| `presenter_scale`                 | 0.8–2.0          | **dropped** — projector type uses responsive `clamp()`; no separate scale slider                |
-| `ui_scale`                        | 0.8–1.4          | **dropped** — browser zoom / OS scaling is native and sharper                                   |
-| Drag an image onto settings       | yes              | **dropped** — use «Загрузить»; native file drop is not exposed by the webview                   |
-| Storage stats panel               | yes              | **dropped** — «Папка данных» opens the portable root directly                                   |
-| `window_position` / `window_size` | yes              | **dropped** — the OS/Tauri window manager owns geometry                                         |
-| Settings reset                    | yes              | yes — confirmed reset restores defaults and removes the wallpaper                               |
-| `presenter_enabled`               | removed in Godot | n/a                                                                                             |
+| Setting                           | Godot            | MeowQuiz                                                                              |
+| --------------------------------- | ---------------- | ------------------------------------------------------------------------------------- |
+| `theme_mode`                      | auto/dark/light  | yes                                                                                   |
+| `team_count`                      | 2–5              | yes                                                                                   |
+| `reduced_motion`                  | yes              | yes                                                                                   |
+| `background_image`                | yes              | yes                                                                                   |
+| `background_dim`                  | 0–0.85           | yes, floored at 0.5 for contrast                                                      |
+| `fullscreen`                      | yes              | yes (`F11`, `Alt+Enter`)                                                              |
+| `presenter_fullscreen`            | yes              | yes — default on, but a single-screen laptop stays windowed                           |
+| `presenter_screen`                | monitor index    | yes — `-1` auto (first secondary), explicit monitor picker in settings                |
+| Legacy `{"color": {r,g,b}}`       | yes              | yes — converted to a guarded custom canvas on first load                              |
+| Legacy flat `settings` (no ext)   | yes              | yes — imported once and archived to `_legacy_backup/`                                 |
+| `last_quiz_id`                    | yes              | yes                                                                                   |
+| `accent` custom                   | yes              | yes — optional, guarded to keep ink/links/focus AA on any canvas                      |
+| `background` custom colour        | yes              | yes — optional, derives surface/text/muted with contrast checks                       |
+| `panel_opacity`                   | yes              | yes — 55–100% panel fill over the scrimmed wallpaper                                  |
+| `presenter_scale`                 | 0.8–2.0          | yes — 80–200% projector typography slider, mirrored to the projector                  |
+| `ui_scale`                        | 0.8–1.4          | yes — 80–140% operator zoom, persisted                                                |
+| Drag an image onto settings       | yes              | yes — dropzone on the 16:9 preview in browser and native (HTML5 drop enabled)         |
+| Storage stats panel               | yes              | yes — quizzes/media/backgrounds file counts and sizes, refreshed on open              |
+| `window_position` / `window_size` | yes              | yes — geometry restored on launch and persisted while the window moves                |
+| Question timer                    | no               | **better** — host-controlled 30–300 s countdown mirrored to the projector             |
+| Presenter notes per question      | no               | **better** — host-only notes in the editor and cockpit, never in the audience payload |
+| Settings reset                    | yes              | yes — confirmed reset restores defaults and removes the wallpaper                     |
+| `presenter_enabled`               | removed in Godot | n/a                                                                                   |
 
 ## Deliberately dropped, with reasons
 
@@ -105,24 +107,14 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
   from the chosen canvas and nudges each one until it clears its AA/UI floor, so
   arbitrary input cannot produce unreadable chrome. Wallpapers keep their floored
   dim overlay.
-- **Panel opacity**: Quiet Stage explicitly forbids glassmorphism. Opaque
-  panels plus a floored dim overlay are clearer on a projector.
-- **UI scale / window geometry**: UI scale comes from browser/OS zoom; window
-  geometry is OS-managed and not persisted by 0.3.0 (no state plugin).
-- **Projector scale slider**: the projector uses the same responsive type scale
-  as the operator, clamped per viewport, so a separate 80–200% slider is gone.
-- **Drag-and-drop import**: file pickers cover the same path on web and desktop;
-  webview file drops would need Tauri event plumbing for no gameplay benefit.
-- **Storage stats panel**: the portable root is one click away in «Папка данных»;
-  a cached count panel would go stale after every save.
-- **Flat `./data/*.json` legacy migration is supported**: MeowQuiz scans the
-  data root on startup, converts Godot's flat array/dict quiz shapes (and the
-  extension-less legacy `settings`) into canonical schema 2, keeps
-  `media/<id>/` beside the quiz, never overwrites a newer quiz, and archives the
-  migrated source to `_legacy_backup/`. A single old JSON can also be imported
-  from the editor; quizzes with inline images must be copied as a whole `data/`
-  folder. Unit tests cover array, dict, settings, media, corrupt and
-  already-existing cases; Playwright covers the browser path.
+- **All Godot presentation settings are now present**: panel opacity, projector
+  text scale, operator UI scale, window geometry, drag-and-drop wallpaper and
+  the storage stats panel. Panel opacity uses the scrim floor, so text stays
+  readable at 55%.
+- **Flat `./data/*.json` migration**: implemented here and covered by unit and
+  Playwright tests. Godot's `user://justgame` tree is also imported natively on
+  first launch (quizzes, media, backgrounds, settings), without overwriting
+  newer files.
 - **Godot's texture LRU cache and benchmarks**: replaced by browser object URLs
   and IndexedDB/Tauri reads; no cache invalidation code to maintain.
 
@@ -132,9 +124,10 @@ A feature is only "yes" above when a command proves it:
 
 ```bash
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
-bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (114 tests)
+bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (121 tests)
 bun run build        # production web build
-bunx playwright test # 48 two-window / split cockpit / legacy / axe / CSP / media / keyboard tests
-cargo test --manifest-path src-tauri/Cargo.toml   # 5 Rust tests (storage, monitors, atomic writes)
+bunx playwright test # 52 two-window / split cockpit / parity / legacy / axe / CSP / media / keyboard tests
+cargo test --manifest-path src-tauri/Cargo.toml   # 8 Rust tests (storage, monitors, geometry, imports, atomic writes)
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+bun run bench        # list 200 quizzes, palette, legacy migration, backup, stats
 ```

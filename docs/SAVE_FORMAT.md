@@ -7,8 +7,10 @@
 > extension-less `settings` into the canonical shape, keeps `media/<id>/`, and
 > archives the source under `_legacy_backup/`. MeowQuiz's own `settings.json` is
 > a separate schema (`themeMode`, `preset`, `teamCount`, `reducedMotion`,
-> `lastQuizId`, `presenterMonitor`, custom colours); the 15-key settings sample
-> below documents the frozen Godot build.
+> `lastQuizId`, `presenterMonitor`, `panelOpacity`, `presenterScale`, `uiScale`,
+> `timerSeconds`, window geometry, custom colours); the 15-key settings sample
+> below documents the frozen Godot build. Quizzes may carry an optional
+> host-only `notes` string; Godot ignores the extra key.
 
 All persistence in `justgame` is owned by the `Saves` autoload (`src/services/save_store.gd`, `class_name SaveStore`), backed by `MediaStore` (`src/services/media_store.gd`) and `QuizBundle` (`src/services/quiz_bundle.gd`). UI screens never access `FileAccess` or `DirAccess` directly.
 
@@ -71,6 +73,8 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 ```
 
 - **Optional inline rich-text tokens**: `text`, `answer`, and `options[*]` may embed inline image tokens (`[[img:<file>]]`, `[[img:<file>|s]]`, `[[img:<file>|m]]`, `[[img:<file>|l]]`) parsed by `RichText` (`src/core/rich_text.gd`). `<file>` is always a bare filename inside `media/<id>/`. Plain-text quizzes without tokens remain 100% compatible. See [MEDIA.md](MEDIA.md) for the full media and `.justquiz` bundle specification.
+- **Host-only notes**: an optional per-question `notes` string is written by MeowQuiz, ignored by Godot and never copied into the audience payload.
+- **Active session timer**: `session.json` may also carry `timerDuration`, `timerDeadline` and `timerRemainingMs`; older sessions without them load with the timer off.
 - **Structure constraints** (`QuizSet.validate_structure()`): non-empty `title`, `1..10` themes (`QuizSet.MIN_THEMES..MAX_THEMES`), and `1..10` questions per theme (`QuizTheme.MIN_QUESTIONS..MAX_QUESTIONS`; ragged counts across themes are allowed). Unfinished drafts that satisfy structure validation can be saved and edited; `Saves.list_playable_quizzes()` restricts the main menu to quizzes passing full content validation (`QuizSet.is_playable()`). New blank quizzes and the built-in demo default to 5×5.
 - The quiz `id` is derived from the filename (`<id>.json`) and is not duplicated inside the JSON payload.
 
@@ -120,9 +124,10 @@ Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent
 
 > MeowQuiz implements the flat `data/` part of this contract (flat quizzes,
 > legacy shapes, legacy `settings`, `_legacy_backup/`) plus canonical rewriting.
-> It does **not** read Godot's `user://` directory automatically — copy the old
-> `data/` folder next to MeowQuiz instead. The `user://` step below describes the
-> frozen Godot build.
+> On desktop it also scans Godot's `user://justgame` (and `user://justgame_data`)
+> on first launch and copies quizzes, media, backgrounds and settings into the
+> portable root without overwriting newer files. The `user://` step below
+> describes the frozen Godot build.
 
 1. **Legacy `user://` → portable root** (when active root differs from `user://` and test overrides are not active):
    - If `<storage_root>/settings.json` does not exist and `user://settings.json` exists, imports and upgrades it.
