@@ -373,6 +373,14 @@ pub fn window_is_maximized(app: tauri::AppHandle, label: String) -> bool {
         .unwrap_or(false)
 }
 
+#[tauri::command]
+pub fn window_is_minimized(app: tauri::AppHandle, label: String) -> bool {
+    use tauri::Manager;
+    app.get_webview_window(&label)
+        .and_then(|window| window.is_minimized().ok())
+        .unwrap_or(false)
+}
+
 /// `requested` is -1 for "pick automatically". The automatic choice is the
 /// first secondary monitor (the projector), falling back to the primary one on
 /// a single-screen laptop where a fullscreen window would hide the operator.
@@ -693,7 +701,10 @@ pub async fn open_viewer_window(
         // Never trap a single-screen laptop in a fullscreen window with no
         // second display to host the operator UI.
         let _ = window.set_fullscreen(fullscreen && !single_screen);
-        let _ = window.set_focus();
+        // The host keeps typing on the operator window; do not steal focus.
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_focus();
+        }
         return Ok(());
     }
     if VIEWER_OPENING.swap(true, Ordering::SeqCst) {
@@ -719,6 +730,9 @@ pub async fn open_viewer_window(
             let _ = window.set_position(tauri::PhysicalPosition::new(position.x, position.y));
         }
         let _ = window.set_fullscreen(fullscreen && !single_screen);
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.set_focus();
+        }
     })
 }
 

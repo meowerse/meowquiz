@@ -21,6 +21,8 @@ export interface Settings {
   focusColor: string;
   /** Desktop: create the projector window fullscreen on its monitor. */
   presenterFullscreen: boolean;
+  /** One-time migration marker: old false values predate the fullscreen default. */
+  presenterFullscreenMigrated?: boolean;
   /** Monitor index for the projector; -1 picks the best automatic choice. */
   presenterMonitor: number;
   /** Panel fill opacity over the wallpaper; 1 is fully opaque. */
@@ -57,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   accentColor: "",
   focusColor: "",
   presenterFullscreen: true,
+  presenterFullscreenMigrated: true,
   presenterMonitor: -1,
   panelOpacity: 0.96,
   presenterScale: 1,
@@ -153,6 +156,9 @@ export function normalizeSettings(raw: unknown): Settings {
       ],
     [DEFAULT_SETTINGS.windowX, DEFAULT_SETTINGS.windowY],
   );
+  const fullscreenMigrated =
+    (input.presenterFullscreenMigrated ?? input.presenter_fullscreen_migrated) === true;
+  const storedFullscreen = (input.presenterFullscreen ?? input.presenter_fullscreen) !== false;
   return {
     schema: 1,
     themeMode,
@@ -168,7 +174,8 @@ export function normalizeSettings(raw: unknown): Settings {
     backgroundColor,
     accentColor,
     focusColor,
-    presenterFullscreen: (input.presenterFullscreen ?? input.presenter_fullscreen) !== false,
+    presenterFullscreen: fullscreenMigrated ? storedFullscreen : true,
+    presenterFullscreenMigrated: true,
     presenterMonitor: (() => {
       const rawMonitor =
         input.presenterMonitor ?? input.presenter_monitor ?? input.presenter_screen;
@@ -212,6 +219,7 @@ export function serializeSettings(settings: Settings): string {
     panelOpacity: settings.panelOpacity,
     preset: settings.preset,
     presenterFullscreen: settings.presenterFullscreen,
+    presenterFullscreenMigrated: settings.presenterFullscreenMigrated ?? true,
     presenterMonitor: settings.presenterMonitor,
     presenterScale: settings.presenterScale,
     reducedMotion: settings.reducedMotion,
