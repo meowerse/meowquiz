@@ -26,13 +26,14 @@ desktop/browser UI problem, not a game-engine problem.
 - **Accessibility**: 44 px targets, 2 px focus rings, WCAG AA tokens, axe-clean
   menu and projector, `prefers-contrast` and `prefers-reduced-motion` support.
 - **Full parity audit**: [docs/PARITY.md](docs/PARITY.md).
-- **Brand rules**: [docs/BRAND.md](docs/BRAND.md) — mint cat, amber action,
+- **Brand rules**: [docs/BRAND.md](docs/BRAND.md) — mint cat, mint action,
   app-first voice.
 
 ## Stack
 
 - **Tauri 2** shell with a deliberately thin Rust layer: portable `data/`, safe
-  joins, atomic writes, and native viewer-window creation.
+  joins, atomic writes, and native viewer-window creation. Release builds use
+  the Windows GUI subsystem, so launching the app never opens a console window.
 - **React 19 + TypeScript + Vite+ (Rolldown)**, run with **Bun**.
 - **Plain CSS custom properties** generated from [`design/tokens.json`](design/tokens.json)
   (Quiet Stage), not Tailwind.
@@ -57,7 +58,7 @@ Desktop:
 
 ```bash
 cd src-tauri && cargo test
-bunx tauri build   # requires the Tauri CLI
+bunx @tauri-apps/cli@2 build   # requires the Tauri CLI
 ```
 
 ## Docs

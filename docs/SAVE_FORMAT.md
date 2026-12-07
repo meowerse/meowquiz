@@ -76,7 +76,7 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 ```json
 {
   "accent": "f5b544ff",
-  "background": "141722ff",
+  "background": "0b0c0fff",
   "background_dim": 0.35,
   "background_image": "",
   "fullscreen": false,
@@ -93,7 +93,10 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 }
 ```
 
-- `background`, `accent`: 8-digit RGBA hex (`Color.to_html(true)`). Defaults: `#141722` and `#F5B544`.
+- `background`, `accent`: 8-digit RGBA hex (`Color.to_html(true)`). Defaults: `#0B0C0F` and `#F5B544`.
+  On import, the legacy default accent (`#F5B544`) and canvas (`#0B0C0F`) are
+  treated as unset so the current mint brand applies; any other value becomes a
+  guarded custom colour (see `docs/BRAND.md`).
 - `theme_mode`: `"auto"`, `"dark"`, or `"light"` (default `"auto"`).
 - `panel_opacity`: clamped to `[0.55, 1.0]` (default `0.96`).
 - `background_image`: sanitized bare filename under `backgrounds/` (default `""`).

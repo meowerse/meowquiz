@@ -1,5 +1,5 @@
 import type { GameSession } from "../core/session";
-import type { SessionView } from "../contracts/session";
+import type { SessionView, VerdictInfo } from "../contracts/session";
 import { toAudienceQuiz } from "../contracts/session";
 
 /** Builds the audience snapshot. Answer fields exist only when revealed. */
@@ -10,6 +10,10 @@ export function createSessionView(
   backgroundImage = "",
   backgroundDim = 0.6,
   reducedMotion = false,
+  backgroundColor = "",
+  accentColor = "",
+  focusColor = "",
+  verdict: VerdictInfo | null = null,
 ): SessionView {
   const base = {
     sessionId: session.sessionId,
@@ -27,8 +31,16 @@ export function createSessionView(
     themeMode,
     backgroundImage,
     backgroundDim,
+    backgroundColor,
+    accentColor,
+    focusColor,
     reducedMotion,
+    verdict,
   } as const;
+
+  if (verdict) {
+    return { ...base, stage: "verdict", reveal: false };
+  }
 
   const question = session.currentQuestion;
   if (session.reveal && question) {

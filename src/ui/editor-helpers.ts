@@ -25,3 +25,17 @@ export function replaceOption(options: string[], index: number, value: string): 
   if (index < 0 || index >= options.length) return options;
   return options.map((option, current) => (current === index ? value : option));
 }
+
+/**
+ * Inserts an inline token at the caret (or replaces the selection), keeping one
+ * separating space so literal words never glue to image markup.
+ */
+export function insertTokenAt(value: string, token: string, start?: number, end?: number): string {
+  const from = Math.min(Math.max(start ?? value.length, 0), value.length);
+  const to = Math.min(Math.max(end ?? from, from), value.length);
+  const before = value.slice(0, from);
+  const after = value.slice(to);
+  const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
+  const trail = after.length > 0 && !/^\s/.test(after) ? " " : "";
+  return `${before}${lead}${token}${trail}${after}`;
+}

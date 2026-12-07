@@ -77,13 +77,13 @@ export function Question({
           {session.currentTeam ? (
             <span className="turn-chip turn-chip-inline">{session.currentTeam.name}</span>
           ) : null}
-          <IconButton name="monitor" label="Экран зрителей" onClick={onOpenViewer} />
+          <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
         </div>
       </header>
 
       <section className="question-stage" data-testid="question-stage">
         <h1 className="question-text">
-          <RichText text={question.text} storage={storage} quizId={quiz.id} />
+          <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
         </h1>
 
         {choice ? (
@@ -132,6 +132,7 @@ export function Question({
                     text={question.options[question.correctIndex] ?? ""}
                     storage={storage}
                     quizId={quiz.id}
+                    zoomable
                   />
                 </>
               )}

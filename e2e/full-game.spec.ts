@@ -15,6 +15,7 @@ test("a full game reaches shared results and can restart", async ({ page, contex
       await expect(page.getByTestId("question-stage")).toBeVisible();
       await page.getByTestId("reveal-answer").click();
       await page.getByTestId("verdict-correct").click();
+      await page.getByRole("button", { name: "Дальше" }).click();
       if (theme === 4 && question === 4) break;
       await expect(page.getByTestId("board-grid")).toBeVisible();
     }

@@ -39,7 +39,7 @@ export function Results({
             Изменить счёт
           </Button>
           <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-            Экран зрителей
+            Проектор
           </Button>
         </div>
       </header>

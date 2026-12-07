@@ -72,8 +72,12 @@ export class HostLink {
       themeMode: "dark" | "light";
       backgroundImage: string;
       backgroundDim: number;
+      backgroundColor: string;
+      accentColor: string;
+      focusColor: string;
       reducedMotion: boolean;
     },
+    verdict: { correct: boolean; awarded: number; teamName: string } | null = null,
   ): void {
     if (session && session.sessionId !== this.sessionId) {
       this.sessionId = session.sessionId;
@@ -88,6 +92,10 @@ export class HostLink {
             appearance.backgroundImage,
             appearance.backgroundDim,
             appearance.reducedMotion,
+            appearance.backgroundColor,
+            appearance.accentColor,
+            appearance.focusColor,
+            verdict,
           )
       : (seq) => {
           const view = idleView(this.sessionId, seq, appearance.themeMode);
@@ -95,6 +103,9 @@ export class HostLink {
             ...view,
             backgroundImage: appearance.backgroundImage,
             backgroundDim: appearance.backgroundDim,
+            backgroundColor: appearance.backgroundColor,
+            accentColor: appearance.accentColor,
+            focusColor: appearance.focusColor,
             reducedMotion: appearance.reducedMotion,
           };
         };

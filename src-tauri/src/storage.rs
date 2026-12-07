@@ -251,7 +251,7 @@ pub async fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Resu
         tauri::WebviewUrl::App("index.html".into()),
     )
     .initialization_script("window.__MEOWQUIZ_VIEWER__ = true;")
-    .title("MeowQuiz — экран зрителей")
+    .title("MeowQuiz")
     .inner_size(1280.0, 720.0)
     .min_inner_size(960.0, 540.0)
     .fullscreen(fullscreen)

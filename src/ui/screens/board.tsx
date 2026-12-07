@@ -70,7 +70,7 @@ export function Board({
             </Button>
           ) : null}
           <IconButton name="users" label="Изменить счёт" onClick={onScores} />
-          <IconButton name="monitor" label="Экран зрителей" onClick={onOpenViewer} />
+          <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
           <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
           <IconButton name="settings" label="Настройки" onClick={onSettings} />
         </div>

@@ -24,7 +24,7 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | Finish the game early                               | yes   | yes — confirmed dialog, closes remaining cells                |
 | Text and 4-option choice questions                  | yes   | yes                                                           |
 | Reveal gate; answer only after host action          | yes   | **better** — enforced by discriminated types and E2E          |
-| Host verdict (correct / wrong)                      | yes   | yes                                                           |
+| Host verdict (correct / wrong)                      | yes   | yes, full-screen green/red verdict mirrored to the projector  |
 | Results, ties, replay, menu                         | yes   | yes                                                           |
 | Team colour palette                                 | yes   | yes (`colorIndex` + generated tokens)                         |
 
@@ -37,7 +37,7 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | Text/choice switch, correct radio, validation             | yes   | yes                                                                      |
 | Draft status vs playable status                           | yes   | yes                                                                      |
 | Confirm before destructive/unsaved exit                   | yes   | **better** — native `<dialog>`, cancel focused first                     |
-| Inline `[[img:file\|s\|m\|l]]` in prompt, answer, options | yes   | yes (editor buttons for prompt/answer/options)                           |
+| Inline `[[img:file\|s\|m\|l]]` in prompt, answer, options | yes   | **better** — caret insertion, S/M/L picker, live preview, lightbox       |
 | Media import: downscale ≤2560, WebP, SHA-256 dedupe       | yes   | yes                                                                      |
 | Image loading without layout jumps                        | yes   | yes — reserved `max-height`, object-fit                                  |
 | Stage wallpaper + dim (scrim floor)                       | yes   | yes, mirrored to the projector                                           |
@@ -82,23 +82,34 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | `presenter_fullscreen`            | yes              | yes, opt-in (default windowed so the operator is never covered)                                 |
 | `presenter_screen`                | monitor index    | **dropped** — viewer opens windowed; drag it to the projector and press fullscreen              |
 | `last_quiz_id`                    | yes              | yes                                                                                             |
-| `accent` custom                   | yes              | **dropped** — one curated amber, every state AA-tested                                          |
-| `background` custom colour        | yes              | **dropped** — theme modes + wallpaper replace arbitrary canvas colour                           |
+| `accent` custom                   | yes              | yes — optional, guarded to keep ink/links/focus AA on any canvas                                |
+| `background` custom colour        | yes              | yes — optional, derives surface/text/muted with contrast checks                                 |
 | `panel_opacity`                   | yes              | **dropped** — DESIGN bans translucent/frosted panels; opaque cards stay readable over wallpaper |
+| `presenter_scale`                 | 0.8–2.0          | **dropped** — projector type uses responsive `clamp()`; no separate scale slider                |
 | `ui_scale`                        | 0.8–1.4          | **dropped** — browser zoom / OS scaling is native and sharper                                   |
+| Drag an image onto settings       | yes              | **dropped** — use «Загрузить»; native file drop is not exposed by the webview                   |
+| Storage stats panel               | yes              | **dropped** — «Папка данных» opens the portable root directly                                   |
 | `window_position` / `window_size` | yes              | **dropped** — the OS/Tauri window manager owns geometry                                         |
+| Settings reset                    | yes              | yes — confirmed reset restores defaults and removes the wallpaper                               |
 | `presenter_enabled`               | removed in Godot | n/a                                                                                             |
 
 ## Deliberately dropped, with reasons
 
-- **Custom accent / arbitrary background colour**: the Godot build nudged
-  custom colours to reach contrast. Shipping one tested amber palette removes an
-  entire class of accessibility regressions; the wallpaper already provides
-  personalisation.
+- **Custom colours are supported, not dropped**: settings expose accent, canvas
+  and focus colours. `src/core/palette.ts` derives ink, links, controls and focus
+  from the chosen canvas and nudges each one until it clears its AA/UI floor, so
+  arbitrary input cannot produce unreadable chrome. Wallpapers keep their floored
+  dim overlay.
 - **Panel opacity**: Quiet Stage explicitly forbids glassmorphism. Opaque
   panels plus a floored dim overlay are clearer on a projector.
 - **UI scale / window geometry**: UI scale comes from browser/OS zoom; window
   geometry is OS-managed and not persisted by 0.2.0 (no state plugin).
+- **Projector scale slider**: the projector uses the same responsive type scale
+  as the operator, clamped per viewport, so a separate 80–200% slider is gone.
+- **Drag-and-drop import**: file pickers cover the same path on web and desktop;
+  webview file drops would need Tauri event plumbing for no gameplay benefit.
+- **Storage stats panel**: the portable root is one click away in «Папка данных»;
+  a cached count panel would go stale after every save.
 - **Flat `./data/*.json` legacy migration**: the frozen build already writes
   `data/quizzes/<id>.json`, which MeowQuiz reads directly. Only pre-quizzes
   layouts would need a one-off converter; not worth the permanent surface.
@@ -111,9 +122,9 @@ A feature is only "yes" above when a command proves it:
 
 ```bash
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
-bun test src         # rules, contracts, storage, bundles, latch (83 tests)
+bun test src         # rules, contracts, storage, media cache, bundles, latch (96 tests)
 bun run build        # production web build
-bunx playwright test # 32 two-window / axe / CSP / media / keyboard tests
+bunx playwright test # 40 two-window / axe / CSP / media / keyboard tests
 cargo test --manifest-path src-tauri/Cargo.toml   # 4 Rust storage tests
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 ```

@@ -94,7 +94,7 @@ Desktop commands (Rust toolchain required):
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml
-bunx tauri build
+bunx @tauri-apps/cli@2 build
 ```
 
 ## Verification gates

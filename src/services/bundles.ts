@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import type { Quiz } from "../contracts/quiz";
 import { makeId, newSessionId, safeId } from "../core/ids";
 import { parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
@@ -75,25 +75,35 @@ export async function exportQuizBundle(
   mediaId = quiz.id,
 ): Promise<{ bytes: Uint8Array; filename: string }> {
   const refs = refsFromQuiz(quiz);
-  const entries: Record<string, Uint8Array> = {
-    "manifest.json": strToU8(
-      JSON.stringify({
-        app_version: "1.0.0",
-        exported_at: new Date().toISOString(),
-        format: "justgame.quiz",
-        format_version: 1,
-        id: quiz.id || quiz.title,
-        media: refs,
-        schema: 2,
-        title: quiz.title,
-      } satisfies Manifest),
-    ),
-    "quiz.json": strToU8(serializeQuizText(quiz)),
+  const entries: Zippable = {
+    "manifest.json": [
+      strToU8(
+        JSON.stringify({
+          app_version: "1.0.0",
+          exported_at: new Date().toISOString(),
+          format: "justgame.quiz",
+          format_version: 1,
+          id: quiz.id || quiz.title,
+          media: refs,
+          schema: 2,
+          title: quiz.title,
+        } satisfies Manifest),
+      ),
+      { level: 6 },
+    ],
+    "quiz.json": [strToU8(serializeQuizText(quiz)), { level: 6 }],
   };
-  for (const file of refs) {
-    const bytes = await storage.readBytes(`media/${makeId(mediaId)}/${file}`);
-    if (!bytes) throw new Error(`Не найдено изображение «${file}»`);
-    entries[`media/${file}`] = bytes;
+  // Images are already WebP/PNG/JPEG; storing them is much faster than
+  // deflating compressed bytes and barely changes the archive size.
+  const media = await Promise.all(
+    refs.map(async (file) => {
+      const bytes = await storage.readBytes(`media/${makeId(mediaId)}/${file}`);
+      if (!bytes) throw new Error(`Не найдено изображение «${file}»`);
+      return [file, bytes] as const;
+    }),
+  );
+  for (const [file, bytes] of media) {
+    entries[`media/${file}`] = [bytes, { level: 0 }];
   }
   return {
     bytes: zipSync(entries, { level: 6 }),

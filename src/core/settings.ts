@@ -1,4 +1,6 @@
 import { QUIZ_LIMITS } from "../contracts/quiz";
+import tokens from "../../design/tokens.json";
+import { normalizeHex } from "./palette";
 
 export type ThemeMode = "auto" | "dark" | "light";
 
@@ -13,11 +15,19 @@ export interface Settings {
   backgroundImage: string;
   /** Scrim over the wallpaper; floored so text always clears contrast. */
   backgroundDim: number;
+  /** Optional custom colours, empty means the generated token. */
+  backgroundColor: string;
+  accentColor: string;
+  focusColor: string;
   /** Desktop: create the projector window fullscreen on its monitor. */
   presenterFullscreen: boolean;
 }
 
 const BACKGROUND_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
+
+/** Godot wrote defaults on every save; importing them must not override the rebrand. */
+const LEGACY_DEFAULT_ACCENT = tokens.legacy.accent;
+const LEGACY_DEFAULT_BACKGROUND = tokens.legacy.background;
 
 export const DEFAULT_SETTINGS: Settings = {
   schema: 1,
@@ -28,6 +38,9 @@ export const DEFAULT_SETTINGS: Settings = {
   lastQuizId: "",
   backgroundImage: "",
   backgroundDim: 0.6,
+  backgroundColor: "",
+  accentColor: "",
+  focusColor: "",
   presenterFullscreen: false,
 };
 
@@ -55,6 +68,19 @@ export function normalizeSettings(raw: unknown): Settings {
     typeof rawDim === "number" && Number.isFinite(rawDim)
       ? clamp(rawDim, 0.5, 0.85)
       : DEFAULT_SETTINGS.backgroundDim;
+  const legacyAccent = normalizeHex(input.accent);
+  const accentColor =
+    normalizeHex(input.accentColor) ??
+    normalizeHex(input.accent_color) ??
+    (legacyAccent === LEGACY_DEFAULT_ACCENT ? "" : legacyAccent) ??
+    "";
+  const legacyBackground = normalizeHex(input.background);
+  const backgroundColor =
+    normalizeHex(input.backgroundColor) ??
+    normalizeHex(input.background_color) ??
+    (legacyBackground === LEGACY_DEFAULT_BACKGROUND ? "" : legacyBackground) ??
+    "";
+  const focusColor = normalizeHex(input.focusColor) ?? normalizeHex(input.focus_color) ?? "";
   return {
     schema: 1,
     themeMode,
@@ -67,14 +93,20 @@ export function normalizeSettings(raw: unknown): Settings {
     })(),
     backgroundImage,
     backgroundDim,
+    backgroundColor,
+    accentColor,
+    focusColor,
     presenterFullscreen: (input.presenterFullscreen ?? input.presenter_fullscreen) === true,
   };
 }
 
 export function serializeSettings(settings: Settings): string {
   return JSON.stringify({
+    accentColor: settings.accentColor,
+    backgroundColor: settings.backgroundColor,
     backgroundDim: settings.backgroundDim,
     backgroundImage: settings.backgroundImage,
+    focusColor: settings.focusColor,
     lastQuizId: settings.lastQuizId,
     preset: settings.preset,
     presenterFullscreen: settings.presenterFullscreen,

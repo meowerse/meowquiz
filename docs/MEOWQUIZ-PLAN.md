@@ -199,15 +199,15 @@ Chosen after comparing a full-Rust Tauri app, a Tauri + Bun sidecar, and a
 shared-TypeScript design. The Rust layer stays deliberately tiny so agents almost
 never need to touch it after scaffolding.
 
-| Layer   | Technology                                                                                 | Responsibility                                                      |
-| ------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| Shell   | Tauri 2 (Rust)                                                                             | Window creation, multi-monitor placement, portable storage commands |
-| App     | React + TypeScript + Vite, run with **Bun**                                                | Every screen, state, presenter sync, editor                         |
-| Styling | Tailwind + CSS custom properties                                                           | Quiet Stage tokens, light/dark, frosted panels                      |
-| Images  | `createImageBitmap` + `OffscreenCanvas.convertToBlob({type:"image/webp"})` in a Web Worker | Downscale and WebP encode without Rust crates                       |
-| Bundles | `fflate`                                                                                   | `.justquiz` ZIP in ~8 KB, zip-slip checks in TypeScript             |
-| Sync    | `BroadcastChannel`                                                                         | Operator ↔ audience windows and tabs                                |
-| Tests   | Vitest + **Playwright**                                                                    | Unit rules, real clicks, DOM geometry, screenshots                  |
+| Layer   | Technology                                                                                 | Responsibility                                          |
+| ------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| Shell   | Tauri 2 (Rust)                                                                             | Window creation, fullscreen, portable storage commands  |
+| App     | React + TypeScript + Vite, run with **Bun**                                                | Every screen, state, presenter sync, editor             |
+| Styling | Tailwind + CSS custom properties                                                           | Quiet Stage tokens, light/dark, frosted panels          |
+| Images  | `createImageBitmap` + `OffscreenCanvas.convertToBlob({type:"image/webp"})` in a Web Worker | Downscale and WebP encode without Rust crates           |
+| Bundles | `fflate`                                                                                   | `.justquiz` ZIP in ~8 KB, zip-slip checks in TypeScript |
+| Sync    | `BroadcastChannel`                                                                         | Operator ↔ audience windows and tabs                    |
+| Tests   | Vitest + **Playwright**                                                                    | Unit rules, real clicks, DOM geometry, screenshots      |
 
 Rust surface (about 120 lines, written once):
 `get_storage_info`, `read_bytes`, `write_bytes_atomic` (tmp + rename + rollback),

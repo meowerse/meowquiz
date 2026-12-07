@@ -3,15 +3,24 @@ import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
 import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
-import { importImage } from "../../services/media";
+import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
-import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice } from "../components";
-import { moveItem, replaceOption } from "../editor-helpers";
+import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
+import { insertTokenAt, moveItem, replaceOption } from "../editor-helpers";
 import { useServices } from "../services-context";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Не удалось выполнить действие";
+}
+
+function fieldKey(
+  themeIndex: number,
+  questionIndex: number,
+  field: "text" | "answer" | "option",
+  option?: number,
+): string {
+  return `${themeIndex}:${questionIndex}:${field}:${option ?? ""}`;
 }
 
 export function Editor({ onClose }: { onClose: () => void }) {
@@ -39,7 +48,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
     question: number;
     field: "text" | "answer" | "option";
     option?: number;
+    start?: number;
+    end?: number;
   } | null>(null);
+  const [imageSize, setImageSize] = useState<ImageSize>("m");
+  const selection = useRef<{ key: string; start: number; end: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const bundleInput = useRef<HTMLInputElement>(null);
 
@@ -100,6 +113,29 @@ export function Editor({ onClose }: { onClose: () => void }) {
       };
     });
     setDirty(true);
+  };
+
+  const trackCaret =
+    (key: string) =>
+    (event: { currentTarget: HTMLInputElement | HTMLTextAreaElement }): void => {
+      const element = event.currentTarget;
+      selection.current = {
+        key,
+        start: element.selectionStart ?? 0,
+        end: element.selectionEnd ?? 0,
+      };
+    };
+
+  const withCaret = (target: {
+    theme: number;
+    question: number;
+    field: "text" | "answer" | "option";
+    option?: number;
+  }): typeof target & { start?: number; end?: number } => {
+    const key = fieldKey(target.theme, target.question, target.field, target.option);
+    const remembered = selection.current;
+    if (remembered?.key !== key) return target;
+    return { ...target, start: remembered.start, end: remembered.end };
   };
 
   const save = async (): Promise<void> => {
@@ -237,13 +273,20 @@ export function Editor({ onClose }: { onClose: () => void }) {
         storage,
         mediaId || previousId || makeId(draft.title),
         file,
+        imageSize,
       );
       updateQuestion(target.theme, target.question, (question) => {
         if (target.field === "text") {
-          return { ...question, text: `${question.text} ${imported.token}`.trim() };
+          return {
+            ...question,
+            text: insertTokenAt(question.text, imported.token, target.start, target.end),
+          };
         }
         if (target.field === "answer" && question.type === "text") {
-          return { ...question, answer: `${question.answer} ${imported.token}`.trim() };
+          return {
+            ...question,
+            answer: insertTokenAt(question.answer, imported.token, target.start, target.end),
+          };
         }
         if (
           target.field === "option" &&
@@ -256,7 +299,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             options: replaceOption(
               question.options,
               target.option,
-              `${current} ${imported.token}`.trim(),
+              insertTokenAt(current, imported.token, target.start, target.end),
             ),
           };
         }
@@ -630,24 +673,59 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               text: event.target.value,
                             }))
                           }
+                          onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                          onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                          onClick={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
                           data-testid={`editor-question-${questionIndex}`}
                         />
                       </label>
+                      {question.text.includes("[[img:") ? (
+                        <div className="editor-preview" aria-label="Предпросмотр вопроса">
+                          <RichText
+                            text={question.text}
+                            storage={storage}
+                            quizId={mediaId || previousId}
+                            zoomable
+                          />
+                        </div>
+                      ) : null}
                       <div className="media-row">
                         <Button
                           variant="ghost"
                           icon="image"
                           onClick={() => {
-                            setPendingImage({
-                              theme: activeTheme,
-                              question: questionIndex,
-                              field: "text",
-                            });
+                            setPendingImage(
+                              withCaret({
+                                theme: activeTheme,
+                                question: questionIndex,
+                                field: "text",
+                              }),
+                            );
                             fileInput.current?.click();
                           }}
                         >
                           Добавить изображение
                         </Button>
+                        <div className="size-toggle" role="group" aria-label="Размер изображения">
+                          {(["s", "m", "l"] as const).map((size) => (
+                            <button
+                              key={size}
+                              type="button"
+                              className={`size-option ${imageSize === size ? "is-active" : ""}`.trim()}
+                              aria-pressed={imageSize === size}
+                              title={
+                                size === "s"
+                                  ? "Маленькое, по строке"
+                                  : size === "m"
+                                    ? "Среднее"
+                                    : "Большое"
+                              }
+                              onClick={() => setImageSize(size)}
+                            >
+                              {size.toUpperCase()}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       {question.type === "text" ? (
@@ -664,21 +742,36 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                     : current,
                                 )
                               }
+                              onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                              onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                              onClick={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
                               data-testid={`editor-answer-${questionIndex}`}
                             />
                             <IconButton
                               name="image"
                               label={`Картинка в ответ ${questionIndex + 1}`}
                               onClick={() => {
-                                setPendingImage({
-                                  theme: activeTheme,
-                                  question: questionIndex,
-                                  field: "answer",
-                                });
+                                setPendingImage(
+                                  withCaret({
+                                    theme: activeTheme,
+                                    question: questionIndex,
+                                    field: "answer",
+                                  }),
+                                );
                                 fileInput.current?.click();
                               }}
                             />
                           </div>
+                          {question.answer.includes("[[img:") ? (
+                            <div className="editor-preview" aria-label="Предпросмотр ответа">
+                              <RichText
+                                text={question.answer}
+                                storage={storage}
+                                quizId={mediaId || previousId}
+                                zoomable
+                              />
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         <fieldset className="options-editor">
@@ -716,17 +809,28 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                       : current,
                                   )
                                 }
+                                onSelect={trackCaret(
+                                  fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                )}
+                                onKeyUp={trackCaret(
+                                  fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                )}
+                                onClick={trackCaret(
+                                  fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                )}
                               />
                               <IconButton
                                 name="image"
                                 label={`Картинка в вариант ${optionIndex + 1}`}
                                 onClick={() => {
-                                  setPendingImage({
-                                    theme: activeTheme,
-                                    question: questionIndex,
-                                    field: "option",
-                                    option: optionIndex,
-                                  });
+                                  setPendingImage(
+                                    withCaret({
+                                      theme: activeTheme,
+                                      question: questionIndex,
+                                      field: "option",
+                                      option: optionIndex,
+                                    }),
+                                  );
                                   fileInput.current?.click();
                                 }}
                               />

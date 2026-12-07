@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
+import { applyAppearance } from "../../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../../services/backgrounds";
 import { Eyebrow, IconButton, RichText, Scoreboard } from "../components";
-import { BrandMark } from "../icons";
 import { useServices } from "../services-context";
 import { setViewerFullscreen } from "../../services/shell";
+import { Verdict } from "./verdict";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -61,7 +62,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
         {theme?.name} · {view.value}
       </p>
       <h1 className="question-text">
-        <RichText text={question.text} storage={storage} quizId={view.quizId} />
+        <RichText text={question.text} storage={storage} quizId={view.quizId} zoomable />
       </h1>
 
       {isChoice ? (
@@ -97,7 +98,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
         <div className="answer-panel" data-testid="viewer-answer">
           <p className="eyebrow">Ответ</p>
           <p className="answer-text">
-            <RichText text={view.answerText} storage={storage} quizId={view.quizId} />
+            <RichText text={view.answerText} storage={storage} quizId={view.quizId} zoomable />
           </p>
         </div>
       ) : null}
@@ -136,6 +137,26 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
 
   useEffect(() => {
+    if (!view) return;
+    applyAppearance(
+      {
+        themeMode: view.themeMode,
+        backgroundColor: view.backgroundColor,
+        accentColor: view.accentColor,
+        focusColor: view.focusColor,
+      },
+      false,
+    );
+    document.documentElement.dataset.reducedMotion = view.reducedMotion ? "true" : "false";
+  }, [
+    view?.themeMode,
+    view?.backgroundColor,
+    view?.accentColor,
+    view?.focusColor,
+    view?.reducedMotion,
+  ]);
+
+  useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
     applyBackgroundVars(null, 0);
@@ -155,13 +176,8 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
 
   if (!view || view.stage === "idle" || !view.quiz) {
     return (
-      <main className="viewer viewer-idle" data-testid="viewer-root">
+      <main className="viewer viewer-idle" data-testid="viewer-root" aria-label="Проектор">
         <div className="viewer-topbar">
-          <div className="viewer-brand">
-            <BrandMark size={22} />
-            <span className="brand-name">MeowQuiz</span>
-          </div>
-          <span className="viewer-mode">Экран зрителей</span>
           <IconButton
             name="maximize"
             label="На весь экран"
@@ -176,14 +192,14 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   }
 
   return (
-    <main className="viewer" data-testid="viewer-root" data-stage={view.stage}>
+    <main
+      className="viewer"
+      data-testid="viewer-root"
+      data-stage={view.stage}
+      aria-label="Проектор"
+    >
       <header className="viewer-topbar">
-        <div className="viewer-brand">
-          <BrandMark size={22} />
-          <span className="brand-name">MeowQuiz</span>
-          <span className="viewer-quiz">{view.quiz.title}</span>
-        </div>
-        <span className="viewer-mode">Экран зрителей</span>
+        <span className="viewer-quiz">{view.quiz.title}</span>
         <IconButton
           name="maximize"
           label="На весь экран"
@@ -194,10 +210,13 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
       <div className="viewer-body" aria-live="polite">
         {view.stage === "question" ? <ViewerQuestion view={view} /> : null}
         {view.stage === "board" ? <ViewerBoard view={view} /> : null}
+        {view.stage === "verdict" && view.verdict ? (
+          <Verdict verdict={view.verdict} readOnly />
+        ) : null}
         {view.stage === "results" ? <ViewerResults view={view} /> : null}
       </div>
 
-      {view.teams.length > 0 ? (
+      {view.teams.length > 0 && view.stage !== "verdict" ? (
         <footer className={`viewer-footer ${view.stage === "results" ? "is-results" : ""}`.trim()}>
           {view.stage !== "results" ? (
             <div className="turn-chip">

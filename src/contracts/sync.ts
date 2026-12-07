@@ -4,7 +4,7 @@ import type { SessionView } from "./session";
 
 export const SYNC_CHANNEL = "meowquiz-session";
 export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
-export const SYNC_PROTOCOL_VERSION = 1;
+export const SYNC_PROTOCOL_VERSION = 2;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
@@ -36,7 +36,13 @@ function isSafeSeq(value: unknown): value is number {
 }
 
 function isStage(value: unknown): boolean {
-  return value === "idle" || value === "board" || value === "question" || value === "results";
+  return (
+    value === "idle" ||
+    value === "board" ||
+    value === "question" ||
+    value === "verdict" ||
+    value === "results"
+  );
 }
 
 function isTeamList(value: unknown): boolean {
@@ -92,7 +98,21 @@ export function isSessionView(value: unknown): value is SessionView {
   if (value.themeMode !== "dark" && value.themeMode !== "light") return false;
   if (typeof value.backgroundImage !== "string") return false;
   if (typeof value.backgroundDim !== "number") return false;
+  if (typeof value.backgroundColor !== "string") return false;
+  if (typeof value.accentColor !== "string") return false;
+  if (typeof value.focusColor !== "string") return false;
   if (typeof value.reducedMotion !== "boolean") return false;
+  if (value.verdict !== null) {
+    if (!isRecord(value.verdict)) return false;
+    if (typeof value.verdict.correct !== "boolean") return false;
+    if (typeof value.verdict.awarded !== "number" || !Number.isFinite(value.verdict.awarded)) {
+      return false;
+    }
+    if (typeof value.verdict.teamName !== "string") return false;
+    if (value.stage !== "verdict") return false;
+  } else if (value.stage === "verdict") {
+    return false;
+  }
   if (value.reveal === true) {
     return (
       typeof value.answerText === "string" &&

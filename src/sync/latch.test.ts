@@ -21,7 +21,11 @@ function idleViewStub() {
     themeMode: "dark" as const,
     backgroundImage: "",
     backgroundDim: 0.6,
+    backgroundColor: "",
+    accentColor: "",
+    focusColor: "",
     reducedMotion: false,
+    verdict: null,
     reveal: false as const,
   };
 }

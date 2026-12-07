@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { StorageAdapter } from "../contracts/storage";
 import type { Team } from "../contracts/session";
 import { parseRichText } from "../core/rich-text";
@@ -128,11 +129,13 @@ function InlineImage({
   size,
   storage,
   quizId,
+  onOpen,
 }: {
   file: string;
   size: "s" | "m" | "l";
   storage: StorageAdapter;
   quizId: string;
+  onOpen?: (url: string) => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
 
@@ -156,13 +159,59 @@ function InlineImage({
 
   if (!url)
     return <span className={`inline-image inline-image-${size} is-loading`} aria-hidden="true" />;
-  return (
+  const image = (
     <img
       className={`inline-image inline-image-${size}`}
       src={url}
       alt="Изображение к вопросу"
       loading="eager"
     />
+  );
+  if (!onOpen) return image;
+  return (
+    <button
+      type="button"
+      className="inline-image-button"
+      onClick={() => onOpen(url)}
+      aria-label="Увеличить изображение"
+    >
+      {image}
+    </button>
+  );
+}
+
+/** Full-viewport preview for inline question/answer images. */
+function ImageLightbox({ url, onClose }: { url: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return undefined;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  return createPortal(
+    <dialog
+      ref={ref}
+      className="lightbox"
+      data-testid="lightbox"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <img src={url} alt="Изображение крупным планом" />
+      <button type="button" className="lightbox-close" onClick={onClose} aria-label="Закрыть">
+        ×
+      </button>
+    </dialog>,
+    document.body,
   );
 }
 
@@ -172,29 +221,36 @@ export function RichText({
   storage,
   quizId,
   className = "",
+  zoomable = false,
 }: {
   text: string;
   storage: StorageAdapter;
   quizId: string;
   className?: string;
+  zoomable?: boolean;
 }) {
+  const [preview, setPreview] = useState<string | null>(null);
   const runs = parseRichText(text);
   return (
-    <span className={className}>
-      {runs.map((run, index) =>
-        run.kind === "text" ? (
-          <span key={index}>{run.text}</span>
-        ) : (
-          <InlineImage
-            key={`${run.file}-${index}`}
-            file={run.file}
-            size={run.size}
-            storage={storage}
-            quizId={quizId}
-          />
-        ),
-      )}
-    </span>
+    <>
+      <span className={className}>
+        {runs.map((run, index) =>
+          run.kind === "text" ? (
+            <span key={index}>{run.text}</span>
+          ) : (
+            <InlineImage
+              key={`${run.file}-${index}`}
+              file={run.file}
+              size={run.size}
+              storage={storage}
+              quizId={quizId}
+              {...(zoomable ? { onOpen: setPreview } : {})}
+            />
+          ),
+        )}
+      </span>
+      {preview ? <ImageLightbox url={preview} onClose={() => setPreview(null)} /> : null}
+    </>
   );
 }
 

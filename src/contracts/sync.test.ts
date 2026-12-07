@@ -57,6 +57,38 @@ describe("sync guard", () => {
     ).toBe(true);
   });
 
+  test("accepts a well-formed verdict and rejects mismatched stages", () => {
+    const verdict = { correct: true, awarded: 200, teamName: "A" };
+    expect(
+      isSessionView({
+        ...idleView("s", 1, "dark"),
+        stage: "verdict",
+        verdict,
+      }),
+    ).toBe(true);
+    expect(
+      isSessionView({
+        ...idleView("s", 1, "dark"),
+        stage: "verdict",
+        verdict: null,
+      }),
+    ).toBe(false);
+    expect(
+      isSessionView({
+        ...idleView("s", 1, "dark"),
+        stage: "board",
+        verdict,
+      }),
+    ).toBe(false);
+    expect(
+      isSessionView({
+        ...idleView("s", 1, "dark"),
+        stage: "verdict",
+        verdict: { ...verdict, awarded: Number.NaN },
+      }),
+    ).toBe(false);
+  });
+
   test("ordering drops stale patches and snapshots", () => {
     expect(shouldApply(5, patch(6))).toBe(true);
     expect(shouldApply(5, patch(5))).toBe(false);

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StorageAdapter } from "../contracts/storage";
 import type { Quiz } from "../contracts/quiz";
+import type { VerdictInfo } from "../contracts/session";
 import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
 import { clearSession, loadWorkspace, saveSession, saveSettings } from "../services/persistence";
+import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
-import { applyTheme, openViewer, prefersDark, toggleFullscreen } from "../services/shell";
+import { openViewer, prefersDark, toggleFullscreen } from "../services/shell";
 import { HostLink } from "../sync/host";
 import { Notice } from "./components";
 import { BrandMark } from "./icons";
@@ -16,6 +18,7 @@ import { Menu, SettingsDialog } from "./screens/menu";
 import { Question } from "./screens/question";
 import { Results } from "./screens/results";
 import { TeamSetup } from "./screens/team-setup";
+import { Verdict } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
 import { ServicesProvider } from "./services-context";
 
@@ -42,6 +45,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const [pendingQuiz, setPendingQuiz] = useState<Quiz | null>(null);
   const [session, setSession] = useState<GameSession | null>(null);
   const [savedSession, setSavedSession] = useState<GameSession | null>(null);
+  const [verdict, setVerdict] = useState<VerdictInfo | null>(null);
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<NoticeState>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -90,18 +94,29 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
 
   useEffect(() => {
     if (!ready) return;
-    sessionHost().publish(session, {
-      themeMode: theme,
-      backgroundImage: settings.backgroundImage,
-      backgroundDim: settings.backgroundDim,
-      reducedMotion: settings.reducedMotion,
-    });
+    sessionHost().publish(
+      session,
+      {
+        themeMode: theme,
+        backgroundImage: settings.backgroundImage,
+        backgroundDim: settings.backgroundDim,
+        backgroundColor: settings.backgroundColor,
+        accentColor: settings.accentColor,
+        focusColor: settings.focusColor,
+        reducedMotion: settings.reducedMotion,
+      },
+      verdict,
+    );
   }, [
     session,
     version,
+    verdict,
     theme,
     settings.backgroundImage,
     settings.backgroundDim,
+    settings.backgroundColor,
+    settings.accentColor,
+    settings.focusColor,
     settings.reducedMotion,
     ready,
   ]);
@@ -116,9 +131,24 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   }, [session, version, storage]);
 
   useEffect(() => {
-    applyTheme(settings.themeMode);
+    applyAppearance(
+      {
+        themeMode: theme,
+        backgroundColor: settings.backgroundColor,
+        accentColor: settings.accentColor,
+        focusColor: settings.focusColor,
+      },
+      true,
+      settings.themeMode,
+    );
     document.documentElement.dataset.reducedMotion = settings.reducedMotion ? "true" : "false";
-  }, [settings.themeMode, settings.reducedMotion, theme]);
+  }, [
+    theme,
+    settings.backgroundColor,
+    settings.accentColor,
+    settings.focusColor,
+    settings.reducedMotion,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -191,6 +221,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     const next = GameSession.create(pendingQuiz, names);
     setSession(next);
     setSavedSession(null);
+    setVerdict(null);
     setPendingQuiz(null);
     setScreen("menu");
     bump();
@@ -200,6 +231,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const toMenu = (): void => {
     if (session) setSavedSession(session);
     setSession(null);
+    setVerdict(null);
     setScoresOpen(false);
     setScreen("menu");
     bump();
@@ -208,6 +240,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const toMenuAndClear = (): void => {
     setSession(null);
     setSavedSession(null);
+    setVerdict(null);
     setScreen("menu");
     bump();
     writes.current = writes.current
@@ -220,6 +253,15 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const restart = (): void => {
     if (!session) return;
     session.restart();
+    setVerdict(null);
+    bump();
+  };
+
+  const resolveQuestion = (correct: boolean): void => {
+    if (!session || !session.open) return;
+    const teamName = session.currentTeam?.name ?? "";
+    const awarded = session.resolve(correct);
+    setVerdict({ correct, awarded, teamName });
     bump();
   };
 
@@ -251,7 +293,9 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
 
-      {screen === "editor" ? (
+      {verdict && session ? (
+        <Verdict verdict={verdict} onContinue={() => setVerdict(null)} />
+      ) : screen === "editor" ? (
         <Editor
           onClose={() => {
             setScreen("menu");
@@ -280,10 +324,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
               session.pickOption(index);
               bump();
             }}
-            onResolve={(correct) => {
-              session.resolve(correct);
-              bump();
-            }}
+            onResolve={resolveQuestion}
             onCancel={() => {
               session.cancelQuestion();
               bump();
@@ -364,6 +405,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       <SettingsDialog
         open={settingsOpen}
         settings={settings}
+        theme={theme}
         onChange={updateSettings}
         onClose={() => setSettingsOpen(false)}
       />

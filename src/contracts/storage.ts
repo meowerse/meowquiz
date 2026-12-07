@@ -24,7 +24,6 @@ export const DATA_LAYOUT = {
   media: "media",
   backgrounds: "backgrounds",
   session: "session.json",
-  legacyBackup: "_legacy_backup",
 } as const;
 
 /** Reject traversal, absolute paths and empty segments before any adapter call. */

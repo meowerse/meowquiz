@@ -22,7 +22,7 @@ That creates two hard requirements:
 Editorial minimalism with Apple clarity and Material 3 tonal discipline, stricter and warmer:
 
 - **Warm near-black canvas** (`#0B0C0F`) in dark mode, **warm paper** (`#F7F3EC`) in light mode.
-- **Warm off-white ink** (`#F4F1EA`) and **one amber action accent** (`#F5B544` in both themes, with warm ink `#1A1206`). Links use `#8A5A12` on light paper for AA. The mint cat mark is brand identity, not an action colour.
+- **Warm off-white ink** (`#F4F1EA`) and **one mint action accent** (`#3DDC97` in both themes, with dark ink `#07130D`). Links use `#14734F` on light paper for AA. The mint cat mark is brand identity, not an action colour.
 - **Hairline structure** (`1px` borders), **zero card shadows**, **four disciplined radii** (`8 / 10 / 12 / 16`), **big confident type** (`Golos Text`).
 
 ---
@@ -31,7 +31,7 @@ Editorial minimalism with Apple clarity and Material 3 tonal discipline, stricte
 
 Implemented in `res://src/ui/theme/design_palette.gd` (`class_name DesignPalette`). Screens must never invent hex colours; all fills, borders, hover/pressed shifts, and tinted states derive from `DesignPalette` and `ThemeFactory`.
 
-MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/tokens.json) and generates `src/styles/tokens.gen.css`. Graphite/neon presets are not shipped: the product identity is one amber accent on warm charcoal or warm paper.
+MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/tokens.json) and generates `src/styles/tokens.gen.css`. Graphite/neon presets are not shipped: the product identity is one mint accent on warm charcoal or warm paper.
 
 ### 2.1 Dark Mode (Shipped Default)
 
@@ -45,13 +45,13 @@ MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/
 | `text`       | `#F4F1EA` | Primary ink (body, headlines, tile values)                                         | **17.34:1**               | **16.33:1**           |
 | `muted`      | `#A7A29A` | Secondary ink (subtitles, eyebrows, inactive tabs, hints)                          | **7.71:1**                | **7.26:1**            |
 | `faint`      | `#6F6A62` | Placeholders, disabled cues, subtle metadata                                       | 3.77:1                    | 3.55:1                |
-| `accent`     | `#F5B544` | Single brand accent (primary CTA, active underline, hover border, score highlight) | **10.78:1**               | **10.16:1**           |
-| `accent_ink` | `#1A1206` | Ink on `accent` fill (`PrimaryButton`)                                             | **10.22:1** (vs `accent`) | —                     |
+| `accent`     | `#3DDC97` | Single brand accent (primary CTA, active underline, hover border, score highlight) | **11.07:1**               | **10.42:1**           |
+| `accent_ink` | `#07130D` | Ink on `accent` fill (`PrimaryButton`)                                             | **10.72:1** (vs `accent`) | —                     |
 | `success`    | `#57C99B` | Correct answer, playable status                                                    | 9.54:1                    | **8.98:1**            |
 | `danger`     | `#F06A6A` | Wrong answer, destructive actions                                                  | 6.50:1                    | **6.12:1**            |
 | `warning`    | `#F2B544` | Draft / caution badge                                                              | 10.67:1                   | 10.05:1               |
 | `info`       | `#7AA7FF` | Neutral informational status                                                       | 8.20:1                    | **7.72:1**            |
-| `focus`      | `#FFD479` | 2px keyboard focus ring                                                            | 13.79:1                   | 12.99:1               |
+| `focus`      | `#7CF7C4` | 2px keyboard focus ring                                                            | 14.86:1                   | 14.00:1               |
 
 ### 2.2 Light Mode
 
@@ -65,22 +65,22 @@ MeowQuiz keeps the same Quiet Stage palette in [`design/tokens.json`](../design/
 | `text`        | `#15161A` | Primary ink                                                            | **16.35:1**               | **18.08:1**           |
 | `muted`       | `#6B675F` | Secondary ink                                                          | **5.09:1**                | **5.63:1**            |
 | `faint`       | `#928C82` | Placeholders, subtle metadata                                          | 3.06:1                    | 3.38:1                |
-| `accent`      | `#F5B544` | Amber action fill with warm dark ink                                   | —                         | —                     |
-| `accent_ink`  | `#1A1206` | Warm ink on the amber fill                                             | **10.22:1** (vs `accent`) | -                     |
-| `accent_text` | `#8A5A12` | Links and accent text on light paper                                   | **5.35:1**                | **5.91:1**            |
-| `control`     | `#8A5A12` | Hover/focus borders, radios, sliders (3:1 UI floor)                    | **5.35:1**                | **5.91:1**            |
+| `accent`      | `#3DDC97` | Mint action fill with dark ink                                         | —                         | —                     |
+| `accent_ink`  | `#07130D` | Dark ink on the mint fill                                              | **10.72:1** (vs `accent`) | -                     |
+| `accent_text` | `#14734F` | Links and accent text on light paper                                   | **5.28:1**                | **5.84:1**            |
+| `control`     | `#14734F` | Hover/focus borders, radios, sliders (3:1 UI floor)                    | **5.28:1**                | **5.84:1**            |
 | `success`     | `#1F7A5C` | Correct answer, playable status                                        | 4.74:1                    | **5.25:1**            |
 | `danger`      | `#B3261E` | Wrong answer, destructive actions                                      | 5.91:1                    | **6.54:1**            |
 | `warning`     | `#F2B544` | Warning accent (pair with dark ink or icon, never small text on white) | —                         | —                     |
 | `info`        | `#2457C5` | Informational status                                                   | 5.85:1                    | **6.47:1**            |
-| `focus`       | `#8A5A12` | 2px keyboard focus ring                                                | 5.36:1                    | 5.93:1                |
+| `focus`       | `#14734F` | 2px keyboard focus ring                                                | 5.28:1                    | 5.84:1                |
 
 ### 2.3 Auto Mode, Custom Backgrounds & Panel Opacity
 
 - **`DesignPalette.palette_for(mode, background, accent, opacity)`**:
   - `mode = "auto"`: checks WCAG relative luminance of `background`; `< 0.18` selects dark mode, `>= 0.18` selects light mode. Omitted background (`alpha == 0`) defaults to dark mode.
   - **Canvas guardrail**: custom backgrounds are nudged toward `DARK_BG` / `LIGHT_BG` until both `text` and `muted` reach `>= 4.5:1`.
-  - **Accent guardrail**: custom accents are nudged until `accent` reaches `>= 3.0:1` against both `bg` and `surface`, and `accent_ink` automatically selects `#1A1206` or `#FFFFFF` (whichever yields higher contrast, mathematically `>= 4.58:1`).
+  - **Accent guardrail**: custom accents are nudged until `accent` reaches `>= 3.0:1` against both `bg` and `surface`, and `accent_ink` automatically selects `#07130D` or `#FFFFFF` (whichever yields higher contrast, mathematically `>= 4.58:1`).
   - **Panel opacity (`with_opacity(alpha)`)**: reduces alpha **only** on `surface` and `raised` background fills (useful when users place a custom stage wallpaper behind the board). Text, icons, hairlines, inputs, and semantic colours always remain `100%` opaque (`a = 1.0`).
 
 ---
@@ -336,7 +336,7 @@ Do **not** introduce any of the following into Quiet Stage screens, components, 
 
 1. **No glassmorphism**: no blurred translucent frosted cards, no backdrop blur shaders, no milky white alpha-border cards.
 2. **No neon / gradient soup**: no glowing buttons, no purple/indigo/cyan "AI SaaS" gradients, no rainbow team cards, no animated gradient borders.
-3. **No purple or indigo**: Quiet Stage's colour identity is warm charcoal + warm paper + **one amber accent**.
+3. **No purple or indigo**: Quiet Stage's colour identity is warm charcoal + warm paper + **one mint accent**.
 4. **No emoji in UI**: never put `🏆`, `⚙️`, `✅`, `❌`, `🎯` in labels or buttons — use the 24×24 SVG icon set in `assets/icons/`.
 5. **No shadows on cards**: `CardPanel`, `SoftPanel`, `AccentPanel`, `BoardButton`, and `ChoiceCard*` have `shadow_size = 0`. Only floating modal overlays (`DialogPanel`, `PopupMenu`) cast a single soft shadow.
 6. **No generic centered card grids**: prefer clear editorial hierarchy (asymmetric launch screen, full-bleed board stage, master–detail editor).

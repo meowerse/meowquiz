@@ -6,6 +6,8 @@ const MAX_DECODE_EDGE = 8192;
 const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/bmp"]);
 
+export type ImageSize = "s" | "m" | "l";
+
 export interface ImportedImage {
   file: string;
   token: string;
@@ -80,6 +82,7 @@ export async function importImage(
   storage: StorageAdapter,
   quizId: string,
   file: File,
+  size: ImageSize = "m",
 ): Promise<ImportedImage> {
   if (!file.type.startsWith("image/")) throw new Error("Выберите файл изображения");
   const { bytes, ext } = await encodeImage(file);
@@ -89,7 +92,7 @@ export async function importImage(
   if ((await storage.readBytes(path)) === null) {
     await storage.writeBytesAtomic(path, bytes);
   }
-  return { file: name, token: `[[img:${name}|m]]`, path };
+  return { file: name, token: `[[img:${name}|${size}]]`, path };
 }
 
 function mimeFor(file: string): string {
@@ -98,12 +101,48 @@ function mimeFor(file: string): string {
   return "image/webp";
 }
 
+interface CachedMedia {
+  blob: Blob;
+  bytes: number;
+}
+
+const CACHE_LIMIT = 48 * 1024 * 1024;
+const caches = new WeakMap<StorageAdapter, { entries: Map<string, CachedMedia>; bytes: number }>();
+
+/**
+ * Content-addressed media is immutable, so blobs can be reused while a quiz is
+ * open. A per-storage LRU keeps repeated question switches off the disk without
+ * leaking memory across adapters.
+ */
 export async function readMediaBlob(
   storage: StorageAdapter,
   quizId: string,
   file: string,
 ): Promise<Blob | null> {
-  const bytes = await storage.readBytes(`${DATA_LAYOUT.media}/${makeId(quizId)}/${file}`);
+  const key = `${makeId(quizId)}/${file}`;
+  let cache = caches.get(storage);
+  if (!cache) {
+    cache = { entries: new Map(), bytes: 0 };
+    caches.set(storage, cache);
+  }
+  const hit = cache.entries.get(key);
+  if (hit) {
+    // Refresh recency: Maps preserve insertion order.
+    cache.entries.delete(key);
+    cache.entries.set(key, hit);
+    return hit.blob;
+  }
+  const bytes = await storage.readBytes(`${DATA_LAYOUT.media}/${key}`);
   if (!bytes) return null;
-  return new Blob([bytes.slice().buffer], { type: mimeFor(file) });
+  const blob = new Blob([bytes.slice().buffer], { type: mimeFor(file) });
+  cache.entries.set(key, { blob, bytes: bytes.byteLength });
+  cache.bytes += bytes.byteLength;
+  while (cache.bytes > CACHE_LIMIT && cache.entries.size > 1) {
+    const oldest = cache.entries.keys().next().value;
+    if (oldest === undefined) break;
+    const evicted = cache.entries.get(oldest);
+    cache.entries.delete(oldest);
+    cache.bytes -= evicted?.bytes ?? 0;
+  }
+  return blob;
 }

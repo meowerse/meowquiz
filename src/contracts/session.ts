@@ -1,7 +1,13 @@
 import type { QuestionType, Quiz } from "./quiz";
 
 /** Stages the audience window can render. */
-export type Stage = "idle" | "board" | "question" | "results";
+export type Stage = "idle" | "board" | "question" | "verdict" | "results";
+
+export interface VerdictInfo {
+  correct: boolean;
+  awarded: number;
+  teamName: string;
+}
 
 export interface Team {
   name: string;
@@ -48,7 +54,12 @@ interface SessionViewBase {
   /** Stage wallpaper file under `backgrounds/`, empty for the plain canvas. */
   backgroundImage: string;
   backgroundDim: number;
+  backgroundColor: string;
+  accentColor: string;
+  focusColor: string;
   reducedMotion: boolean;
+  /** Present only while the host keeps the resolved verdict on screen. */
+  verdict: VerdictInfo | null;
 }
 
 /**
@@ -98,7 +109,11 @@ export function idleView(
     themeMode,
     backgroundImage: "",
     backgroundDim: 0.6,
+    backgroundColor: "",
+    accentColor: "",
+    focusColor: "",
     reducedMotion: false,
+    verdict: null,
     reveal: false,
   };
 }

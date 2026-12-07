@@ -55,3 +55,24 @@ test("board and question fit the minimum 960x540 viewport", async ({ page }) => 
   );
   expect(questionFits).toBe(true);
 });
+
+for (const viewport of [
+  { width: 960, height: 540 },
+  { width: 1920, height: 1080 },
+]) {
+  test(`verdict fits ${viewport.width}x${viewport.height} without scrolling`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await startGame(page, { tile: "tile-0-1" });
+    await page.getByTestId("reveal-answer").click();
+    await page.getByTestId("verdict-correct").click();
+    await expect(page.getByTestId("verdict-screen")).toBeVisible();
+    await settled(page);
+
+    const fits = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <= window.innerWidth + 1 &&
+        document.documentElement.scrollHeight <= window.innerHeight + 1,
+    );
+    expect(fits).toBe(true);
+  });
+}

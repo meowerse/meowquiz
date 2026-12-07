@@ -53,27 +53,33 @@ export class QuizLibrary {
   }
 
   async list(): Promise<QuizSummary[]> {
-    const summaries: QuizSummary[] = [];
-    for (const name of await this.storage.list(DATA_LAYOUT.quizzes)) {
-      if (!name.toLowerCase().endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      const text = await this.storage.readText(`${DATA_LAYOUT.quizzes}/${name}`);
-      if (text === null) continue;
-      try {
-        const quiz = parseQuiz(JSON.parse(text), id);
-        const errors = validateQuiz(quiz);
-        summaries.push({
-          id,
-          title: quiz.title,
-          summary: summaryText(quiz),
-          playable: isPlayable(quiz),
-          errors,
-        });
-      } catch {
-        // Corrupt files are left on disk and skipped, never rewritten.
-      }
-    }
-    return summaries.toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
+    const names = await this.storage.list(DATA_LAYOUT.quizzes);
+    const entries = await Promise.all(
+      names
+        .filter((name) => name.toLowerCase().endsWith(".json"))
+        .map(async (name) => {
+          const id = name.slice(0, -5);
+          const text = await this.storage.readText(`${DATA_LAYOUT.quizzes}/${name}`);
+          if (text === null) return null;
+          try {
+            const quiz = parseQuiz(JSON.parse(text), id);
+            const errors = validateQuiz(quiz);
+            return {
+              id,
+              title: quiz.title,
+              summary: summaryText(quiz),
+              playable: isPlayable(quiz),
+              errors,
+            } satisfies QuizSummary;
+          } catch {
+            // Corrupt files are left on disk and skipped, never rewritten.
+            return null;
+          }
+        }),
+    );
+    return entries
+      .filter((entry): entry is QuizSummary => entry !== null)
+      .toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
   }
 
   async load(id: string): Promise<Quiz | null> {

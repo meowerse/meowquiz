@@ -15,24 +15,24 @@ The cat is mint, matching the existing `catuser` artwork and app icon.
 | Token                 | Dark      | Light     |
 | --------------------- | --------- | --------- |
 | Mark                  | `#3DDC97` | `#178A5E` |
-| Mark ink (eyes/mouth) | `#1A1206` | `#1A1206` |
+| Mark ink (eyes/mouth) | `#07130D` | `#07130D` |
 
 The mark is decorative: `aria-hidden`, never the only label for a control.
 
 ## Action colour
 
-Amber is the single action/brand accent, in both themes, with warm dark ink:
+Meow mint is the single action/brand accent, in both themes, with dark ink:
 
 | Token                       | Dark      | Light     |
 | --------------------------- | --------- | --------- |
-| `accent` (fill)             | `#F5B544` | `#F5B544` |
-| `accentInk` (text on fill)  | `#1A1206` | `#1A1206` |
-| `accentText` (links)        | `#F5B544` | `#8A5A12` |
-| `control` (borders, radios) | `#F5B544` | `#8A5A12` |
-| `focus`                     | `#FFD479` | `#8A5A12` |
+| `accent` (fill)             | `#3DDC97` | `#3DDC97` |
+| `accentInk` (text on fill)  | `#07130D` | `#07130D` |
+| `accentText` (links)        | `#3DDC97` | `#14734F` |
+| `control` (borders, radios) | `#3DDC97` | `#14734F` |
+| `focus`                     | `#7CF7C4` | `#14734F` |
 
-Never put white text on amber; it fails AA. Never use mint as a second action
-colour — green is reserved for “correct”.
+Never put white text on mint; it fails AA. Success keeps its own emerald and
+check icon so “correct” never relies on colour alone.
 
 ## Canvas
 
@@ -54,7 +54,10 @@ Type: **Golos Text** (bundled). One accent, no gradients, no glow, no glass.
 - No marketing lines on app screens, no “Викторина для своих”, no explanatory
   paragraphs under controls.
 - Empty states are one sentence: «Ожидание игры», «Набор не выбран».
-- The projector shows only the game: brand mark, quiz, question/board, score.
+- The mark appears only on the loading splash; game chrome, the editor and the
+  projector do not repeat the logo.
+- The projector shows only the game: quiz title, question/board, score, and the
+  host-controlled green/red verdict screen.
 
 ## Files
 

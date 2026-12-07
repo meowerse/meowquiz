@@ -10,7 +10,7 @@ test("operator drives the projector and the answer appears only after reveal", a
 
   const [viewer] = await Promise.all([
     page.waitForEvent("popup"),
-    page.getByRole("button", { name: "Экран зрителей" }).click(),
+    page.getByRole("button", { name: "Проектор" }).click(),
   ]);
   await viewer.waitForLoadState();
   await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
@@ -28,6 +28,10 @@ test("operator drives the projector and the answer appears only after reveal", a
   await expect(late.getByTestId("viewer-answer")).toContainText("1453");
 
   await page.getByTestId("verdict-correct").click();
+  await expect(page.getByTestId("verdict-screen")).toHaveAttribute("data-verdict", "correct");
+  await expect(viewer.getByTestId("verdict-screen")).toHaveAttribute("data-verdict", "correct");
+  await expect(viewer.getByTestId("verdict-screen")).toContainText("+200");
+  await page.getByRole("button", { name: "Дальше" }).click();
   await expect(page.getByTestId("board-grid")).toBeVisible();
   await expect(viewer.getByTestId("viewer-board")).toBeVisible();
   await expect(viewer.locator(".scoreboard")).toContainText("200");
@@ -65,6 +69,9 @@ test("a wrong choice pick marks the picked card red and the correct card green",
   await expect(page.getByTestId("verdict-wrong")).toBeVisible();
 
   await page.getByTestId("verdict-wrong").click();
+  await expect(page.getByTestId("verdict-screen")).toHaveAttribute("data-verdict", "wrong");
+  await expect(viewer.getByTestId("verdict-screen")).toHaveAttribute("data-verdict", "wrong");
+  await page.getByRole("button", { name: "Дальше" }).click();
   await expect(page.getByTestId("board-grid")).toBeVisible();
   await expect(page.getByRole("list", { name: "Счёт команд" }).getByText("100")).toHaveCount(0);
 });
@@ -75,6 +82,8 @@ test("undo restores the cell and the score on both screens", async ({ page, cont
   await viewer.goto("/viewer.html");
   await page.getByTestId("reveal-answer").click();
   await page.getByTestId("verdict-correct").click();
+  await expect(viewer.getByTestId("verdict-screen")).toBeVisible();
+  await page.getByRole("button", { name: "Дальше" }).click();
   await expect(page.getByTestId("board-grid")).toBeVisible();
   await expect(viewer.locator(".scoreboard")).toContainText("200");
 
@@ -89,6 +98,8 @@ test("question keyboard shortcuts work", async ({ page }) => {
   await page.keyboard.press("Space");
   await expect(page.getByTestId("answer-panel")).toBeVisible();
   await page.keyboard.press("1");
+  await expect(page.getByTestId("verdict-screen")).toBeVisible();
+  await page.keyboard.press(" ");
   await expect(page.getByTestId("board-grid")).toBeVisible();
 
   await page.getByTestId("tile-0-2").click();
@@ -100,6 +111,8 @@ test("question keyboard shortcuts work", async ({ page }) => {
   await page.keyboard.press("1");
   await expect(page.getByTestId("verdict-correct")).toBeVisible();
   await page.keyboard.press("1");
+  await expect(page.getByTestId("verdict-screen")).toBeVisible();
+  await page.keyboard.press("Enter");
   await expect(page.getByTestId("board-grid")).toBeVisible();
 });
 

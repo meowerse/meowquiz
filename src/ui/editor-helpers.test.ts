@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { clampCorrectIndex, moveItem, removeAt, replaceOption } from "./editor-helpers";
+import {
+  clampCorrectIndex,
+  insertTokenAt,
+  moveItem,
+  removeAt,
+  replaceOption,
+} from "./editor-helpers";
 
 describe("editor helpers", () => {
   test("moveItem swaps neighbours and refuses out-of-range moves", () => {
@@ -24,5 +30,16 @@ describe("editor helpers", () => {
     expect(clampCorrectIndex(-1, 4)).toBe(0);
     expect(clampCorrectIndex(9, 4)).toBe(3);
     expect(clampCorrectIndex(2, 0)).toBe(0);
+  });
+
+  test("insertTokenAt honours the caret, replaces selections and pads words", () => {
+    const token = "[[img:a.webp|m]]";
+    expect(insertTokenAt("", token)).toBe(token);
+    expect(insertTokenAt("Кот", token)).toBe(`Кот ${token}`);
+    expect(insertTokenAt("Кот сидит", token, 3)).toBe(`Кот ${token} сидит`);
+    expect(insertTokenAt("Кот сидит", token, 0)).toBe(`${token} Кот сидит`);
+    expect(insertTokenAt("Кот сидит", token, 3, 9)).toBe(`Кот ${token}`);
+    expect(insertTokenAt("Кот сидит", token, 99)).toBe(`Кот сидит ${token}`);
+    expect(insertTokenAt("Кот  сидит", token, 3)).toBe(`Кот ${token}  сидит`);
   });
 });

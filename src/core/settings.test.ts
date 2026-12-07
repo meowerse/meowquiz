@@ -31,6 +31,8 @@ describe("settings", () => {
         reduced_motion: true,
         presenter_fullscreen: true,
         last_quiz_id: "demo",
+        accent: "2457c5ff",
+        background: "141722ff",
       }),
     ).toMatchObject({
       themeMode: "light",
@@ -40,6 +42,20 @@ describe("settings", () => {
       reducedMotion: true,
       presenterFullscreen: true,
       lastQuizId: "demo",
+      accentColor: "#2457c5",
+      backgroundColor: "#141722",
+    });
+    expect(
+      normalizeSettings({
+        accent: "f5b544ff",
+        background: "0b0c0fff",
+        accent_color: "3ddc97",
+        background_color: "101820",
+      }),
+    ).toMatchObject({ accentColor: "#3ddc97", backgroundColor: "#101820" });
+    expect(normalizeSettings({ accent: "f5b544ff", background: "0b0c0fff" })).toMatchObject({
+      accentColor: "",
+      backgroundColor: "",
     });
   });
 
