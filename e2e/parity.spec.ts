@@ -116,6 +116,12 @@ test("the question timer runs on the host and the projector", async ({ page }) =
   await page.getByTestId("timer-start").click();
   await expect(page.getByTestId("operator-timer")).toContainText(/0:(29|30)/);
   await expect(viewer.getByTestId("viewer-timer")).toContainText(/0:(29|30)/);
+  const timerFont = await viewer.evaluate(() =>
+    Number.parseFloat(
+      getComputedStyle(document.querySelector(".viewer-timer") as Element).fontSize,
+    ),
+  );
+  expect(timerFont).toBeGreaterThanOrEqual(22);
 
   await page.getByRole("button", { name: "Пауза таймера" }).click();
   await expect(page.getByRole("button", { name: "Продолжить таймер" })).toBeVisible();
@@ -142,6 +148,55 @@ test("presenter notes stay on the host screen", async ({ page }) => {
   await expect(page.getByTestId("host-cockpit")).toBeVisible();
   await expect(page.getByTestId("host-notes")).toContainText("Не говорить вслух");
   await expect(viewer.getByText("Не говорить вслух")).toHaveCount(0);
+});
+
+test("projector board and question stay readable at 1280x720", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await startGame(page, { tile: "tile-0-0" });
+  await page.getByRole("button", { name: "К полю" }).click();
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await viewer.waitForLoadState();
+  await viewer.setViewportSize({ width: 1280, height: 720 });
+  await expect(viewer.getByTestId("viewer-board")).toBeVisible();
+  const board = await viewer.evaluate(() => {
+    const tile = (document.querySelector(".viewer .board-tile") as Element).getBoundingClientRect();
+    return {
+      theme: Number.parseFloat(
+        getComputedStyle(document.querySelector(".viewer .board-header") as Element).fontSize,
+      ),
+      value: Number.parseFloat(
+        getComputedStyle(document.querySelector(".viewer .board-value") as Element).fontSize,
+      ),
+      score: Number.parseFloat(
+        getComputedStyle(document.querySelector(".viewer .scoreboard-score") as Element).fontSize,
+      ),
+      tile: tile.height,
+      fits: document.documentElement.scrollWidth <= window.innerWidth + 1,
+    };
+  });
+  expect(board.theme).toBeGreaterThanOrEqual(20);
+  expect(board.value).toBeGreaterThanOrEqual(30);
+  expect(board.score).toBeGreaterThanOrEqual(20);
+  expect(board.tile).toBeGreaterThanOrEqual(60);
+  expect(board.fits).toBe(true);
+
+  await page.getByTestId("tile-0-0").click();
+  await expect(viewer.getByTestId("viewer-question")).toBeVisible();
+  const question = await viewer.evaluate(() => {
+    return {
+      text: Number.parseFloat(
+        getComputedStyle(document.querySelector(".viewer .question-text") as Element).fontSize,
+      ),
+      option: Number.parseFloat(
+        getComputedStyle(document.querySelector(".viewer .option-card") as Element).fontSize,
+      ),
+    };
+  });
+  expect(question.text).toBeGreaterThanOrEqual(45);
+  expect(question.option).toBeGreaterThanOrEqual(26);
 });
 
 test("a 55% wallpaper stays axe-clean and 200% projector type fits", async ({ page }) => {
