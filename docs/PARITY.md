@@ -126,7 +126,7 @@ A feature is only "yes" above when a command proves it:
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
 bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (122 tests)
 bun run build        # production web build
-bunx playwright test # 54 two-window / split cockpit / parity / legacy / axe / CSP / media / keyboard tests
+bunx playwright test # 55 two-window / split cockpit / parity / legacy / axe / CSP / media / keyboard tests
 cargo test --manifest-path src-tauri/Cargo.toml   # 9 Rust tests (storage, monitors, geometry, imports, atomic writes)
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 bun run bench        # list 200 quizzes, palette, legacy migration, backup, stats
