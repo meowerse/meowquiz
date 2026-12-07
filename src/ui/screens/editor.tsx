@@ -64,6 +64,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const bundleInput = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    // A target from another theme must not receive a drop after switching.
+    lastTarget.current = null;
+  }, [activeTheme]);
+
   const refresh = useCallback(async (): Promise<QuizSummary[]> => {
     const list = await library.list();
     setSummaries(list);
