@@ -330,14 +330,22 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     );
   };
 
-  // Fullscreen/monitor changes from Settings apply to an already open projector.
-  const projectorSettingsReady = useRef(false);
+  // Fullscreen/monitor changes from Settings apply to an already open projector,
+  // without re-applying (and flashing) when a viewer merely connects.
+  const lastProjectorSettings = useRef({
+    fullscreen: settings.presenterFullscreen,
+    monitor: settings.presenterMonitor,
+  });
   useEffect(() => {
-    if (!projectorSettingsReady.current) {
-      projectorSettingsReady.current = true;
-      return;
-    }
-    if (!viewerConnected || !isTauri()) return;
+    const previous = lastProjectorSettings.current;
+    const changed =
+      previous.fullscreen !== settings.presenterFullscreen ||
+      previous.monitor !== settings.presenterMonitor;
+    lastProjectorSettings.current = {
+      fullscreen: settings.presenterFullscreen,
+      monitor: settings.presenterMonitor,
+    };
+    if (!changed || !viewerConnected || !isTauri()) return;
     void openViewer({
       fullscreen: settings.presenterFullscreen,
       monitor: settings.presenterMonitor,
