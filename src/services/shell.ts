@@ -81,6 +81,16 @@ export async function isMainWindowFullscreen(): Promise<boolean> {
   }
 }
 
+export async function isMainWindowMaximized(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    return await invoke<boolean>("window_is_maximized", { label: "main" });
+  } catch {
+    return false;
+  }
+}
+
 export interface GodotImportSummary {
   projects: number;
   quizzes: number;

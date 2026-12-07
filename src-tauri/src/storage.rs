@@ -43,6 +43,8 @@ pub struct GodotImport {
     pub settings: bool,
 }
 
+const MAX_IMPORT_DEPTH: u32 = 24;
+
 fn copy_file_if_missing(source: &Path, target: &Path) -> std::io::Result<bool> {
     if target.exists() {
         return Ok(false);
@@ -50,30 +52,44 @@ fn copy_file_if_missing(source: &Path, target: &Path) -> std::io::Result<bool> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::copy(source, target)?;
-    Ok(true)
+    // Write beside the target and rename, so a crash never leaves a truncated
+    // quiz that `exists()` would then preserve forever.
+    let name = target
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| "import".to_string());
+    let tmp = target.with_file_name(format!("{name}.{}.import.tmp", std::process::id()));
+    let result = fs::copy(source, &tmp).and_then(|_| fs::rename(&tmp, target));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map(|_| true)
 }
 
-fn copy_tree_if_missing(source: &Path, target: &Path) -> std::io::Result<u32> {
-    if !source.is_dir() {
-        return Ok(0);
+fn copy_tree_if_missing(source: &Path, target: &Path, depth: u32) -> u32 {
+    if depth > MAX_IMPORT_DEPTH || !source.is_dir() {
+        return 0;
     }
+    let Ok(entries) = fs::read_dir(source) else {
+        return 0;
+    };
     let mut copied = 0;
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         if file_type.is_symlink() {
             continue;
         }
         let from = entry.path();
         let to = target.join(entry.file_name());
         if file_type.is_dir() {
-            copied += copy_tree_if_missing(&from, &to)?;
-        } else if copy_file_if_missing(&from, &to)? {
+            copied += copy_tree_if_missing(&from, &to, depth + 1);
+        } else if copy_file_if_missing(&from, &to).unwrap_or(false) {
             copied += 1;
         }
     }
-    Ok(copied)
+    copied
 }
 
 /// Import a Godot `user://` project directory without ever overwriting newer
@@ -98,9 +114,8 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
             if !lower.ends_with(".json") || lower == "settings.json" || lower == "session.json" {
                 continue;
             }
-            if copy_file_if_missing(&path, &root.join(&name)).unwrap_or(false) {
-                summary.quizzes += 1;
-            }
+            // Flat quizzes are counted by the TypeScript migration.
+            let _ = copy_file_if_missing(&path, &root.join(&name));
         }
     }
     if let Ok(entries) = fs::read_dir(source.join("quizzes")) {
@@ -141,9 +156,9 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
             break;
         }
     }
-    summary.media += copy_tree_if_missing(&source.join("media"), &root.join("media")).unwrap_or(0);
+    summary.media += copy_tree_if_missing(&source.join("media"), &root.join("media"), 0);
     summary.backgrounds +=
-        copy_tree_if_missing(&source.join("backgrounds"), &root.join("backgrounds")).unwrap_or(0);
+        copy_tree_if_missing(&source.join("backgrounds"), &root.join("backgrounds"), 0);
 }
 
 fn godot_user_roots() -> Vec<PathBuf> {
@@ -174,6 +189,10 @@ fn godot_user_roots() -> Vec<PathBuf> {
 #[tauri::command]
 pub fn import_godot_user_data() -> Result<GodotImport, String> {
     let (root, _, _) = data_root();
+    let marker = root.join(".godot-user-imported");
+    if marker.exists() {
+        return Ok(GodotImport::default());
+    }
     let mut summary = GodotImport::default();
     for base in godot_user_roots() {
         let Ok(entries) = fs::read_dir(&base) else {
@@ -195,6 +214,10 @@ pub fn import_godot_user_data() -> Result<GodotImport, String> {
                 import_project(&nested, root, &mut summary);
             }
         }
+    }
+    if summary.projects > 0 {
+        // Deleted quizzes must not be resurrected from Godot's old tree.
+        let _ = fs::write(&marker, b"1");
     }
     Ok(summary)
 }
@@ -261,9 +284,10 @@ pub fn get_window_geometry(app: tauri::AppHandle, label: String) -> Result<Windo
         .ok_or_else(|| format!("окно не найдено: {label}"))?;
     let size = window.inner_size().map_err(|error| error.to_string())?;
     let position = window.outer_position().map_err(|error| error.to_string())?;
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
     Ok(WindowGeometry {
-        width: size.width,
-        height: size.height,
+        width: ((size.width as f64) / scale).round() as u32,
+        height: ((size.height as f64) / scale).round() as u32,
         x: position.x,
         y: position.y,
     })
@@ -285,7 +309,7 @@ pub fn set_window_geometry(
         .ok_or_else(|| format!("окно не найдено: {label}"))?;
     let (width, height, x, y) = clamp_geometry(width, height, x, y);
     window
-        .set_size(tauri::PhysicalSize::new(width, height))
+        .set_size(tauri::LogicalSize::new(width, height))
         .map_err(|error| error.to_string())?;
     // A portable save can place the window on a monitor that no longer exists.
     let visible = window
@@ -332,6 +356,14 @@ pub fn window_is_fullscreen(app: tauri::AppHandle, label: String) -> bool {
     use tauri::Manager;
     app.get_webview_window(&label)
         .and_then(|window| window.is_fullscreen().ok())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn window_is_maximized(app: tauri::AppHandle, label: String) -> bool {
+    use tauri::Manager;
+    app.get_webview_window(&label)
+        .and_then(|window| window.is_maximized().ok())
         .unwrap_or(false)
 }
 
@@ -794,7 +826,8 @@ mod tests {
         super::import_project(&project, &root, &mut summary);
         assert_eq!(summary.media, 1);
         assert_eq!(summary.backgrounds, 1);
-        assert_eq!(summary.quizzes, 1);
+        // Flat quizzes are converted by the TypeScript migration, not counted here.
+        assert_eq!(summary.quizzes, 0);
         assert!(summary.settings);
         // An existing newer quiz is never overwritten.
         assert_eq!(

@@ -34,6 +34,29 @@ describe("audience view", () => {
     expect(isSessionView(view)).toBe(true);
   });
 
+  test("expired timers are no longer running in the audience view", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.startTimer(1, 1_000);
+    const view = createSessionView(
+      session,
+      1,
+      "dark",
+      "",
+      0.6,
+      false,
+      "",
+      "",
+      "",
+      null,
+      0.96,
+      1,
+      2_500,
+    );
+    expect(view.timerRunning).toBe(false);
+    expect(view.timerRemaining).toBe(0);
+  });
+
   test("paused timers report the frozen remaining time", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
     session.openQuestion(0, 0);

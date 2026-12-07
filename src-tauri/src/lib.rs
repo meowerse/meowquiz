@@ -22,6 +22,7 @@ pub fn run() {
             storage::set_window_geometry,
             storage::save_export,
             storage::window_is_fullscreen,
+            storage::window_is_maximized,
             storage::set_viewer_fullscreen,
             storage::toggle_window_fullscreen,
         ])

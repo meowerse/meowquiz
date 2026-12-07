@@ -136,6 +136,7 @@ describe("undo, score adjust and finish", () => {
     expect(session.startTimer(60, 1_000)).toBe(true);
     expect(session.timerRunning).toBe(true);
     expect(session.timerRemaining(11_000)).toBe(50_000);
+    expect(session.timerRemaining(0)).toBe(60_000);
     session.pauseTimer(11_000);
     expect(session.timerRunning).toBe(false);
     expect(session.timerRemaining(99_999)).toBe(50_000);

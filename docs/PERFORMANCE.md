@@ -23,8 +23,9 @@ Notes:
   save, delete and backup restore.
 - Backup media is stored uncompressed (`level: 0`) because it is already WebP,
   PNG or JPEG; JSON is deflated.
-- Projector/operator scaling and panel opacity are CSS variables, so changing
-  them never re-renders quiz data.
+- Projector/operator scaling and panel opacity are CSS variables; changing them
+  does not re-parse quiz data, though a new appearance snapshot is still
+  broadcast to the projector.
 
 Run it yourself:
 

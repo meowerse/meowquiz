@@ -109,8 +109,8 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
   dim overlay.
 - **All Godot presentation settings are now present**: panel opacity, projector
   text scale, operator UI scale, window geometry, drag-and-drop wallpaper and
-  the storage stats panel. Panel opacity uses the scrim floor, so text stays
-  readable at 55%.
+  the storage stats panel. Panel opacity uses the scrim floor and is covered by
+  an axe run with a wallpaper at 55%.
 - **Flat `./data/*.json` migration**: implemented here and covered by unit and
   Playwright tests. Godot's `user://justgame` tree is also imported natively on
   first launch (quizzes, media, backgrounds, settings), without overwriting
@@ -124,9 +124,9 @@ A feature is only "yes" above when a command proves it:
 
 ```bash
 bun run check        # tokens, tsc, Oxlint/Oxfmt, colour/determinism guards
-bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (121 tests)
+bun test src         # rules, contracts, storage, legacy import, backup, media cache, bundles, latch (122 tests)
 bun run build        # production web build
-bunx playwright test # 52 two-window / split cockpit / parity / legacy / axe / CSP / media / keyboard tests
+bunx playwright test # 53 two-window / split cockpit / parity / legacy / axe / CSP / media / keyboard tests
 cargo test --manifest-path src-tauri/Cargo.toml   # 8 Rust tests (storage, monitors, geometry, imports, atomic writes)
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 bun run bench        # list 200 quizzes, palette, legacy migration, backup, stats

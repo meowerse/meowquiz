@@ -79,6 +79,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     async (id: string): Promise<void> => {
       const quiz = await library.load(id);
       if (!quiz) return;
+      lastTarget.current = null;
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
       setMediaId(id);
@@ -190,6 +191,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
   }, []);
 
   const runNewQuiz = (): void => {
+    lastTarget.current = null;
     setDraft(createBlankQuiz());
     setPreviousId("");
     setMediaId(`draft-${newSessionId()}`);
@@ -376,7 +378,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     setDraggingImage(false);
     const file = event.dataTransfer.files?.[0];
     if (!file || !draft) return;
-    if (!file.type.startsWith("image/")) {
+    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
       setNotice({ message: "Перетащите изображение PNG, JPEG или WebP", tone: "info" });
       return;
     }
@@ -386,6 +388,22 @@ export function Editor({ onClose }: { onClose: () => void }) {
         message: "Сначала щёлкните в поле вопроса, ответа или варианта, затем перетащите картинку",
         tone: "info",
       });
+      return;
+    }
+    const targetTheme = draft.themes[remembered.theme];
+    const targetQuestion = targetTheme?.questions[remembered.question];
+    const option = remembered.option;
+    const valid =
+      targetQuestion !== undefined &&
+      (remembered.field !== "option" ||
+        (targetQuestion.type === "choice" &&
+          option !== undefined &&
+          option >= 0 &&
+          option < targetQuestion.options.length)) &&
+      (remembered.field !== "answer" || targetQuestion.type === "text");
+    if (!valid) {
+      lastTarget.current = null;
+      setNotice({ message: "Поле изменилось — щёлкните в него ещё раз", tone: "info" });
       return;
     }
     await insertImageFile(file, withCaret(remembered));
@@ -406,7 +424,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
         setDraggingImage(true);
       }}
       onDragLeave={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        const related = event.relatedTarget;
+        if (related instanceof Node && event.currentTarget.contains(related)) return;
         setDraggingImage(false);
       }}
       onDrop={(event) => void onDropImage(event)}
@@ -765,6 +784,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               text: event.target.value,
                             }))
                           }
+                          onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
                           onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
                           onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
                           onClick={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
@@ -834,6 +854,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                     : current,
                                 )
                               }
+                              onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
                               onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
                               onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
                               onClick={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
@@ -902,6 +923,9 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                         : current,
                                     )
                                   }
+                                  onFocus={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
                                   onSelect={trackCaret(
                                     fieldKey(activeTheme, questionIndex, "option", optionIndex),
                                   )}

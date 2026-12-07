@@ -105,14 +105,26 @@ export function isSessionView(value: unknown): value is SessionView {
   if (typeof value.accentColor !== "string") return false;
   if (typeof value.focusColor !== "string") return false;
   if (typeof value.panelOpacity !== "number" || !Number.isFinite(value.panelOpacity)) return false;
+  if (value.panelOpacity < 0.55 || value.panelOpacity > 1) return false;
   if (typeof value.presenterScale !== "number" || !Number.isFinite(value.presenterScale)) {
     return false;
   }
-  if (typeof value.timerDuration !== "number" || !Number.isFinite(value.timerDuration)) {
+  if (value.presenterScale < 0.8 || value.presenterScale > 2) return false;
+  if (
+    typeof value.timerDuration !== "number" ||
+    !Number.isFinite(value.timerDuration) ||
+    value.timerDuration < 0 ||
+    value.timerDuration > 300
+  ) {
     return false;
   }
   if (value.timerEndsAt !== null && !Number.isFinite(value.timerEndsAt)) return false;
-  if (typeof value.timerRemaining !== "number" || !Number.isFinite(value.timerRemaining)) {
+  if (
+    typeof value.timerRemaining !== "number" ||
+    !Number.isFinite(value.timerRemaining) ||
+    value.timerRemaining < 0 ||
+    value.timerRemaining > value.timerDuration * 1000 + 1000
+  ) {
     return false;
   }
   if (typeof value.timerRunning !== "boolean") return false;

@@ -28,14 +28,20 @@ function TimerControl({
 }) {
   const [clock, setClock] = useState(() => Date.now());
 
+  const remaining = Math.max(
+    0,
+    Math.min(session.timerRemaining(clock), session.timerDuration * 1000),
+  );
+  const active = session.timerRunning && remaining > 0;
+
   useEffect(() => {
-    if (!session.timerRunning) {
+    if (!active) {
       setClock(Date.now());
       return undefined;
     }
     const tick = globalThis.setInterval(() => setClock(Date.now()), 250);
     return () => globalThis.clearInterval(tick);
-  }, [session.timerRunning, session.timerDeadline]);
+  }, [active, session.timerDeadline]);
 
   if (session.timerDuration === 0 && timerSeconds <= 0) return null;
 
@@ -47,10 +53,6 @@ function TimerControl({
     );
   }
 
-  const remaining = Math.max(
-    0,
-    Math.min(session.timerRemaining(clock), session.timerDuration * 1000),
-  );
   return (
     <span className="timer-group">
       <span
@@ -60,7 +62,7 @@ function TimerControl({
         <Icon name="timer" size={16} />
         {clockLabel(remaining)}
       </span>
-      {session.timerRunning ? (
+      {active ? (
         <IconButton name="pause" label="Пауза таймера" onClick={onPause} />
       ) : (
         <IconButton

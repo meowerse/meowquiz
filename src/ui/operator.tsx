@@ -13,6 +13,7 @@ import {
   getWindowGeometry,
   importGodotUserData,
   isMainWindowFullscreen,
+  isMainWindowMaximized,
   isTauri,
   isViewerOpen,
   prefersDark,
@@ -256,6 +257,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     const timer = globalThis.setInterval(() => {
       void (async () => {
         if (await isMainWindowFullscreen()) return;
+        if (await isMainWindowMaximized()) return;
         const geometry = await getWindowGeometry();
         if (!active || !geometry) return;
         const key = `${geometry.width}x${geometry.height}@${geometry.x},${geometry.y}`;

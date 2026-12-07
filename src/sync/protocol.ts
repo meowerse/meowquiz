@@ -43,7 +43,7 @@ export function createSessionView(
     timerDuration: session.timerDuration,
     timerEndsAt: session.timerDeadline,
     timerRemaining: session.timerRemaining(now),
-    timerRunning: session.timerRunning,
+    timerRunning: session.timerRunning && session.timerRemaining(now) > 0,
     verdict,
   } as const;
 

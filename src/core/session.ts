@@ -196,9 +196,9 @@ export class GameSession {
   }
 
   timerRemaining(now = Date.now()): number {
-    return this.timerDeadline === null
-      ? this.timerRemainingMs
-      : Math.max(0, this.timerDeadline - now);
+    const raw =
+      this.timerDeadline === null ? this.timerRemainingMs : Math.max(0, this.timerDeadline - now);
+    return Math.min(raw, this.timerDuration * 1000);
   }
 
   /** Text mode: the host exposes the answer colour-free, on purpose. */

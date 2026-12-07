@@ -181,11 +181,15 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
   const [, setTick] = useState(0);
+  const timerActive = Boolean(
+    view?.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now(),
+  );
+
   useEffect(() => {
-    if (!view?.timerRunning) return undefined;
+    if (!timerActive) return undefined;
     const timer = globalThis.setInterval(() => setTick((value) => value + 1), 250);
     return () => globalThis.clearInterval(timer);
-  }, [view?.timerRunning, view?.timerEndsAt]);
+  }, [timerActive, view?.timerEndsAt]);
 
   const timerRemaining = view
     ? Math.max(

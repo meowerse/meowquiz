@@ -12,6 +12,7 @@ import {
   openDataFolder,
   openViewer,
   saveExportFile,
+  setWindowGeometry,
   type MonitorInfo,
 } from "../../services/shell";
 import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
@@ -219,6 +220,12 @@ export function SettingsDialog({
       void storage.remove(`backgrounds/${settings.backgroundImage}`).catch(() => undefined);
     }
     onChange({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId });
+    void setWindowGeometry({
+      width: DEFAULT_SETTINGS.windowWidth,
+      height: DEFAULT_SETTINGS.windowHeight,
+      x: -1,
+      y: -1,
+    }).catch(() => undefined);
     setResetOpen(false);
   };
 
@@ -256,6 +263,16 @@ export function SettingsDialog({
       await onBeforeRestore();
       const result = await restoreBackup(storage, bytes);
       await onRestored();
+      void loadStorageStats(storage).then(setStats);
+      void storage.info().then(setInfo);
+      void storage.list("exports").then((names) =>
+        setLastExport(
+          names
+            .filter((name) => name.toLowerCase().endsWith(".mquiz"))
+            .toSorted()
+            .at(-1) ?? "",
+        ),
+      );
       setMessage(
         `Восстановлено: ${result.quizzes} ${plural(
           result.quizzes,
@@ -285,6 +302,16 @@ export function SettingsDialog({
       await onBeforeRestore();
       const result = await restoreBackup(storage, bytes);
       await onRestored();
+      void loadStorageStats(storage).then(setStats);
+      void storage.info().then(setInfo);
+      void storage.list("exports").then((names) =>
+        setLastExport(
+          names
+            .filter((name) => name.toLowerCase().endsWith(".mquiz"))
+            .toSorted()
+            .at(-1) ?? "",
+        ),
+      );
       setMessage(
         `Восстановлено: ${result.quizzes} ${plural(
           result.quizzes,

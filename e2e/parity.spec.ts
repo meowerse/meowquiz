@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, startGame, test } from "./fixtures";
 
 const PNG_BASE64 =
@@ -44,7 +45,7 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
   await page.goto("/");
   await page.getByRole("button", { name: "Настройки" }).click();
   await setRange(page, "panel-opacity", "0.7");
-  await setRange(page, "ui-scale", "1.2");
+  await setRange(page, "ui-scale", "1.4");
   await setRange(page, "presenter-scale", "1.5");
   await expect
     .poll(() =>
@@ -59,7 +60,7 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
         getComputedStyle(document.documentElement).getPropertyValue("--ui-scale").trim(),
       ),
     )
-    .toBe("1.2");
+    .toBe("1.4");
   await page.getByRole("button", { name: "Готово" }).click();
 
   await page.setViewportSize({ width: 960, height: 540 });
@@ -67,12 +68,16 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
     () => document.documentElement.scrollWidth <= window.innerWidth + 1,
   );
   expect(scaledFits).toBe(true);
+  await page.getByRole("button", { name: "Настройки" }).click();
+  const footer = await page.locator(".settings-footer").boundingBox();
+  expect((footer?.y ?? 0) + (footer?.height ?? 0)).toBeLessThanOrEqual(541);
+  await page.getByRole("button", { name: "Готово" }).click();
   await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.reload();
   await page.getByRole("button", { name: "Настройки" }).click();
   await expect(page.getByTestId("panel-opacity")).toHaveValue("0.7");
-  await expect(page.getByTestId("ui-scale")).toHaveValue("1.2");
+  await expect(page.getByTestId("ui-scale")).toHaveValue("1.4");
   await expect(page.getByTestId("presenter-scale")).toHaveValue("1.5");
   await page.getByRole("button", { name: "Готово" }).click();
 
@@ -137,6 +142,40 @@ test("presenter notes stay on the host screen", async ({ page }) => {
   await expect(page.getByTestId("host-cockpit")).toBeVisible();
   await expect(page.getByTestId("host-notes")).toContainText("Не говорить вслух");
   await expect(viewer.getByText("Не говорить вслух")).toHaveCount(0);
+});
+
+test("a 55% wallpaper stays axe-clean and 200% projector type fits", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Настройки" }).click();
+  await setRange(page, "panel-opacity", "0.55");
+  await setRange(page, "presenter-scale", "2");
+  await dropPng(page, '[data-testid="background-preview"]');
+  await expect(page.locator('[data-testid="background-preview"] img')).toBeVisible();
+  await page.getByRole("button", { name: "Готово" }).click();
+
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(results.violations).toEqual([]);
+
+  await startGame(page, { tile: "tile-0-0" });
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await viewer.waitForLoadState();
+  await expect(viewer.getByTestId("viewer-question")).toBeVisible();
+  const fits = await viewer.evaluate(
+    () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+  );
+  expect(fits).toBe(true);
+  const font = await viewer.evaluate(() =>
+    Number.parseFloat(
+      getComputedStyle(document.querySelector(".viewer .question-text") ?? document.body).fontSize,
+    ),
+  );
+  expect(font).toBeGreaterThan(90);
 });
 
 test("an image can be dropped on the wallpaper preview and into a question field", async ({

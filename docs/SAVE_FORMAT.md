@@ -90,6 +90,7 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
   "last_quiz_id": "",
   "panel_opacity": 0.96,
   "presenter_fullscreen": true,
+  "presenter_scale": 1.2,
   "presenter_screen": -1,
   "reduced_motion": false,
   "team_count": 2,
@@ -116,7 +117,7 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - `window_position`: `[x, y]` (`[-1, -1]` = center; supports negative multi-monitor coordinates within `[-16384, 16384]`).
 - `reduced_motion`: `bool` (default `false`).
 
-Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the 15-key compact format on first open.
+Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the compact settings format on first open.
 
 ## Migration Order & Legacy Compatibility
 
@@ -125,9 +126,10 @@ Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent
 > MeowQuiz implements the flat `data/` part of this contract (flat quizzes,
 > legacy shapes, legacy `settings`, `_legacy_backup/`) plus canonical rewriting.
 > On desktop it also scans Godot's `user://justgame` (and `user://justgame_data`)
-> on first launch and copies quizzes, media, backgrounds and settings into the
-> portable root without overwriting newer files. The `user://` step below
-> describes the frozen Godot build.
+> on the first launch that finds a Justgame project and copies quizzes, media,
+> backgrounds and settings into the portable root without overwriting newer
+> files; a `.godot-user-imported` marker makes it one-time, so deleted quizzes
+> are not resurrected. The `user://` step below describes the frozen Godot build.
 
 1. **Legacy `user://` → portable root** (when active root differs from `user://` and test overrides are not active):
    - If `<storage_root>/settings.json` does not exist and `user://settings.json` exists, imports and upgrades it.
