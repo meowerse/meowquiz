@@ -2,10 +2,15 @@
 
 > The section below is the frozen Godot `v1.0-godot` contract. MeowQuiz reads the
 > same quiz schema 2 and tolerates extra legacy keys (`id`, `options: []`,
-> `correct: -1`) on load, but writes only the documented keys. MeowQuiz's own
-> `settings.json` is a separate schema (`themeMode`, `preset`, `teamCount`,
-> `reducedMotion`, `lastQuizId`); the 15-key settings sample below documents the
-> frozen Godot build.
+> `correct: -1`) on load, but writes only the documented keys. On startup it also
+> converts flat Godot `data/*.json` array/dict quizzes and the legacy
+> extension-less `settings` into the canonical shape, keeps `media/<id>/`, and
+> archives the source under `_legacy_backup/`. MeowQuiz's own `settings.json` is
+> a separate schema (`themeMode`, `preset`, `teamCount`, `reducedMotion`,
+> `lastQuizId`, `presenterMonitor`, `panelOpacity`, `presenterScale`, `uiScale`,
+> `timerSeconds`, window geometry, custom colours); the 15-key settings sample
+> below documents the frozen Godot build. Quizzes may carry an optional
+> host-only `notes` string; Godot ignores the extra key.
 
 All persistence in `justgame` is owned by the `Saves` autoload (`src/services/save_store.gd`, `class_name SaveStore`), backed by `MediaStore` (`src/services/media_store.gd`) and `QuizBundle` (`src/services/quiz_bundle.gd`). UI screens never access `FileAccess` or `DirAccess` directly.
 
@@ -68,6 +73,8 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 ```
 
 - **Optional inline rich-text tokens**: `text`, `answer`, and `options[*]` may embed inline image tokens (`[[img:<file>]]`, `[[img:<file>|s]]`, `[[img:<file>|m]]`, `[[img:<file>|l]]`) parsed by `RichText` (`src/core/rich_text.gd`). `<file>` is always a bare filename inside `media/<id>/`. Plain-text quizzes without tokens remain 100% compatible. See [MEDIA.md](MEDIA.md) for the full media and `.justquiz` bundle specification.
+- **Host-only notes**: an optional per-question `notes` string is written by MeowQuiz, ignored by Godot and never copied into the audience payload.
+- **Active session timer**: `session.json` may also carry `timerDuration`, `timerDeadline` and `timerRemainingMs`; older sessions without them load with the timer off.
 - **Structure constraints** (`QuizSet.validate_structure()`): non-empty `title`, `1..10` themes (`QuizSet.MIN_THEMES..MAX_THEMES`), and `1..10` questions per theme (`QuizTheme.MIN_QUESTIONS..MAX_QUESTIONS`; ragged counts across themes are allowed). Unfinished drafts that satisfy structure validation can be saved and edited; `Saves.list_playable_quizzes()` restricts the main menu to quizzes passing full content validation (`QuizSet.is_playable()`). New blank quizzes and the built-in demo default to 5×5.
 - The quiz `id` is derived from the filename (`<id>.json`) and is not duplicated inside the JSON payload.
 
@@ -76,13 +83,14 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 ```json
 {
   "accent": "f5b544ff",
-  "background": "141722ff",
+  "background": "0b0c0fff",
   "background_dim": 0.35,
   "background_image": "",
   "fullscreen": false,
   "last_quiz_id": "",
   "panel_opacity": 0.96,
   "presenter_fullscreen": true,
+  "presenter_scale": 1.2,
   "presenter_screen": -1,
   "reduced_motion": false,
   "team_count": 2,
@@ -93,7 +101,10 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 }
 ```
 
-- `background`, `accent`: 8-digit RGBA hex (`Color.to_html(true)`). Defaults: `#141722` and `#F5B544`.
+- `background`, `accent`: 8-digit RGBA hex (`Color.to_html(true)`). Defaults: `#0B0C0F` and `#F5B544`.
+  On import, the legacy default accent (`#F5B544`) and canvas (`#0B0C0F`) are
+  treated as unset so the current mint brand applies; any other value becomes a
+  guarded custom colour (see `docs/BRAND.md`).
 - `theme_mode`: `"auto"`, `"dark"`, or `"light"` (default `"auto"`).
 - `panel_opacity`: clamped to `[0.55, 1.0]` (default `0.96`).
 - `background_image`: sanitized bare filename under `backgrounds/` (default `""`).
@@ -106,17 +117,25 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - `window_position`: `[x, y]` (`[-1, -1]` = center; supports negative multi-monitor coordinates within `[-16384, 16384]`).
 - `reduced_motion`: `bool` (default `false`).
 
-Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the 15-key compact format on first open.
+Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the compact settings format on first open.
 
 ## Migration Order & Legacy Compatibility
 
 Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent**, never overwrites existing target files, and emits `quizzes_changed` at most once:
 
+> MeowQuiz implements the flat `data/` part of this contract (flat quizzes,
+> legacy shapes, legacy `settings`, `_legacy_backup/`) plus canonical rewriting.
+> On desktop it also scans Godot's `user://justgame` (and `user://justgame_data`)
+> on the first launch that finds a Justgame project and copies quizzes, media,
+> backgrounds and settings into the portable root without overwriting newer
+> files; a `.godot-user-imported` marker makes it one-time, so deleted quizzes
+> are not resurrected. The `user://` step below describes the frozen Godot build.
+
 1. **Legacy `user://` → portable root** (when active root differs from `user://` and test overrides are not active):
    - If `<storage_root>/settings.json` does not exist and `user://settings.json` exists, imports and upgrades it.
    - If `<storage_root>/quizzes/` contains no `.json` files yet, imports all structurally valid `user://quizzes/*.json` files in compact schema-2 format. Original `user://` files are left untouched.
 2. **Legacy flat `./data` directories** (portable root `<storage_root>` itself, plus executable-dir `./data` and `res://data`):
-   - Converts flat `<dir>/<id>.json` (old game layout) to `<storage_root>/quizzes/<id>.json` (skipping `settings.json` and any existing target quiz).
+   - Converts flat `<dir>/<id>.json` (old game layout) to `<storage_root>/quizzes/<id>.json` (skipping `settings.json`, `session.json`, `backup.json`, `manifest.json`, `quiz.json` and any existing target; bundle-looking names are reported as skipped).
    - Converts `<dir>/settings` or `<dir>/settings.json` into `<storage_root>/settings.json` when the target does not exist yet.
    - When migrating flat files located directly inside the active portable root (`<storage_root>`), moves the legacy source file into `<storage_root>/_legacy_backup/` **only after** the converted target file is written successfully.
 

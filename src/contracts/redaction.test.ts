@@ -102,4 +102,41 @@ describe("audience redaction", () => {
     expect(view.reveal).toBe(false);
     expect(JSON.stringify(view)).not.toContain(SECRET);
   });
+
+  test("the verdict view carries the award but never the answer", () => {
+    const { session } = sessionWithSecret();
+    session.revealAnswer();
+    const awarded = session.resolve(true);
+    const view = createSessionView(session, 4, "dark", "", 0.6, false, "", "", "", {
+      correct: true,
+      awarded,
+      teamName: "A",
+    });
+    expect(view.stage).toBe("verdict");
+    expect(view.reveal).toBe(false);
+    expect(view.verdict).toEqual({ correct: true, awarded, teamName: "A" });
+    expect(JSON.stringify(view)).not.toContain(SECRET);
+  });
+
+  test("the projector view carries the host appearance", () => {
+    const { session } = sessionWithSecret();
+    const view = createSessionView(
+      session,
+      5,
+      "light",
+      "wall.webp",
+      0.72,
+      true,
+      "#101820",
+      "#ff0000",
+      "#00ff00",
+    );
+    expect(view.themeMode).toBe("light");
+    expect(view.backgroundImage).toBe("wall.webp");
+    expect(view.backgroundDim).toBe(0.72);
+    expect(view.reducedMotion).toBe(true);
+    expect(view.backgroundColor).toBe("#101820");
+    expect(view.accentColor).toBe("#ff0000");
+    expect(view.focusColor).toBe("#00ff00");
+  });
 });

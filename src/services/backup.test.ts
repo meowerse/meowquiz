@@ -1,0 +1,183 @@
+import { describe, expect, test } from "bun:test";
+import { strToU8, zipSync } from "fflate";
+import { exportBackup, restoreBackup } from "./backup";
+import { MemoryStorage } from "./memory";
+
+const encoder = new TextEncoder();
+
+function seeded(): MemoryStorage {
+  const storage = new MemoryStorage();
+  storage.files.set("quizzes/Кот.json", encoder.encode(JSON.stringify({ title: "Кот" })));
+  storage.files.set("media/Кот/pic.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+  storage.files.set("backgrounds/stage.webp", new Uint8Array([0x52, 0x49, 0x46, 0x46]));
+  storage.files.set("settings.json", encoder.encode('{"teamCount":4}'));
+  storage.files.set("session.json", encoder.encode('{"schema":1}'));
+  return storage;
+}
+
+function backupArchiveWith(files: string[]): Uint8Array {
+  return zipSync({
+    "backup.json": [
+      strToU8(
+        JSON.stringify({
+          format: "meowquiz.backup",
+          format_version: 1,
+          created_at: "2026-01-01",
+          files,
+        }),
+      ),
+      { level: 6 },
+    ],
+    "quizzes/a.json": [strToU8("{}"), { level: 6 }],
+  });
+}
+
+describe("portable backup", () => {
+  test("round-trips quizzes, media, wallpaper, settings and the session", async () => {
+    const source = seeded();
+    const backup = await exportBackup(source);
+    expect(backup.filename).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}\.mquiz$/);
+    expect(backup.files).toBe(5);
+    expect(backup.bytes.byteLength).toBeGreaterThan(0);
+
+    const target = new MemoryStorage();
+    const result = await restoreBackup(target, backup.bytes);
+    expect(result).toEqual({ files: 5, quizzes: 1, settings: true, session: true });
+    expect([...target.files.keys()].toSorted()).toEqual([...source.files.keys()].toSorted());
+    expect(new TextDecoder().decode(target.files.get("settings.json"))).toBe('{"teamCount":4}');
+    expect(target.files.get("media/Кот/pic.png")).toEqual(
+      source.files.get("media/Кот/pic.png") ?? new Uint8Array(),
+    );
+  });
+
+  test("restores as a merge and keeps quizzes that are not in the backup", async () => {
+    const backup = await exportBackup(seeded());
+    const target = new MemoryStorage();
+    target.files.set("quizzes/Свой.json", encoder.encode('{"title":"Свой"}'));
+
+    await restoreBackup(target, backup.bytes);
+    expect(target.files.has("quizzes/Свой.json")).toBe(true);
+    expect(target.files.has("quizzes/Кот.json")).toBe(true);
+  });
+
+  test("rejects foreign files, traversal and a wrong manifest", async () => {
+    const good = await exportBackup(seeded());
+    const evil = zipSync({
+      "backup.json": [
+        strToU8(
+          JSON.stringify({
+            format: "meowquiz.backup",
+            format_version: 1,
+            created_at: "2026-01-01",
+            files: ["quizzes/ok.json", "evil.txt"],
+          }),
+        ),
+        { level: 6 },
+      ],
+      "quizzes/ok.json": [strToU8("{}"), { level: 6 }],
+      "evil.txt": [strToU8("x"), { level: 6 }],
+    });
+    const target = new MemoryStorage();
+    await expect(restoreBackup(target, evil)).rejects.toThrow("Недопустимый путь");
+    expect(target.files.size).toBe(0);
+
+    const traversal = zipSync({
+      "backup.json": [
+        strToU8(
+          JSON.stringify({
+            format: "meowquiz.backup",
+            format_version: 1,
+            created_at: "2026-01-01",
+            files: ["../escape.json"],
+          }),
+        ),
+        { level: 6 },
+      ],
+      "../escape.json": [strToU8("{}"), { level: 6 }],
+    });
+    await expect(restoreBackup(new MemoryStorage(), traversal)).rejects.toThrow(
+      "Недопустимый путь",
+    );
+
+    const wrong = zipSync({
+      "backup.json": [
+        strToU8(JSON.stringify({ format: "justgame.quiz", format_version: 1, files: [] })),
+        { level: 6 },
+      ],
+    });
+    await expect(restoreBackup(new MemoryStorage(), wrong)).rejects.toThrow(
+      "не совместимая резервная копия",
+    );
+    await expect(restoreBackup(new MemoryStorage(), new Uint8Array())).rejects.toThrow("пустой");
+    expect(good.bytes.byteLength).toBeGreaterThan(0);
+  });
+
+  test("validates the whole archive before writing anything", async () => {
+    const partial = zipSync({
+      "backup.json": [
+        strToU8(
+          JSON.stringify({
+            format: "meowquiz.backup",
+            format_version: 1,
+            created_at: "2026-01-01",
+            files: ["quizzes/a.json", "quizzes/missing.json"],
+          }),
+        ),
+        { level: 6 },
+      ],
+      "quizzes/a.json": [strToU8('{"schema":2}'), { level: 6 }],
+    });
+    const target = new MemoryStorage();
+    await expect(restoreBackup(target, partial)).rejects.toThrow("нет файла quizzes/missing.json");
+    expect(target.files.size).toBe(0);
+
+    const manifestFile = zipSync({
+      "backup.json": [
+        strToU8(
+          JSON.stringify({
+            format: "meowquiz.backup",
+            format_version: 1,
+            created_at: "2026-01-01",
+            files: ["backup.json"],
+          }),
+        ),
+        { level: 6 },
+      ],
+    });
+    await expect(restoreBackup(target, manifestFile)).rejects.toThrow("backup.json не может быть");
+    expect(target.files.size).toBe(0);
+  });
+
+  test("rejects duplicate, case-only and oversized manifests before writing", async () => {
+    const target = new MemoryStorage();
+    await expect(
+      restoreBackup(target, backupArchiveWith(["quizzes/a.json", "quizzes/a.json"])),
+    ).rejects.toThrow("Повторяющийся файл");
+    await expect(
+      restoreBackup(target, backupArchiveWith(["quizzes/a.json", "quizzes/A.json"])),
+    ).rejects.toThrow("регистром");
+    const tooMany = Array.from({ length: 6001 }, () => "quizzes/a.json");
+    await expect(restoreBackup(target, backupArchiveWith(tooMany))).rejects.toThrow(
+      "слишком много файлов",
+    );
+    expect(target.files.size).toBe(0);
+  });
+
+  test("rejects Windows device names inside the archive", async () => {
+    const reserved = zipSync({
+      "backup.json": [
+        strToU8(
+          JSON.stringify({
+            format: "meowquiz.backup",
+            format_version: 1,
+            created_at: "2026-01-01",
+            files: ["quizzes/CON.json"],
+          }),
+        ),
+        { level: 6 },
+      ],
+      "quizzes/CON.json": [strToU8("{}"), { level: 6 }],
+    });
+    await expect(restoreBackup(new MemoryStorage(), reserved)).rejects.toThrow("Недопустимый путь");
+  });
+});

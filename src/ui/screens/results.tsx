@@ -39,7 +39,7 @@ export function Results({
             Изменить счёт
           </Button>
           <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-            Экран зрителей
+            Проектор
           </Button>
         </div>
       </header>
@@ -56,7 +56,6 @@ export function Results({
       </section>
 
       <section className="standings" aria-label="Итоговое положение">
-        <Eyebrow>Итоги игры</Eyebrow>
         <ol className="standings-list">
           {rows.map(({ team, rank }) => (
             <li key={team.name} className="standings-row">

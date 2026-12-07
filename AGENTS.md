@@ -54,7 +54,13 @@ Rules:
 - The correct answer must never reach the audience before an explicit host
   reveal. This is a hard rule, tested with Playwright.
 - `src-tauri/` stays thin. If a change requires heavy Rust, first check whether
-  it belongs in shared TypeScript.
+  it belongs to shared TypeScript.
+- **Window creation must be an `async` Tauri command on Windows.** A synchronous
+  command that calls `WebviewWindowBuilder::build()` deadlocks WebView2 and
+  leaves a blank viewer window; this is a documented Tauri limitation.
+- The projector is a dedicated `viewer.html` entry for the browser and a
+  pre-boot `__MEOWQUIZ_VIEWER__` flag for the Tauri `index.html` window. Never
+  rely on a hash alone for the second screen.
 
 ## Conventions
 
@@ -82,13 +88,14 @@ bun run test         # bun test src (pure rules and contracts)
 bun run e2e          # Playwright, includes the two-window flow
 bun run build        # production web build
 bun run gate         # check + test + build + e2e
+bun run bench        # data-path benchmark (list, palette, migration, backup, stats)
 ```
 
 Desktop commands (Rust toolchain required):
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml
-bunx tauri build
+bunx @tauri-apps/cli@2 build
 ```
 
 ## Verification gates
@@ -104,6 +111,8 @@ A change is done only with command output:
 - Geometry checks at 960x540, 1280x720 and 1920x1080 × dark/light: no horizontal
   overflow, no control smaller than 44x44, axe clean.
 - Rust storage tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
+- Benchmarks: `bun run bench` prints list, palette, migration, backup and stats timings.
+- Cross-platform CI (`web-cross`, `rust-cross`) runs check/tests/build on Ubuntu and macOS.
 - Portable build: `./data` is created beside the executable and survives a copy
   to another folder.
 
@@ -116,6 +125,24 @@ A change is done only with command output:
   have a single owner: the orchestrator.
 - Builders run only their slice's fast check (`vp check` + `bun test <path>`);
   the orchestrator runs the single full gate after integration.
+
+## Orchestration (mandatory for multi-file work)
+
+State lives on disk, not in chat. The entry agent is
+`.opencode/agents/orchestrator.md`, which is denied direct edits to `src/core/`,
+`src/services/`, `src/sync/`, `src/ui/screens/`, `src-tauri/` and `e2e/`.
+
+1. Read [`docs/ROADMAP.md`](docs/ROADMAP.md) and the relevant card in
+   [`docs/tasks/`](docs/tasks/). If the card does not exist, write it first
+   (owned files, ≤5 read files, acceptance, slice test).
+2. Dispatch one `builder` per disjoint slice **in parallel**. Two builders must
+   never touch the same file.
+3. Integrate cross-slice wiring yourself, then run **one** read-only `reviewer`
+   pass and resolve every Critical/Important finding against the files.
+4. Run the full gate once on the integrated tree and record the verbatim result.
+5. Keep sessions short: checkpoint into the card and start a fresh session after
+   roughly 40 turns or one merged PR. Premium models are for review and hard
+   design questions only.
 
 ## Git hygiene
 

@@ -1,4 +1,9 @@
-import { assertSafePath, type StorageAdapter, type StorageInfo } from "../contracts/storage";
+import {
+  assertSafePath,
+  type StorageAdapter,
+  type StorageInfo,
+  type StorageMeasure,
+} from "../contracts/storage";
 
 /** In-memory adapter: fast, deterministic, used by unit tests and as a last resort. */
 export class MemoryStorage implements StorageAdapter {
@@ -57,6 +62,28 @@ export class MemoryStorage implements StorageAdapter {
       if (head) names.add(head);
     }
     return [...names].toSorted();
+  }
+
+  async listRoot(): Promise<string[]> {
+    const names = new Set<string>();
+    for (const key of this.files.keys()) {
+      if (key.includes("/")) continue;
+      names.add(key);
+    }
+    return [...names].toSorted();
+  }
+
+  async measure(path: string): Promise<StorageMeasure> {
+    const safe = assertSafePath(path);
+    const prefix = `${safe}/`;
+    let files = 0;
+    let bytes = 0;
+    for (const [key, value] of this.files) {
+      if (!key.startsWith(prefix)) continue;
+      files += 1;
+      bytes += value.byteLength;
+    }
+    return { files, bytes };
   }
 
   async openFolder(): Promise<void> {}

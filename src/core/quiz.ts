@@ -29,11 +29,13 @@ function parseChoice(raw: Record<string, unknown>, legacyOptions: unknown[]): Ch
   const options = (Array.isArray(raw.options) ? raw.options : legacyOptions).map((item) =>
     asString(item),
   );
+  const notes = asString(raw.notes);
   return {
     type: "choice",
     text: asString(raw.text),
     options,
     correctIndex: exactInt(raw.correct, -1),
+    ...(notes ? { notes } : {}),
   };
 }
 
@@ -64,7 +66,13 @@ export function parseQuestion(raw: unknown): Question | null {
   else choiceType = Array.isArray(raw.options);
 
   if (choiceType) return parseChoice(raw, legacyOptions);
-  const text: TextQuestion = { type: "text", text: asString(raw.text), answer: asString(answer) };
+  const notes = asString(raw.notes);
+  const text: TextQuestion = {
+    type: "text",
+    text: asString(raw.text),
+    answer: asString(answer),
+    ...(notes ? { notes } : {}),
+  };
   return text;
 }
 
@@ -117,15 +125,22 @@ export function parseQuiz(raw: unknown, idHint = ""): Quiz {
 }
 
 export function serializeQuestion(question: Question): QuestionWire {
+  const notes = question.notes ?? "";
   if (question.type === "choice") {
     return {
       type: "choice",
       text: question.text,
       options: [...question.options],
       correct: question.correctIndex,
+      ...(notes ? { notes } : {}),
     };
   }
-  return { type: "text", text: question.text, answer: question.answer };
+  return {
+    type: "text",
+    text: question.text,
+    answer: question.answer,
+    ...(notes ? { notes } : {}),
+  };
 }
 
 /** Deterministic wire copy without the runtime `id`. */

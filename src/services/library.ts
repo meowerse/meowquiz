@@ -1,6 +1,6 @@
 import type { Quiz } from "../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
-import { makeId } from "../core/ids";
+import { makeId, MAX_ID_LENGTH } from "../core/ids";
 import {
   cloneQuiz,
   createDemoQuiz,
@@ -10,6 +10,8 @@ import {
   summaryText,
   validateQuiz,
 } from "../core/quiz";
+import { refsFromQuiz } from "../core/rich-text";
+import { clearMediaCache } from "./media";
 
 export interface QuizSummary {
   id: string;
@@ -52,27 +54,33 @@ export class QuizLibrary {
   }
 
   async list(): Promise<QuizSummary[]> {
-    const summaries: QuizSummary[] = [];
-    for (const name of await this.storage.list(DATA_LAYOUT.quizzes)) {
-      if (!name.toLowerCase().endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      const text = await this.storage.readText(`${DATA_LAYOUT.quizzes}/${name}`);
-      if (text === null) continue;
-      try {
-        const quiz = parseQuiz(JSON.parse(text), id);
-        const errors = validateQuiz(quiz);
-        summaries.push({
-          id,
-          title: quiz.title,
-          summary: summaryText(quiz),
-          playable: isPlayable(quiz),
-          errors,
-        });
-      } catch {
-        // Corrupt files are left on disk and skipped, never rewritten.
-      }
-    }
-    return summaries.toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
+    const names = await this.storage.list(DATA_LAYOUT.quizzes);
+    const entries = await Promise.all(
+      names
+        .filter((name) => name.toLowerCase().endsWith(".json"))
+        .map(async (name) => {
+          const id = name.slice(0, -5);
+          const text = await this.storage.readText(`${DATA_LAYOUT.quizzes}/${name}`);
+          if (text === null) return null;
+          try {
+            const quiz = parseQuiz(JSON.parse(text), id);
+            const errors = validateQuiz(quiz);
+            return {
+              id,
+              title: quiz.title,
+              summary: summaryText(quiz),
+              playable: isPlayable(quiz),
+              errors,
+            } satisfies QuizSummary;
+          } catch {
+            // Corrupt files are left on disk and skipped, never rewritten.
+            return null;
+          }
+        }),
+    );
+    return entries
+      .filter((entry): entry is QuizSummary => entry !== null)
+      .toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
   }
 
   async load(id: string): Promise<Quiz | null> {
@@ -103,9 +111,17 @@ export class QuizLibrary {
     let id = makeId(title);
     let suffix = 2;
     while (id.toLowerCase() !== previous.toLowerCase() && (await this.exists(id))) {
-      title = `${baseTitle} (${suffix})`;
+      // A plain `title (n)` can truncate back to the same 80-char id forever;
+      // reserve room for the suffix so every attempt is a new filename.
+      const tail = ` (${suffix})`;
+      const stem =
+        baseTitle.length > MAX_ID_LENGTH - tail.length
+          ? baseTitle.slice(0, MAX_ID_LENGTH - tail.length).trimEnd()
+          : baseTitle;
+      title = `${stem}${tail}`;
       id = makeId(title);
       suffix += 1;
+      if (suffix > 10_000) throw new Error("Не удалось подобрать имя набора");
     }
 
     const saved: Quiz = { ...cloneQuiz(quiz), id, title };
@@ -125,30 +141,59 @@ export class QuizLibrary {
       }
     }
 
-    await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+    if (caseOnly) {
+      await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+      return { quiz: saved, id };
+    }
 
-    if (!caseOnly) {
-      const sourceMedia = previous || draftMediaId;
-      if (sourceMedia && sourceMedia !== id) {
+    // Stage media first so a failed copy never leaves a quiz JSON pointing at
+    // missing images; the old quiz stays intact until the new JSON is written.
+    const sourceMedia = previous || draftMediaId;
+    const copyMedia = sourceMedia !== "" && sourceMedia !== id;
+    if (copyMedia) {
+      try {
         await copyTree(
           this.storage,
           `${DATA_LAYOUT.media}/${sourceMedia}`,
           `${DATA_LAYOUT.media}/${id}`,
         );
-        // Only delete a folder this save owns (the previous quiz, or an
-        // explicit draft media id). Never delete another quiz's media.
-        await this.storage.remove(`${DATA_LAYOUT.media}/${sourceMedia}`);
-      }
-      if (previous && previous !== id) {
-        await this.storage.remove(quizPath(previous));
+      } catch (error) {
+        await this.storage.remove(`${DATA_LAYOUT.media}/${id}`);
+        throw error;
       }
     }
+
+    try {
+      await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+    } catch (error) {
+      if (copyMedia) await this.storage.remove(`${DATA_LAYOUT.media}/${id}`);
+      throw error;
+    }
+
+    try {
+      const keep = new Set(refsFromQuiz(saved));
+      for (const name of await this.storage.list(`${DATA_LAYOUT.media}/${id}`)) {
+        if (!keep.has(name)) await this.storage.remove(`${DATA_LAYOUT.media}/${id}/${name}`);
+      }
+    } catch {
+      // Pruning is best-effort; a failed orphan removal must not fail the save.
+    }
+    if (copyMedia) {
+      // Only delete a folder this save owns (the previous quiz, or an explicit
+      // draft media id). Never delete another quiz's media.
+      await this.storage.remove(`${DATA_LAYOUT.media}/${sourceMedia}`);
+    }
+    if (previous && previous !== id) {
+      await this.storage.remove(quizPath(previous));
+    }
+    clearMediaCache(this.storage);
     return { quiz: saved, id };
   }
 
   async remove(id: string): Promise<void> {
     await this.storage.remove(quizPath(id));
     await this.storage.remove(`${DATA_LAYOUT.media}/${makeId(id)}`);
+    clearMediaCache(this.storage);
   }
 
   async duplicate(id: string): Promise<string> {

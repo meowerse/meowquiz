@@ -1,29 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { idleView } from "../contracts/session";
 import { SYNC_PROTOCOL_VERSION, type SyncMessage } from "../contracts/sync";
 import { decideMessage, HOST_LEASE_MS, type HostLatch } from "./latch";
 
-const view = { ...idleViewStub(), seq: 1 };
-
-function idleViewStub() {
-  return {
-    sessionId: "s",
-    seq: 1,
-    stage: "idle" as const,
-    quiz: null,
-    quizId: "",
-    teams: [],
-    currentTeamIndex: 0,
-    answered: [],
-    open: null,
-    pickedOption: null,
-    value: 0,
-    totalQuestions: 0,
-    themeMode: "dark" as const,
-    backgroundImage: "",
-    backgroundDim: 0.6,
-    reveal: false as const,
-  };
-}
+const view = idleView("s", 1);
 
 function snapshot(
   seq: number,

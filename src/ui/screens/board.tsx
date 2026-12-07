@@ -10,6 +10,9 @@ export function Board({
   onSettings,
   onScores,
   onFullscreen,
+  viewerConnected = false,
+  onSetTurn,
+  onAdjustScore,
 }: {
   session: GameSession;
   onOpen: (themeIndex: number, questionIndex: number) => void;
@@ -19,6 +22,9 @@ export function Board({
   onSettings: () => void;
   onScores: () => void;
   onFullscreen: () => void;
+  viewerConnected?: boolean;
+  onSetTurn?: (teamIndex: number) => void;
+  onAdjustScore?: (teamIndex: number, delta: number) => void;
 }) {
   const themes = session.quiz.themes;
   const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
@@ -62,6 +68,12 @@ export function Board({
           <span className="hint tabular">
             {session.answeredCount} / {session.totalQuestions}
           </span>
+          {viewerConnected ? (
+            <span className="viewer-status is-live" data-testid="viewer-status">
+              <span className="live-dot" aria-hidden="true" />
+              Проектор подключён
+            </span>
+          ) : null}
         </div>
         <div className="toolbar-actions">
           {session.canUndo() ? (
@@ -70,7 +82,7 @@ export function Board({
             </Button>
           ) : null}
           <IconButton name="users" label="Изменить счёт" onClick={onScores} />
-          <IconButton name="monitor" label="Экран зрителей" onClick={onOpenViewer} />
+          <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
           <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
           <IconButton name="settings" label="Настройки" onClick={onSettings} />
         </div>
@@ -85,18 +97,64 @@ export function Board({
         {cells}
       </div>
 
-      <footer className="board-footer">
-        <div className="turn-chip">
-          <span className="turn-label">Ход</span>
-          {session.currentTeam ? (
-            <>
-              <TeamDot colorIndex={session.currentTeam.colorIndex} />
-              <span className="turn-team">{session.currentTeam.name}</span>
-            </>
-          ) : null}
-        </div>
-        <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
-      </footer>
+      {viewerConnected ? (
+        <aside className="host-rail" data-testid="host-rail" aria-label="Ход и счёт команд">
+          <span className="host-rail-label">Ход и счёт</span>
+          {session.teams.map((team, index) => (
+            <div
+              key={`${team.name}-${index}`}
+              className={`host-team ${index === session.currentTeamIndex ? "is-active" : ""}`.trim()}
+            >
+              <button
+                type="button"
+                className="host-team-pick"
+                onClick={() => onSetTurn?.(index)}
+                aria-pressed={index === session.currentTeamIndex}
+                aria-label={`Передать ход: ${team.name}`}
+              >
+                <TeamDot colorIndex={team.colorIndex} />
+                <span className="host-team-name">{team.name}</span>
+                <span className="host-team-score tabular">{team.score}</span>
+              </button>
+              {onAdjustScore ? (
+                <span className="host-team-tools">
+                  <button
+                    type="button"
+                    className="mini-button"
+                    onClick={() => onAdjustScore(index, -100)}
+                    aria-label={`Снять 100 у ${team.name}`}
+                  >
+                    −100
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-button"
+                    onClick={() => onAdjustScore(index, 100)}
+                    aria-label={`Добавить 100: ${team.name}`}
+                  >
+                    +100
+                  </button>
+                </span>
+              ) : null}
+            </div>
+          ))}
+        </aside>
+      ) : null}
+
+      {viewerConnected ? null : (
+        <footer className="board-footer">
+          <div className="turn-chip">
+            <span className="turn-label">Ход</span>
+            {session.currentTeam ? (
+              <>
+                <TeamDot colorIndex={session.currentTeam.colorIndex} />
+                <span className="turn-team">{session.currentTeam.name}</span>
+              </>
+            ) : null}
+          </div>
+          <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
+        </footer>
+      )}
     </main>
   );
 }

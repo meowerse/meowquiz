@@ -3,20 +3,29 @@ import type { ReactNode } from "react";
 export type IconName =
   | "back"
   | "check"
+  | "chevronDown"
   | "chevronLeft"
   | "chevronRight"
+  | "chevronUp"
   | "copy"
   | "download"
   | "eye"
   | "eyeOff"
   | "image"
+  | "lock"
   | "maximize"
+  | "minimize"
   | "minus"
   | "monitor"
+  | "pause"
   | "play"
   | "plus"
+  | "refresh"
   | "search"
   | "settings"
+  | "thumbDown"
+  | "thumbUp"
+  | "timer"
   | "trash"
   | "trophy"
   | "undo"
@@ -29,6 +38,8 @@ const PATHS: Record<IconName, ReactNode> = {
   check: <path d="M4 12l5 5L20 6" />,
   chevronLeft: <path d="M15 18l-6-6 6-6" />,
   chevronRight: <path d="M9 6l6 6-6 6" />,
+  chevronUp: <path d="M6 15l6-6 6 6" />,
+  chevronDown: <path d="M6 9l6 6 6-6" />,
   copy: (
     <>
       <rect x="9" y="9" width="11" height="11" rx="1.5" />
@@ -55,7 +66,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M21 16l-5-5-9 9" />
     </>
   ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 118 0v4" />
+    </>
+  ),
   maximize: <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />,
+  minimize: <path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" />,
   minus: <path d="M5 12h14" />,
   monitor: (
     <>
@@ -63,8 +81,26 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 20h8M12 16v4" />
     </>
   ),
+  pause: (
+    <>
+      <rect x="7" y="5" width="3.5" height="14" rx="1" />
+      <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+    </>
+  ),
   play: <path d="M8 5l11 7-11 7V5z" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 10-2.3 5.7" />
+      <path d="M20 5v6h-6" />
+    </>
+  ),
+  timer: (
+    <>
+      <circle cx="12" cy="13" r="8" />
+      <path d="M12 9v4l2.5 2M9 2h6" />
+    </>
+  ),
   search: (
     <>
       <circle cx="11" cy="11" r="7" />
@@ -75,6 +111,18 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-2.9 1.2V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-2.9-1.2l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00-1.2-2.9H3a2 2 0 110-4h.1a1.7 1.7 0 001.2-2.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 002.9-1.2V3a2 2 0 114 0v.1a1.7 1.7 0 002.9 1.2l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 001.2 2.9H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+    </>
+  ),
+  thumbDown: (
+    <>
+      <path d="M17 13V4h3v9h-3z" />
+      <path d="M17 13l-4 8a2 2 0 01-3-1.7V14H5a2 2 0 01-2-2.3l1-6A2 2 0 016 4h11" />
+    </>
+  ),
+  thumbUp: (
+    <>
+      <path d="M7 11v9H4v-9h3z" />
+      <path d="M7 11l4-8a2 2 0 013 1.7V10h5a2 2 0 012 2.3l-1 6a2 2 0 01-2 1.7H7" />
     </>
   ),
   trash: <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" />,
@@ -94,6 +142,31 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   x: <path d="M6 6l12 12M18 6L6 18" />,
 };
+
+/** MeowQuiz cat mark: mint silhouette, warm-ink eyes. */
+export function BrandMark({ size = 24 }: { size?: number }) {
+  return (
+    <svg
+      className="brand-cat"
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M17 22l6-6 1 9a16 16 0 0122 0l1-9 6 6v14a18 18 0 01-36 0V22z" fill="currentColor" />
+      <circle cx="26" cy="33" r="3" fill="var(--brand-ink)" />
+      <circle cx="38" cy="33" r="3" fill="var(--brand-ink)" />
+      <path
+        d="M28 42c2 2 6 2 8 0"
+        fill="none"
+        stroke="var(--brand-ink)"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
 
 export function Icon({
   name,

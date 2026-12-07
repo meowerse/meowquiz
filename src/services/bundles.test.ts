@@ -22,6 +22,24 @@ function quizWithImage(title: string): Quiz {
   return quiz;
 }
 
+function quizWithImagesEverywhere(title: string): Quiz {
+  const quiz = createBlankQuiz(title);
+  const theme = quiz.themes[0];
+  if (!theme) throw new Error("нет темы");
+  theme.questions[0] = {
+    type: "text",
+    text: "До [[img:prompt.png|s]] после",
+    answer: "Ответ [[img:answer.png|l]]",
+  };
+  theme.questions[1] = {
+    type: "choice",
+    text: "Выбор [[img:choice.png|m]]",
+    options: ["A [[img:opt1.png|s]]", "B", "C [[img:opt2.png|m]]", "D"],
+    correctIndex: 2,
+  };
+  return quiz;
+}
+
 describe(".justquiz bundles", () => {
   test("export and import preserve quiz and media", async () => {
     const source = new MemoryStorage();
@@ -45,6 +63,42 @@ describe(".justquiz bundles", () => {
     expect(imported.quiz.title).toBe("Бандл");
     expect(await target.readBytes(`media/${imported.id}/pic.png`)).toEqual(PNG);
     expect((await targetLibrary.list())[0]?.playable).toBe(false);
+  });
+
+  test("every image position round-trips: prompt, answer, options", async () => {
+    const source = new MemoryStorage();
+    const sourceLibrary = new QuizLibrary(source);
+    const saved = await sourceLibrary.save(quizWithImagesEverywhere("Все картинки"));
+    const names = ["prompt.png", "answer.png", "choice.png", "opt1.png", "opt2.png"];
+    for (const name of names) {
+      await source.writeBytesAtomic(`media/${saved.id}/${name}`, PNG);
+    }
+
+    const bundle = await exportQuizBundle(source, saved.quiz, saved.id);
+    const files = unzipSync(bundle.bytes);
+    expect(Object.keys(files).toSorted()).toEqual(
+      ["manifest.json", "quiz.json", ...names.map((name) => `media/${name}`)].toSorted(),
+    );
+
+    const target = new MemoryStorage();
+    const targetLibrary = new QuizLibrary(target);
+    const imported = await importQuizBundle(target, targetLibrary, bundle.bytes);
+    const theme = imported.quiz.themes[0];
+    if (!theme) throw new Error("нет темы");
+    expect(theme.questions[0]).toMatchObject({
+      type: "text",
+      text: "До [[img:prompt.png|s]] после",
+      answer: "Ответ [[img:answer.png|l]]",
+    });
+    expect(theme.questions[1]).toMatchObject({
+      type: "choice",
+      text: "Выбор [[img:choice.png|m]]",
+      options: ["A [[img:opt1.png|s]]", "B", "C [[img:opt2.png|m]]", "D"],
+      correctIndex: 2,
+    });
+    for (const name of names) {
+      expect(await target.readBytes(`media/${imported.id}/${name}`)).toEqual(PNG);
+    }
   });
 
   test("missing media is rejected on export", async () => {
@@ -112,5 +166,15 @@ describe(".justquiz bundles", () => {
     await expect(importQuizBundle(storage, library, bad)).rejects.toThrow();
     expect(await storage.list("media")).toEqual([]);
     expect(quiz.title).toBe("Битый");
+  });
+
+  test("rejects an archive with too many entries before reading them", async () => {
+    const entries: Record<string, Uint8Array> = {};
+    for (let index = 0; index < 401; index += 1) {
+      entries[`f${index}.json`] = strToU8("{}");
+    }
+    await expect(
+      importQuizBundle(new MemoryStorage(), new QuizLibrary(new MemoryStorage()), zipSync(entries)),
+    ).rejects.toThrow("слишком много файлов");
   });
 });

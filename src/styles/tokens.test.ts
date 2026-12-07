@@ -11,6 +11,10 @@ type Colors = {
   muted: string;
   accent: string;
   accentInk: string;
+  accentText: string;
+  control: string;
+  brand: string;
+  brandInk: string;
   success: string;
   danger: string;
 };
@@ -54,6 +58,16 @@ for (const [presetName, preset] of Object.entries(presets)) {
       test("accent fill carries its ink", () => {
         expect(contrast(colors.accentInk, colors.accent)).toBeGreaterThanOrEqual(4.5);
       });
+
+      test("accent text stays readable without a fill", () => {
+        expect(contrast(colors.accentText, colors.bg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(colors.accentText, colors.surface)).toBeGreaterThanOrEqual(4.5);
+      });
+
+      test("interactive control edges meet the 3:1 UI floor", () => {
+        expect(contrast(colors.control, colors.bg)).toBeGreaterThanOrEqual(3);
+        expect(contrast(colors.control, colors.surface)).toBeGreaterThanOrEqual(3);
+      });
     });
   }
 }
@@ -76,6 +90,10 @@ test("both modes ship every colour role the UI uses", () => {
     "faint",
     "accent",
     "accentInk",
+    "accentText",
+    "control",
+    "brand",
+    "brandInk",
     "success",
     "danger",
     "warning",

@@ -11,26 +11,63 @@ desktop/browser UI problem, not a game-engine problem.
 ## What works
 
 - **Operator**: menu, team setup, 1–10 × 1–10 board, text and choice questions,
-  reveal gate, verdicts, undo, score correction, early finish, results, restart.
+  reveal gate, verdicts, undo, score correction, turn switching, early finish,
+  results, restart.
+- **Split mode**: when the projector is connected the host switches to a compact
+  cockpit with a private «Только для ведущего» answer card, a host rail for turn
+  and ±100 score fixes, and a docked verdict bar; the audience gets the full
+  stage and a full-bleed verdict.
+- **Smart, timer and notes**: host-controlled 30–300 s countdown mirrored to the
+  projector; optional per-question presenter notes visible only on the host;
+  inline images in prompt/answer/options plus editor drag-and-drop.
+- **Appearance**: panel opacity, operator UI scale, projector text scale,
+  custom colours with guardrails, wallpaper with a live 16:9 scrim preview,
+  drag-and-drop wallpaper.
 - **Editor**: quiz list, title, themes, questions, text/choice toggle, images in
-  prompt/answer/options, drafts, validation, delete confirmation, `.justquiz`
-  export and import.
+  prompt/answer/options, live previews, notes, drafts, validation, delete
+  confirmation, `Ctrl+S`, `.justquiz` export and import.
 - **Audience**: a read-only projector that can be opened at any moment — menu,
   board, mid-question, after reveal, after a pick, or on results — with the
-  operator’s theme and stage wallpaper.
+  operator's theme and stage wallpaper, no brand chrome on any stage.
+- **Projector control**: auto-placement on the second monitor, fullscreen toggle,
+  `F10` open/close, explicit monitor picker in settings.
 - **Persistence**: quizzes, settings and an active session (including the open
   question) survive reloads; desktop uses a portable `data/` folder, the web
-  build uses IndexedDB.
+  build uses IndexedDB. A full `.mquiz` backup moves quizzes, media, wallpaper,
+  settings and the saved game to another PC or flash drive.
+- **Godot compatibility**: a copied old `data/` folder is imported on first
+  launch — flat array/dict quizzes, legacy settings, images — rewritten as
+  canonical schema 2 with the originals archived, never overwritten. On desktop
+  the same import also finds Godot's `user://justgame` tree automatically.
 - **Offline**: no CDN, no analytics, no remote requests; bundled Golos Text and
   a strict CSP served by the E2E server.
 - **Accessibility**: 44 px targets, 2 px focus rings, WCAG AA tokens, axe-clean
   menu and projector, `prefers-contrast` and `prefers-reduced-motion` support.
 - **Full parity audit**: [docs/PARITY.md](docs/PARITY.md).
+- **Performance**: [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and `bun run bench`.
+- **Brand rules**: [docs/BRAND.md](docs/BRAND.md) — mint cat, mint action,
+  app-first voice.
+
+## Portable use
+
+The desktop app keeps everything in `data/` **next to `meowquiz.exe`** when that
+folder is writable. To use MeowQuiz from a flash drive or move the whole show to
+another PC:
+
+1. Copy the extracted app folder (or the installed folder) together with `data/`.
+2. Start `meowquiz.exe`; it keeps using the same `data/` tree.
+3. If the folder is read-only (for example `Program Files` without rights), the
+   app falls back to `%APPDATA%\meowquiz\data` and says so in Настройки → Данные.
+
+For a single portable archive use **Настройки → Данные → Скачать копию**: the
+`.mquiz` file carries every quiz, image, wallpaper, setting and the saved game,
+and restores on any machine.
 
 ## Stack
 
 - **Tauri 2** shell with a deliberately thin Rust layer: portable `data/`, safe
-  joins, atomic writes, and native viewer-window creation.
+  joins, atomic writes, and native viewer-window creation. Release builds use
+  the Windows GUI subsystem, so launching the app never opens a console window.
 - **React 19 + TypeScript + Vite+ (Rolldown)**, run with **Bun**.
 - **Plain CSS custom properties** generated from [`design/tokens.json`](design/tokens.json)
   (Quiet Stage), not Tailwind.
@@ -55,7 +92,7 @@ Desktop:
 
 ```bash
 cd src-tauri && cargo test
-bunx tauri build   # requires the Tauri CLI
+bunx @tauri-apps/cli@2 build   # requires the Tauri CLI
 ```
 
 ## Docs

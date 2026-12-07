@@ -11,6 +11,7 @@ import type { GameSession } from "../core/session";
 import { createSessionView } from "./protocol";
 
 const HEARTBEAT_MS = 3000;
+const VIEWER_TIMEOUT_MS = 12_000;
 
 /**
  * Authoritative host side. Every publish goes to BroadcastChannel and to a
@@ -27,6 +28,15 @@ export class HostLink {
   private makeView: ((seq: number) => SessionView) | null = null;
   private last: SyncMessage | null = null;
   private heartbeat: ReturnType<typeof globalThis.setInterval> | null = null;
+  private viewerSeenAt = 0;
+  private viewerConnected = false;
+  private onViewerChange: ((connected: boolean) => void) | null = null;
+
+  /** The operator UI subscribes here to switch into split/cockpit mode. */
+  setViewerListener(listener: ((connected: boolean) => void) | null): void {
+    this.onViewerChange = listener;
+    if (listener) listener(this.viewerConnected);
+  }
 
   constructor() {
     if (typeof BroadcastChannel === "undefined") {
@@ -41,8 +51,15 @@ export class HostLink {
   }
 
   private readonly handleMessage = (event: MessageEvent<unknown>): void => {
-    if (!isSyncMessage(event.data) || event.data.type !== "hello") return;
-    if (event.data.version !== SYNC_PROTOCOL_VERSION) {
+    if (!isSyncMessage(event.data)) return;
+    const message = event.data;
+    if (message.type === "viewer-bye") {
+      this.viewerSeenAt = 0;
+      this.setViewer(false);
+      return;
+    }
+    if (message.type !== "hello" && message.type !== "viewer-ping") return;
+    if (message.type === "hello" && message.version !== SYNC_PROTOCOL_VERSION) {
       this.channel?.postMessage({
         type: "bye",
         epoch: this.epoch,
@@ -50,8 +67,16 @@ export class HostLink {
       } satisfies SyncMessage);
       return;
     }
-    if (this.last) this.channel?.postMessage(this.last);
+    this.viewerSeenAt = Date.now();
+    this.setViewer(true);
+    if (message.type === "hello" && this.last) this.channel?.postMessage(this.last);
   };
+
+  private setViewer(connected: boolean): void {
+    if (this.viewerConnected === connected) return;
+    this.viewerConnected = connected;
+    this.onViewerChange?.(connected);
+  }
 
   private readonly handlePageHide = (): void => {
     this.channel?.postMessage({
@@ -68,7 +93,18 @@ export class HostLink {
 
   publish(
     session: GameSession | null,
-    appearance: { themeMode: "dark" | "light"; backgroundImage: string; backgroundDim: number },
+    appearance: {
+      themeMode: "dark" | "light";
+      backgroundImage: string;
+      backgroundDim: number;
+      backgroundColor: string;
+      accentColor: string;
+      focusColor: string;
+      panelOpacity: number;
+      presenterScale: number;
+      reducedMotion: boolean;
+    },
+    verdict: { correct: boolean; awarded: number; teamName: string } | null = null,
   ): void {
     if (session && session.sessionId !== this.sessionId) {
       this.sessionId = session.sessionId;
@@ -82,6 +118,13 @@ export class HostLink {
             appearance.themeMode,
             appearance.backgroundImage,
             appearance.backgroundDim,
+            appearance.reducedMotion,
+            appearance.backgroundColor,
+            appearance.accentColor,
+            appearance.focusColor,
+            verdict,
+            appearance.panelOpacity,
+            appearance.presenterScale,
           )
       : (seq) => {
           const view = idleView(this.sessionId, seq, appearance.themeMode);
@@ -89,6 +132,12 @@ export class HostLink {
             ...view,
             backgroundImage: appearance.backgroundImage,
             backgroundDim: appearance.backgroundDim,
+            backgroundColor: appearance.backgroundColor,
+            accentColor: appearance.accentColor,
+            focusColor: appearance.focusColor,
+            panelOpacity: appearance.panelOpacity,
+            presenterScale: appearance.presenterScale,
+            reducedMotion: appearance.reducedMotion,
           };
         };
     this.emit();
@@ -96,6 +145,10 @@ export class HostLink {
 
   private emit(): void {
     if (!this.makeView) return;
+    if (this.viewerSeenAt > 0 && Date.now() - this.viewerSeenAt > VIEWER_TIMEOUT_MS) {
+      this.viewerSeenAt = 0;
+      this.setViewer(false);
+    }
     this.seq += 1;
     const message: SyncMessage = {
       type: "snapshot",
@@ -127,5 +180,6 @@ export class HostLink {
 
   destroy(): void {
     this.stop();
+    this.setViewer(false);
   }
 }

@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Button, Card, Eyebrow, TeamDot } from "../components";
+import { Button, Card, TeamDot } from "../components";
 import { Icon } from "../icons";
 
 export function TeamSetup({
@@ -38,21 +38,18 @@ export function TeamSetup({
     <main className="app app-narrow">
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={onBack}>
-          Меню
+          Назад
         </Button>
         <span className="toolbar-title">{quizTitle}</span>
       </header>
 
       <form ref={formRef} className="team-form" onSubmit={submit}>
-        <Eyebrow>Шаг 2 из 2</Eyebrow>
         <h1 className="title">Команды</h1>
-        <p className="muted">Введите названия — одинаковые имена автоматически различаются.</p>
 
         <Card>
           {names.map((name, index) => (
             <label className="team-row" key={index}>
               <TeamDot colorIndex={index} />
-              <span className="team-row-label">Команда {index + 1}</span>
               <input
                 className="input"
                 value={name}
@@ -61,6 +58,7 @@ export function TeamSetup({
                   inputs.current[index] = element;
                 }}
                 placeholder={`Команда ${index + 1}`}
+                aria-label={`Команда ${index + 1}`}
                 onChange={(event) => update(index, event.target.value)}
                 onKeyDown={(event) => onEnter(event, index)}
                 data-testid={`team-name-${index}`}
@@ -70,10 +68,9 @@ export function TeamSetup({
         </Card>
 
         <div className="form-actions">
-          <span className="hint">Имена можно оставить пустыми — подставим «Команда N».</span>
           <button type="submit" className="button button-primary" data-testid="start-quiz">
             <Icon name="play" size={18} />
-            <span>Начать викторину</span>
+            <span>Начать</span>
           </button>
         </div>
       </form>

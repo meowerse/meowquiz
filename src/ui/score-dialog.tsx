@@ -45,11 +45,8 @@ export function ScoreDialog({
       >
         <div className="dialog-panel">
           <h2 id="scores-title" className="dialog-title">
-            Счёт команд
+            Счёт
           </h2>
-          <p className="dialog-message">
-            Поправьте очки вручную, если команда отвечала устно или нужна компенсация.
-          </p>
           <ul className="score-edit-list">
             {session.teams.map((team, index) => (
               <li key={`${team.name}-${index}`} className="score-edit-row">

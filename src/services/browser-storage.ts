@@ -1,4 +1,9 @@
-import { assertSafePath, type StorageAdapter, type StorageInfo } from "../contracts/storage";
+import {
+  assertSafePath,
+  type StorageAdapter,
+  type StorageInfo,
+  type StorageMeasure,
+} from "../contracts/storage";
 
 /**
  * Browser persistence on IndexedDB. Same-origin, async, and large enough for
@@ -135,6 +140,33 @@ export class BrowserStorage implements StorageAdapter {
         if (head) names.add(head);
       }
       return [...names].toSorted();
+    });
+  }
+
+  async listRoot(): Promise<string[]> {
+    return this.run("readonly", async (store) => {
+      const keys = await request<IDBValidKey[]>(store.getAllKeys());
+      return keys.filter((key): key is string => typeof key === "string" && !key.includes("/"));
+    });
+  }
+
+  async measure(path: string): Promise<StorageMeasure> {
+    const safe = assertSafePath(path);
+    const prefix = `${safe}/`;
+    return this.run("readonly", async (store) => {
+      const keys = await request<IDBValidKey[]>(store.getAllKeys());
+      let files = 0;
+      let bytes = 0;
+      const encoder = new TextEncoder();
+      for (const key of keys) {
+        if (typeof key !== "string" || !key.startsWith(prefix)) continue;
+        const entry = await request<Entry | undefined>(store.get(key));
+        if (!entry) continue;
+        files += 1;
+        bytes +=
+          entry.kind === "bytes" ? entry.bytes.byteLength : encoder.encode(entry.text).byteLength;
+      }
+      return { files, bytes };
     });
   }
 

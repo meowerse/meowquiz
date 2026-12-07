@@ -22,20 +22,20 @@ the work cannot be lost between sessions. Update it as tasks close.
 
 Implemented and verified on this branch:
 
-| Area          | State   | Evidence                                                                     |
-| ------------- | ------- | ---------------------------------------------------------------------------- |
-| Contracts     | frozen  | discriminated `QuestionWire`, `SessionView.reveal`, validated `SyncMessage`  |
-| Core rules    | done    | 59 `bun test` cases: board, scoring, undo, ties, persistence round-trip      |
-| Operator UI   | done    | menu, teams, board 1–10, question, results, settings                         |
-| Projector     | done    | board, question, reveal gate, results, late-join snapshot recovery           |
-| Editor        | done    | quiz/theme/question CRUD, text/choice, media import, draft validation        |
-| Storage       | done    | Tauri portable FS + IndexedDB + memory; atomic writes; safe joins            |
-| Sync          | done    | BroadcastChannel + localStorage snapshot, session id + monotonic seq         |
-| Media         | done    | downscale ≤2560, WebP, SHA-256 dedupe, inline token renderer                 |
-| Accessibility | done    | axe clean, 44 px targets, 6 viewport × theme combinations                    |
-| Offline/CSP   | done    | `_headers`, strict CSP test server, remote-request guard                     |
-| Rust          | done    | `cargo test` green after MSVC Build Tools install                            |
-| Release       | partial | web build green; Windows installer and `quiz.alxnko.dev` deploy still manual |
+| Area          | State  | Evidence                                                                               |
+| ------------- | ------ | -------------------------------------------------------------------------------------- |
+| Contracts     | frozen | discriminated `QuestionWire`, `SessionView.reveal`, validated `SyncMessage`            |
+| Core rules    | done   | 59 `bun test` cases: board, scoring, undo, ties, persistence round-trip                |
+| Operator UI   | done   | menu, teams, board 1–10, question, results, settings                                   |
+| Projector     | done   | board, question, reveal gate, results, late-join snapshot recovery                     |
+| Editor        | done   | quiz/theme/question CRUD, text/choice, media import, draft validation                  |
+| Storage       | done   | Tauri portable FS + IndexedDB + memory; atomic writes; safe joins                      |
+| Sync          | done   | BroadcastChannel + localStorage snapshot, session id + monotonic seq                   |
+| Media         | done   | downscale ≤2560, WebP, SHA-256 dedupe, inline token renderer                           |
+| Accessibility | done   | axe clean, 44 px targets, 6 viewport × theme combinations                              |
+| Offline/CSP   | done   | `_headers`, strict CSP test server, remote-request guard                               |
+| Rust          | done   | `cargo test` green after MSVC Build Tools install                                      |
+| Release       | ready  | web build, Windows exe and NSIS installer green; `quiz.alxnko.dev` deploy still manual |
 
 ### 1.2 Modern patterns adopted (from `ait-quiz`, `alatoo-gps`, `meowerse`, `taxi`)
 
@@ -100,7 +100,7 @@ Rules that make it robust:
 
 Browsers cannot move a window to another display on their own. The honest flow:
 
-1. Operator clicks **«Открыть экран зрителей»** → `window.open('/viewer', ...)`.
+1. Operator clicks **«Экран зрителей»** → `window.open('viewer.html', ...)`, a dedicated viewer entry.
    This must be inside the click handler, or the popup is blocked.
 2. The viewer window calls `document.documentElement.requestFullscreen()` after
    its own user gesture (a big "На весь экран" button) — fullscreen without a
@@ -167,14 +167,15 @@ chosen monitor with no gesture limitation. One React app, two shells.
 
 ### Phase 5 — polish and release (partial)
 
-| Task                                              | Acceptance                                   | State                                                    |
-| ------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------- |
-| Visual regression snapshots                       | stable baselines in CI                       | **not automated** — geometry + axe matrix instead        |
-| Accessibility pass                                | axe clean, 44 px, keyboard, 10×10 at 960×540 | done                                                     |
-| Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                                     |
-| Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                                     |
-| Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                                   |
-| Windows build + web deploy                        | installer and `quiz.alxnko.dev` live         | **manual** — release exe built; installer/deploy not run |
+| Task                                              | Acceptance                                   | State                                             |
+| ------------------------------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| Visual regression snapshots                       | stable baselines in CI                       | **not automated** — geometry + axe matrix instead |
+| Accessibility pass                                | axe clean, 44 px, keyboard, 10×10 at 960×540 | done                                              |
+| Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                              |
+| Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                              |
+| Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                            |
+| Windows exe + NSIS installer                      | verified native operator + projector windows | done - `MeowQuiz_0.4.0_x64-setup.exe`             |
+| Web deploy                                        | `quiz.alxnko.dev` live                       | **manual** — no domain access in this environment |
 
 ## 4. What carries over unchanged
 
@@ -198,20 +199,23 @@ Chosen after comparing a full-Rust Tauri app, a Tauri + Bun sidecar, and a
 shared-TypeScript design. The Rust layer stays deliberately tiny so agents almost
 never need to touch it after scaffolding.
 
-| Layer   | Technology                                                                                 | Responsibility                                                      |
-| ------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| Shell   | Tauri 2 (Rust)                                                                             | Window creation, multi-monitor placement, portable storage commands |
-| App     | React + TypeScript + Vite, run with **Bun**                                                | Every screen, state, presenter sync, editor                         |
-| Styling | Tailwind + CSS custom properties                                                           | Quiet Stage tokens, light/dark, frosted panels                      |
-| Images  | `createImageBitmap` + `OffscreenCanvas.convertToBlob({type:"image/webp"})` in a Web Worker | Downscale and WebP encode without Rust crates                       |
-| Bundles | `fflate`                                                                                   | `.justquiz` ZIP in ~8 KB, zip-slip checks in TypeScript             |
-| Sync    | `BroadcastChannel`                                                                         | Operator ↔ audience windows and tabs                                |
-| Tests   | Vitest + **Playwright**                                                                    | Unit rules, real clicks, DOM geometry, screenshots                  |
+| Layer   | Technology                                            | Responsibility                                              |
+| ------- | ----------------------------------------------------- | ----------------------------------------------------------- |
+| Shell   | Tauri 2 (Rust)                                        | Window creation, fullscreen, portable storage commands      |
+| App     | React + TypeScript + Vite, run with **Bun**           | Every screen, state, presenter sync, editor                 |
+| Styling | Plain CSS custom properties from `design/tokens.json` | Quiet Stage tokens, light/dark, opaque readable surfaces    |
+| Images  | `createImageBitmap` + canvas WebP encode in a Worker  | Downscale and WebP encode without Rust crates               |
+| Bundles | `fflate`                                              | `.justquiz` and `.mquiz` ZIP, zip-slip checks in TypeScript |
+| Sync    | `BroadcastChannel` + localStorage snapshot            | Operator ↔ audience windows and tabs                        |
+| Tests   | `bun test` + **Playwright**                           | Unit rules, real clicks, DOM geometry, axe, screenshots     |
 
-Rust surface (about 120 lines, written once):
+Rust surface (about 200 lines, written once):
 `get_storage_info`, `read_bytes`, `write_bytes_atomic` (tmp + rename + rollback),
-`remove_entry`, `rename_entry`, `list_dir`, `open_data_folder` — all strictly
-scoped inside the resolved portable data root.
+`remove_entry`, `rename_entry`, `list_dir`, `list_root`, `open_data_folder`,
+`list_monitors`, `open_viewer_window` (async), `close_viewer_window`,
+`viewer_window_open`, `viewer_is_fullscreen`, `set_viewer_fullscreen`,
+`toggle_window_fullscreen` — all strictly scoped inside the resolved portable
+data root; monitor/window commands only address the app's own windows.
 
 Rejected alternatives:
 

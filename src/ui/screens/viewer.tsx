@@ -1,12 +1,20 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
+import { applyAppearance } from "../../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../../services/backgrounds";
-import { Eyebrow, IconButton, RichText, Scoreboard } from "../components";
+import { Eyebrow, RichText, Scoreboard } from "../components";
+import { Icon } from "../icons";
 import { useServices } from "../services-context";
-import { setViewerFullscreen } from "../../services/shell";
+import { isViewerFullscreen, toggleViewerFullscreen } from "../../services/shell";
+import { Verdict } from "./verdict";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
+
+function clockLabel(remainingMs: number): string {
+  const total = Math.ceil(Math.max(0, remainingMs) / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
 
 function ViewerBoard({ view }: { view: SessionView }) {
   if (!view.quiz) return null;
@@ -57,10 +65,10 @@ function ViewerQuestion({ view }: { view: SessionView }) {
   return (
     <section className="question-stage viewer-question" data-testid="viewer-question">
       <p className="eyebrow">
-        {theme?.name} · вопрос за {view.value}
+        {theme?.name} · {view.value}
       </p>
       <h1 className="question-text">
-        <RichText text={question.text} storage={storage} quizId={view.quizId} />
+        <RichText text={question.text} storage={storage} quizId={view.quizId} zoomable />
       </h1>
 
       {isChoice ? (
@@ -94,14 +102,12 @@ function ViewerQuestion({ view }: { view: SessionView }) {
 
       {view.reveal ? (
         <div className="answer-panel" data-testid="viewer-answer">
-          <p className="eyebrow">Правильный ответ</p>
+          <p className="eyebrow">Ответ</p>
           <p className="answer-text">
-            <RichText text={view.answerText} storage={storage} quizId={view.quizId} />
+            <RichText text={view.answerText} storage={storage} quizId={view.quizId} zoomable />
           </p>
         </div>
-      ) : (
-        <p className="viewer-waiting-hint">Ведущий откроет ответ после ответа команды.</p>
-      )}
+      ) : null}
     </section>
   );
 }
@@ -112,6 +118,7 @@ function ViewerResults({ view }: { view: SessionView }) {
   const winners = ranked.filter((team) => team.score === top);
   return (
     <section className="results-screen viewer-results" data-testid="viewer-results">
+      {view.quiz ? <p className="eyebrow viewer-results-quiz">{view.quiz.title}</p> : null}
       <Eyebrow>{winners.length > 1 ? "Ничья" : "Победитель"}</Eyebrow>
       <h1 className="winner-name">
         {winners.length > 1 ? winners.map((team) => team.name).join(" и ") : winners[0]?.name}
@@ -131,10 +138,94 @@ function ViewerResults({ view }: { view: SessionView }) {
   );
 }
 
+/**
+ * The projector's only chrome: a fullscreen toggle that fades away unless the
+ * mouse is over the window or the button has keyboard focus.
+ */
+function FullscreenControl() {
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const sync = (): void => {
+      void isViewerFullscreen().then((value) => {
+        if (active) setFullscreen(value);
+      });
+    };
+    sync();
+    const poll = globalThis.setInterval(sync, 2000);
+    document.addEventListener("fullscreenchange", sync);
+    return () => {
+      active = false;
+      globalThis.clearInterval(poll);
+      document.removeEventListener("fullscreenchange", sync);
+    };
+  }, []);
+
+  return (
+    <button
+      type="button"
+      className={`viewer-fullscreen ${fullscreen ? "is-fullscreen" : ""}`.trim()}
+      onClick={() => void toggleViewerFullscreen()}
+      aria-label={fullscreen ? "Выйти из полноэкранного режима" : "На весь экран"}
+      title={fullscreen ? "Выйти из полноэкранного режима" : "На весь экран"}
+      data-testid="viewer-fullscreen"
+    >
+      <Icon name={fullscreen ? "minimize" : "maximize"} size={20} />
+    </button>
+  );
+}
+
 export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   const view = useViewerSession(fallbackTheme);
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
+  const [, setTick] = useState(0);
+  const timerActive = Boolean(
+    view?.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now(),
+  );
+
+  useEffect(() => {
+    if (!timerActive) return undefined;
+    const timer = globalThis.setInterval(() => setTick((value) => value + 1), 250);
+    return () => globalThis.clearInterval(timer);
+  }, [timerActive, view?.timerEndsAt]);
+
+  const timerRemaining = view
+    ? Math.max(
+        0,
+        Math.min(
+          view.timerRunning && view.timerEndsAt
+            ? view.timerEndsAt - Date.now()
+            : view.timerRemaining,
+          view.timerDuration * 1000,
+        ),
+      )
+    : 0;
+
+  useEffect(() => {
+    if (!view) return;
+    applyAppearance(
+      {
+        themeMode: view.themeMode,
+        backgroundColor: view.backgroundColor,
+        accentColor: view.accentColor,
+        focusColor: view.focusColor,
+        panelOpacity: view.panelOpacity,
+      },
+      false,
+    );
+    document.documentElement.dataset.reducedMotion = view.reducedMotion ? "true" : "false";
+    document.documentElement.style.setProperty("--presenter-scale", String(view.presenterScale));
+  }, [
+    view?.themeMode,
+    view?.backgroundColor,
+    view?.accentColor,
+    view?.focusColor,
+    view?.panelOpacity,
+    view?.presenterScale,
+    view?.reducedMotion,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -156,56 +247,70 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
 
   if (!view || view.stage === "idle" || !view.quiz) {
     return (
-      <main className="viewer viewer-idle" data-testid="viewer-root">
-        <div className="viewer-topbar">
-          <span className="brand-name">MEOWQUIZ · ЭКРАН ЗРИТЕЛЕЙ</span>
-          <IconButton
-            name="maximize"
-            label="На весь экран"
-            onClick={() => void setViewerFullscreen(true)}
-          />
-        </div>
+      <main className="viewer viewer-idle" data-testid="viewer-root" aria-label="Проектор">
+        <FullscreenControl />
         <div className="viewer-idle-body" data-testid="viewer-waiting">
-          <Eyebrow>Экран зрителей</Eyebrow>
-          <h1 className="viewer-display">Ждём начала игры</h1>
-          <p className="viewer-lead">Ведущий скоро откроет поле. Это окно можно не трогать.</p>
+          <h1 className="viewer-display">Ожидание игры</h1>
+          <p className="hint">Игра появится здесь, как только ведущий её начнёт</p>
         </div>
       </main>
     );
   }
 
+  const isVerdict = view.stage === "verdict" && view.verdict !== null;
+
   return (
-    <main className="viewer" data-testid="viewer-root" data-stage={view.stage}>
-      <header className="viewer-topbar">
-        <span className="brand-name">{view.quiz.title}</span>
-        <span className="viewer-mode">ЭКРАН ЗРИТЕЛЕЙ</span>
-        <IconButton
-          name="maximize"
-          label="На весь экран"
-          onClick={() => void setViewerFullscreen(true)}
-        />
-      </header>
+    <main
+      className={`viewer ${isVerdict ? "viewer-verdict" : ""}`.trim()}
+      data-testid="viewer-root"
+      data-stage={view.stage}
+      aria-label="Проектор"
+    >
+      <FullscreenControl />
+
+      {view.stage === "board" ? (
+        <header className="viewer-topbar">
+          <span className="viewer-quiz">{view.quiz.title}</span>
+          <span className="viewer-progress tabular">
+            {view.answered.length} / {view.totalQuestions}
+          </span>
+        </header>
+      ) : null}
 
       <div className="viewer-body" aria-live="polite">
         {view.stage === "question" ? <ViewerQuestion view={view} /> : null}
         {view.stage === "board" ? <ViewerBoard view={view} /> : null}
+        {isVerdict && view.verdict ? <Verdict verdict={view.verdict} readOnly /> : null}
         {view.stage === "results" ? <ViewerResults view={view} /> : null}
       </div>
 
-      {view.teams.length > 0 ? (
+      {view.teams.length > 0 && view.stage !== "verdict" ? (
         <footer className={`viewer-footer ${view.stage === "results" ? "is-results" : ""}`.trim()}>
           {view.stage !== "results" ? (
-            <div className="turn-chip">
-              <span className="turn-label">Ход</span>
-              {currentTeam ? (
-                <>
-                  <span
-                    className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
-                    aria-hidden="true"
-                  />
-                  <span className="turn-team">{currentTeam.name}</span>
-                </>
+            <div className="viewer-status-row">
+              {view.stage === "question" && view.timerDuration > 0 ? (
+                <span
+                  className={`timer-chip viewer-timer tabular ${
+                    timerRemaining <= 0 ? "is-finished" : ""
+                  }`.trim()}
+                  data-testid="viewer-timer"
+                >
+                  <Icon name="timer" size={16} />
+                  {clockLabel(timerRemaining)}
+                </span>
               ) : null}
+              <div className="turn-chip">
+                <span className="turn-label">Ход</span>
+                {currentTeam ? (
+                  <>
+                    <span
+                      className={`team-dot team-dot-${(currentTeam.colorIndex % 5) + 1}`}
+                      aria-hidden="true"
+                    />
+                    <span className="turn-team">{currentTeam.name}</span>
+                  </>
+                ) : null}
+              </div>
             </div>
           ) : null}
           <Scoreboard teams={view.teams} currentIndex={view.currentTeamIndex} />

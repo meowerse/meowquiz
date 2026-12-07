@@ -1,17 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
 import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
-import { importImage } from "../../services/media";
-import { downloadBytes } from "../../services/shell";
+import { importLegacyQuiz } from "../../services/legacy";
+import { importImage, type ImageSize } from "../../services/media";
+import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
-import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice } from "../components";
-import { moveItem, replaceOption } from "../editor-helpers";
+import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
+import { insertTokenAt, moveItem, replaceOption } from "../editor-helpers";
 import { useServices } from "../services-context";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Не удалось выполнить действие";
+}
+
+function fieldKey(
+  themeIndex: number,
+  questionIndex: number,
+  field: "text" | "answer" | "option",
+  option?: number,
+): string {
+  return `${themeIndex}:${questionIndex}:${field}:${option ?? ""}`;
 }
 
 export function Editor({ onClose }: { onClose: () => void }) {
@@ -39,9 +49,25 @@ export function Editor({ onClose }: { onClose: () => void }) {
     question: number;
     field: "text" | "answer" | "option";
     option?: number;
+    start?: number;
+    end?: number;
   } | null>(null);
+  const lastTarget = useRef<{
+    theme: number;
+    question: number;
+    field: "text" | "answer" | "option";
+    option?: number;
+  } | null>(null);
+  const [draggingImage, setDraggingImage] = useState(false);
+  const [imageSize, setImageSize] = useState<ImageSize>("m");
+  const selection = useRef<{ key: string; start: number; end: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const bundleInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // A target from another theme must not receive a drop after switching.
+    lastTarget.current = null;
+  }, [activeTheme]);
 
   const refresh = useCallback(async (): Promise<QuizSummary[]> => {
     const list = await library.list();
@@ -53,6 +79,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     async (id: string): Promise<void> => {
       const quiz = await library.load(id);
       if (!quiz) return;
+      lastTarget.current = null;
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
       setMediaId(id);
@@ -102,6 +129,36 @@ export function Editor({ onClose }: { onClose: () => void }) {
     setDirty(true);
   };
 
+  const trackCaret =
+    (key: string) =>
+    (event: { currentTarget: HTMLInputElement | HTMLTextAreaElement }): void => {
+      const element = event.currentTarget;
+      selection.current = {
+        key,
+        start: element.selectionStart ?? 0,
+        end: element.selectionEnd ?? 0,
+      };
+      const [theme, question, field, option] = key.split(":");
+      lastTarget.current = {
+        theme: Number(theme),
+        question: Number(question),
+        field: field as "text" | "answer" | "option",
+        ...(option ? { option: Number(option) } : {}),
+      };
+    };
+
+  const withCaret = (target: {
+    theme: number;
+    question: number;
+    field: "text" | "answer" | "option";
+    option?: number;
+  }): typeof target & { start?: number; end?: number } => {
+    const key = fieldKey(target.theme, target.question, target.field, target.option);
+    const remembered = selection.current;
+    if (remembered?.key !== key) return target;
+    return { ...target, start: remembered.start, end: remembered.end };
+  };
+
   const save = async (): Promise<void> => {
     if (!draft || saving) return;
     setSaving(true);
@@ -120,7 +177,21 @@ export function Editor({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const saveRef = useRef<() => void>(() => undefined);
+  saveRef.current = () => void save();
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      saveRef.current();
+    };
+    globalThis.addEventListener("keydown", onKey);
+    return () => globalThis.removeEventListener("keydown", onKey);
+  }, []);
+
   const runNewQuiz = (): void => {
+    lastTarget.current = null;
     setDraft(createBlankQuiz());
     setPreviousId("");
     setMediaId(`draft-${newSessionId()}`);
@@ -193,8 +264,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!draft) return;
     try {
       const bundle = await exportQuizBundle(storage, draft, previousId || mediaId);
-      downloadBytes(bundle.bytes, bundle.filename);
-      setNotice({ message: "Набор экспортирован в .justquiz", tone: "success" });
+      if (isTauri()) {
+        const path = await saveExportFile(bundle.bytes, bundle.filename);
+        setNotice({ message: `Набор сохранён: ${path ?? bundle.filename}`, tone: "success" });
+      } else {
+        downloadBytes(bundle.bytes, bundle.filename);
+        setNotice({ message: "Набор экспортирован в .justquiz", tone: "success" });
+      }
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
@@ -206,6 +282,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!file) return;
     const run = async (): Promise<void> => {
       try {
+        if (file.name.toLowerCase().endsWith(".json")) {
+          const imported = await importLegacyQuiz(library, await file.text(), file.name);
+          await refresh();
+          await openQuiz(imported.id);
+          setNotice({ message: `Импортирован «${imported.title}»`, tone: "success" });
+          return;
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = await importQuizBundle(storage, library, bytes);
         await refresh();
@@ -226,24 +309,37 @@ export function Editor({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || !pendingImage || !draft) return;
-    const target = pendingImage;
-    setPendingImage(null);
+  const insertImageFile = async (
+    file: File,
+    target: {
+      theme: number;
+      question: number;
+      field: "text" | "answer" | "option";
+      option?: number;
+      start?: number;
+      end?: number;
+    },
+  ): Promise<void> => {
+    if (!draft) return;
     try {
       const imported = await importImage(
         storage,
         mediaId || previousId || makeId(draft.title),
         file,
+        imageSize,
       );
       updateQuestion(target.theme, target.question, (question) => {
         if (target.field === "text") {
-          return { ...question, text: `${question.text} ${imported.token}`.trim() };
+          return {
+            ...question,
+            text: insertTokenAt(question.text, imported.token, target.start, target.end),
+          };
         }
         if (target.field === "answer" && question.type === "text") {
-          return { ...question, answer: `${question.answer} ${imported.token}`.trim() };
+          return {
+            ...question,
+            answer: insertTokenAt(question.answer, imported.token, target.start, target.end),
+          };
         }
         if (
           target.field === "option" &&
@@ -256,7 +352,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             options: replaceOption(
               question.options,
               target.option,
-              `${current} ${imported.token}`.trim(),
+              insertTokenAt(current, imported.token, target.start, target.end),
             ),
           };
         }
@@ -268,6 +364,51 @@ export function Editor({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !pendingImage) return;
+    const target = pendingImage;
+    setPendingImage(null);
+    await insertImageFile(file, target);
+  };
+
+  const onDropImage = async (event: DragEvent<HTMLElement>): Promise<void> => {
+    event.preventDefault();
+    setDraggingImage(false);
+    const file = event.dataTransfer.files?.[0];
+    if (!file || !draft) return;
+    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
+      setNotice({ message: "Перетащите изображение PNG, JPEG или WebP", tone: "info" });
+      return;
+    }
+    const remembered = lastTarget.current;
+    if (!remembered) {
+      setNotice({
+        message: "Сначала щёлкните в поле вопроса, ответа или варианта, затем перетащите картинку",
+        tone: "info",
+      });
+      return;
+    }
+    const targetTheme = draft.themes[remembered.theme];
+    const targetQuestion = targetTheme?.questions[remembered.question];
+    const option = remembered.option;
+    const valid =
+      targetQuestion !== undefined &&
+      (remembered.field !== "option" ||
+        (targetQuestion.type === "choice" &&
+          option !== undefined &&
+          option >= 0 &&
+          option < targetQuestion.options.length)) &&
+      (remembered.field !== "answer" || targetQuestion.type === "text");
+    if (!valid) {
+      lastTarget.current = null;
+      setNotice({ message: "Поле изменилось — щёлкните в него ещё раз", tone: "info" });
+      return;
+    }
+    await insertImageFile(file, withCaret(remembered));
+  };
+
   const errors = draft ? validateQuiz(draft) : [];
   const filtered = summaries.filter((summary) =>
     summary.title.toLowerCase().includes(search.trim().toLowerCase()),
@@ -275,7 +416,20 @@ export function Editor({ onClose }: { onClose: () => void }) {
   const theme = draft?.themes[activeTheme] ?? draft?.themes[0] ?? null;
 
   return (
-    <main className="app editor-screen">
+    <main
+      className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDraggingImage(true);
+      }}
+      onDragLeave={(event) => {
+        const related = event.relatedTarget;
+        if (related instanceof Node && event.currentTarget.contains(related)) return;
+        setDraggingImage(false);
+      }}
+      onDrop={(event) => void onDropImage(event)}
+    >
       <header className="toolbar">
         <Button
           variant="ghost"
@@ -381,7 +535,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             />
             <IconButton
               name="upload"
-              label="Импортировать .justquiz"
+              label="Импортировать набор (.justquiz или старый .json)"
               onClick={() => bundleInput.current?.click()}
             />
             <IconButton
@@ -406,8 +560,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   data-testid="editor-title"
                 />
                 <p className="hint">
-                  {summaryText(draft)} ·{" "}
-                  {errors.length === 0 ? "набор готов" : `ошибок: ${errors.length}`}
+                  {summaryText(draft)}
+                  {errors.length > 0 ? ` · ошибок: ${errors.length}` : ""}
                 </p>
               </Card>
 
@@ -466,6 +620,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   icon="chevronLeft"
                   disabled={activeTheme === 0}
                   onClick={() => {
+                    lastTarget.current = null;
                     const themes = moveItem(draft.themes, activeTheme, -1);
                     updateDraft({ ...draft, themes });
                     setActiveTheme(Math.max(0, activeTheme - 1));
@@ -478,6 +633,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   icon="chevronRight"
                   disabled={activeTheme >= draft.themes.length - 1}
                   onClick={() => {
+                    lastTarget.current = null;
                     const themes = moveItem(draft.themes, activeTheme, 1);
                     updateDraft({ ...draft, themes });
                     setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
@@ -552,10 +708,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         </div>
                         <div className="editor-question-tools">
                           <IconButton
-                            name="chevronLeft"
+                            name="chevronUp"
                             label="Выше"
                             disabled={questionIndex === 0}
                             onClick={() => {
+                              lastTarget.current = null;
                               setDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
@@ -571,10 +728,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             }}
                           />
                           <IconButton
-                            name="chevronRight"
+                            name="chevronDown"
                             label="Ниже"
                             disabled={questionIndex >= theme.questions.length - 1}
                             onClick={() => {
+                              lastTarget.current = null;
                               setDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
@@ -598,6 +756,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                 title: "Удалить вопрос?",
                                 message: `${label} будет удалён.`,
                                 run: () => {
+                                  lastTarget.current = null;
                                   updateDraft({
                                     ...draft,
                                     themes: draft.themes.map((item, index) =>
@@ -630,25 +789,60 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               text: event.target.value,
                             }))
                           }
+                          onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                          onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                          onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                          onClick={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
                           data-testid={`editor-question-${questionIndex}`}
                         />
                       </label>
+                      {question.text.includes("[[img:") ? (
+                        <div className="editor-preview" aria-label="Предпросмотр вопроса">
+                          <RichText
+                            text={question.text}
+                            storage={storage}
+                            quizId={mediaId || previousId}
+                            zoomable
+                          />
+                        </div>
+                      ) : null}
                       <div className="media-row">
                         <Button
                           variant="ghost"
                           icon="image"
                           onClick={() => {
-                            setPendingImage({
-                              theme: activeTheme,
-                              question: questionIndex,
-                              field: "text",
-                            });
+                            setPendingImage(
+                              withCaret({
+                                theme: activeTheme,
+                                question: questionIndex,
+                                field: "text",
+                              }),
+                            );
                             fileInput.current?.click();
                           }}
                         >
                           Добавить изображение
                         </Button>
-                        <span className="hint">Вставьте токен [[img:файл|m]] в любой текст</span>
+                        <div className="size-toggle" role="group" aria-label="Размер изображения">
+                          {(["s", "m", "l"] as const).map((size) => (
+                            <button
+                              key={size}
+                              type="button"
+                              className={`size-option ${imageSize === size ? "is-active" : ""}`.trim()}
+                              aria-pressed={imageSize === size}
+                              title={
+                                size === "s"
+                                  ? "Маленькое, по строке"
+                                  : size === "m"
+                                    ? "Среднее"
+                                    : "Большое"
+                              }
+                              onClick={() => setImageSize(size)}
+                            >
+                              {size.toUpperCase()}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       {question.type === "text" ? (
@@ -665,76 +859,137 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                     : current,
                                 )
                               }
+                              onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                              onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                              onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                              onClick={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
                               data-testid={`editor-answer-${questionIndex}`}
                             />
                             <IconButton
                               name="image"
                               label={`Картинка в ответ ${questionIndex + 1}`}
                               onClick={() => {
-                                setPendingImage({
-                                  theme: activeTheme,
-                                  question: questionIndex,
-                                  field: "answer",
-                                });
+                                setPendingImage(
+                                  withCaret({
+                                    theme: activeTheme,
+                                    question: questionIndex,
+                                    field: "answer",
+                                  }),
+                                );
                                 fileInput.current?.click();
                               }}
                             />
                           </div>
+                          {question.answer.includes("[[img:") ? (
+                            <div className="editor-preview" aria-label="Предпросмотр ответа">
+                              <RichText
+                                text={question.answer}
+                                storage={storage}
+                                quizId={mediaId || previousId}
+                                zoomable
+                              />
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         <fieldset className="options-editor">
-                          <legend className="field-label">Варианты (верный — радио)</legend>
+                          <legend className="field-label">Варианты</legend>
                           {question.options.map((option, optionIndex) => (
-                            <div className="option-editor-row" key={optionIndex}>
-                              <input
-                                type="radio"
-                                name={`correct-${activeTheme}-${questionIndex}`}
-                                checked={question.correctIndex === optionIndex}
-                                onChange={() =>
-                                  updateQuestion(activeTheme, questionIndex, (current) =>
-                                    current.type === "choice"
-                                      ? { ...current, correctIndex: optionIndex }
-                                      : current,
-                                  )
-                                }
-                                aria-label={`Верный вариант ${optionIndex + 1}`}
-                              />
-                              <input
-                                className="input"
-                                value={option}
-                                placeholder={`Вариант ${optionIndex + 1}`}
-                                onChange={(event) =>
-                                  updateQuestion(activeTheme, questionIndex, (current) =>
-                                    current.type === "choice"
-                                      ? {
-                                          ...current,
-                                          options: replaceOption(
-                                            current.options,
-                                            optionIndex,
-                                            event.target.value,
-                                          ),
-                                        }
-                                      : current,
-                                  )
-                                }
-                              />
-                              <IconButton
-                                name="image"
-                                label={`Картинка в вариант ${optionIndex + 1}`}
-                                onClick={() => {
-                                  setPendingImage({
-                                    theme: activeTheme,
-                                    question: questionIndex,
-                                    field: "option",
-                                    option: optionIndex,
-                                  });
-                                  fileInput.current?.click();
-                                }}
-                              />
+                            <div className="option-editor" key={optionIndex}>
+                              <div className="option-editor-row">
+                                <input
+                                  type="radio"
+                                  name={`correct-${activeTheme}-${questionIndex}`}
+                                  checked={question.correctIndex === optionIndex}
+                                  onChange={() =>
+                                    updateQuestion(activeTheme, questionIndex, (current) =>
+                                      current.type === "choice"
+                                        ? { ...current, correctIndex: optionIndex }
+                                        : current,
+                                    )
+                                  }
+                                  aria-label={`Верный вариант ${optionIndex + 1}`}
+                                />
+                                <input
+                                  className="input"
+                                  value={option}
+                                  placeholder={`Вариант ${optionIndex + 1}`}
+                                  onChange={(event) =>
+                                    updateQuestion(activeTheme, questionIndex, (current) =>
+                                      current.type === "choice"
+                                        ? {
+                                            ...current,
+                                            options: replaceOption(
+                                              current.options,
+                                              optionIndex,
+                                              event.target.value,
+                                            ),
+                                          }
+                                        : current,
+                                    )
+                                  }
+                                  onFocus={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                  onSelect={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                  onKeyUp={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                  onClick={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                />
+                                <IconButton
+                                  name="image"
+                                  label={`Картинка в вариант ${optionIndex + 1}`}
+                                  onClick={() => {
+                                    setPendingImage(
+                                      withCaret({
+                                        theme: activeTheme,
+                                        question: questionIndex,
+                                        field: "option",
+                                        option: optionIndex,
+                                      }),
+                                    );
+                                    fileInput.current?.click();
+                                  }}
+                                />
+                              </div>
+                              {option.includes("[[img:") ? (
+                                <div
+                                  className="editor-preview"
+                                  aria-label={`Предпросмотр варианта ${optionIndex + 1}`}
+                                >
+                                  <RichText
+                                    text={option}
+                                    storage={storage}
+                                    quizId={mediaId || previousId}
+                                    zoomable
+                                  />
+                                </div>
+                              ) : null}
                             </div>
                           ))}
                         </fieldset>
                       )}
+                      <label className="field">
+                        <span className="field-label">Заметка для ведущего</span>
+                        <textarea
+                          className="input"
+                          rows={2}
+                          value={question.notes ?? ""}
+                          placeholder="Видна только на экране ведущего"
+                          onChange={(event) =>
+                            updateQuestion(activeTheme, questionIndex, (current) => ({
+                              ...current,
+                              notes: event.target.value,
+                            }))
+                          }
+                          data-testid={`editor-notes-${activeTheme}-${questionIndex}`}
+                        />
+                      </label>
                     </Card>
                   );
                 })}
@@ -763,7 +1018,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
               {errors.length > 0 ? (
                 <Card tone="soft" className="error-list">
-                  <Eyebrow>Что осталось заполнить</Eyebrow>
+                  <Eyebrow>Ошибки</Eyebrow>
                   <ul>
                     {errors.slice(0, 6).map((error, index) => (
                       <li key={index}>{error}</li>
@@ -771,14 +1026,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   </ul>
                   {errors.length > 6 ? <p className="hint">И ещё {errors.length - 6}…</p> : null}
                 </Card>
-              ) : (
-                <Notice inline tone="success" message="Набор готов к игре." />
-              )}
+              ) : null}
             </>
           ) : (
             <Card className="editor-empty">
-              <Eyebrow>Редактор</Eyebrow>
-              <p className="muted">Выберите набор слева или создайте новый.</p>
+              <p className="muted">Набор не выбран.</p>
               <Button variant="primary" icon="plus" onClick={newQuiz}>
                 Новый набор
               </Button>
@@ -790,7 +1042,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept=".png,.jpg,.jpeg,.webp,.bmp"
         className="visually-hidden"
         data-testid="question-image-input"
         onChange={(event) => void onFile(event)}
@@ -800,7 +1052,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       <input
         ref={bundleInput}
         type="file"
-        accept=".justquiz,application/zip"
+        accept=".justquiz,.json,application/zip,application/json"
         className="visually-hidden"
         data-testid="bundle-input"
         onChange={(event) => void onBundleFile(event)}

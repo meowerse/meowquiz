@@ -3,7 +3,7 @@
 import { cleanText } from "./text";
 
 const FORBIDDEN = ["<", ">", ":", '"', "/", "\\", "|", "?", "*", "\n", "\r", "\t"];
-const MAX_ID_LENGTH = 80;
+export const MAX_ID_LENGTH = 80;
 const RESERVED = new Set([
   "con",
   "prn",

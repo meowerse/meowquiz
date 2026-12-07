@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import legacyArray from "../../fixtures/legacy-array.json";
 import schema2 from "../../fixtures/schema2-media.json";
 import type { Question, Quiz, Theme } from "../contracts/quiz";
+import { toAudienceQuiz } from "../contracts/session";
 import { makeId, safeId } from "./ids";
 import {
   createBlankQuiz,
@@ -44,6 +45,31 @@ describe("schema 2 parsing", () => {
     const wireQuestion = wire.themes[0]?.questions[0];
     expect(wireQuestion?.type).toBe("text");
     expect(wireQuestion && "options" in wireQuestion).toBe(false);
+  });
+
+  test("round-trips host notes and never leaks them to the audience", () => {
+    const quiz = parseQuiz(
+      {
+        schema: 2,
+        title: "Заметки",
+        version: "1.0.0",
+        themes: [
+          {
+            name: "Тема",
+            questions: [
+              { type: "text", text: "Вопрос", answer: "Ответ", notes: "подсказка ведущему" },
+            ],
+          },
+        ],
+      },
+      "notes",
+    );
+    const question = questionAtOrThrow(quiz, 0, 0);
+    expect(question.notes).toBe("подсказка ведущему");
+    const wire = serializeQuiz(quiz);
+    expect(wire.themes[0]?.questions[0]?.notes).toBe("подсказка ведущему");
+    expect(JSON.stringify(toAudienceQuiz(quiz))).not.toContain("подсказка ведущему");
+    expect(serializeQuizText(quiz)).toContain("notes");
   });
 
   test("maps choice `correct` to `correctIndex` and back", () => {

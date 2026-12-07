@@ -22,6 +22,8 @@ Under the active `Saves.storage_root` (portable `data/` by default, or `user://j
 
 ## Inline Rich-Text References
 
+MeowQuiz stores working quizzes as schema-2 JSON plus a `media/<quiz-id>/` folder, so saves stay small, atomic and Godot-compatible. A `.justquiz` file is the self-contained export: it bundles that JSON with every image referenced by the prompt, answer or options. The editor can export and re-import the archive on both web and desktop.
+
 Questions (`text`, `answer`, and `options[*]`) remain plain strings inside schema-2 JSON. Inline images use the `RichText` token grammar (`src/core/rich_text.gd`):
 
 - `[[img:<file>]]` — inline image, medium size (default)
@@ -30,6 +32,8 @@ Questions (`text`, `answer`, and `options[*]`) remain plain strings inside schem
 - `[[img:<file>|l]]` — large inline image
 
 `<file>` is strictly a bare filename matching `^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:webp|png|jpg|jpeg)$` (max 128 chars, no path separators, no `..`, no leading dot, no drive colons). Malformed or unsafe tokens are treated as literal text.
+
+The MeowQuiz editor inserts a token at the caret in the question, answer or any option, so images can sit before, between or after words. Choose `S`, `M` or `L` in the question card before importing. Images can also be dropped onto the editor; the token goes into the last focused field. Optional host-only `notes` live in the same quiz JSON, travel inside `.justquiz`, and never reach the projector payload.
 
 ## Image Import Pipeline (`MediaStore`)
 

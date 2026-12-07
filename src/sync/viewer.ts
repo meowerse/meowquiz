@@ -80,11 +80,28 @@ export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView |
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
     channel?.postMessage({ type: "hello", version: SYNC_PROTOCOL_VERSION } satisfies SyncMessage);
 
+    // Liveness: the host switches the operator into cockpit mode only while
+    // the projector is actually open. `bye` makes a normal close instant.
+    const ping = globalThis.setInterval(() => {
+      const message: SyncMessage = { type: "viewer-ping", version: SYNC_PROTOCOL_VERSION };
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
+      channel?.postMessage(message);
+    }, 2000);
+    const sayBye = (): void => {
+      const message: SyncMessage = { type: "viewer-bye", version: SYNC_PROTOCOL_VERSION };
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
+      channel?.postMessage(message);
+    };
+    globalThis.addEventListener("pagehide", sayBye);
+
     return () => {
+      sayBye();
       globalThis.clearInterval(poll);
+      globalThis.clearInterval(ping);
       channel?.removeEventListener("message", onMessage);
       channel?.close();
       globalThis.removeEventListener("storage", onStorage);
+      globalThis.removeEventListener("pagehide", sayBye);
     };
   }, []);
 
@@ -93,6 +110,7 @@ export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView |
     document.documentElement.dataset.theme = mode;
     document.documentElement.dataset.preset = "quiet";
     document.documentElement.style.colorScheme = mode;
+    document.documentElement.dataset.reducedMotion = view?.reducedMotion ? "true" : "false";
   }, [view, fallbackTheme]);
 
   return view;

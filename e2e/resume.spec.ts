@@ -6,7 +6,7 @@ test("an operator reload resumes the question and the projector recovers", async
 }) => {
   await startGame(page);
   const viewer = await context.newPage();
-  await viewer.goto("/#/viewer");
+  await viewer.goto("/viewer.html");
   await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
 
   await page.getByTestId("reveal-answer").click();

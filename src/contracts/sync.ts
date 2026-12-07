@@ -4,10 +4,13 @@ import type { SessionView } from "./session";
 
 export const SYNC_CHANNEL = "meowquiz-session";
 export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
-export const SYNC_PROTOCOL_VERSION = 1;
+export const SYNC_PROTOCOL_VERSION = 4;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
+  /** Viewer liveness; the host uses it to switch into split/cockpit mode. */
+  | { type: "viewer-ping"; version: number }
+  | { type: "viewer-bye"; version: number }
   | {
       type: "snapshot";
       version: number;
@@ -36,7 +39,13 @@ function isSafeSeq(value: unknown): value is number {
 }
 
 function isStage(value: unknown): boolean {
-  return value === "idle" || value === "board" || value === "question" || value === "results";
+  return (
+    value === "idle" ||
+    value === "board" ||
+    value === "question" ||
+    value === "verdict" ||
+    value === "results"
+  );
 }
 
 function isTeamList(value: unknown): boolean {
@@ -92,6 +101,45 @@ export function isSessionView(value: unknown): value is SessionView {
   if (value.themeMode !== "dark" && value.themeMode !== "light") return false;
   if (typeof value.backgroundImage !== "string") return false;
   if (typeof value.backgroundDim !== "number") return false;
+  if (typeof value.backgroundColor !== "string") return false;
+  if (typeof value.accentColor !== "string") return false;
+  if (typeof value.focusColor !== "string") return false;
+  if (typeof value.panelOpacity !== "number" || !Number.isFinite(value.panelOpacity)) return false;
+  if (value.panelOpacity < 0.55 || value.panelOpacity > 1) return false;
+  if (typeof value.presenterScale !== "number" || !Number.isFinite(value.presenterScale)) {
+    return false;
+  }
+  if (value.presenterScale < 0.8 || value.presenterScale > 2) return false;
+  if (
+    typeof value.timerDuration !== "number" ||
+    !Number.isFinite(value.timerDuration) ||
+    value.timerDuration < 0 ||
+    value.timerDuration > 300
+  ) {
+    return false;
+  }
+  if (value.timerEndsAt !== null && !Number.isFinite(value.timerEndsAt)) return false;
+  if (
+    typeof value.timerRemaining !== "number" ||
+    !Number.isFinite(value.timerRemaining) ||
+    value.timerRemaining < 0 ||
+    value.timerRemaining > value.timerDuration * 1000 + 1000
+  ) {
+    return false;
+  }
+  if (typeof value.timerRunning !== "boolean") return false;
+  if (typeof value.reducedMotion !== "boolean") return false;
+  if (value.verdict !== null) {
+    if (!isRecord(value.verdict)) return false;
+    if (typeof value.verdict.correct !== "boolean") return false;
+    if (typeof value.verdict.awarded !== "number" || !Number.isFinite(value.verdict.awarded)) {
+      return false;
+    }
+    if (typeof value.verdict.teamName !== "string") return false;
+    if (value.stage !== "verdict") return false;
+  } else if (value.stage === "verdict") {
+    return false;
+  }
   if (value.reveal === true) {
     return (
       typeof value.answerText === "string" &&
@@ -106,6 +154,9 @@ export function isSyncMessage(value: unknown): value is SyncMessage {
   switch (value.type) {
     case "hello":
       return typeof value.version === "number";
+    case "viewer-ping":
+    case "viewer-bye":
+      return value.version === SYNC_PROTOCOL_VERSION;
     case "snapshot":
     case "patch":
       return (

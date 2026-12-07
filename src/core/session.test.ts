@@ -49,6 +49,15 @@ describe("round flow and scoring", () => {
     expect(session.reveal).toBe(false);
   });
 
+  test("resolving the same question twice never double-scores", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    expect(session.resolve(true)).toBe(100);
+    expect(session.resolve(true)).toBe(0);
+    expect(teamAt(session, 0).score).toBe(100);
+    expect(session.answeredCount).toBe(1);
+  });
+
   test("a wrong answer marks the cell played but awards nothing", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
     session.openQuestion(1, 2);
@@ -109,6 +118,44 @@ describe("undo, score adjust and finish", () => {
     expect(session.adjustTeamScore(0, -200)).toBe(true);
     expect(teamAt(session, 0).score).toBe(300);
     expect(session.adjustTeamScore(9, 100)).toBe(false);
+  });
+
+  test("the host can hand the turn to another team", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    expect(session.setCurrentTeam(1)).toBe(true);
+    expect(session.currentTeam?.name).toBe("B");
+    expect(session.setCurrentTeam(-1)).toBe(false);
+    expect(session.setCurrentTeam(9)).toBe(false);
+    expect(session.currentTeam?.name).toBe("B");
+    expect(GameSession.fromState(session.toState())?.currentTeam?.name).toBe("B");
+  });
+
+  test("the optional timer starts, pauses, resumes and survives a reload", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    expect(session.startTimer(60, 1_000)).toBe(true);
+    expect(session.timerRunning).toBe(true);
+    expect(session.timerRemaining(11_000)).toBe(50_000);
+    expect(session.timerRemaining(0)).toBe(60_000);
+    session.pauseTimer(11_000);
+    expect(session.timerRunning).toBe(false);
+    expect(session.timerRemaining(99_999)).toBe(50_000);
+    expect(session.resumeTimer(20_000)).toBe(true);
+    expect(session.timerRemaining(30_000)).toBe(40_000);
+
+    const restored = GameSession.fromState(session.toState(30_000));
+    expect(restored?.timerDuration).toBe(60);
+    expect(restored?.timerDeadline).toBe(70_000);
+    expect(restored?.timerRemaining(40_000)).toBe(30_000);
+
+    session.resetTimer();
+    expect(session.timerRunning).toBe(false);
+    expect(session.timerRemaining(1)).toBe(60_000);
+    session.resolve(false);
+    expect(session.timerDuration).toBe(0);
+    expect(session.timerRunning).toBe(false);
+    expect(session.startTimer(0)).toBe(false);
+    expect(session.startTimer(999)).toBe(false);
   });
 
   test("playing every question finishes the game and produces standings", () => {
@@ -188,5 +235,16 @@ describe("persistence round trip", () => {
     expect(GameSession.fromState(null)).toBeNull();
     expect(GameSession.fromState({ schema: 9 })).toBeNull();
     expect(GameSession.fromState({ schema: 1, sessionId: "s", quizId: "q", teams: [] })).toBeNull();
+  });
+
+  test("corrupt answered keys cannot inflate progress", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    const state = session.toState();
+    state.answered = ["0:0", "99:0", "nope", "0:0"];
+    state.open = null;
+    const restored = GameSession.fromState(state);
+    expect(restored).not.toBeNull();
+    expect(restored?.answeredCount).toBe(1);
+    expect(restored?.isFinished()).toBe(false);
   });
 });

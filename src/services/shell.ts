@@ -19,20 +19,155 @@ export function prefersDark(): boolean {
   return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
 }
 
+export interface MonitorInfo {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  primary: boolean;
+}
+
+let browserViewer: Window | null = null;
+
+/** Native monitor list; queried on demand so a display plugged in later shows up. */
+export async function listMonitors(): Promise<MonitorInfo[]> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return [];
+  try {
+    return await invoke<MonitorInfo[]>("list_monitors");
+  } catch {
+    return [];
+  }
+}
+
+export interface WindowGeometry {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+
+export async function getWindowGeometry(label = "main"): Promise<WindowGeometry | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<WindowGeometry>("get_window_geometry", { label });
+  } catch {
+    return null;
+  }
+}
+
+export async function setWindowGeometry(geometry: WindowGeometry, label = "main"): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return;
+  await invoke<void>("set_window_geometry", {
+    label,
+    width: geometry.width,
+    height: geometry.height,
+    x: geometry.x,
+    y: geometry.y,
+  });
+}
+
+export async function isMainWindowFullscreen(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return Boolean(document.fullscreenElement);
+  try {
+    return await invoke<boolean>("window_is_fullscreen", { label: "main" });
+  } catch {
+    return false;
+  }
+}
+
+export async function isMainWindowMaximized(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return false;
+  try {
+    return await invoke<boolean>("window_is_maximized", { label: "main" });
+  } catch {
+    return false;
+  }
+}
+
+export interface GodotImportSummary {
+  projects: number;
+  quizzes: number;
+  media: number;
+  backgrounds: number;
+  settings: boolean;
+}
+
+/** Copies a Godot `user://justgame` tree into the portable root (native only). */
+export async function importGodotUserData(): Promise<GodotImportSummary | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  try {
+    return await invoke<GodotImportSummary>("import_godot_user_data");
+  } catch {
+    return null;
+  }
+}
+
+export interface ViewerOptions {
+  fullscreen?: boolean;
+  monitor?: number;
+}
+
 /**
- * Opens the projector window. In the browser this must run inside the click
- * handler so the popup is not blocked; in Tauri a native window is created.
+ * Opens (or focuses) the projector window. In the browser this must run inside
+ * the click handler so the popup is not blocked; in Tauri a native window is
+ * created on the requested monitor.
  */
-export async function openViewer(fullscreen = true): Promise<void> {
+export async function openViewer(options: ViewerOptions = {}): Promise<void> {
+  const fullscreen = options.fullscreen ?? true;
+  const monitor = options.monitor ?? -1;
   const invoke = getTauriInvoke();
   if (invoke) {
-    await invoke<void>("open_viewer_window", { fullscreen });
+    await invoke<void>("open_viewer_window", { fullscreen, monitor });
     return;
   }
-  const url = new URL(globalThis.location.href);
-  url.hash = "#/viewer";
+  if (browserViewer && !browserViewer.closed) {
+    browserViewer.focus();
+    return;
+  }
+  const url = new URL("viewer.html", globalThis.location.href);
   const opened = globalThis.open(url.toString(), "meowquiz-viewer", "popup,width=1280,height=720");
   if (!opened) throw new Error("Браузер заблокировал окно зрителей — разрешите всплывающие окна");
+  browserViewer = opened;
+}
+
+export async function closeViewer(): Promise<void> {
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    await invoke<void>("close_viewer_window");
+    return;
+  }
+  browserViewer?.close();
+  browserViewer = null;
+}
+
+export async function isViewerOpen(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    try {
+      return await invoke<boolean>("viewer_window_open");
+    } catch {
+      return false;
+    }
+  }
+  return browserViewer !== null && !browserViewer.closed;
+}
+
+/** One call for the F10 / toolbar toggle. */
+export async function toggleViewer(options: ViewerOptions = {}): Promise<boolean> {
+  if (await isViewerOpen()) {
+    await closeViewer();
+    return false;
+  }
+  await openViewer(options);
+  return true;
 }
 
 /** Fullscreen for the projector window; browser fallback uses the gesture API. */
@@ -50,6 +185,23 @@ export async function setViewerFullscreen(fullscreen: boolean): Promise<void> {
   }
 }
 
+/** True while the projector window is actually fullscreen. */
+export async function isViewerFullscreen(): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  if (invoke) {
+    try {
+      return await invoke<boolean>("viewer_is_fullscreen");
+    } catch {
+      return false;
+    }
+  }
+  return Boolean(document.fullscreenElement);
+}
+
+export async function toggleViewerFullscreen(): Promise<void> {
+  await setViewerFullscreen(!(await isViewerFullscreen()));
+}
+
 export async function openDataFolder(): Promise<void> {
   const invoke = getTauriInvoke();
   if (invoke) await invoke<void>("open_data_folder");
@@ -64,6 +216,16 @@ export function downloadBytes(bytes: Uint8Array, filename: string): void {
   anchor.download = filename;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Desktop export: writes into `data/exports/` so the file is portable and never
+ * hidden behind a WebView download prompt. Returns the absolute path.
+ */
+export async function saveExportFile(bytes: Uint8Array, filename: string): Promise<string | null> {
+  const invoke = getTauriInvoke();
+  if (!invoke) return null;
+  return invoke<string>("save_export", { filename, bytes: Array.from(bytes) });
 }
 
 /** F11 / Alt+Enter on the operator window, native in Tauri and browser. */
