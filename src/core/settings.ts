@@ -21,6 +21,8 @@ export interface Settings {
   focusColor: string;
   /** Desktop: create the projector window fullscreen on its monitor. */
   presenterFullscreen: boolean;
+  /** Monitor index for the projector; -1 picks the best automatic choice. */
+  presenterMonitor: number;
 }
 
 const BACKGROUND_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
@@ -41,11 +43,31 @@ export const DEFAULT_SETTINGS: Settings = {
   backgroundColor: "",
   accentColor: "",
   focusColor: "",
-  presenterFullscreen: false,
+  presenterFullscreen: true,
+  presenterMonitor: -1,
 };
+
+/** Upper bound keeps a corrupt settings file from asking for monitor 9999. */
+export const MAX_MONITORS = 16;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
+}
+
+/** Legacy Godot settings stored `{"color": {"r": 0.1, "g": 0.1, "b": 0.1}}`. */
+function legacyColorObject(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  const parts = [raw.r, raw.g, raw.b];
+  if (!parts.every((part) => typeof part === "number" && Number.isFinite(part))) return null;
+  const values = parts as number[];
+  // Godot writes 0..1 floats; a few very old builds wrote 0..255 bytes.
+  const scale = values.some((part) => part > 1);
+  const hex = (part: number): string =>
+    Math.round(scale ? clamp(part, 0, 255) : clamp(part, 0, 1) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  return `#${hex(values[0] ?? 0)}${hex(values[1] ?? 0)}${hex(values[2] ?? 0)}`;
 }
 
 /** Loads partial or legacy settings with defaults; never throws. */
@@ -79,6 +101,7 @@ export function normalizeSettings(raw: unknown): Settings {
     normalizeHex(input.backgroundColor) ??
     normalizeHex(input.background_color) ??
     (legacyBackground === LEGACY_DEFAULT_BACKGROUND ? "" : legacyBackground) ??
+    legacyColorObject(input.color) ??
     "";
   const focusColor = normalizeHex(input.focusColor) ?? normalizeHex(input.focus_color) ?? "";
   return {
@@ -96,7 +119,14 @@ export function normalizeSettings(raw: unknown): Settings {
     backgroundColor,
     accentColor,
     focusColor,
-    presenterFullscreen: (input.presenterFullscreen ?? input.presenter_fullscreen) === true,
+    presenterFullscreen: (input.presenterFullscreen ?? input.presenter_fullscreen) !== false,
+    presenterMonitor: (() => {
+      const rawMonitor =
+        input.presenterMonitor ?? input.presenter_monitor ?? input.presenter_screen;
+      return typeof rawMonitor === "number" && Number.isInteger(rawMonitor)
+        ? clamp(rawMonitor, -1, MAX_MONITORS - 1)
+        : DEFAULT_SETTINGS.presenterMonitor;
+    })(),
   };
 }
 
@@ -110,6 +140,7 @@ export function serializeSettings(settings: Settings): string {
     lastQuizId: settings.lastQuizId,
     preset: settings.preset,
     presenterFullscreen: settings.presenterFullscreen,
+    presenterMonitor: settings.presenterMonitor,
     reducedMotion: settings.reducedMotion,
     schema: 1,
     teamCount: settings.teamCount,

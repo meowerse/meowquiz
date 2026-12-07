@@ -59,5 +59,14 @@ export class MemoryStorage implements StorageAdapter {
     return [...names].toSorted();
   }
 
+  async listRoot(): Promise<string[]> {
+    const names = new Set<string>();
+    for (const key of this.files.keys()) {
+      if (key.includes("/")) continue;
+      names.add(key);
+    }
+    return [...names].toSorted();
+  }
+
   async openFolder(): Promise<void> {}
 }

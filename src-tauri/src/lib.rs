@@ -9,8 +9,13 @@ pub fn run() {
             storage::remove_entry,
             storage::rename_entry,
             storage::list_dir,
+            storage::list_root,
             storage::open_data_folder,
             storage::open_viewer_window,
+            storage::close_viewer_window,
+            storage::viewer_window_open,
+            storage::viewer_is_fullscreen,
+            storage::list_monitors,
             storage::set_viewer_fullscreen,
             storage::toggle_window_fullscreen,
         ])

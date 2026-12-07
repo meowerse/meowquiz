@@ -3,6 +3,7 @@ import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
 import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
+import { importLegacyQuiz } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
@@ -156,6 +157,19 @@ export function Editor({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const saveRef = useRef<() => void>(() => undefined);
+  saveRef.current = () => void save();
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      saveRef.current();
+    };
+    globalThis.addEventListener("keydown", onKey);
+    return () => globalThis.removeEventListener("keydown", onKey);
+  }, []);
+
   const runNewQuiz = (): void => {
     setDraft(createBlankQuiz());
     setPreviousId("");
@@ -242,6 +256,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!file) return;
     const run = async (): Promise<void> => {
       try {
+        if (file.name.toLowerCase().endsWith(".json")) {
+          const imported = await importLegacyQuiz(library, await file.text(), file.name);
+          await refresh();
+          await openQuiz(imported.id);
+          setNotice({ message: `Импортирован «${imported.title}»`, tone: "success" });
+          return;
+        }
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = await importQuizBundle(storage, library, bytes);
         await refresh();
@@ -424,7 +445,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             />
             <IconButton
               name="upload"
-              label="Импортировать .justquiz"
+              label="Импортировать набор (.justquiz или старый .json)"
               onClick={() => bundleInput.current?.click()}
             />
             <IconButton
@@ -595,7 +616,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         </div>
                         <div className="editor-question-tools">
                           <IconButton
-                            name="chevronLeft"
+                            name="chevronUp"
                             label="Выше"
                             disabled={questionIndex === 0}
                             onClick={() => {
@@ -614,7 +635,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             }}
                           />
                           <IconButton
-                            name="chevronRight"
+                            name="chevronDown"
                             label="Ниже"
                             disabled={questionIndex >= theme.questions.length - 1}
                             onClick={() => {
@@ -777,63 +798,78 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         <fieldset className="options-editor">
                           <legend className="field-label">Варианты</legend>
                           {question.options.map((option, optionIndex) => (
-                            <div className="option-editor-row" key={optionIndex}>
-                              <input
-                                type="radio"
-                                name={`correct-${activeTheme}-${questionIndex}`}
-                                checked={question.correctIndex === optionIndex}
-                                onChange={() =>
-                                  updateQuestion(activeTheme, questionIndex, (current) =>
-                                    current.type === "choice"
-                                      ? { ...current, correctIndex: optionIndex }
-                                      : current,
-                                  )
-                                }
-                                aria-label={`Верный вариант ${optionIndex + 1}`}
-                              />
-                              <input
-                                className="input"
-                                value={option}
-                                placeholder={`Вариант ${optionIndex + 1}`}
-                                onChange={(event) =>
-                                  updateQuestion(activeTheme, questionIndex, (current) =>
-                                    current.type === "choice"
-                                      ? {
-                                          ...current,
-                                          options: replaceOption(
-                                            current.options,
-                                            optionIndex,
-                                            event.target.value,
-                                          ),
-                                        }
-                                      : current,
-                                  )
-                                }
-                                onSelect={trackCaret(
-                                  fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                )}
-                                onKeyUp={trackCaret(
-                                  fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                )}
-                                onClick={trackCaret(
-                                  fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                )}
-                              />
-                              <IconButton
-                                name="image"
-                                label={`Картинка в вариант ${optionIndex + 1}`}
-                                onClick={() => {
-                                  setPendingImage(
-                                    withCaret({
-                                      theme: activeTheme,
-                                      question: questionIndex,
-                                      field: "option",
-                                      option: optionIndex,
-                                    }),
-                                  );
-                                  fileInput.current?.click();
-                                }}
-                              />
+                            <div className="option-editor" key={optionIndex}>
+                              <div className="option-editor-row">
+                                <input
+                                  type="radio"
+                                  name={`correct-${activeTheme}-${questionIndex}`}
+                                  checked={question.correctIndex === optionIndex}
+                                  onChange={() =>
+                                    updateQuestion(activeTheme, questionIndex, (current) =>
+                                      current.type === "choice"
+                                        ? { ...current, correctIndex: optionIndex }
+                                        : current,
+                                    )
+                                  }
+                                  aria-label={`Верный вариант ${optionIndex + 1}`}
+                                />
+                                <input
+                                  className="input"
+                                  value={option}
+                                  placeholder={`Вариант ${optionIndex + 1}`}
+                                  onChange={(event) =>
+                                    updateQuestion(activeTheme, questionIndex, (current) =>
+                                      current.type === "choice"
+                                        ? {
+                                            ...current,
+                                            options: replaceOption(
+                                              current.options,
+                                              optionIndex,
+                                              event.target.value,
+                                            ),
+                                          }
+                                        : current,
+                                    )
+                                  }
+                                  onSelect={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                  onKeyUp={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                  onClick={trackCaret(
+                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                  )}
+                                />
+                                <IconButton
+                                  name="image"
+                                  label={`Картинка в вариант ${optionIndex + 1}`}
+                                  onClick={() => {
+                                    setPendingImage(
+                                      withCaret({
+                                        theme: activeTheme,
+                                        question: questionIndex,
+                                        field: "option",
+                                        option: optionIndex,
+                                      }),
+                                    );
+                                    fileInput.current?.click();
+                                  }}
+                                />
+                              </div>
+                              {option.includes("[[img:") ? (
+                                <div
+                                  className="editor-preview"
+                                  aria-label={`Предпросмотр варианта ${optionIndex + 1}`}
+                                >
+                                  <RichText
+                                    text={option}
+                                    storage={storage}
+                                    quizId={mediaId || previousId}
+                                    zoomable
+                                  />
+                                </div>
+                              ) : null}
                             </div>
                           ))}
                         </fieldset>
@@ -900,7 +936,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       <input
         ref={bundleInput}
         type="file"
-        accept=".justquiz,application/zip"
+        accept=".justquiz,.json,application/zip,application/json"
         className="visually-hidden"
         data-testid="bundle-input"
         onChange={(event) => void onBundleFile(event)}

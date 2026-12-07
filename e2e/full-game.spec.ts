@@ -12,10 +12,10 @@ test("a full game reaches shared results and can restart", async ({ page, contex
   for (let theme = 0; theme < 5; theme += 1) {
     for (let question = 0; question < 5; question += 1) {
       await page.getByTestId(`tile-${theme}-${question}`).click();
-      await expect(page.getByTestId("question-stage")).toBeVisible();
+      await expect(page.getByTestId("host-cockpit")).toBeVisible();
       await page.getByTestId("reveal-answer").click();
       await page.getByTestId("verdict-correct").click();
-      await page.getByRole("button", { name: "Дальше" }).click();
+      await page.getByTestId("verdict-bar").getByRole("button", { name: "Дальше" }).click();
       if (theme === 4 && question === 4) break;
       await expect(page.getByTestId("board-grid")).toBeVisible();
     }

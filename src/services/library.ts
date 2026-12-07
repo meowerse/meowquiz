@@ -11,6 +11,7 @@ import {
   validateQuiz,
 } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
+import { clearMediaCache } from "./media";
 
 export interface QuizSummary {
   id: string;
@@ -177,12 +178,14 @@ export class QuizLibrary {
     if (previous && previous !== id) {
       await this.storage.remove(quizPath(previous));
     }
+    clearMediaCache(this.storage);
     return { quiz: saved, id };
   }
 
   async remove(id: string): Promise<void> {
     await this.storage.remove(quizPath(id));
     await this.storage.remove(`${DATA_LAYOUT.media}/${makeId(id)}`);
+    clearMediaCache(this.storage);
   }
 
   async duplicate(id: string): Promise<string> {

@@ -55,6 +55,10 @@ export class TauriStorage implements StorageAdapter {
     return this.invoke<string[]>("list_dir", { path: assertSafePath(path) });
   }
 
+  async listRoot(): Promise<string[]> {
+    return this.invoke<string[]>("list_root");
+  }
+
   async openFolder(): Promise<void> {
     await this.invoke<void>("open_data_folder");
   }

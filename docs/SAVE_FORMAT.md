@@ -2,10 +2,13 @@
 
 > The section below is the frozen Godot `v1.0-godot` contract. MeowQuiz reads the
 > same quiz schema 2 and tolerates extra legacy keys (`id`, `options: []`,
-> `correct: -1`) on load, but writes only the documented keys. MeowQuiz's own
-> `settings.json` is a separate schema (`themeMode`, `preset`, `teamCount`,
-> `reducedMotion`, `lastQuizId`); the 15-key settings sample below documents the
-> frozen Godot build.
+> `correct: -1`) on load, but writes only the documented keys. On startup it also
+> converts flat Godot `data/*.json` array/dict quizzes and the legacy
+> extension-less `settings` into the canonical shape, keeps `media/<id>/`, and
+> archives the source under `_legacy_backup/`. MeowQuiz's own `settings.json` is
+> a separate schema (`themeMode`, `preset`, `teamCount`, `reducedMotion`,
+> `lastQuizId`, `presenterMonitor`, custom colours); the 15-key settings sample
+> below documents the frozen Godot build.
 
 All persistence in `justgame` is owned by the `Saves` autoload (`src/services/save_store.gd`, `class_name SaveStore`), backed by `MediaStore` (`src/services/media_store.gd`) and `QuizBundle` (`src/services/quiz_bundle.gd`). UI screens never access `FileAccess` or `DirAccess` directly.
 
@@ -114,6 +117,12 @@ Partial or legacy 5-key settings dictionaries load cleanly with defaults for mis
 ## Migration Order & Legacy Compatibility
 
 Startup migration (`_migrate_legacy_data()`) is **non-destructive and idempotent**, never overwrites existing target files, and emits `quizzes_changed` at most once:
+
+> MeowQuiz implements the flat `data/` part of this contract (flat quizzes,
+> legacy shapes, legacy `settings`, `_legacy_backup/`) plus canonical rewriting.
+> It does **not** read Godot's `user://` directory automatically — copy the old
+> `data/` folder next to MeowQuiz instead. The `user://` step below describes the
+> frozen Godot build.
 
 1. **Legacy `user://` → portable root** (when active root differs from `user://` and test overrides are not active):
    - If `<storage_root>/settings.json` does not exist and `user://settings.json` exists, imports and upgrades it.

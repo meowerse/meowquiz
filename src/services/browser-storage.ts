@@ -138,5 +138,12 @@ export class BrowserStorage implements StorageAdapter {
     });
   }
 
+  async listRoot(): Promise<string[]> {
+    return this.run("readonly", async (store) => {
+      const keys = await request<IDBValidKey[]>(store.getAllKeys());
+      return keys.filter((key): key is string => typeof key === "string" && !key.includes("/"));
+    });
+  }
+
   async openFolder(): Promise<void> {}
 }

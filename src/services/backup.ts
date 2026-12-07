@@ -1,0 +1,235 @@
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
+import { clearMediaCache } from "./media";
+
+/**
+ * Portable full-data backup: every quiz, every referenced image, the stage
+ * wallpaper, settings and the resumable session. Copying the resulting file to
+ * another PC (or unzipping it next to meowquiz.exe in a portable `data/` root)
+ * recreates the exact same show, not just one quiz.
+ */
+const BACKUP_FORMAT = "meowquiz.backup";
+const BACKUP_VERSION = 1;
+const MAX_BACKUP = 512 * 1024 * 1024;
+const MAX_ENTRIES = 6000;
+const ROOT_FILES = new Set<string>([DATA_LAYOUT.settings, DATA_LAYOUT.session]);
+
+interface BackupManifest {
+  format: typeof BACKUP_FORMAT;
+  format_version: number;
+  created_at: string;
+  files: string[];
+}
+
+// oxlint-disable-next-line no-control-regex -- Windows forbids control characters in file names
+const UNSAFE_NAME = /[\u0000-\u001f<>:"/\\|?*]/;
+const RESERVED_NAMES = new Set([
+  "con",
+  "prn",
+  "aux",
+  "nul",
+  "com1",
+  "com2",
+  "com3",
+  "com4",
+  "com5",
+  "com6",
+  "com7",
+  "com8",
+  "com9",
+  "lpt1",
+  "lpt2",
+  "lpt3",
+  "lpt4",
+  "lpt5",
+  "lpt6",
+  "lpt7",
+  "lpt8",
+  "lpt9",
+]);
+
+/** Cross-platform file name: any language, but no separators or reserved chars. */
+function safeName(name: string): boolean {
+  const base = name.split(".")[0]?.trim().toLowerCase() ?? "";
+  return (
+    name.length > 0 &&
+    name.length <= 160 &&
+    name !== "." &&
+    name !== ".." &&
+    !UNSAFE_NAME.test(name) &&
+    !name.endsWith(".") &&
+    !name.endsWith(" ") &&
+    !RESERVED_NAMES.has(base)
+  );
+}
+
+function isAllowedPath(path: string): boolean {
+  if (ROOT_FILES.has(path)) return true;
+  const [root, ...rest] = path.split("/");
+  if (
+    root !== DATA_LAYOUT.quizzes &&
+    root !== DATA_LAYOUT.media &&
+    root !== DATA_LAYOUT.backgrounds
+  ) {
+    return false;
+  }
+  return rest.length >= 1 && rest.length <= 2 && rest.every(safeName);
+}
+
+async function collect(
+  storage: StorageAdapter,
+  dir: string,
+  into: Map<string, Uint8Array>,
+): Promise<void> {
+  for (const name of await storage.list(dir)) {
+    if (!safeName(name)) continue;
+    const path = `${dir}/${name}`;
+    const bytes = await storage.readBytes(path);
+    if (bytes) {
+      if (isAllowedPath(path)) into.set(path, bytes);
+    } else {
+      await collect(storage, path, into);
+    }
+  }
+}
+
+export interface BackupResult {
+  bytes: Uint8Array;
+  filename: string;
+  files: number;
+  size: number;
+}
+
+export async function exportBackup(storage: StorageAdapter): Promise<BackupResult> {
+  const files = new Map<string, Uint8Array>();
+  for (const root of [DATA_LAYOUT.quizzes, DATA_LAYOUT.media, DATA_LAYOUT.backgrounds]) {
+    await collect(storage, root, files);
+  }
+  for (const name of ROOT_FILES) {
+    const bytes = await storage.readBytes(name);
+    if (bytes) files.set(name, bytes);
+  }
+
+  const manifest: BackupManifest = {
+    format: BACKUP_FORMAT,
+    format_version: BACKUP_VERSION,
+    created_at: new Date().toISOString(),
+    files: [...files.keys()].toSorted(),
+  };
+  if (files.size > MAX_ENTRIES) throw new Error("Слишком много файлов для одной копии");
+  const entries: Zippable = {
+    "backup.json": [strToU8(JSON.stringify(manifest, null, 2)), { level: 6 }],
+  };
+  let size = 0;
+  for (const [path, bytes] of files) {
+    size += bytes.byteLength;
+    // Images are already compressed; deflating them wastes CPU for no gain.
+    entries[path] = [bytes, { level: /\.(png|jpe?g|webp)$/i.test(path) ? 0 : 6 }];
+  }
+  if (size > MAX_BACKUP) throw new Error("Слишком много данных для одной копии");
+  const archive = zipSync(entries, { level: 6 });
+  const stamp = new Date().toISOString().slice(0, 10);
+  return {
+    bytes: archive,
+    filename: `meowquiz-backup-${stamp}.mquiz`,
+    files: files.size,
+    size,
+  };
+}
+
+function parseManifest(bytes: Uint8Array): BackupManifest {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(strFromU8(bytes));
+  } catch {
+    throw new Error("backup.json повреждён");
+  }
+  if (typeof raw !== "object" || raw === null) throw new Error("backup.json повреждён");
+  const manifest = raw as Partial<BackupManifest>;
+  if (manifest.format !== BACKUP_FORMAT || manifest.format_version !== BACKUP_VERSION) {
+    throw new Error("Это не совместимая резервная копия MeowQuiz");
+  }
+  if (!Array.isArray(manifest.files) || !manifest.files.every((file) => typeof file === "string")) {
+    throw new Error("В backup.json повреждён список файлов");
+  }
+  return manifest as BackupManifest;
+}
+
+export interface RestoreResult {
+  files: number;
+  quizzes: number;
+  settings: boolean;
+  session: boolean;
+}
+
+/**
+ * Validates the whole archive before writing anything, then restores it as a
+ * merge: existing quizzes with the same id are replaced, everything else stays.
+ * Nothing is deleted, so a partial backup can never wipe the current library.
+ */
+export async function restoreBackup(
+  storage: StorageAdapter,
+  archive: Uint8Array,
+): Promise<RestoreResult> {
+  if (archive.byteLength === 0 || archive.byteLength > MAX_BACKUP) {
+    throw new Error("Архив пустой или слишком большой");
+  }
+  let files: Record<string, Uint8Array>;
+  let seen = 0;
+  let count = 0;
+  try {
+    // The filter runs on the central directory, before decompression, so a
+    // small zip bomb cannot exhaust memory on the way to the size check.
+    files = unzipSync(archive, {
+      filter: (file) => {
+        count += 1;
+        seen += file.originalSize;
+        if (count > MAX_ENTRIES) throw new Error("В архиве слишком много файлов");
+        if (file.originalSize > MAX_BACKUP || seen > MAX_BACKUP) {
+          throw new Error("Архив слишком большой после распаковки");
+        }
+        return true;
+      },
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("Архив")) throw error;
+    throw new Error("Не удалось прочитать ZIP-архив", { cause: error });
+  }
+  const names = Object.keys(files);
+  if (names.length > MAX_ENTRIES) throw new Error("В архиве слишком много файлов");
+
+  const manifestBytes = files["backup.json"];
+  if (!manifestBytes) throw new Error("В архиве нет backup.json");
+  const manifest = parseManifest(manifestBytes);
+  const declared = new Set(manifest.files);
+
+  // Validate every declared file (and its path) before the first write so a
+  // corrupt archive can never leave a partially restored library.
+  for (const name of names) {
+    if (name === "backup.json" || name.endsWith("/")) continue;
+    if (!declared.has(name)) throw new Error(`Лишний файл в архиве: ${name}`);
+    if (!isAllowedPath(name)) throw new Error(`Недопустимый путь в архиве: ${name}`);
+    const bytes = files[name];
+    if (!bytes) throw new Error(`Файл не распакован: ${name}`);
+  }
+  for (const name of manifest.files) {
+    if (name === "backup.json") throw new Error("backup.json не может быть в списке файлов");
+    if (!isAllowedPath(name)) throw new Error(`Недопустимый путь в архиве: ${name}`);
+    if (!files[name]) throw new Error(`В архиве нет файла ${name}`);
+  }
+
+  let quizzes = 0;
+  for (const name of manifest.files) {
+    const bytes = files[name];
+    if (!bytes) throw new Error(`В архиве нет файла ${name}`);
+    await storage.writeBytesAtomic(name, bytes);
+    if (name.startsWith(`${DATA_LAYOUT.quizzes}/`) && name.endsWith(".json")) quizzes += 1;
+  }
+  clearMediaCache(storage);
+  return {
+    files: manifest.files.length,
+    quizzes,
+    settings: manifest.files.includes(DATA_LAYOUT.settings),
+    session: manifest.files.includes(DATA_LAYOUT.session),
+  };
+}

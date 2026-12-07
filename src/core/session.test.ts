@@ -120,6 +120,16 @@ describe("undo, score adjust and finish", () => {
     expect(session.adjustTeamScore(9, 100)).toBe(false);
   });
 
+  test("the host can hand the turn to another team", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    expect(session.setCurrentTeam(1)).toBe(true);
+    expect(session.currentTeam?.name).toBe("B");
+    expect(session.setCurrentTeam(-1)).toBe(false);
+    expect(session.setCurrentTeam(9)).toBe(false);
+    expect(session.currentTeam?.name).toBe("B");
+    expect(GameSession.fromState(session.toState())?.currentTeam?.name).toBe("B");
+  });
+
   test("playing every question finishes the game and produces standings", () => {
     const quiz = createDemoQuiz();
     const session = GameSession.create(quiz, ["A", "B"]);

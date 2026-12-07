@@ -6,9 +6,16 @@ import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
 import { clearSession, loadWorkspace, saveSession, saveSettings } from "../services/persistence";
+import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
-import { openViewer, prefersDark, toggleFullscreen } from "../services/shell";
+import {
+  isTauri,
+  isViewerOpen,
+  prefersDark,
+  toggleFullscreen,
+  toggleViewer,
+} from "../services/shell";
 import { HostLink } from "../sync/host";
 import { Notice } from "./components";
 import { BrandMark } from "./icons";
@@ -18,7 +25,7 @@ import { Menu, SettingsDialog } from "./screens/menu";
 import { Question } from "./screens/question";
 import { Results } from "./screens/results";
 import { TeamSetup } from "./screens/team-setup";
-import { Verdict } from "./screens/verdict";
+import { VerdictBar } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
 import { ServicesProvider } from "./services-context";
 
@@ -50,6 +57,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const [notice, setNotice] = useState<NoticeState>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scoresOpen, setScoresOpen] = useState(false);
+  const [viewerConnected, setViewerConnected] = useState(false);
   const [, setThemeTick] = useState(0);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const viewerOpening = useRef(false);
@@ -70,12 +78,23 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     let active = true;
     void (async () => {
       try {
+        // One-time Godot import runs before the demo seed, so a migrated quiz
+        // means the built-in demo is not created at all.
+        const migration = await migrateLegacyData(storage);
         await library.ensureDemo();
         const [list, workspace] = await Promise.all([library.list(), loadWorkspace(storage)]);
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);
         setSavedSession(workspace.session);
+        if (migration.imported.length > 0) {
+          setNotice({
+            message: `Импортировано из старой версии: ${migration.imported.length}`,
+            tone: "success",
+          });
+        } else if (migration.settings) {
+          setNotice({ message: "Старые настройки обновлены", tone: "info" });
+        }
         setSelectedId((current) => {
           if (current) return current;
           const fromSettings = list.find((item) => item.id === workspace.settings.lastQuizId);
@@ -175,6 +194,31 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   }, []);
 
   useEffect(() => {
+    const host = sessionHost();
+    host.setViewerListener(setViewerConnected);
+    return () => host.setViewerListener(null);
+  }, []);
+
+  // Native windows can be closed without a pagehide in every WebView2 build;
+  // a cheap poll keeps the split/cockpit switch honest.
+  useEffect(() => {
+    if (!isTauri()) return undefined;
+    let active = true;
+    const timer = globalThis.setInterval(() => {
+      void isViewerOpen().then((open) => {
+        if (!active) return;
+        // The native window is authoritative on Windows: BroadcastChannel may
+        // not deliver viewer->host pings across separate WebView2 windows.
+        setViewerConnected(open);
+      });
+    }, 2500);
+    return () => {
+      active = false;
+      globalThis.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "F11" || (event.altKey && event.key === "Enter")) {
         event.preventDefault();
@@ -190,11 +234,29 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
     return () => globalThis.removeEventListener("keydown", onKey);
   }, []);
 
+  useEffect(() => {
+    document.documentElement.dataset.verdictBar = verdict ? "true" : "false";
+  }, [verdict]);
+
   const updateSettings = (next: Settings): void => {
     setSettings(next);
     void saveSettings(storage, next).catch((error: unknown) =>
       setNotice({ message: messageOf(error), tone: "danger" }),
     );
+  };
+
+  /** Re-reads everything after a backup restore (or a manual data change). */
+  const reloadWorkspace = async (): Promise<void> => {
+    const [workspace, list] = await Promise.all([loadWorkspace(storage), library.list()]);
+    setSettings(workspace.settings);
+    setSavedSession(workspace.session);
+    setQuizzes(list);
+    setSelectedId((current) =>
+      list.some((quiz) => quiz.id === current) ? current : (list[0]?.id ?? ""),
+    );
+    // Do not bump here: a live session must not immediately overwrite the
+    // restored session.json before the host restarts.
+    setNotice({ message: "Данные восстановлены", tone: "success" });
   };
 
   const startGame = async (): Promise<void> => {
@@ -268,7 +330,11 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   const openProjector = (): void => {
     if (viewerOpening.current) return;
     viewerOpening.current = true;
-    void openViewer(settings.presenterFullscreen)
+    void toggleViewer({
+      fullscreen: settings.presenterFullscreen,
+      monitor: settings.presenterMonitor,
+    })
+      .then((open) => setViewerConnected(open))
       .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }))
       .finally(() => {
         viewerOpening.current = false;
@@ -293,9 +359,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
 
-      {verdict && session ? (
-        <Verdict verdict={verdict} onContinue={() => setVerdict(null)} />
-      ) : screen === "editor" ? (
+      {screen === "editor" ? (
         <Editor
           onClose={() => {
             setScreen("menu");
@@ -316,6 +380,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         stage === "question" ? (
           <Question
             session={session}
+            viewerConnected={viewerConnected}
             onReveal={() => {
               session.revealAnswer();
               bump();
@@ -342,12 +407,21 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         ) : (
           <Board
             session={session}
+            viewerConnected={viewerConnected}
             onOpen={(themeIndex, questionIndex) => {
               session.openQuestion(themeIndex, questionIndex);
               bump();
             }}
             onUndo={() => {
               session.undoLastResolution();
+              bump();
+            }}
+            onSetTurn={(index) => {
+              session.setCurrentTeam(index);
+              bump();
+            }}
+            onAdjustScore={(index, delta) => {
+              session.adjustTeamScore(index, delta);
               bump();
             }}
             onMenu={toMenu}
@@ -371,6 +445,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
           onStart={() => void startGame()}
           onEditor={() => setScreen("editor")}
           onOpenViewer={openProjector}
+          viewerConnected={viewerConnected}
           resume={
             savedSession && !savedSession.isFinished()
               ? {
@@ -395,6 +470,22 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         />
       )}
 
+      {verdict && session ? (
+        <VerdictBar
+          verdict={verdict}
+          onContinue={() => setVerdict(null)}
+          {...(session.canUndo()
+            ? {
+                onUndo: () => {
+                  session.undoLastResolution();
+                  setVerdict(null);
+                  bump();
+                },
+              }
+            : {})}
+        />
+      ) : null}
+
       <ScoreDialog
         open={scoresOpen}
         session={session}
@@ -406,7 +497,10 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         open={settingsOpen}
         settings={settings}
         theme={theme}
+        viewerConnected={viewerConnected}
         onChange={updateSettings}
+        onToggleViewer={openProjector}
+        onRestored={reloadWorkspace}
         onClose={() => setSettingsOpen(false)}
       />
     </ServicesProvider>

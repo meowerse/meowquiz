@@ -215,6 +215,13 @@ export class GameSession {
     return true;
   }
 
+  /** Host override: the next answer belongs to this team. */
+  setCurrentTeam(teamIndex: number): boolean {
+    if (!Number.isInteger(teamIndex) || !this.teams[teamIndex]) return false;
+    this.currentTeamIndex = teamIndex;
+    return true;
+  }
+
   rankedTeams(): Team[] {
     return this.teams
       .map((team, index) => ({ team, index }))

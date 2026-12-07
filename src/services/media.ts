@@ -109,6 +109,11 @@ interface CachedMedia {
 const CACHE_LIMIT = 48 * 1024 * 1024;
 const caches = new WeakMap<StorageAdapter, { entries: Map<string, CachedMedia>; bytes: number }>();
 
+/** Drops every cached blob for a storage root; call after a quiz is rewritten. */
+export function clearMediaCache(storage: StorageAdapter): void {
+  caches.delete(storage);
+}
+
 /**
  * Content-addressed media is immutable, so blobs can be reused while a quiz is
  * open. A per-storage LRU keeps repeated question switches off the disk without

@@ -3,14 +3,18 @@ import type { ReactNode } from "react";
 export type IconName =
   | "back"
   | "check"
+  | "chevronDown"
   | "chevronLeft"
   | "chevronRight"
+  | "chevronUp"
   | "copy"
   | "download"
   | "eye"
   | "eyeOff"
   | "image"
+  | "lock"
   | "maximize"
+  | "minimize"
   | "minus"
   | "monitor"
   | "play"
@@ -31,6 +35,8 @@ const PATHS: Record<IconName, ReactNode> = {
   check: <path d="M4 12l5 5L20 6" />,
   chevronLeft: <path d="M15 18l-6-6 6-6" />,
   chevronRight: <path d="M9 6l6 6-6 6" />,
+  chevronUp: <path d="M6 15l6-6 6 6" />,
+  chevronDown: <path d="M6 9l6 6 6-6" />,
   copy: (
     <>
       <rect x="9" y="9" width="11" height="11" rx="1.5" />
@@ -57,7 +63,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M21 16l-5-5-9 9" />
     </>
   ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 118 0v4" />
+    </>
+  ),
   maximize: <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />,
+  minimize: <path d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6" />,
   minus: <path d="M5 12h14" />,
   monitor: (
     <>

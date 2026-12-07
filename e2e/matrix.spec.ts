@@ -65,7 +65,7 @@ for (const viewport of [
     await startGame(page, { tile: "tile-0-1" });
     await page.getByTestId("reveal-answer").click();
     await page.getByTestId("verdict-correct").click();
-    await expect(page.getByTestId("verdict-screen")).toBeVisible();
+    await expect(page.getByTestId("verdict-bar")).toBeVisible();
     await settled(page);
 
     const fits = await page.evaluate(

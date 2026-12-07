@@ -1,10 +1,17 @@
 import { useEffect } from "react";
 import type { GameSession } from "../../core/session";
 import { Button, IconButton, RichText, Scoreboard } from "../components";
+import { Icon } from "../icons";
 import { useServices } from "../services-context";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
+/**
+ * Host question screen. Without a projector it is the familiar full stage.
+ * With one connected it becomes a compact cockpit: laptop-sized prompt, a
+ * private answer card that the audience never sees, and verdict controls that
+ * stay one click away.
+ */
 export function Question({
   session,
   onReveal,
@@ -12,6 +19,7 @@ export function Question({
   onResolve,
   onCancel,
   onOpenViewer,
+  viewerConnected,
 }: {
   session: GameSession;
   onReveal: () => void;
@@ -19,11 +27,13 @@ export function Question({
   onResolve: (correct: boolean) => void;
   onCancel: () => void;
   onOpenViewer: () => void;
+  viewerConnected: boolean;
 }) {
   const { storage } = useServices();
   const { quiz } = session;
   const question = session.currentQuestion;
   const choice = question?.type === "choice" ? question : null;
+  const canResolve = session.reveal || viewerConnected;
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -34,16 +44,32 @@ export function Question({
         onCancel();
         return;
       }
-      if (target?.closest("button, a, input, select, textarea, [role='button']")) return;
+      // Space/Enter on a focused button must activate that button, not the
+      // global shortcut. Digits and Escape keep working after a mouse click.
+      if (
+        target?.closest("button, a, [role='button']") &&
+        (event.key === " " || event.key === "Enter")
+      ) {
+        return;
+      }
+      if (target?.closest("input, select, textarea")) return;
       if (!session.reveal) {
         if (event.key === " " || event.key === "Enter") {
           event.preventDefault();
           onReveal();
           return;
         }
-        if (choice && /^[1-4]$/.test(event.key)) {
+        if (choice && /^[1-6]$/.test(event.key)) {
+          const index = Number(event.key) - 1;
+          if (index < choice.options.length) {
+            event.preventDefault();
+            onPick(index);
+          }
+        } else if (!choice && viewerConnected && (event.key === "1" || event.key === "2")) {
+          // In cockpit mode the host may judge a text question without
+          // revealing it first; the projector still shows the full verdict.
           event.preventDefault();
-          onPick(Number(event.key) - 1);
+          onResolve(event.key === "1");
         }
         return;
       }
@@ -57,13 +83,87 @@ export function Question({
     };
     globalThis.addEventListener("keydown", onKey);
     return () => globalThis.removeEventListener("keydown", onKey);
-  }, [choice, onCancel, onPick, onReveal, onResolve, session.reveal]);
+  }, [choice, onCancel, onPick, onReveal, onResolve, session.reveal, viewerConnected]);
 
   if (!question) return null;
   const value = session.currentValue();
 
+  const revealButton = (
+    <Button
+      variant="primary"
+      icon="eye"
+      onClick={onReveal}
+      data-testid="reveal-answer"
+      disabled={session.reveal}
+    >
+      {session.reveal ? "Ответ открыт" : "Показать ответ"}
+    </Button>
+  );
+
+  const verdictButtons = canResolve ? (
+    <div className="verdict-row">
+      <Button
+        variant="success"
+        icon="check"
+        onClick={() => onResolve(true)}
+        data-testid="verdict-correct"
+      >
+        Верно +{value}
+      </Button>
+      <Button
+        variant="danger"
+        icon="x"
+        onClick={() => onResolve(false)}
+        data-testid="verdict-wrong"
+      >
+        Неверно
+      </Button>
+    </div>
+  ) : null;
+
+  const answerText =
+    question.type === "text"
+      ? question.answer
+      : `${LETTERS[question.correctIndex] ?? ""}. ${question.options[question.correctIndex] ?? ""}`;
+
+  const options = choice ? (
+    <div className={`options-grid ${viewerConnected ? "cockpit-options" : ""}`.trim()}>
+      {choice.options.map((option, index) => {
+        const state = session.reveal
+          ? index === choice.correctIndex
+            ? "is-correct"
+            : index === session.pickedOption
+              ? "is-wrong"
+              : "is-dim"
+          : index === session.pickedOption
+            ? "is-picked"
+            : "";
+        return (
+          <button
+            type="button"
+            key={index}
+            className={`option-card ${state}`.trim()}
+            disabled={session.reveal}
+            onClick={() => onPick(index)}
+            data-testid={`option-${index}`}
+          >
+            <span className="option-key" aria-hidden="true">
+              {LETTERS[index] ?? String(index + 1)}
+            </span>
+            <span className="option-text">
+              <RichText text={option} storage={storage} quizId={quiz.id} />
+            </span>
+            {viewerConnected && index === choice.correctIndex ? (
+              <span className="option-host-tag">верный</span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
-    <main className="app question-screen">
+    <main className={`app question-screen ${viewerConnected ? "is-cockpit" : ""}`.trim()}>
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={onCancel}>
           К полю
@@ -72,6 +172,12 @@ export function Question({
           <span className="hint">
             {session.currentThemeName} · <span className="tabular">{value} б.</span>
           </span>
+          {viewerConnected ? (
+            <span className="viewer-status is-live" data-testid="viewer-status">
+              <span className="live-dot" aria-hidden="true" />
+              Проектор подключён
+            </span>
+          ) : null}
         </div>
         <div className="toolbar-actions">
           {session.currentTeam ? (
@@ -81,92 +187,64 @@ export function Question({
         </div>
       </header>
 
-      <section className="question-stage" data-testid="question-stage">
-        <h1 className="question-text">
-          <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
-        </h1>
-
-        {choice ? (
-          <div className="options-grid">
-            {choice.options.map((option, index) => {
-              const state = session.reveal
-                ? index === choice.correctIndex
-                  ? "is-correct"
-                  : index === session.pickedOption
-                    ? "is-wrong"
-                    : "is-dim"
-                : index === session.pickedOption
-                  ? "is-picked"
-                  : "";
-              return (
-                <button
-                  type="button"
-                  key={index}
-                  className={`option-card ${state}`.trim()}
-                  disabled={session.reveal}
-                  onClick={() => onPick(index)}
-                  data-testid={`option-${index}`}
-                >
-                  <span className="option-key" aria-hidden="true">
-                    {LETTERS[index] ?? String(index + 1)}
-                  </span>
-                  <span className="option-text">
-                    <RichText text={option} storage={storage} quizId={quiz.id} />
-                  </span>
-                </button>
-              );
-            })}
+      {viewerConnected ? (
+        <section className="cockpit" data-testid="host-cockpit">
+          <div className="cockpit-main">
+            <p className="eyebrow">Вопрос за {value}</p>
+            <h1 className="question-text cockpit-question">
+              <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
+            </h1>
+            {options}
+            {choice && !session.reveal ? (
+              <p className="hint">Нажмите вариант, который назвала команда.</p>
+            ) : null}
           </div>
-        ) : null}
 
-        {session.reveal ? (
-          <div className="answer-panel" data-testid="answer-panel">
-            <p className="eyebrow">Ответ</p>
-            <p className="answer-text">
-              {question.type === "text" ? (
-                <RichText text={question.answer} storage={storage} quizId={quiz.id} />
-              ) : (
-                <>
-                  {LETTERS[question.correctIndex] ?? ""}.{" "}
-                  <RichText
-                    text={question.options[question.correctIndex] ?? ""}
-                    storage={storage}
-                    quizId={quiz.id}
-                    zoomable
-                  />
-                </>
-              )}
+          <aside className="host-card" data-testid="host-answer" aria-label="Ответ для ведущего">
+            <header className="host-card-head">
+              <span className="host-card-title">
+                <Icon name="eye" size={16} />
+                Только для ведущего
+              </span>
+              <span
+                className={`host-card-state ${session.reveal ? "is-open" : ""}`.trim()}
+                data-testid="host-answer-state"
+              >
+                {session.reveal ? "Открыто зрителям" : "Не видно зрителям"}
+              </span>
+            </header>
+            <p className="host-answer-text">
+              <RichText text={answerText} storage={storage} quizId={quiz.id} />
             </p>
-          </div>
-        ) : (
-          <div className="question-actions">
-            <Button variant="primary" icon="eye" onClick={onReveal} data-testid="reveal-answer">
-              Показать ответ
-            </Button>
-          </div>
-        )}
+            <div className="host-card-actions">
+              {revealButton}
+              {verdictButtons}
+            </div>
+            <p className="hint host-card-hint">Пробел — показать ответ · 1 — верно · 2 — неверно</p>
+          </aside>
+        </section>
+      ) : (
+        <section className="question-stage" data-testid="question-stage">
+          <h1 className="question-text">
+            <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
+          </h1>
 
-        {session.reveal ? (
-          <div className="verdict-row">
-            <Button
-              variant="success"
-              icon="check"
-              onClick={() => onResolve(true)}
-              data-testid="verdict-correct"
-            >
-              Верно +{value}
-            </Button>
-            <Button
-              variant="danger"
-              icon="x"
-              onClick={() => onResolve(false)}
-              data-testid="verdict-wrong"
-            >
-              Неверно
-            </Button>
-          </div>
-        ) : null}
-      </section>
+          {options}
+
+          {session.reveal ? (
+            <div className="answer-panel" data-testid="answer-panel">
+              <p className="eyebrow">Ответ</p>
+              <p className="answer-text">
+                <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
+              </p>
+            </div>
+          ) : (
+            <div className="question-actions">{revealButton}</div>
+          )}
+
+          {session.reveal ? verdictButtons : null}
+        </section>
+      )}
 
       <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
     </main>

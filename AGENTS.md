@@ -123,6 +123,24 @@ A change is done only with command output:
 - Builders run only their slice's fast check (`vp check` + `bun test <path>`);
   the orchestrator runs the single full gate after integration.
 
+## Orchestration (mandatory for multi-file work)
+
+State lives on disk, not in chat. The entry agent is
+`.opencode/agents/orchestrator.md`, which is denied direct edits to `src/core/`,
+`src/services/`, `src/sync/`, `src/ui/screens/`, `src-tauri/` and `e2e/`.
+
+1. Read [`docs/ROADMAP.md`](docs/ROADMAP.md) and the relevant card in
+   [`docs/tasks/`](docs/tasks/). If the card does not exist, write it first
+   (owned files, ≤5 read files, acceptance, slice test).
+2. Dispatch one `builder` per disjoint slice **in parallel**. Two builders must
+   never touch the same file.
+3. Integrate cross-slice wiring yourself, then run **one** read-only `reviewer`
+   pass and resolve every Critical/Important finding against the files.
+4. Run the full gate once on the integrated tree and record the verbatim result.
+5. Keep sessions short: checkpoint into the card and start a fresh session after
+   roughly 40 turns or one merged PR. Premium models are for review and hard
+   design questions only.
+
 ## Git hygiene
 
 Conventional Commits, one capability per branch/PR, no `--no-verify`, never

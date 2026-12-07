@@ -19,6 +19,18 @@ describe("settings", () => {
     expect(normalizeSettings({ backgroundDim: 9 }).backgroundDim).toBe(0.85);
     expect(normalizeSettings({ presenterFullscreen: true }).presenterFullscreen).toBe(true);
     expect(normalizeSettings({ presenterFullscreen: false }).presenterFullscreen).toBe(false);
+    expect(normalizeSettings({ presenterMonitor: 2 }).presenterMonitor).toBe(2);
+    expect(normalizeSettings({ presenterMonitor: -5 }).presenterMonitor).toBe(-1);
+    expect(normalizeSettings({ presenterMonitor: 99 }).presenterMonitor).toBe(15);
+    expect(normalizeSettings({ presenterMonitor: 1.5 }).presenterMonitor).toBe(-1);
+    expect(normalizeSettings({ presenter_fullscreen: false }).presenterFullscreen).toBe(false);
+    expect(normalizeSettings({ presenter_screen: 2 }).presenterMonitor).toBe(2);
+    expect(normalizeSettings({ presenter_screen: 40 }).presenterMonitor).toBe(15);
+    expect(normalizeSettings({ color: { r: 0.1, g: 0.2, b: 0.3 } }).backgroundColor).toBe(
+      "#1a334d",
+    );
+    expect(normalizeSettings({ color: { r: 26, g: 51, b: 77 } }).backgroundColor).toBe("#1a334d");
+    expect(normalizeSettings({ color: { r: 1, g: 2 } }).backgroundColor).toBe("");
   });
 
   test("imports frozen Godot snake_case settings", () => {

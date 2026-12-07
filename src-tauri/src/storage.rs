@@ -17,6 +17,30 @@ pub struct StorageInfo {
     pub fallback: bool,
 }
 
+#[derive(Serialize)]
+pub struct MonitorInfo {
+    pub index: usize,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub x: i32,
+    pub y: i32,
+    pub primary: bool,
+}
+
+/// `requested` is -1 for "pick automatically". The automatic choice is the
+/// first secondary monitor (the projector), falling back to the primary one on
+/// a single-screen laptop where a fullscreen window would hide the operator.
+fn pick_monitor(total: usize, requested: i32, primary: usize) -> usize {
+    if total == 0 {
+        return 0;
+    }
+    if requested >= 0 && (requested as usize) < total {
+        return requested as usize;
+    }
+    (0..total).find(|index| *index != primary).unwrap_or(0)
+}
+
 /// Reject anything that could escape the data root: absolute paths, parent
 /// traversal, and separators that are not plain components.
 fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -210,11 +234,23 @@ pub fn rename_entry(from: String, to: String) -> Result<(), String> {
 pub fn list_dir(path: String) -> Result<Vec<String>, String> {
     let (root, _, _) = data_root();
     let target = safe_join(root, &path)?;
+    read_names(&target)
+}
+
+/// Top-level names only; used by the one-time legacy import. The root itself is
+/// resolved by Rust, so no relative path ever comes from the caller.
+#[tauri::command]
+pub fn list_root() -> Result<Vec<String>, String> {
+    let (root, _, _) = data_root();
+    read_names(root)
+}
+
+fn read_names(target: &Path) -> Result<Vec<String>, String> {
     if !target.exists() {
         return Ok(Vec::new());
     }
     let mut names = Vec::new();
-    for entry in fs::read_dir(&target).map_err(|error| error.to_string())? {
+    for entry in fs::read_dir(target).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
         names.push(entry.file_name().to_string_lossy().to_string());
     }
@@ -229,13 +265,75 @@ pub fn open_data_folder() -> Result<(), String> {
     open_in_file_manager(root).map_err(|error| error.to_string())
 }
 
+fn available_monitors(app: &tauri::AppHandle) -> Result<(Vec<tauri::Monitor>, usize), String> {
+    use tauri::Manager;
+
+    let window = app
+        .get_webview_window("main")
+        .or_else(|| app.webview_windows().into_values().next())
+        .ok_or_else(|| "окно оператора не найдено".to_string())?;
+    let monitors = window
+        .available_monitors()
+        .map_err(|error| error.to_string())?;
+    let primary = window.primary_monitor().ok().flatten();
+    let mut primary_index = primary
+        .and_then(|candidate| {
+            monitors
+                .iter()
+                .position(|monitor| monitor.position() == candidate.position())
+        })
+        .unwrap_or(usize::MAX);
+    if primary_index == usize::MAX {
+        // Windows reports the primary display at (0, 0); using index 0 blindly
+        // could fullscreen the projector over the operator.
+        primary_index = monitors
+            .iter()
+            .position(|monitor| monitor.position().x == 0 && monitor.position().y == 0)
+            .unwrap_or(0);
+    }
+    Ok((monitors, primary_index))
+}
+
+#[tauri::command]
+pub fn list_monitors(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, String> {
+    let (monitors, primary_index) = available_monitors(&app)?;
+    Ok(monitors
+        .iter()
+        .enumerate()
+        .map(|(index, monitor)| MonitorInfo {
+            index,
+            name: monitor.name().cloned().unwrap_or_default(),
+            width: monitor.size().width,
+            height: monitor.size().height,
+            x: monitor.position().x,
+            y: monitor.position().y,
+            primary: index == primary_index,
+        })
+        .collect())
+}
+
 /// Must be `async`: on Windows a synchronous command that builds a webview
 /// deadlocks WebView2 and leaves a blank projector window.
 #[tauri::command]
-pub async fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Result<(), String> {
+pub async fn open_viewer_window(
+    app: tauri::AppHandle,
+    fullscreen: bool,
+    monitor: i32,
+) -> Result<(), String> {
     use tauri::Manager;
 
+    let (monitors, primary_index) = available_monitors(&app)?;
+    let target = monitors.get(pick_monitor(monitors.len(), monitor, primary_index));
+    let monitor_position = target.map(|monitor| *monitor.position());
+    let single_screen = monitors.len() <= 1;
+
     if let Some(window) = app.get_webview_window("viewer") {
+        if let Some(position) = monitor_position {
+            let _ = window.set_position(tauri::PhysicalPosition::new(position.x, position.y));
+        }
+        // Never trap a single-screen laptop in a fullscreen window with no
+        // second display to host the operator UI.
+        let _ = window.set_fullscreen(fullscreen && !single_screen);
         let _ = window.set_focus();
         return Ok(());
     }
@@ -254,11 +352,39 @@ pub async fn open_viewer_window(app: tauri::AppHandle, fullscreen: bool) -> Resu
     .title("MeowQuiz")
     .inner_size(1280.0, 720.0)
     .min_inner_size(960.0, 540.0)
-    .fullscreen(fullscreen)
     .build()
     .map_err(|error| format!("Не удалось открыть экран зрителей: {error}"));
     VIEWER_OPENING.store(false, Ordering::SeqCst);
-    result.map(|_| ())
+    result.map(|window| {
+        if let Some(position) = monitor_position {
+            let _ = window.set_position(tauri::PhysicalPosition::new(position.x, position.y));
+        }
+        let _ = window.set_fullscreen(fullscreen && !single_screen);
+    })
+}
+
+#[tauri::command]
+pub fn close_viewer_window(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+
+    if let Some(window) = app.get_webview_window("viewer") {
+        window.close().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn viewer_window_open(app: tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    app.get_webview_window("viewer").is_some()
+}
+
+#[tauri::command]
+pub fn viewer_is_fullscreen(app: tauri::AppHandle) -> bool {
+    use tauri::Manager;
+    app.get_webview_window("viewer")
+        .and_then(|window| window.is_fullscreen().ok())
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -280,6 +406,14 @@ pub fn set_viewer_fullscreen(app: tauri::AppHandle, fullscreen: bool) -> Result<
     use tauri::Manager;
 
     if let Some(window) = app.get_webview_window("viewer") {
+        // A single-screen laptop must never trap the operator behind a
+        // fullscreen projector window.
+        if fullscreen {
+            let (monitors, _) = available_monitors(&app)?;
+            if monitors.len() <= 1 {
+                return Ok(());
+            }
+        }
         window
             .set_fullscreen(fullscreen)
             .map_err(|error| error.to_string())?;
@@ -305,8 +439,20 @@ fn open_in_file_manager(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{choose_root, safe_join};
+    use super::{choose_root, pick_monitor, safe_join};
     use std::fs;
+
+    #[test]
+    fn auto_monitor_prefers_a_secondary_screen() {
+        assert_eq!(pick_monitor(0, -1, 0), 0);
+        assert_eq!(pick_monitor(1, -1, 0), 0);
+        assert_eq!(pick_monitor(2, -1, 0), 1);
+        assert_eq!(pick_monitor(3, -1, 1), 0);
+        assert_eq!(pick_monitor(2, 0, 1), 0);
+        assert_eq!(pick_monitor(2, 1, 0), 1);
+        // A stale saved index falls back to the same automatic choice.
+        assert_eq!(pick_monitor(2, 9, 0), 1);
+    }
 
     #[test]
     fn rejects_traversal_and_absolute_paths() {
@@ -364,6 +510,7 @@ mod tests {
             super::list_dir("quizzes".to_string()).unwrap(),
             vec!["demo.json".to_string()]
         );
+        assert!(super::list_root().unwrap().contains(&"quizzes".to_string()));
 
         super::rename_entry(path.clone(), "quizzes/renamed.json".to_string()).unwrap();
         assert_eq!(super::read_bytes(path).unwrap(), None);

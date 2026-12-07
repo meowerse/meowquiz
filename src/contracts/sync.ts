@@ -4,10 +4,13 @@ import type { SessionView } from "./session";
 
 export const SYNC_CHANNEL = "meowquiz-session";
 export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
-export const SYNC_PROTOCOL_VERSION = 2;
+export const SYNC_PROTOCOL_VERSION = 3;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
+  /** Viewer liveness; the host uses it to switch into split/cockpit mode. */
+  | { type: "viewer-ping"; version: number }
+  | { type: "viewer-bye"; version: number }
   | {
       type: "snapshot";
       version: number;
@@ -127,6 +130,9 @@ export function isSyncMessage(value: unknown): value is SyncMessage {
   switch (value.type) {
     case "hello":
       return typeof value.version === "number";
+    case "viewer-ping":
+    case "viewer-bye":
+      return value.version === SYNC_PROTOCOL_VERSION;
     case "snapshot":
     case "patch":
       return (

@@ -174,7 +174,7 @@ chosen monitor with no gesture limitation. One React app, two shells.
 | Wallpaper + dim + presenter fullscreen + F11      | mirrored projector/settings                  | done                                              |
 | Rebranding: name, icon, favicon, manifest, footer | brand consistent                             | done                                              |
 | Parity audit against `v1.0-godot`                 | all ported/dropped features recorded         | [PARITY.md](PARITY.md)                            |
-| Windows exe + NSIS installer                      | verified native operator + projector windows | done — `MeowQuiz_0.2.0_x64-setup.exe`             |
+| Windows exe + NSIS installer                      | verified native operator + projector windows | done - `MeowQuiz_0.3.0_x64-setup.exe`             |
 | Web deploy                                        | `quiz.alxnko.dev` live                       | **manual** — no domain access in this environment |
 
 ## 4. What carries over unchanged
@@ -199,20 +199,23 @@ Chosen after comparing a full-Rust Tauri app, a Tauri + Bun sidecar, and a
 shared-TypeScript design. The Rust layer stays deliberately tiny so agents almost
 never need to touch it after scaffolding.
 
-| Layer   | Technology                                                                                 | Responsibility                                          |
-| ------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| Shell   | Tauri 2 (Rust)                                                                             | Window creation, fullscreen, portable storage commands  |
-| App     | React + TypeScript + Vite, run with **Bun**                                                | Every screen, state, presenter sync, editor             |
-| Styling | Tailwind + CSS custom properties                                                           | Quiet Stage tokens, light/dark, frosted panels          |
-| Images  | `createImageBitmap` + `OffscreenCanvas.convertToBlob({type:"image/webp"})` in a Web Worker | Downscale and WebP encode without Rust crates           |
-| Bundles | `fflate`                                                                                   | `.justquiz` ZIP in ~8 KB, zip-slip checks in TypeScript |
-| Sync    | `BroadcastChannel`                                                                         | Operator ↔ audience windows and tabs                    |
-| Tests   | Vitest + **Playwright**                                                                    | Unit rules, real clicks, DOM geometry, screenshots      |
+| Layer   | Technology                                            | Responsibility                                              |
+| ------- | ----------------------------------------------------- | ----------------------------------------------------------- |
+| Shell   | Tauri 2 (Rust)                                        | Window creation, fullscreen, portable storage commands      |
+| App     | React + TypeScript + Vite, run with **Bun**           | Every screen, state, presenter sync, editor                 |
+| Styling | Plain CSS custom properties from `design/tokens.json` | Quiet Stage tokens, light/dark, opaque readable surfaces    |
+| Images  | `createImageBitmap` + canvas WebP encode in a Worker  | Downscale and WebP encode without Rust crates               |
+| Bundles | `fflate`                                              | `.justquiz` and `.mquiz` ZIP, zip-slip checks in TypeScript |
+| Sync    | `BroadcastChannel` + localStorage snapshot            | Operator ↔ audience windows and tabs                        |
+| Tests   | `bun test` + **Playwright**                           | Unit rules, real clicks, DOM geometry, axe, screenshots     |
 
-Rust surface (about 120 lines, written once):
+Rust surface (about 200 lines, written once):
 `get_storage_info`, `read_bytes`, `write_bytes_atomic` (tmp + rename + rollback),
-`remove_entry`, `rename_entry`, `list_dir`, `open_data_folder` — all strictly
-scoped inside the resolved portable data root.
+`remove_entry`, `rename_entry`, `list_dir`, `list_root`, `open_data_folder`,
+`list_monitors`, `open_viewer_window` (async), `close_viewer_window`,
+`viewer_window_open`, `viewer_is_fullscreen`, `set_viewer_fullscreen`,
+`toggle_window_fullscreen` — all strictly scoped inside the resolved portable
+data root; monitor/window commands only address the app's own windows.
 
 Rejected alternatives:
 

@@ -15,6 +15,8 @@ export interface StorageAdapter {
   remove(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   list(path: string): Promise<string[]>;
+  /** Top-level names in the data root; used by legacy import, never traversal. */
+  listRoot(): Promise<string[]>;
   openFolder(): Promise<void>;
 }
 

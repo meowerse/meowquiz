@@ -4,8 +4,8 @@ import { Button } from "../components";
 import { Icon } from "../icons";
 
 /**
- * Full-screen result the host keeps on screen until «Дальше». The projector
- * mirrors it, so the audience sees the award instead of an instant board.
+ * Full-screen result for the projector only. The audience gets the celebration
+ * edge-to-edge; the operator keeps a compact `VerdictBar` over the board.
  */
 export function Verdict({
   verdict,
@@ -50,5 +50,63 @@ export function Verdict({
         </Button>
       )}
     </Tag>
+  );
+}
+
+/**
+ * Operator-side verdict: a docked bar, not a takeover. The board stays visible
+ * so the host can keep hosting while the projector celebrates.
+ */
+export function VerdictBar({
+  verdict,
+  onContinue,
+  onUndo,
+}: {
+  verdict: VerdictInfo;
+  onContinue: () => void;
+  onUndo?: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("dialog, input, textarea, select")) return;
+      if (target?.closest("button, a, [role='button']")) return;
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        onContinue();
+      }
+    };
+    globalThis.addEventListener("keydown", onKey);
+    return () => globalThis.removeEventListener("keydown", onKey);
+  }, [onContinue]);
+
+  return (
+    <aside
+      className={`verdict-bar ${verdict.correct ? "is-correct" : "is-wrong"}`}
+      data-testid="verdict-bar"
+      data-verdict={verdict.correct ? "correct" : "wrong"}
+      aria-live="polite"
+    >
+      <span className="verdict-bar-mark" aria-hidden="true">
+        <Icon name={verdict.correct ? "thumbUp" : "thumbDown"} size={26} />
+      </span>
+      <span className="verdict-bar-copy">
+        <strong>{verdict.correct ? "Верно" : "Неверно"}</strong>
+        <span>{verdict.teamName}</span>
+      </span>
+      <span className="verdict-bar-award tabular">
+        {verdict.correct ? `+${verdict.awarded}` : "0"}
+      </span>
+      <span className="verdict-bar-actions">
+        {onUndo ? (
+          <Button variant="ghost" icon="undo" onClick={onUndo}>
+            Отменить
+          </Button>
+        ) : null}
+        <Button variant="primary" onClick={onContinue} autoFocus>
+          Дальше
+        </Button>
+      </span>
+    </aside>
   );
 }
