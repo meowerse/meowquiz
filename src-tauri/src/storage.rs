@@ -384,14 +384,22 @@ pub fn window_is_minimized(app: tauri::AppHandle, label: String) -> bool {
 /// `requested` is -1 for "pick automatically". The automatic choice is the
 /// first secondary monitor (the projector), falling back to the primary one on
 /// a single-screen laptop where a fullscreen window would hide the operator.
-fn pick_monitor(total: usize, requested: i32, primary: usize) -> usize {
+fn pick_monitor(total: usize, requested: i32, primary: usize, operator: usize) -> usize {
     if total == 0 {
         return 0;
     }
     if requested >= 0 && (requested as usize) < total {
         return requested as usize;
     }
-    (0..total).find(|index| *index != primary).unwrap_or(0)
+    // Prefer a screen that is neither the primary display nor the one the
+    // operator window is currently using, so the projector never covers it.
+    if let Some(index) = (0..total).find(|index| *index != primary && *index != operator) {
+        return index;
+    }
+    if let Some(index) = (0..total).find(|index| *index != operator) {
+        return index;
+    }
+    primary.min(total - 1)
 }
 
 /// Reject anything that could escape the data root: absolute paths, parent
@@ -687,7 +695,21 @@ pub async fn open_viewer_window(
     use tauri::Manager;
 
     let (monitors, primary_index) = available_monitors(&app)?;
-    let target = monitors.get(pick_monitor(monitors.len(), monitor, primary_index));
+    let operator_index = app
+        .get_webview_window("main")
+        .and_then(|window| window.current_monitor().ok().flatten())
+        .and_then(|monitor| {
+            monitors
+                .iter()
+                .position(|candidate| candidate.position() == monitor.position())
+        })
+        .unwrap_or(primary_index);
+    let target = monitors.get(pick_monitor(
+        monitors.len(),
+        monitor,
+        primary_index,
+        operator_index,
+    ));
     let monitor_position = target.map(|monitor| *monitor.position());
     let single_screen = monitors.len() <= 1;
 
@@ -817,14 +839,17 @@ mod tests {
 
     #[test]
     fn auto_monitor_prefers_a_secondary_screen() {
-        assert_eq!(pick_monitor(0, -1, 0), 0);
-        assert_eq!(pick_monitor(1, -1, 0), 0);
-        assert_eq!(pick_monitor(2, -1, 0), 1);
-        assert_eq!(pick_monitor(3, -1, 1), 0);
-        assert_eq!(pick_monitor(2, 0, 1), 0);
-        assert_eq!(pick_monitor(2, 1, 0), 1);
+        assert_eq!(pick_monitor(0, -1, 0, 0), 0);
+        assert_eq!(pick_monitor(1, -1, 0, 0), 0);
+        assert_eq!(pick_monitor(2, -1, 0, 0), 1);
+        assert_eq!(pick_monitor(3, -1, 1, 1), 0);
+        assert_eq!(pick_monitor(2, 0, 1, 0), 0);
+        assert_eq!(pick_monitor(2, 1, 0, 0), 1);
         // A stale saved index falls back to the same automatic choice.
-        assert_eq!(pick_monitor(2, 9, 0), 1);
+        assert_eq!(pick_monitor(2, 9, 0, 0), 1);
+        // If the operator moved to the secondary, use the free screen instead.
+        assert_eq!(pick_monitor(2, -1, 0, 1), 0);
+        assert_eq!(pick_monitor(3, -1, 0, 1), 2);
     }
 
     #[test]
