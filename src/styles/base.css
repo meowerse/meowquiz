@@ -2787,11 +2787,12 @@ html {
   background-color: var(--panel-surface);
 }
 
-.dialog-panel,
-.settings-header,
-.settings-footer,
-.notice,
 .host-rail {
+  background-color: var(--panel-raised);
+}
+
+.board-tile,
+.scoreboard-item {
   background-color: var(--panel-raised);
 }
 

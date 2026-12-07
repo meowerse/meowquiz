@@ -293,6 +293,12 @@ pub fn get_window_geometry(app: tauri::AppHandle, label: String) -> Result<Windo
     })
 }
 
+fn geometry_needs_center(x: i32, y: i32, visible: bool) -> bool {
+    // Only the exact (-1, -1) sentinel is "unset"; monitors left of or above
+    // the primary have legitimate negative coordinates.
+    (x == -1 && y == -1) || !visible
+}
+
 #[tauri::command]
 pub fn set_window_geometry(
     app: tauri::AppHandle,
@@ -325,7 +331,7 @@ pub fn set_window_geometry(
             })
         })
         .unwrap_or(false);
-    if x <= -1 || y <= -1 || !visible {
+    if geometry_needs_center(x, y, visible) {
         window.center().map_err(|error| error.to_string())
     } else {
         window
@@ -678,6 +684,9 @@ pub async fn open_viewer_window(
     let single_screen = monitors.len() <= 1;
 
     if let Some(window) = app.get_webview_window("viewer") {
+        // Windows ignores set_position on a fullscreen window; leave fullscreen
+        // first, move to the requested monitor, then restore the mode.
+        let _ = window.set_fullscreen(false);
         if let Some(position) = monitor_position {
             let _ = window.set_position(tauri::PhysicalPosition::new(position.x, position.y));
         }
@@ -850,6 +859,16 @@ mod tests {
         let (w, h, x, y) = super::clamp_geometry(90_000, 90_000, 100, -100);
         assert_eq!((w, h), (7680, 4320));
         assert_eq!((x, y), (100, -100));
+    }
+
+    #[test]
+    fn negative_monitor_coordinates_are_not_the_center_sentinel() {
+        assert!(super::geometry_needs_center(-1, -1, true));
+        assert!(!super::geometry_needs_center(-1920, 0, true));
+        assert!(!super::geometry_needs_center(0, -1080, true));
+        assert!(super::geometry_needs_center(100, 100, false));
+        // A half-sentinel is a real coordinate, not an unset pair.
+        assert!(!super::geometry_needs_center(-1, 300, true));
     }
 
     #[test]

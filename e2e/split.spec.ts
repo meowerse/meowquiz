@@ -67,6 +67,27 @@ test("the host rail changes the turn and adjusts a score without a dialog", asyn
   await expect(rail.getByRole("button", { name: "Передать ход: Бета" })).toContainText("100");
 });
 
+test("clicking the board while a verdict is docked moves the projector on", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-1" });
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await viewer.waitForLoadState();
+  await expect(page.getByTestId("host-cockpit")).toBeVisible();
+
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  await expect(page.getByTestId("verdict-bar")).toBeVisible();
+  await expect(viewer.getByTestId("verdict-screen")).toBeVisible();
+
+  // Skip «Дальше»: opening the next board tile must clear the stale verdict.
+  await page.getByTestId("tile-0-0").click();
+  await expect(page.getByTestId("verdict-bar")).toHaveCount(0);
+  await expect(viewer.getByTestId("viewer-question")).toContainText("Гагарин");
+  await expect(viewer.getByTestId("verdict-screen")).toHaveCount(0);
+});
+
 test("closing the projector returns the operator to the single-screen stage", async ({
   page,
   context,

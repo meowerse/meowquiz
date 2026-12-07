@@ -497,10 +497,12 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
             session={session}
             viewerConnected={viewerConnected}
             onOpen={(themeIndex, questionIndex) => {
+              setVerdict(null);
               session.openQuestion(themeIndex, questionIndex);
               bump();
             }}
             onUndo={() => {
+              setVerdict(null);
               session.undoLastResolution();
               bump();
             }}
@@ -577,7 +579,10 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       <ScoreDialog
         open={scoresOpen}
         session={session}
-        onChange={bump}
+        onChange={() => {
+          if (session?.isFinished()) setVerdict(null);
+          bump();
+        }}
         onClose={() => setScoresOpen(false)}
       />
 
