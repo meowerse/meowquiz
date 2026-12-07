@@ -3096,3 +3096,97 @@ html {
   font-size: 16px;
   font-weight: 700;
 }
+
+/* --------------------------------------- projector readability pass 2: v0.4.2 */
+
+.viewer {
+  padding: clamp(12px, 1.4vw, 24px) clamp(14px, 1.8vw, 32px);
+}
+
+.viewer-quiz {
+  font-size: calc(clamp(26px, 2.4vw, 38px) * min(var(--presenter-scale, 1), 1.4));
+}
+
+.viewer-progress {
+  font-size: calc(clamp(24px, 2.1vw, 32px) * min(var(--presenter-scale, 1), 1.4));
+}
+
+.viewer .board-header {
+  padding: 10px 8px;
+  font-size: calc(clamp(24px, 2.2vw, 34px) * min(var(--presenter-scale, 1), 1.5));
+}
+
+.viewer .board-value {
+  font-size: calc(clamp(38px, 4vw, 60px) * min(var(--presenter-scale, 1), 1.5));
+}
+
+.viewer .question-stage {
+  max-width: 1420px;
+}
+
+.viewer .question-text {
+  max-width: 28ch;
+  font-size: calc(clamp(46px, 5.2vw, 96px) * var(--presenter-scale, 1));
+}
+
+.viewer .question-stage > .eyebrow {
+  font-size: calc(clamp(24px, 2vw, 32px) * var(--presenter-scale, 1));
+}
+
+.viewer .answer-text {
+  font-size: calc(clamp(42px, 4.4vw, 76px) * var(--presenter-scale, 1));
+}
+
+.viewer .option-card {
+  min-height: calc(100px * var(--presenter-scale, 1));
+  font-size: calc(clamp(30px, 2.7vw, 44px) * var(--presenter-scale, 1));
+}
+
+.viewer .scoreboard-name,
+.viewer .scoreboard-score {
+  font-size: calc(clamp(26px, 2.1vw, 36px) * min(var(--presenter-scale, 1), 1.5));
+}
+
+.viewer .turn-chip {
+  font-size: calc(clamp(24px, 2vw, 32px) * min(var(--presenter-scale, 1), 1.5));
+}
+
+.viewer .viewer-timer {
+  min-height: 64px;
+  padding: 0 20px;
+  font-size: calc(clamp(30px, 2.5vw, 40px) * var(--presenter-scale, 1));
+}
+
+.timer-chip svg {
+  width: 28px;
+  height: 28px;
+}
+
+.viewer-results-quiz {
+  font-size: clamp(24px, 2vw, 32px);
+}
+
+.viewer-results .winner-name {
+  font-size: calc(clamp(52px, 6vw, 88px) * var(--presenter-scale, 1));
+}
+
+.viewer-results .winner-score {
+  font-size: calc(clamp(72px, 9vw, 128px) * var(--presenter-scale, 1));
+}
+
+.viewer-results .standings-list {
+  max-width: 1200px;
+}
+
+.viewer-results .standings-name {
+  font-size: calc(clamp(28px, 2.4vw, 38px) * min(var(--presenter-scale, 1), 1.4));
+}
+
+.viewer-results .rank,
+.viewer-results .standings-score {
+  font-size: calc(clamp(28px, 2.3vw, 38px) * min(var(--presenter-scale, 1), 1.4));
+}
+
+.viewer-results .standings-row {
+  padding: 16px 22px;
+}

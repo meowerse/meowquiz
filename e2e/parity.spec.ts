@@ -121,7 +121,7 @@ test("the question timer runs on the host and the projector", async ({ page }) =
       getComputedStyle(document.querySelector(".viewer-timer") as Element).fontSize,
     ),
   );
-  expect(timerFont).toBeGreaterThanOrEqual(22);
+  expect(timerFont).toBeGreaterThanOrEqual(30);
 
   await page.getByRole("button", { name: "Пауза таймера" }).click();
   await expect(page.getByRole("button", { name: "Продолжить таймер" })).toBeVisible();
@@ -177,9 +177,9 @@ test("projector board and question stay readable at 1280x720", async ({ page }) 
       fits: document.documentElement.scrollWidth <= window.innerWidth + 1,
     };
   });
-  expect(board.theme).toBeGreaterThanOrEqual(20);
-  expect(board.value).toBeGreaterThanOrEqual(30);
-  expect(board.score).toBeGreaterThanOrEqual(20);
+  expect(board.theme).toBeGreaterThanOrEqual(24);
+  expect(board.value).toBeGreaterThanOrEqual(38);
+  expect(board.score).toBeGreaterThanOrEqual(26);
   expect(board.tile).toBeGreaterThanOrEqual(60);
   expect(board.fits).toBe(true);
 
@@ -195,8 +195,8 @@ test("projector board and question stay readable at 1280x720", async ({ page }) 
       ),
     };
   });
-  expect(question.text).toBeGreaterThanOrEqual(45);
-  expect(question.option).toBeGreaterThanOrEqual(26);
+  expect(question.text).toBeGreaterThanOrEqual(46);
+  expect(question.option).toBeGreaterThanOrEqual(30);
 });
 
 test("a 55% wallpaper stays axe-clean and 200% projector type fits", async ({ page }) => {
