@@ -1,7 +1,7 @@
 # Offline use (web build)
 
 After one visit, the hosted app works with no network: the operator window, the
-projector (`/viewer.html`), the editor and settings.
+projector (`/viewer`), the editor and settings.
 
 - `bun run build` ends with `tools/gen-sw.ts`, which writes `dist/sw.js` listing
   every built file (HTML, hashed chunks, font, icons, manifest) with its sha256,
@@ -11,7 +11,7 @@ projector (`/viewer.html`), the editor and settings.
   version keeps working) if any file is missing, redirected, or its bytes differ from
   the hash, for example during a deploy that serves a mix of two versions.
 - Requests are answered cache-first. `/`, `/index`, `/viewer`, `/viewer/` and
-  `/viewer.html` map to the precached HTML. Unknown paths, non-GET and cross-origin
+  `/viewer` map to the precached HTML. Unknown paths, non-GET and cross-origin
   requests go to the network.
 - Registered only in production web builds (not `vite dev`, not Tauri).
 
@@ -27,6 +27,43 @@ others. The page then reloads once. Old caches are deleted on activation.
 
 To force a refresh: DevTools, Application, Service Workers, Unregister (and Clear
 site data if needed).
+
+## Readiness indicator
+
+The main menu shows one status line, derived from the worker lifecycle
+(`src/services/sw-update.ts`, a pure function of the registration so events can
+arrive in any order):
+
+| State        | Menu text                          | Meaning                                                     |
+| ------------ | ---------------------------------- | ----------------------------------------------------------- |
+| `installing` | Загрузка для работы офлайн…        | first visit, precache running; not offline-ready yet        |
+| `ready`      | Доступно офлайн                    | every file is cached and verified                           |
+| `updating`   | Скачивается новая версия…          | a new build is installing; the running one keeps working    |
+| `waiting`    | Доступна новая версия + «Обновить» | the new build is installed and applies from the menu        |
+| `busy`       | Закройте остальные окна…           | another window is open; close it and press «Обновить» again |
+| `failed`     | Офлайн-режим недоступен            | the first install failed (the app still works online)       |
+
+Nothing is shown in Tauri, in `vite dev` or in a browser without service workers.
+A failed _update_ install (hash mismatch, mid-deploy mix) ends in `ready`: the old
+version stays in charge.
+
+## If the worker is broken
+
+1. **Settings, Данные, Скачать копию** first: a `.mquiz` backup carries every quiz,
+   image, wallpaper, setting and the saved game. The same text is in Settings under
+   «Если офлайн-режим или обновление работает неправильно».
+2. Close all MeowQuiz windows and reopen the site (updates apply on the next visit).
+3. Unregister the worker (DevTools, Application, Service Workers; or the browser's
+   site settings) but keep the site data. Only clear site data after a backup.
+4. Operators of the site can ship the kill switch (below).
+
+### Moving from the old workers.dev address to quiz.alxnko.dev
+
+IndexedDB, caches and workers are per origin, so `meowquiz.alxnko.workers.dev` and
+`quiz.alxnko.dev` do not share quizzes. Before switching: on the **old** address
+download a `.mquiz` backup (Настройки, Данные, Скачать копию), open
+`quiz.alxnko.dev`, and restore it there (Восстановить). Keep the old address until
+the restore is verified; it is not deleted by visiting the new one.
 
 ## Rules for deploys
 

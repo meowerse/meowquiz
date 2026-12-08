@@ -43,13 +43,27 @@ function PersistNotice() {
   );
 }
 
-/** Menu only: a new web version is waiting; applying it reloads, so never mid-game. */
+const READINESS: Record<string, string> = {
+  installing: "Загрузка для работы офлайн…",
+  ready: "Доступно офлайн",
+  updating: "Скачивается новая версия…",
+  failed: "Офлайн-режим недоступен",
+};
+
+/** Menu only: offline readiness, and a waiting update (applying it reloads, so never mid-game). */
 function UpdateNotice() {
   const state = useSyncExternalStore(subscribeUpdate, updateState);
   if (state === "none") return null;
+  if (state !== "waiting" && state !== "busy") {
+    return (
+      <p className="field-hint" data-testid="offline-status" data-state={state} role="status">
+        {READINESS[state]}
+      </p>
+    );
+  }
   return (
-    <div className="resume-head" data-testid="update-notice">
-      <p className="field-hint">
+    <div className="resume-head" data-testid="update-notice" data-state={state}>
+      <p className="field-hint" role="status">
         {state === "busy"
           ? "Закройте остальные окна MeowQuiz и нажмите «Обновить» снова"
           : "Доступна новая версия"}
@@ -699,6 +713,27 @@ export function SettingsDialog({
                 можно перенести на другой компьютер или флешку.
               </p>
               {native ? null : <PersistNotice />}
+              {native ? null : (
+                <details className="field-hint" data-testid="offline-recovery">
+                  <summary>Если офлайн-режим или обновление работает неправильно</summary>
+                  <ol>
+                    <li>Сначала нажмите «Скачать копию» и сохраните файл .mquiz.</li>
+                    <li>
+                      Закройте все окна приложения и откройте сайт снова: новая версия применяется
+                      при следующем визите.
+                    </li>
+                    <li>
+                      Если не помогло: в настройках сайта удалите service worker (но не данные
+                      сайта) и обновите страницу.
+                    </li>
+                    <li>
+                      Данные хранятся отдельно для каждого адреса. Переходя со старого адреса вида
+                      *.workers.dev на quiz.alxnko.dev, сначала скачайте копию, затем восстановите
+                      её на новом адресе.
+                    </li>
+                  </ol>
+                </details>
+              )}
               <div className="settings-data-actions">
                 <Button
                   variant="ghost"

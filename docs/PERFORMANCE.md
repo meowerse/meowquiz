@@ -27,6 +27,17 @@ Notes:
   does not re-parse quiz data, though a new appearance snapshot is still
   broadcast to the projector.
 
+Web bundle budget (`bun run build`, raw / gzip), before and after the standalone-completion batch:
+
+```text
+main chunk   80.8 kB / 23.9 kB  ->  83.8 kB / 24.9 kB
+base chunk  265.1 kB / 83.2 kB  ->  265.1 kB / 83.2 kB   (unchanged: React)
+CSS          50.4 kB /  9.8 kB  ->  51.5 kB / 10.0 kB
+dist/assets 478.0 kB            ->  482.2 kB
+```
+
+Keep the first-load JS (main + base) under 400 kB raw; the editor stays lazy.
+
 Run it yourself:
 
 ```bash

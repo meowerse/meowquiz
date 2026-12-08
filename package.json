@@ -16,7 +16,8 @@
     "check": "bun run tokens && bun run typecheck && vp check --deny-warnings && bun run guards",
     "gate": "bun run check && bun run test && bun run build && playwright test",
     "e2e": "playwright test",
-    "deploy": "bash scripts/deploy.sh"
+    "deploy": "bash scripts/deploy.sh",
+    "e2e:webkit": "bash scripts/e2e-webkit.sh"
   },
   "dependencies": {
     "fflate": "0.8.3",

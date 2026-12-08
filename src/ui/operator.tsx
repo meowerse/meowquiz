@@ -49,6 +49,25 @@ function sessionHost(): HostLink {
   return sharedHost;
 }
 
+const PRESENTER_KEY = "meowquiz:presenter-mode";
+
+// Per device, like the theme: not part of Settings, so a .mquiz backup never carries it.
+function readPresenter(): boolean {
+  try {
+    return localStorage.getItem(PRESENTER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writePresenter(on: boolean): void {
+  try {
+    localStorage.setItem(PRESENTER_KEY, on ? "1" : "0");
+  } catch {
+    // storage blocked: the switch still works for this visit
+  }
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Не удалось выполнить действие";
 }
@@ -93,6 +112,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scoresOpen, setScoresOpen] = useState(false);
   const [viewerConnected, setViewerConnected] = useState(false);
+  const [presenterPref, setPresenterPref] = useState(readPresenter);
   const [, setThemeTick] = useState(0);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const viewerOpening = useRef(false);
@@ -103,6 +123,15 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
 
   const theme = resolveThemeMode(settings.themeMode, prefersDark());
   const bump = (): void => setVersion((current) => current + 1);
+  // Only without a projector: with one connected the host needs the private cockpit.
+  const presenter = presenterPref && !viewerConnected && session !== null;
+  const refocusToggle = useRef(false);
+  // The switch is a different element in each mode, so keep keyboard focus on it.
+  useEffect(() => {
+    if (!refocusToggle.current) return;
+    refocusToggle.current = false;
+    document.querySelector<HTMLElement>("[data-testid=presenter-toggle]")?.focus();
+  }, [presenter]);
 
   const refreshQuizzes = useCallback(async (): Promise<void> => {
     try {
@@ -483,6 +512,12 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   }
 
   const stage = session?.stage ?? "board";
+  const togglePresenter = (): void => {
+    refocusToggle.current = true;
+    const next = !presenterPref;
+    setPresenterPref(next);
+    writePresenter(next);
+  };
 
   return (
     <ServicesProvider storage={storage}>
@@ -514,6 +549,8 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
           <Question
             session={session}
             viewerConnected={viewerConnected}
+            presenter={presenter}
+            onPresenter={togglePresenter}
             timerSeconds={settings.timerSeconds}
             onTimerStart={() => {
               session.startTimer(settings.timerSeconds);
@@ -553,11 +590,15 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
             onMenu={toMenuAndClear}
             onOpenViewer={openProjector}
             onScores={() => setScoresOpen(true)}
+            presenter={presenter}
+            onPresenter={togglePresenter}
           />
         ) : (
           <Board
             session={session}
             viewerConnected={viewerConnected}
+            presenter={presenter}
+            onPresenter={togglePresenter}
             onOpen={(themeIndex, questionIndex) => {
               setVerdict(null);
               session.openQuestion(themeIndex, questionIndex);

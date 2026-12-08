@@ -29,7 +29,7 @@ test("operator drives the projector and the answer appears only after reveal", a
 
   // A projector opened after the reveal recovers the current state instantly.
   const late = await context.newPage();
-  await late.goto("/viewer.html");
+  await late.goto("/viewer");
   await expect(late.getByTestId("viewer-answer")).toContainText("1453");
 
   await page.getByTestId("verdict-correct").click();
@@ -49,7 +49,7 @@ test("a choice question reveals the correct card to the audience on pick", async
 }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
   await expect(viewer.getByTestId("viewer-option-0")).not.toHaveClass(/is-correct/);
 
@@ -65,7 +65,7 @@ test("a wrong choice pick marks the picked card red and the correct card green",
 }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
 
   await page.getByTestId("option-1").click();
@@ -84,7 +84,7 @@ test("a wrong choice pick marks the picked card red and the correct card green",
 test("undo restores the cell and the score on both screens", async ({ page, context }) => {
   await startGame(page);
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await page.getByTestId("reveal-answer").click();
   await page.getByTestId("verdict-correct").click();
   await expect(viewer.getByTestId("verdict-screen")).toBeVisible();
@@ -140,7 +140,7 @@ test("team names are rendered as text, never as HTML", async ({ page }) => {
 test("choice hint matches the keys and a stray key never reveals", async ({ page, context }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   const hint = page.locator(".host-card-hint");
   await expect(hint).toContainText("выбрать вариант");
   await expect(hint).not.toContainText("верно");
@@ -154,7 +154,7 @@ test("choice hint matches the keys and a stray key never reveals", async ({ page
 test("a lone digit or Space does not reveal a choice question", async ({ page, context }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(page.getByTestId("host-cockpit")).toBeVisible();
   await page.keyboard.press("Space");
   await page.keyboard.press("1");
@@ -165,7 +165,7 @@ test("a lone digit or Space does not reveal a choice question", async ({ page, c
 test("held keys and browser chords never confirm a choice pick", async ({ page, context }) => {
   await startGame(page, { tile: "tile-0-0" });
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(page.getByTestId("host-cockpit")).toBeVisible();
   await page.keyboard.press("1"); // arms option A
   await page.evaluate(() => {
@@ -184,7 +184,7 @@ test("held keys and browser chords never confirm a choice pick", async ({ page, 
 test("text question hint names Space", async ({ page, context }) => {
   await startGame(page);
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(page.locator(".host-card-hint")).toContainText("Пробел — показать ответ");
 });
 

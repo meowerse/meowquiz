@@ -3608,3 +3608,67 @@ html[data-verdict-bar="true"] .app {
 main.app[tabindex="-1"]:focus {
   outline: none;
 }
+
+/* Offline recovery guidance: the summary is a touch target like every other control. */
+[data-testid="offline-recovery"] summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+/* The tablist wrapper carries semantics only; tabs keep wrapping inside .theme-tabs. */
+.theme-tablist {
+  display: contents;
+}
+
+/* Phones: 6-10 themes cannot fit 44px tiles in 320px, so the board scrolls sideways inside
+   its own box (never the page). Tiles are focusable buttons, so the region stays keyboard-reachable. */
+@media (max-width: 560px) {
+  .board-screen
+    .board-grid:is(
+      [data-columns="6"],
+      [data-columns="7"],
+      [data-columns="8"],
+      [data-columns="9"],
+      [data-columns="10"]
+    ) {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-bottom: 4px;
+  }
+  .board-screen .board-grid[data-columns="6"] {
+    grid-template-columns: repeat(6, minmax(56px, 1fr));
+  }
+  .board-screen .board-grid[data-columns="7"] {
+    grid-template-columns: repeat(7, minmax(56px, 1fr));
+  }
+  .board-screen .board-grid[data-columns="8"] {
+    grid-template-columns: repeat(8, minmax(56px, 1fr));
+  }
+  .board-screen .board-grid[data-columns="9"] {
+    grid-template-columns: repeat(9, minmax(56px, 1fr));
+  }
+  .board-screen .board-grid[data-columns="10"] {
+    grid-template-columns: repeat(10, minmax(56px, 1fr));
+  }
+}
+
+/* Unbreakable long words (theme names, options) wrap instead of widening the page. */
+.toolbar-title-group,
+.option-text {
+  overflow-wrap: anywhere;
+}
+
+/* Phones: a long title must not squeeze the tiles under 44px; the page scrolls instead. */
+@media (max-width: 640px) {
+  .board-screen {
+    height: auto;
+    min-height: var(--app-vh);
+  }
+
+  .board-screen .board-grid {
+    flex: 1 0 auto;
+    grid-auto-rows: minmax(48px, 1fr);
+  }
+}

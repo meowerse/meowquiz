@@ -11,7 +11,7 @@ test("menu has no WCAG A/AA violations", async ({ page }) => {
 });
 
 test("viewer waiting screen has no WCAG A/AA violations", async ({ page }) => {
-  await page.goto("/viewer.html");
+  await page.goto("/viewer");
   await settled(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -35,7 +35,7 @@ test("board and question have no WCAG A/AA violations", async ({ page, context }
   expect(board.violations).toEqual([]);
 
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-board")).toBeVisible();
   await settled(viewer);
   const projector = await new AxeBuilder({ page: viewer })

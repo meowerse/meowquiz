@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, openMenu, settled, startGame, test } from "./fixtures";
+import { expect, openMenu, settled, startGame, test, TOUCH_MIN } from "./fixtures";
 
 const VIEWPORTS = [
   { width: 960, height: 540 },
@@ -25,7 +25,7 @@ for (const viewport of VIEWPORTS) {
       expect(noOverflow).toBe(true);
 
       const start = await page.getByTestId("start-game").boundingBox();
-      expect(start?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(start?.height ?? 0).toBeGreaterThanOrEqual(TOUCH_MIN);
 
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -46,7 +46,7 @@ test("board and question fit the minimum 960x540 viewport", async ({ page }) => 
   );
   expect(boardFits).toBe(true);
   const tile = await page.getByTestId("tile-0-0").boundingBox();
-  expect(tile?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(tile?.height ?? 0).toBeGreaterThanOrEqual(TOUCH_MIN);
 
   await page.getByTestId("tile-0-1").click();
   await expect(page.getByTestId("question-stage")).toBeVisible();

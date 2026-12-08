@@ -49,6 +49,19 @@ export function IconButton({
   );
 }
 
+/** Single-screen "presenter mode" switch: hides host-only chrome so the host's screen is the audience's. */
+export function PresenterButton({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+  return (
+    <IconButton
+      name={active ? "eyeOff" : "eye"}
+      label="Режим показа"
+      aria-pressed={active}
+      onClick={onToggle}
+      data-testid="presenter-toggle"
+    />
+  );
+}
+
 export function Eyebrow({ children }: { children: ReactNode }) {
   return <p className="eyebrow">{children}</p>;
 }

@@ -82,7 +82,7 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
   await page.getByRole("button", { name: "Готово" }).click();
 
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect
     .poll(() =>
       viewer.evaluate(() =>

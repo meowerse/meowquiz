@@ -19,9 +19,6 @@ export function Verdict({
   readOnly?: boolean;
 }) {
   const screen = useRef<HTMLElement>(null);
-  // Read during the first render: the child's autoFocus has not run yet at that point.
-  const opener = useRef<HTMLElement | null | undefined>(undefined);
-  if (opener.current === undefined) opener.current = document.activeElement as HTMLElement | null;
   // The latest callback without re-running the modal effect on every operator render.
   const continueRef = useRef(onContinue);
   continueRef.current = onContinue;
@@ -30,8 +27,8 @@ export function Verdict({
   useEffect(() => {
     if (readOnly) return undefined;
     // Modal behaviour for the operator's own window: nothing behind it can be reached
-    // while it is open, and focus returns to the opener if it still exists.
-    const previous = opener.current;
+    // while it is open. The opener (a verdict button of the question screen) is gone by the
+    // time this closes, so focus returns to the screen itself, never to a detached element.
     const behind = [...document.querySelectorAll<HTMLElement>(".app")];
     for (const element of behind) element.inert = true;
     const onKey = (event: KeyboardEvent): void => {
@@ -66,12 +63,9 @@ export function Verdict({
     return () => {
       globalThis.removeEventListener("keydown", onKey);
       for (const element of behind) element.inert = false;
-      // The opener if it is still in the document, else the board itself.
-      const target = previous?.isConnected
-        ? previous
-        : document.querySelector<HTMLElement>("main.app");
+      const target = document.querySelector<HTMLElement>("main.app");
       if (target) {
-        if (!target.matches("button, a, input, select, textarea, [tabindex]")) target.tabIndex = -1;
+        target.tabIndex = -1;
         target.focus({ preventScroll: true });
       }
     };
