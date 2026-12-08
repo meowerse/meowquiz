@@ -1,0 +1,119 @@
+import type { AuthSession } from "./auth";
+import { apiBase } from "./config";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function call<T>(
+  path: string,
+  init: { method?: string; headers?: Record<string, string>; body?: unknown } = {},
+): Promise<{ status: number; body: T }> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBase()}${path}`, {
+      method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+      headers: {
+        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        ...init.headers,
+      },
+      body: init.body === undefined ? null : JSON.stringify(init.body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "NETWORK");
+  }
+  const text = await response.text();
+  let body: unknown = {};
+  try {
+    body = text ? JSON.parse(text) : {};
+  } catch {
+    body = {};
+  }
+  if (!response.ok && response.status !== 202) {
+    const code = (body as { error?: unknown }).error;
+    throw new ApiError(response.status, typeof code === "string" ? code : "UNKNOWN");
+  }
+  return { status: response.status, body: body as T };
+}
+
+export interface DeviceCreds {
+  roomId: string;
+  deviceId: string;
+  token: string;
+}
+
+export async function createRoom(
+  auth: AuthSession,
+  quiz: unknown,
+  teams: string[],
+): Promise<DeviceCreds> {
+  return (await call<DeviceCreds>("/api/rooms", { headers: auth.headers(), body: { quiz, teams } }))
+    .body;
+}
+
+export async function ownedRooms(auth: AuthSession): Promise<string[]> {
+  return (await call<{ rooms: string[] }>("/api/rooms/mine", { headers: auth.headers() })).body
+    .rooms;
+}
+
+export async function recoverOwner(auth: AuthSession, roomId: string): Promise<DeviceCreds> {
+  return (
+    await call<DeviceCreds>(`/api/rooms/${encodeURIComponent(roomId)}/devices`, {
+      headers: auth.headers(true),
+      body: { confirmDisconnectOthers: true },
+    })
+  ).body;
+}
+
+export interface DisplayJoin extends DeviceCreds {
+  title: string;
+  hostLabel: string;
+}
+
+/** Flow B: redeem a viewer code. No account. */
+export async function joinWithCode(code: string): Promise<DisplayJoin> {
+  return (await call<DisplayJoin>("/api/join", { body: { code } })).body;
+}
+
+/** Flow A, display side: only the hash of the display's own token leaves the device. */
+export async function createPairing(
+  tokenHash: string,
+): Promise<{ code: string; secret: string; expiresAt: number }> {
+  return (
+    await call<{ code: string; secret: string; expiresAt: number }>("/api/pairings", {
+      body: { tokenHash },
+    })
+  ).body;
+}
+
+export async function pollPairing(
+  code: string,
+  secret: string,
+): Promise<Omit<DisplayJoin, "token"> | null> {
+  const { status, body } = await call<Omit<DisplayJoin, "token">>(
+    `/api/pairings/${encodeURIComponent(code)}`,
+    {
+      headers: { "x-pairing-secret": secret },
+    },
+  );
+  return status === 202 ? null : body;
+}
+
+/** Flow A, phone side: an owner/operator attaches the display that shows `code`. */
+export async function claimPairing(
+  auth: AuthSession,
+  code: string,
+  creds: DeviceCreds,
+): Promise<void> {
+  await call("/api/pairings/claim", {
+    headers: { ...auth.headers(), "x-device-token": creds.token },
+    body: { code, roomId: creds.roomId },
+  });
+}
