@@ -10,11 +10,11 @@ functional; the only copy is the label a host needs to act.
 
 ## Mark
 
-The mark is a cat head drawn as the letter **Q** (for Quiz): one ring, two
-ears that grow tangent out of it, and a short Q tail at the bottom right. One
-flat colour, one corner radius, no gradients; it keeps its silhouette at
-16 px. Source of truth: `design/logo/v2/final.svg`, built by
-`design/logo/v2/qcat.py`; exploration and the runner-up are in
+The mark is a bold question mark whose hook is a cat's head: two ears grow
+tangent out of the hook, the dot is round. One flat colour, one stroke weight,
+one tip radius, no gradients; at 16 px it reads as a bold "?" with ears.
+Source of truth: `design/logo/v2/final.svg`, built by
+`design/logo/v2/qmark.py`; the exploration is recorded in
 `design/logo/v2/NOTES.md`.
 
 | Token | Dark      | Light     |
@@ -65,10 +65,10 @@ Type: **Golos Text** (bundled). One accent, no gradients, no glow, no glass.
 
 ## Files
 
-- `public/favicon.svg` — mint Q-cat at 90% of the dark `#0B0C0F` rounded tile, sharp at 16–64 px.
+- `public/favicon.svg` — mint ?-cat at 90% of the dark `#0B0C0F` rounded tile, sharp at 16–64 px.
 - `public/icon-192.png`, `public/icon-512.png` — PWA icons, mark at 80% of the dark tile (maskable-safe).
 - `src-tauri/icons/icon.ico` — Windows icon, 16/24/32/48/64 (mark at 90%) and 128/256 (80%).
 - `src-tauri/icons/*.png` — same tile at 32 (90%), 128, 256 and 512 px (80%).
 - `assets/branding-catuser.png` — mark alone on transparent, 256 px.
-- `src/ui/icons.tsx` — `BrandMark`, inline SVG with the same path, coloured by `currentColor`.
+- `src/ui/icons.tsx` — `BrandMark`, inline SVG with the same paths, coloured by `currentColor`.
 - Rebuild all rasters with `design/logo/v2/export.sh` (rsvg-convert + ImageMagick).

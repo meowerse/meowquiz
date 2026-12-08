@@ -1,9 +1,11 @@
 # MeowQuiz mark v2: exploration notes
 
-Final: `final.svg` (Q-cat). Runner-up: `runner-up.svg` (?-cat).
-Construction source: `qcat.py` (writes `final.svg`), sheet: `render.sh`,
-raster export: `export.sh`. Sheet: `contact-sheet.png` (dark / light / app
-tile; 512, 128, 32, 16 and 16 at x6).
+Final: `final.svg`, a bold question mark whose hook is a cat head, round dot.
+Built by `qmark.py` (`python3 qmark.py` rewrites `final.svg`; pass
+`out.svg key=value ...` to try variants). Sheet: `render.sh` -> `contact-sheet.png`
+(dark / light / app tile at 512, 128, 32, 16 and 16 at x6). Rasters:
+`export.sh`. Concept files were removed once the owner chose; this file is the
+record.
 
 ## Why v1 failed
 
@@ -13,39 +15,46 @@ head, and a 16 px read of "green square with a smudge".
 
 ## Round 1: six directions
 
-- `a-mhead` M monogram, peaks as ears: reads as a house with an arched door. Killed.
-- `b-qcat` "?" whose hook carries ears: the clearest quiz+cat idea; ears thin, horn-like, lost at 16 px. Kept.
-- `c-face` minimal face in a head: competent but generic cat emoji, no quiz. Killed.
-- `d-bubble` circle head + ears + speech tail + small "?": three ideas, busy, tail clumsy. Killed.
-- `e-sitting` sitting cat curling into a "?": reads as "b"; noise at 16 px. Killed.
-- `f-qring` / `g-qeyes` ring "Q" with ears: strongest silhouette, but the round-capped tail on the 45 deg radius makes it a magnifying glass ("search"). Kept to fix.
+- M monogram, peaks as ears: read as a house with an arched door. Killed.
+- "?" whose hook carries ears: clearest quiz + cat idea; ears thin and horn-like. Kept.
+- minimal face in a head: competent but a generic cat emoji, no quiz. Killed.
+- circle head + ears + speech tail + small "?": three ideas at once, busy. Killed.
+- sitting cat curling into a "?": read as "b"; noise at 16 px. Killed.
+- ring "Q" with ears: strongest silhouette, but the round tail on the 45 deg radius made it a magnifying glass. Kept to fix.
 
-## Rounds 2-3: refine survivors
+## Rounds 2-6: refine both survivors
 
-- `b2`/`b3`/`b4`: wider ear bases stop the devil-horn read; at 16 px the 2-unit stem/dot gap fuses, the ears become a bump. Works large, weak small.
-- `f2`/`f4`/`f5`: tail moved to start inside the counter (letter, not handle). Still pasted ears: visible kink where triangles meet the ring.
-- `f3` cat-tail curl as the Q tail: cute, asymmetric, noise at 16 px. Killed.
-- `f6` butt-cut tail: tail vanishes at 16 px, reads as "o" with ears. Killed.
+- ?-cat: wider ear bases stopped the devil-horn read.
+- Q-cat: tail started inside the counter (a letter, not a handle); ears rebuilt
+  with the outer edge tangent to the head circle and a fixed apex angle, so
+  they grow out of the head with no kink, one tip radius everywhere. This
+  construction became the house method.
+- Killed on the way: double-tangent ears (head turns into a shield), cat-tail
+  Q (noise at 16 px), butt-cut tail (vanishes at 16 px).
 
-## Rounds 4-6: build the ears from the ring (`qcat.py`)
+## Rounds 7-9: owner picks the ?-cat
 
-- Double-tangent ears (q1-q5, files not kept): no kink, but the head becomes a shield/badge. Killed.
-- Outer ear edge tangent to the head circle, inner edge at a fixed 50 deg apex,
-  every convex corner the same radius (shape inset by 2, then fill + 4-unit
-  round stroke): ears grow out of the head (q6-q10, only q8 kept).
-- `q11` = q8 with a larger counter (Ri 12): clearer hole at 16 px. `q12`
-  (taller ears) and `q13` (steeper, longer tail) were heavier for no gain.
-- Final = q11 nudged up 0.5 for optical centre (bbox centre 31.9, 31.8).
+The owner chose the "?" with cat ears and a round dot (the round-6 sheet's
+runner-up). It was rebuilt with the tangent-ear method:
 
-## Why the final won
+- A sharp or soft triangular "nose" dot was tried; the owner prefers the round dot. Dropped.
+- Upright narrow ears (20 deg) and short ears read as nubs at 32 px. Ears set
+  wider (32 deg) and taller (1.52 x the head radius) with a 60 deg apex, which
+  also deepens and flattens the notch between them: they read as ears at 32 px,
+  like the owner's pick, without its kinks.
+- Hook radius 13.5 with an 11.5 stroke (before fitting): bold, and the hook's
+  counter stays open at 32 px.
+- Stem-to-dot gap 5.5 units: at 16 px (favicon, 90%) the dot stays a separate
+  pixel block. A bigger gap forced the glyph smaller and thinner.
+- Everything is fitted to y 2.5-61.5 of the 64 box, centred on x = 32.
 
-One idea: the cat's head is the letter Q of Quiz. One ring, two ears, one
-tail, one corner radius, one colour. It is the only concept whose outer
-silhouette (round head, two upright ears, a notch at bottom-right) still
-reads as a cat at 16 px, and it fills a square tile where the tall "?" leaves
-half of it empty.
+## Why it won
 
-Honest weakness: the quiz reading relies on "Q" for Quiz, which a viewer
-who does not know the name may not connect; the "?" runner-up is universal
-but does not survive 16 px. The tail can still evoke a search handle at a
-glance, softened by starting it inside the counter and keeping it short.
+One idea: the question mark is the cat. Quiz reads first (a "?" is
+universal), cat second. One colour, one stroke, one tip radius, no pasted
+parts.
+
+Honest weaknesses: the glyph is tall and narrow, so it fills only about half
+the width of a square tile; at 16 px the ears are 1-2 px bumps, legible as
+ears only because the "?" carries the read. The Q-cat had the stronger
+16 px silhouette but needed the name to read as "quiz".
