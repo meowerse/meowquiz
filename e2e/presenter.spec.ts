@@ -57,7 +57,7 @@ test("presenter mode never exposes the answer before reveal; a projector restore
 
   // A second window opens: the host needs the private cockpit, so presenter mode steps aside.
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(page.getByTestId("host-cockpit")).toBeVisible();
   await expect(page.getByTestId("presenter-toggle")).toHaveCount(0);
   await viewer.close();
@@ -69,7 +69,7 @@ test("the projector never gets the answer while a presenter-mode host has a ques
 }) => {
   await startGame(page);
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
   expect(await bodyHas(viewer, SECRET)).toBe(false);
   await viewer.close();

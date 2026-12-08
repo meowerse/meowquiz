@@ -142,7 +142,8 @@ export async function openViewer(options: ViewerOptions = {}): Promise<void> {
     browserViewer.focus();
     return;
   }
-  const url = new URL("viewer.html", globalThis.location.href);
+  // Dev (Vite) has no html_handling; production serves /viewer (Cloudflare drops ".html").
+  const url = new URL(import.meta.env.DEV ? "viewer.html" : "viewer", globalThis.location.href);
   const opened = globalThis.open(url.toString(), "meowquiz-viewer", "popup,width=1280,height=720");
   if (!opened) throw new Error("Браузер заблокировал окно зрителей — разрешите всплывающие окна");
   browserViewer = opened;

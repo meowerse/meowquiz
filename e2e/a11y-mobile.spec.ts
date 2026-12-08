@@ -72,7 +72,7 @@ test("projector view is axe clean at phone width", async ({ page, context }) => 
   await startGame(page);
   const viewer = await context.newPage();
   await viewer.setViewportSize({ width: 390, height: 844 });
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
   await axeClean(viewer, "viewer question");
 });

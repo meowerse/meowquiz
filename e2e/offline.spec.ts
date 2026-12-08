@@ -49,7 +49,7 @@ test("after one visit the app, projector, editor and saved data work offline", a
   await expect(page.getByTestId("question-stage")).toBeVisible();
 
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-root")).toBeVisible();
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
 
@@ -106,7 +106,7 @@ test("a new worker version waits, shows a menu notice and applies only on reques
   // Another MeowQuiz window is open (the projector): the update must refuse to swap under it.
   await page.evaluate(() => Object.assign(window, { mqMarker: 1 }));
   const projector = await context.newPage();
-  await projector.goto("/viewer.html");
+  await projector.goto("/viewer");
   await expect(projector.getByTestId("viewer-root")).toBeVisible();
   await page.getByTestId("update-apply").click();
   await expect(page.getByTestId("update-notice")).toContainText("Закройте остальные окна");

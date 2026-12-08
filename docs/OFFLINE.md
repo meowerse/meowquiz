@@ -1,7 +1,7 @@
 # Offline use (web build)
 
 After one visit, the hosted app works with no network: the operator window, the
-projector (`/viewer.html`), the editor and settings.
+projector (`/viewer`), the editor and settings.
 
 - `bun run build` ends with `tools/gen-sw.ts`, which writes `dist/sw.js` listing
   every built file (HTML, hashed chunks, font, icons, manifest) with its sha256,
@@ -11,7 +11,7 @@ projector (`/viewer.html`), the editor and settings.
   version keeps working) if any file is missing, redirected, or its bytes differ from
   the hash, for example during a deploy that serves a mix of two versions.
 - Requests are answered cache-first. `/`, `/index`, `/viewer`, `/viewer/` and
-  `/viewer.html` map to the precached HTML. Unknown paths, non-GET and cross-origin
+  `/viewer` map to the precached HTML. Unknown paths, non-GET and cross-origin
   requests go to the network.
 - Registered only in production web builds (not `vite dev`, not Tauri).
 
