@@ -15,7 +15,7 @@
     "check": "bun run tokens && bun run typecheck && vp check --deny-warnings && bun run guards",
     "gate": "bun run check && bun run test && bun run build && playwright test",
     "e2e": "playwright test",
-    "rooms:e2e": "ROOMS_E2E=1 bun test ./rooms/e2e.test.ts",
+    "rooms:e2e": "bun test ./rooms/e2e.test.ts",
     "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {

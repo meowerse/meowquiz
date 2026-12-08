@@ -273,11 +273,13 @@ app.get("/api/rooms/:id/ws", async (c) => {
 
 // ---- test-only introspection (ENVIRONMENT=test; the R-AUTH gate already ran) ----------------
 
-app.get("/api/debug/rooms/:id", async (c) => {
+app.all("/api/debug/rooms/:id/:op?", async (c) => {
   if (c.env.ENVIRONMENT !== "test") return c.json({ error: "NOT_FOUND" }, 404);
   const stub = roomStub(c.env, c.req.param("id"));
   if (!stub) return c.json(NOT_FOUND, 404);
-  return stub.fetch("https://room.internal/debug");
+  const op = c.req.param("op") ?? "";
+  if (!["", "expire", "probe-deleteall"].includes(op)) return c.json({ error: "NOT_FOUND" }, 404);
+  return stub.fetch(`https://room.internal/debug${op ? `-${op}` : ""}`);
 });
 
 app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));

@@ -28,6 +28,8 @@ export class Room {
   private readonly ctx: DurableObjectState;
   private readonly env: Env;
   private cached: RoomCore | null = null;
+  /** Changes whenever the constructor re-runs, i.e. after an eviction or hibernation wake. */
+  private readonly bootId = crypto.randomUUID();
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -120,7 +122,19 @@ export class Room {
           tables: tables ?? 0,
           alarm: await this.ctx.storage.getAlarm(),
           sockets: this.ctx.getWebSockets().length,
+          bootId: this.bootId,
         });
+      }
+      case "/debug-expire":
+        // Test hook (ENVIRONMENT=test only): fire the alarm soon instead of waiting 10 minutes.
+        await this.ctx.storage.setAlarm(Date.now() + 50);
+        return this.json({ ok: true });
+      case "/debug-probe-deleteall": {
+        // Test hook: does deleteAll() alone remove a pending alarm? (never calls deleteAlarm)
+        await this.ctx.storage.setAlarm(Date.now() + 3_600_000);
+        await this.ctx.storage.deleteAll();
+        this.cached = null;
+        return this.json({ alarmAfterDeleteAll: await this.ctx.storage.getAlarm() });
       }
       default:
         return this.upgrade(request);
