@@ -22,6 +22,8 @@ export const LIMITS = {
   idleMs: 12 * 3_600_000,
   hardMs: 24 * 3_600_000,
   closeDeleteMs: 10 * 60_000,
+  /** Command-log entries younger than this are never pruned (M6). */
+  replayMs: 3_600_000,
 } as const;
 
 export const ERROR_CODES = [
@@ -335,6 +337,8 @@ export const createRoomSchema = z.strictObject({
   teams: z.array(z.string().max(40)).max(5).default([]),
   appearance: appearanceSchema.optional(),
 });
+/** Owner recovery disconnects the owner's other devices: it must be asked for explicitly. */
+export const recoverBodySchema = z.strictObject({ confirmDisconnectOthers: z.literal(true) });
 export const codeBodySchema = z.strictObject({ code: z.string().regex(/^[2-9A-HJ-NP-Z]{8}$/) });
 /** The display generates its own device token and sends only the SHA-256 hex of it. */
 export const pairingBodySchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/) });

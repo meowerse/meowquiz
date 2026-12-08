@@ -16,6 +16,7 @@ const METHODS = new Set([
   "redeemFailed",
   "createRoomGate",
   "pairingGate",
+  "recoveryGate",
   "addOwner",
   "owned",
 ]);

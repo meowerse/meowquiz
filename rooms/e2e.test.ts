@@ -103,6 +103,9 @@ async function api(
   return { status: response.status, body, headers: response.headers };
 }
 
+const CONFIRM = { confirmDisconnectOthers: true };
+const FRESH = { "x-synthetic-fresh": "1" };
+
 interface Device {
   roomId: string;
   deviceId: string;
@@ -396,19 +399,36 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
         await api(`/api/rooms/${owner.roomId}/devices`, {
           sub: "mallory",
           method: "POST",
-          body: {},
+          body: CONFIRM,
+          headers: FRESH,
         })
       ).body["error"],
     ).toBe("FORBIDDEN");
-    const recovered = await api(`/api/rooms/${owner.roomId}/devices`, {
+    // No confirmation, or no fresh sign-in: nothing happens, the lost socket stays up.
+    const url = `/api/rooms/${owner.roomId}/devices`;
+    expect((await api(url, { sub: "judy", method: "POST", body: {}, headers: FRESH })).status).toBe(
+      400,
+    );
+    const stale = await api(url, { sub: "judy", method: "POST", body: CONFIRM });
+    expect([stale.status, stale.body["error"]]).toEqual([401, "FRESH_AUTH_REQUIRED"]);
+    const recovered = await api(url, {
       sub: "judy",
       method: "POST",
-      body: {},
+      body: CONFIRM,
+      headers: FRESH,
     });
     expect(recovered.status).toBe(200);
     expect((await lost.closed()).code).toBe(4001);
+    // 5 recoveries per hour per account: the 6th is limited (the first one is above).
+    let latest = recovered;
+    for (let i = 0; i < 4; i += 1) {
+      latest = await api(url, { sub: "judy", method: "POST", body: CONFIRM, headers: FRESH });
+      expect(latest.status).toBe(200);
+    }
+    const limited = await api(url, { sub: "judy", method: "POST", body: CONFIRM, headers: FRESH });
+    expect([limited.status, limited.headers.has("retry-after")]).toEqual([429, true]);
     expect((await api("/api/rooms/mine", { sub: "judy" })).body["rooms"]).toContain(owner.roomId);
-    const fresh = await Client.open({ ...owner, ...(recovered.body as unknown as Device) });
+    const fresh = await Client.open({ ...owner, ...(latest.body as unknown as Device) });
     const snap = await snapshot(fresh);
     expect(snap["operator"]).toEqual({ deviceId: null });
     fresh.send({ t: "takeover", id: crypto.randomUUID(), expectEpoch: snap["epoch"] });

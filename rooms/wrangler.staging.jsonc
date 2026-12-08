@@ -1,0 +1,31 @@
+{
+  // STAGING for the connected room. A separate Worker (own Durable Object namespaces, own data)
+  // that is never routed to the production hostname. workers.dev is allowed here so the owner can
+  // smoke-test; production keeps workers_dev:false and gets its route only when the owner decides.
+  // Deploy by hand: `wrangler deploy -c rooms/wrangler.staging.jsonc` (never from CI, see docs).
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "meowquiz-rooms-staging",
+  "main": "entry.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "vars": {
+    "ENVIRONMENT": "staging",
+    "ROOM_AUTH": "oidc",
+    // Verify at registration: the issuer must equal the `iss` Meowerse Auth signs.
+    "AUTH_ISSUER": "https://auth.alxnko.dev",
+    // The Auth worker's fixed resource audience (RESOURCE_AUD).
+    "AUTH_RESOURCE_AUD": "https://api.meow.alxnko.dev",
+    // Empty until the owner registers the OAuth client (docs/CONNECTED-OAUTH.md): empty = 503.
+    "AUTH_CLIENT_ID": "",
+    // Exact browser origins of the staging app; fill in after the first staging deploy.
+    "ALLOWED_ORIGINS": "",
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "REGISTRY", "class_name": "Registry" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Registry"] }],
+}

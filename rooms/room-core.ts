@@ -280,7 +280,7 @@ export class RoomCore {
         JSON.stringify(appearance),
         now,
       );
-      this.insertDevice(deviceId, "owner", sub, "Хост", sha256Hex(token), now);
+      this.insertDevice(deviceId, "owner", sub, "", sha256Hex(token), now);
     });
     return { ok: true, deviceId, token, alarmAt };
   }
@@ -322,13 +322,9 @@ export class RoomCore {
     const deviceId = newId();
     const token = tokenHash === undefined ? newToken() : "";
     const now = this.env.now();
-    const label =
-      role === "owner"
-        ? "Хост"
-        : role === "co_host"
-          ? "Соведущий"
-          : `Экран ${this.count("viewer") + 1}`;
-    this.insertDevice(deviceId, role, sub, label, tokenHash ?? sha256Hex(token), now);
+    // Labels are chosen by the owner; an empty one is rendered by each client in its own
+    // language. Server state never holds translated text.
+    this.insertDevice(deviceId, role, sub, "", tokenHash ?? sha256Hex(token), now);
     return { deviceId, token };
   }
 
@@ -355,7 +351,9 @@ export class RoomCore {
     return row;
   }
 
-  redeemViewer(code: string): Result<{ deviceId: string; token: string }> {
+  redeemViewer(
+    code: string,
+  ): Result<{ deviceId: string; token: string; title: string; hostLabel: string }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     if (this.room().status !== "active") return fail("ROOM_CLOSED");
     if (!this.takeCode(code, "viewer")) return fail("CODE_INVALID");
@@ -364,7 +362,7 @@ export class RoomCore {
       this.sql.exec("UPDATE codes SET uses=uses+1 WHERE code=?", code);
       return this.newDevice("viewer", null);
     });
-    return { ok: true, ...device };
+    return { ok: true, ...device, ...this.identity() };
   }
 
   redeemPrivileged(code: string, sub: string): Result<{ deviceId: string; token: string }> {
@@ -417,7 +415,11 @@ export class RoomCore {
    * ever stored. The caller's principal must be the device's account (a stolen device token
    * alone is not enough).
    */
-  pairViewer(callerToken: string, sub: string, tokenHash: string): Result<{ deviceId: string }> {
+  pairViewer(
+    callerToken: string,
+    sub: string,
+    tokenHash: string,
+  ): Result<{ deviceId: string; title: string; hostLabel: string }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     if (this.room().status !== "active") return fail("ROOM_CLOSED");
     const caller = this.authenticate(callerToken);
@@ -429,7 +431,21 @@ export class RoomCore {
     if (this.count("viewer") >= LIMITS.viewers) return fail("ROOM_FULL");
     if (this.one("SELECT 1 FROM devices WHERE token_hash=?", tokenHash)) return fail("INTERNAL");
     const { deviceId } = this.env.tx(() => this.newDevice("viewer", null, tokenHash));
-    return { ok: true, deviceId };
+    return { ok: true, deviceId, ...this.identity(caller.deviceId) };
+  }
+
+  /**
+   * What a display shows before it attaches (the display-side confirm step): the quiz title,
+   * which is public to every viewer anyway, and the host device's label (may be empty).
+   */
+  private identity(hostDeviceId?: string): { title: string; hostLabel: string } {
+    const title = (JSON.parse(this.room().quiz_json) as { title?: string }).title ?? "";
+    const host =
+      hostDeviceId ??
+      this.one<{ device_id: string }>(
+        "SELECT device_id FROM devices WHERE role='owner' AND revoked_at IS NULL ORDER BY created_at LIMIT 1",
+      )?.device_id;
+    return { title, hostLabel: (host ? this.device(host)?.label : "") ?? "" };
   }
 
   /** Expiry step one: refuse everything new synchronously, before any await. */
@@ -725,7 +741,13 @@ export class RoomCore {
       );
       const last = this.one<{ m: number }>("SELECT MAX(rowid) AS m FROM commands")?.m ?? 0;
       if (last % 64 === 0) {
-        this.sql.exec("DELETE FROM commands WHERE rowid <= ?", last - 256);
+        // M6: a log entry must outlive any retry. Prune by count AND age, so a burst of
+        // commands cannot evict the id of a still-retrying takeover or mint.
+        this.sql.exec(
+          "DELETE FROM commands WHERE rowid <= ? AND created_at < ?",
+          last - 256,
+          now - LIMITS.replayMs,
+        );
       }
     };
 

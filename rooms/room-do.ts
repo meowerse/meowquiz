@@ -9,6 +9,7 @@ import {
   type Result,
 } from "./room-core";
 import { expireRoom, spend, tryClose, trySend, type Budget } from "./sockets";
+import { metric } from "./metrics";
 import { TOKEN_PATTERN } from "./util";
 
 /** Socket attachment: small (well under 512 B) and re-validated on every frame. */
@@ -77,6 +78,7 @@ export class Room {
   }
 
   private result<T extends object>(result: Result<T>, status = 200): Response {
+    if (!result.ok && result.code === "ROOM_FULL") metric("room_full");
     if (result.ok) {
       const {
         ok: _ok,
@@ -302,6 +304,7 @@ export class Room {
         }
       }
       if (outcome.closeAll) {
+        metric("room_closed");
         const frame = this.core.closedFrame("closed");
         for (const ws of this.ctx.getWebSockets()) {
           trySend(ws, frame);
@@ -351,6 +354,7 @@ export class Room {
       return;
     }
     if (decision.action === "none") return;
+    metric("room_expired", { sockets: this.ctx.getWebSockets().length });
     await expireRoom({
       markClosed: () => this.core.markClosed(),
       closedFrame: (reason) => this.core.closedFrame(reason),

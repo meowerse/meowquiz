@@ -1,29 +1,316 @@
 import type { Env } from "./env";
 
 /**
- * R-AUTH. `ROOM_AUTH=synthetic` is honoured only when `ENVIRONMENT` is `dev` or `test`; any
- * other combination (including an unknown or missing environment) fails closed and the Worker
- * answers 503 on every request. The Auth SDK verifier arrives with batch E.
+ * R-AUTH. Two honoured modes, everything else fails closed (the Worker answers 503 on every
+ * request):
+ *
+ * - `ROOM_AUTH=synthetic`: only when `ENVIRONMENT` is `dev` or `test` (harness identities).
+ * - `ROOM_AUTH=oidc`: Meowerse Auth access tokens, verified offline against the issuer's JWKS.
+ *   Needs `AUTH_ISSUER` (https), `AUTH_CLIENT_ID` and `AUTH_RESOURCE_AUD`, otherwise 503.
+ *
+ * The OIDC verifier mirrors `@meowerse/auth` (private, unpublished workspace package with no
+ * access-token verifier): ES256 only, `kid` required, single-flight bounded JWKS cache, one
+ * forced refetch on an unknown `kid` (at most one per 30 s), 60 s clock skew. Access tokens are
+ * stateless here: a token revoked at the issuer stays usable for its 15 minute lifetime. That is
+ * acceptable because a principal is only needed to create a room, redeem a privileged code,
+ * claim a pairing and recover; running games use device tokens.
  */
+export class AuthUnavailableError extends Error {}
+
+export interface Principal {
+  /** The account id (`sub`). */
+  sub: string;
+}
+
 export type AuthMode =
-  | { ok: true; principal(request: Request): string | null }
+  | {
+      ok: true;
+      /** `null` = no or invalid credentials (401). Throws `AuthUnavailableError` when the issuer is unreachable (503). */
+      principal(request: Request): Promise<string | null>;
+      /** Owner recovery: the principal plus proof the account authenticated within the last five minutes. */
+      fresh(request: Request): Promise<string | null>;
+    }
   | { ok: false; reason: string };
 
-const SYNTHETIC_SUB = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export interface OidcConfig {
+  issuer: string;
+  clientId: string;
+  resourceAud: string;
+}
 
-export function resolveAuth(env: Pick<Env, "ENVIRONMENT" | "ROOM_AUTH">): AuthMode {
+export interface OidcDeps {
+  fetch?: typeof fetch;
+  /** Clock in ms. */
+  now?: () => number;
+}
+
+const SYNTHETIC_SUB = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SKEW_SECONDS = 60;
+const FORCED_REFETCH_MIN_MS = 30_000;
+const JWKS_TTL_MS = 3_600_000;
+const JWKS_MAX_KEYS = 20;
+export const FRESH_AUTH_SECONDS = 300;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function b64urlDecode(text: string): Uint8Array<ArrayBuffer> {
+  const padded = text.replaceAll("-", "+").replaceAll("_", "/");
+  const binary = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function b64urlEncode(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+// ---- JWKS ----------------------------------------------------------------------------------
+
+export interface JwksSource {
+  key(kid: string): Promise<JsonWebKey | null>;
+}
+
+const find = (keys: JsonWebKey[], kid: string): JsonWebKey | null =>
+  keys.find((k) => (k as { kid?: string }).kid === kid) ?? null;
+
+/** Single-flight, bounded JWKS cache. A failed fetch never replaces a good cache. */
+export function createJwksSource(issuer: string, deps: OidcDeps = {}): JwksSource {
+  const doFetch = deps.fetch ?? fetch;
+  const now = deps.now ?? Date.now;
+  let cache: { keys: JsonWebKey[]; fetchedAt: number } | null = null;
+  let inflight: Promise<JsonWebKey[]> | null = null;
+  let lastForcedAt: number | null = null;
+
+  function load(): Promise<JsonWebKey[]> {
+    inflight ??= (async () => {
+      await Promise.resolve(); // `finally` must run after `inflight` is assigned even if fetch throws at once
+      try {
+        const response = await doFetch(`${issuer}/jwks`);
+        if (!response.ok) throw new AuthUnavailableError("jwks status");
+        const body = (await response.json()) as { keys?: unknown };
+        if (!body || !Array.isArray(body.keys)) throw new AuthUnavailableError("jwks shape");
+        const keys = (body.keys as unknown[])
+          .filter(
+            (k): k is JsonWebKey =>
+              typeof k === "object" &&
+              k !== null &&
+              typeof (k as { kid?: unknown }).kid === "string" &&
+              (k as { kty?: unknown }).kty === "EC",
+          )
+          .slice(0, JWKS_MAX_KEYS);
+        if (keys.length === 0) throw new AuthUnavailableError("jwks empty");
+        cache = { keys, fetchedAt: now() };
+        return keys;
+      } catch (error) {
+        throw error instanceof AuthUnavailableError ? error : new AuthUnavailableError("jwks");
+      } finally {
+        inflight = null;
+      }
+    })();
+    return inflight;
+  }
+
+  return {
+    async key(kid) {
+      const fresh = cache !== null && now() - cache.fetchedAt < JWKS_TTL_MS;
+      const keys = fresh && cache ? cache.keys : await load();
+      const hit = find(keys, kid);
+      if (hit) return hit;
+      // Keys were fetched just now: a forced refetch cannot help.
+      if (!fresh) return null;
+      // Rotation: one forced refetch, joining an in-flight one, at most one per 30 s so a
+      // garbage `kid` cannot make this Worker hammer the issuer.
+      if (!inflight) {
+        if (lastForcedAt !== null && now() - lastForcedAt < FORCED_REFETCH_MIN_MS) return null;
+        lastForcedAt = now();
+      }
+      return find(await load(), kid);
+    },
+  };
+}
+
+// ---- JWT -----------------------------------------------------------------------------------
+
+type Claims = Record<string, unknown>;
+
+const object = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+async function verifyJwt(
+  token: string,
+  jwks: JwksSource,
+  typ: "at+jwt" | "JWT",
+  now: number,
+): Promise<Claims | null> {
+  const parts = token.split(".");
+  if (parts.length !== 3 || token.length > 4096) return null;
+  const [h, p, s] = parts as [string, string, string];
+  let header: Record<string, unknown>;
+  let payload: Claims;
+  try {
+    header = JSON.parse(decoder.decode(b64urlDecode(h))) as Record<string, unknown>;
+    payload = JSON.parse(decoder.decode(b64urlDecode(p))) as Claims;
+  } catch {
+    return null;
+  }
+  if (!object(header) || !object(payload)) return null;
+  // Pin the algorithm before touching any key: never trust the token to pick it.
+  if (header["alg"] !== "ES256" || header["typ"] !== typ || typeof header["kid"] !== "string") {
+    return null;
+  }
+  const jwk = await jwks.key(header["kid"]);
+  if (!jwk) return null;
+  try {
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    const ok = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      b64urlDecode(s),
+      encoder.encode(`${h}.${p}`),
+    );
+    if (!ok) return null;
+  } catch {
+    return null;
+  }
+  const exp = payload["exp"];
+  if (!num(exp) || now > exp + SKEW_SECONDS) return null;
+  const nbf = payload["nbf"];
+  if (nbf !== undefined && (!num(nbf) || now + SKEW_SECONDS < nbf)) return null;
+  const iat = payload["iat"];
+  if (iat !== undefined && (!num(iat) || iat > now + SKEW_SECONDS)) return null;
+  return payload;
+}
+
+const bearer = (request: Request): string => {
+  const header = request.headers.get("authorization") ?? "";
+  return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+};
+
+export function createOidcVerifier(
+  config: OidcConfig,
+  deps: OidcDeps = {},
+  source: JwksSource = createJwksSource(config.issuer, deps),
+): Extract<AuthMode, { ok: true }> {
+  const clock = (): number => Math.floor((deps.now ?? Date.now)() / 1000);
+
+  async function access(request: Request): Promise<{ sub: string; token: string } | null> {
+    const token = bearer(request);
+    if (!token) return null;
+    const claims = await verifyJwt(token, source, "at+jwt", clock());
+    // typ + token_use + the fixed resource audience (RFC 9068), then OUR client: the audience is
+    // shared by every Meowerse relying party, so without `client_id` a Meowsenger token would
+    // open rooms.
+    if (
+      !claims ||
+      claims["token_use"] !== "access" ||
+      claims["iss"] !== config.issuer ||
+      claims["aud"] !== config.resourceAud ||
+      claims["client_id"] !== config.clientId ||
+      typeof claims["sub"] !== "string" ||
+      claims["sub"] === "" ||
+      claims["sub"].length > 128
+    ) {
+      return null;
+    }
+    return { sub: claims["sub"], token };
+  }
+
+  return {
+    ok: true,
+    async principal(request) {
+      return (await access(request))?.sub ?? null;
+    },
+    async fresh(request) {
+      const at = await access(request);
+      const idToken = request.headers.get("x-id-token") ?? "";
+      if (!at || !idToken) return null;
+      const now = clock();
+      const claims = await verifyJwt(idToken, source, "JWT", now);
+      if (
+        !claims ||
+        claims["token_use"] !== "id" ||
+        claims["iss"] !== config.issuer ||
+        claims["aud"] !== config.clientId ||
+        (claims["azp"] !== undefined && claims["azp"] !== config.clientId) ||
+        claims["sub"] !== at.sub
+      ) {
+        return null;
+      }
+      const authTime = claims["auth_time"];
+      if (
+        typeof authTime !== "number" ||
+        !Number.isFinite(authTime) ||
+        authTime > now + SKEW_SECONDS ||
+        now - authTime > FRESH_AUTH_SECONDS
+      ) {
+        return null;
+      }
+      // The id_token must belong to THIS access token (OIDC at_hash: left half of SHA-256).
+      const digest = new Uint8Array(
+        await crypto.subtle.digest("SHA-256", encoder.encode(at.token)),
+      );
+      if (claims["at_hash"] !== b64urlEncode(digest.slice(0, 16))) return null;
+      return at.sub;
+    },
+  };
+}
+
+// ---- mode selection ------------------------------------------------------------------------
+
+const shared = new Map<string, JwksSource>();
+
+function sharedSource(issuer: string): JwksSource {
+  let source = shared.get(issuer);
+  if (!source) {
+    source = createJwksSource(issuer);
+    shared.set(issuer, source);
+  }
+  return source;
+}
+
+const ENVIRONMENTS = new Set(["dev", "test", "staging", "production"]);
+
+export function resolveAuth(
+  env: Pick<
+    Env,
+    "ENVIRONMENT" | "ROOM_AUTH" | "AUTH_ISSUER" | "AUTH_CLIENT_ID" | "AUTH_RESOURCE_AUD"
+  >,
+  deps?: OidcDeps,
+): AuthMode {
   const environment = env.ENVIRONMENT ?? "";
   if (env.ROOM_AUTH === "synthetic" && (environment === "dev" || environment === "test")) {
+    const principal = async (request: Request): Promise<string | null> => {
+      const header = request.headers.get("authorization") ?? "";
+      const sub = header.startsWith("Bearer synthetic:")
+        ? header.slice("Bearer synthetic:".length)
+        : "";
+      return SYNTHETIC_SUB.test(sub) ? sub : null;
+    };
     return {
       ok: true,
-      principal(request) {
-        const header = request.headers.get("authorization") ?? "";
-        const sub = header.startsWith("Bearer synthetic:")
-          ? header.slice("Bearer synthetic:".length)
-          : "";
-        return SYNTHETIC_SUB.test(sub) ? sub : null;
-      },
+      principal,
+      // Harness stand-in for "signed in again just now".
+      fresh: async (request) =>
+        request.headers.get("x-synthetic-fresh") === "1" ? principal(request) : null,
     };
+  }
+  if (env.ROOM_AUTH === "oidc" && ENVIRONMENTS.has(environment)) {
+    const issuer = (env.AUTH_ISSUER ?? "").replace(/\/$/, "");
+    const clientId = env.AUTH_CLIENT_ID ?? "";
+    const resourceAud = env.AUTH_RESOURCE_AUD ?? "";
+    if (!issuer.startsWith("https://") || !clientId || !resourceAud) {
+      return { ok: false, reason: "oidc auth is not configured" };
+    }
+    const config = { issuer, clientId, resourceAud };
+    return createOidcVerifier(config, deps ?? {}, deps ? undefined : sharedSource(issuer));
   }
   return { ok: false, reason: `auth mode unavailable for environment "${environment}"` };
 }
