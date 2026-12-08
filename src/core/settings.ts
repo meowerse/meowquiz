@@ -33,6 +33,8 @@ export interface Settings {
   uiScale: number;
   /** Seconds before the optional question countdown ends; 0 disables it. */
   timerSeconds: number;
+  /** Read-delay in seconds before the timer starts itself; 0 keeps the manual start. */
+  timerAutoDelay: number;
   /** Last operator window geometry; -1 x/y means "let the OS place it". */
   windowWidth: number;
   windowHeight: number;
@@ -65,6 +67,7 @@ export const DEFAULT_SETTINGS: Settings = {
   presenterScale: 1,
   uiScale: 1,
   timerSeconds: 0,
+  timerAutoDelay: 0,
   windowWidth: 1280,
   windowHeight: 720,
   windowX: -1,
@@ -201,6 +204,9 @@ export function normalizeSettings(raw: unknown): Settings {
       0,
       300,
     ),
+    timerAutoDelay: [3, 5, 10].includes(Number(input.timerAutoDelay))
+      ? Number(input.timerAutoDelay)
+      : 0,
     windowWidth: clamp(Math.round(windowSize[0]), 960, 7680),
     windowHeight: clamp(Math.round(windowSize[1]), 540, 4320),
     windowX: clamp(Math.round(windowPosition[0]), -16384, 16384),
@@ -226,6 +232,7 @@ export function serializeSettings(settings: Settings): string {
     schema: 1,
     teamCount: settings.teamCount,
     themeMode: settings.themeMode,
+    timerAutoDelay: settings.timerAutoDelay,
     timerSeconds: settings.timerSeconds,
     uiScale: settings.uiScale,
     windowHeight: settings.windowHeight,

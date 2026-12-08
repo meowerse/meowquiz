@@ -42,6 +42,7 @@ export function createSessionView(
     reducedMotion,
     timerDuration: session.timerDuration,
     timerEndsAt: session.timerDeadline,
+    timerStartsAt: session.timerStartsAt,
     timerRemaining: session.timerRemaining(now),
     timerRunning: session.timerRunning && session.timerRemaining(now) > 0,
     verdict,

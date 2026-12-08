@@ -147,6 +147,11 @@ function ViewerResults({ view }: { view: SessionView }) {
  * The projector's only chrome: a fullscreen toggle that fades away unless the
  * mouse is over the window or the button has keyboard focus.
  */
+/** New user-visible projector copy, kept in one place for translation. */
+const VIEWER_TEXT = {
+  timerWaiting: (seconds: number) => `Ожидание · ${seconds} с`,
+};
+
 function FullscreenControl() {
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -186,15 +191,18 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
   const [, setTick] = useState(0);
-  const timerActive = Boolean(
-    view?.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now(),
+  const timerWaiting = Boolean(
+    view && !view.timerRunning && typeof view.timerStartsAt === "number" && view.timerDuration > 0,
   );
+  const timerActive =
+    timerWaiting ||
+    Boolean(view?.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now());
 
   useEffect(() => {
     if (!timerActive) return undefined;
     const timer = globalThis.setInterval(() => setTick((value) => value + 1), 250);
     return () => globalThis.clearInterval(timer);
-  }, [timerActive, view?.timerEndsAt]);
+  }, [timerActive, view?.timerEndsAt, view?.timerStartsAt]);
 
   const timerRemaining = view
     ? Math.max(
@@ -207,6 +215,10 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
         ),
       )
     : 0;
+
+  const waitSeconds = Math.max(1, Math.ceil(((view?.timerStartsAt ?? 0) - Date.now()) / 1000));
+  // Last seconds of a running countdown: size and a ring, never colour alone.
+  const timerUrgent = Boolean(view?.timerRunning) && timerRemaining > 0 && timerRemaining <= 5000;
 
   useEffect(() => {
     if (!view) return;
@@ -297,11 +309,23 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
                 <span
                   className={`timer-chip viewer-timer tabular ${
                     timerRemaining <= 0 ? "is-finished" : ""
-                  }`.trim()}
+                  } ${timerWaiting ? "is-waiting" : ""} ${timerUrgent ? "is-urgent" : ""}`
+                    .replace(/\s+/g, " ")
+                    .trim()}
                   data-testid="viewer-timer"
+                  data-timer-state={
+                    timerWaiting
+                      ? "waiting"
+                      : timerUrgent
+                        ? "urgent"
+                        : timerRemaining <= 0
+                          ? "done"
+                          : "idle"
+                  }
                 >
                   <Icon name="timer" size={16} />
                   {clockLabel(timerRemaining)}
+                  {timerWaiting ? <span>{VIEWER_TEXT.timerWaiting(waitSeconds)}</span> : null}
                 </span>
               ) : null}
               <div className="turn-chip">

@@ -3672,3 +3672,54 @@ main.app[tabindex="-1"]:focus {
     grid-auto-rows: minmax(48px, 1fr);
   }
 }
+
+/* ------------------------------------------ gameplay UX: timer + saved game */
+
+.resume-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.resume-actions .button {
+  min-height: 44px;
+}
+
+@media (max-width: 640px) {
+  .resume-block {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .resume-actions {
+    justify-content: stretch;
+  }
+
+  .resume-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+.timer-chip.is-waiting {
+  border-style: dashed;
+}
+
+.viewer .viewer-timer.is-waiting {
+  border-style: dashed;
+}
+
+.viewer .viewer-timer.is-urgent {
+  border-width: 4px;
+  border-color: var(--danger);
+  font-size: calc(clamp(44px, 4.2vw, 72px) * var(--presenter-scale, 1));
+  animation: timer-urgent 1s ease-in-out infinite;
+}
+
+@keyframes timer-urgent {
+  50% {
+    transform: scale(1.06);
+  }
+}
