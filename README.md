@@ -39,6 +39,10 @@ desktop/browser UI problem, not a game-engine problem.
   launch — flat array/dict quizzes, legacy settings, images — rewritten as
   canonical schema 2 with the originals archived, never overwritten. On desktop
   the same import also finds Godot's `user://justgame` tree automatically.
+- **Single-screen presenter mode**: without a projector, the «Режим показа» switch
+  (eye icon, remembered per device) hides the host toolbar so the host's screen is
+  the audience's. It steps aside when a projector connects, never shows notes, and
+  never changes what is revealed. Reveal, verdict and timer controls stay.
 - **Offline**: no CDN, no analytics, no remote requests; bundled Golos Text and
   a strict CSP served by the E2E server.
 - **Accessibility**: 44 px targets, 2 px focus rings, WCAG AA tokens, axe-clean
@@ -86,6 +90,7 @@ bun run check    # tokens + formatting + lint + types + guards
 bun run test     # pure unit tests (bun test)
 bun run e2e      # Playwright (build first)
 bun run gate     # check + test + build + e2e
+bun run e2e:webkit  # WebKit smoke in the official Playwright container (docker/podman; installs nothing on the host)
 ```
 
 Desktop:
