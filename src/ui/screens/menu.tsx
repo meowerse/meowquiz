@@ -19,6 +19,22 @@ import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
 
+/** One calm line on whether the browser may evict this site's data (web only). */
+function PersistNotice() {
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setPersisted, () => undefined);
+  }, []);
+  if (persisted === null) return null;
+  return (
+    <p className="field-hint" data-testid="persist-notice">
+      {persisted
+        ? "Данные защищены от очистки браузером"
+        : "Браузер может очистить данные этого сайта — скачайте резервную копию"}
+    </p>
+  );
+}
+
 function Segmented<T extends string>({
   value,
   options,
@@ -656,6 +672,7 @@ export function SettingsDialog({
                 Резервная копия содержит все наборы, картинки, фон, настройки и сохранённую игру. Её
                 можно перенести на другой компьютер или флешку.
               </p>
+              {native ? null : <PersistNotice />}
               <div className="settings-data-actions">
                 <Button
                   variant="ghost"
