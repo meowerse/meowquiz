@@ -226,7 +226,11 @@ test("without a projector the verdict fills this window and can be undone", asyn
   const viewport = page.viewportSize();
   expect(box?.width ?? 0).toBeGreaterThanOrEqual((viewport?.width ?? 1) - 1);
   expect(box?.height ?? 0).toBeGreaterThanOrEqual((viewport?.height ?? 1) - 1);
-  await screen.getByRole("button", { name: "Отменить" }).click();
+  // Modal: the board behind is unreachable, and Enter on a focused Отменить undoes
+  // (it must not fall through to the global "continue" shortcut).
+  await expect(page.locator(".app").first()).toHaveJSProperty("inert", true);
+  await screen.getByRole("button", { name: "Отменить" }).focus();
+  await page.keyboard.press("Enter");
   await expect(screen).toHaveCount(0);
   await page.getByTestId("tile-0-1").click();
   await expect(page.getByTestId("question-stage")).toBeVisible();

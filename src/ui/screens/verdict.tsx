@@ -19,22 +19,38 @@ export function Verdict({
   readOnly?: boolean;
 }) {
   const tone = verdict.correct ? "is-correct" : "is-wrong";
-  const Tag = readOnly ? "section" : "main";
 
   useEffect(() => {
     if (readOnly) return undefined;
+    // Modal behaviour for the operator's own window: nothing behind it can be reached
+    // while it is open, and focus returns to where it was.
+    const previous = document.activeElement as HTMLElement | null;
+    const behind = [...document.querySelectorAll<HTMLElement>(".app")];
+    for (const element of behind) element.inert = true;
     const onKey = (event: KeyboardEvent): void => {
+      // A held key must not dismiss a verdict that just appeared, and a focused
+      // button (Отменить, Дальше) keeps its own Enter/Space activation.
+      if (
+        event.repeat ||
+        (event.target as HTMLElement | null)?.closest("button, a, [role='button']")
+      )
+        return;
       if (event.key === " " || event.key === "Enter" || event.key === "Escape") {
         event.preventDefault();
         onContinue?.();
       }
     };
     globalThis.addEventListener("keydown", onKey);
-    return () => globalThis.removeEventListener("keydown", onKey);
+    return () => {
+      globalThis.removeEventListener("keydown", onKey);
+      for (const element of behind) element.inert = false;
+      if (previous?.isConnected) previous.focus();
+    };
   }, [onContinue, readOnly]);
 
   return (
-    <Tag
+    <section
+      {...(readOnly ? {} : { role: "dialog", "aria-modal": true })}
       className={`verdict-screen ${tone} ${readOnly ? "is-embedded" : ""}`.trim()}
       data-testid="verdict-screen"
       data-verdict={verdict.correct ? "correct" : "wrong"}
@@ -58,7 +74,7 @@ export function Verdict({
           </Button>
         </div>
       )}
-    </Tag>
+    </section>
   );
 }
 
