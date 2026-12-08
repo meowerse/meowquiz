@@ -27,6 +27,7 @@ import {
   toggleViewer,
 } from "../services/shell";
 import { HostLink } from "../sync/host";
+import { useHostLock } from "../sync/lock";
 import { Notice } from "./components";
 import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
@@ -54,7 +55,29 @@ function messageOf(error: unknown): string {
 
 type NoticeState = { message: string; tone: "info" | "success" | "danger" } | null;
 
+/** Only the tab holding the host lock may host, publish or persist. */
 export function OperatorApp({ storage }: { storage: StorageAdapter }) {
+  const lock = useHostLock();
+  if (lock === "held") return <HostApp storage={storage} />;
+  if (lock === "pending") return null;
+  return (
+    <main className="app app-loading" data-testid="host-other-tab">
+      <BrandMark size={34} />
+      <span className="brand-name">Уже открыто в другой вкладке</span>
+      <p>Закройте эту вкладку или другую: игру ведёт только одна.</p>
+    </main>
+  );
+}
+
+function HostApp({ storage }: { storage: StorageAdapter }) {
+  // A bfcache-restored page keeps the lock but its HostLink is dead.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent): void => {
+      if (event.persisted) location.reload();
+    };
+    globalThis.addEventListener("pageshow", onShow);
+    return () => globalThis.removeEventListener("pageshow", onShow);
+  }, []);
   const [library] = useState(() => new QuizLibrary(storage));
   const [ready, setReady] = useState(false);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);

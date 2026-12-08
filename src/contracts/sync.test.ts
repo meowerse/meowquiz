@@ -99,3 +99,15 @@ describe("sync guard", () => {
     expect(shouldApply(0, { type: "hello", version: 1 })).toBe(false);
   });
 });
+
+describe("viewer host addressing", () => {
+  test("viewer messages may carry a string host id", () => {
+    expect(isSyncMessage({ type: "viewer-ping", version: SYNC_PROTOCOL_VERSION })).toBe(true);
+    expect(
+      isSyncMessage({ type: "viewer-ping", version: SYNC_PROTOCOL_VERSION, hostId: "h" }),
+    ).toBe(true);
+    expect(isSyncMessage({ type: "viewer-bye", version: SYNC_PROTOCOL_VERSION, hostId: 1 })).toBe(
+      false,
+    );
+  });
+});
