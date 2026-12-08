@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 
-const root = normalize(join(import.meta.dir, "../dist"));
+// DIST_DIR lets the update e2e serve a build it swaps at runtime.
+const root = normalize(process.env.DIST_DIR ?? join(import.meta.dir, "../dist"));
 const headersFile = join(import.meta.dir, "../public/_headers");
 const port = Number(process.env.PORT ?? "4173");
 

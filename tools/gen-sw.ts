@@ -125,19 +125,22 @@ self.addEventListener("activate", (event) => {
 `;
 }
 
-if (import.meta.main) {
-  const dist = join(import.meta.dir, "../dist");
-  if (process.argv.includes("--kill")) {
+/** Writes dist/sw.js for the build in `dist`; returns the log line. */
+export function writeWorker(dist: string, kill = false): string {
+  if (kill) {
     writeFileSync(join(dist, "sw.js"), renderKillWorker());
-    console.log("sw.js: kill switch written");
-  } else {
-    const paths = listFiles(dist);
-    const files = paths.map((path) => ({ path, bytes: readFileSync(join(dist, path)) }));
-    const hashes = Object.fromEntries(files.map((f) => [f.path, sha256(f.bytes)]));
-    const headersPath = join(dist, "_headers");
-    const headers = existsSync(headersPath) ? readFileSync(headersPath) : new Uint8Array();
-    const version = versionOf(files, headers, renderWorker(hashes, ""));
-    writeFileSync(join(dist, "sw.js"), renderWorker(hashes, version));
-    console.log(`sw.js: meowquiz-${version}, ${paths.length} files precached`);
+    return "sw.js: kill switch written";
   }
+  const paths = listFiles(dist);
+  const files = paths.map((path) => ({ path, bytes: readFileSync(join(dist, path)) }));
+  const hashes = Object.fromEntries(files.map((f) => [f.path, sha256(f.bytes)]));
+  const headersPath = join(dist, "_headers");
+  const headers = existsSync(headersPath) ? readFileSync(headersPath) : new Uint8Array();
+  const version = versionOf(files, headers, renderWorker(hashes, ""));
+  writeFileSync(join(dist, "sw.js"), renderWorker(hashes, version));
+  return `sw.js: meowquiz-${version}, ${paths.length} files precached`;
+}
+
+if (import.meta.main) {
+  console.log(writeWorker(join(import.meta.dir, "../dist"), process.argv.includes("--kill")));
 }
