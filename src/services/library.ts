@@ -46,7 +46,7 @@ async function copyTree(storage: StorageAdapter, from: string, to: string): Prom
 }
 
 export class QuizLibrary {
-  private demo: Promise<void> | null = null;
+  private demo: Promise<QuizSummary[]> | null = null;
   private readonly storage: StorageAdapter;
 
   constructor(storage: StorageAdapter) {
@@ -213,11 +213,18 @@ export class QuizLibrary {
     return saved.id;
   }
 
-  /** First launch ships one playable set so the app is usable immediately. */
-  async ensureDemo(): Promise<void> {
+  /**
+   * First launch ships one playable set so the app is usable immediately.
+   * Returns the library listing so startup does not read every quiz twice; the
+   * result is the listing at first call, not kept up to date.
+   */
+  async ensureDemo(): Promise<QuizSummary[]> {
     this.demo ??= (async () => {
-      if ((await this.list()).length === 0) await this.save(createDemoQuiz());
+      const existing = await this.list();
+      if (existing.length > 0) return existing;
+      await this.save(createDemoQuiz());
+      return this.list();
     })();
-    await this.demo;
+    return this.demo;
   }
 }

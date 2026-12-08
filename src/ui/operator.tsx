@@ -95,8 +95,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         // means the built-in demo is not created at all.
         const godot = await importGodotUserData();
         const migration = await migrateLegacyData(storage);
-        await library.ensureDemo();
-        const [list, workspace] = await Promise.all([library.list(), loadWorkspace(storage)]);
+        const [list, workspace] = await Promise.all([library.ensureDemo(), loadWorkspace(storage)]);
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);

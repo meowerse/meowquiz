@@ -31,8 +31,9 @@ describe("path guard", () => {
 describe("quiz library", () => {
   test("first launch seeds one playable demo", async () => {
     const library = new QuizLibrary(new MemoryStorage());
+    const first = await library.ensureDemo();
     await library.ensureDemo();
-    await library.ensureDemo();
+    expect(first).toHaveLength(1);
     const list = await library.list();
     expect(list).toHaveLength(1);
     expect(list[0]?.playable).toBe(true);
