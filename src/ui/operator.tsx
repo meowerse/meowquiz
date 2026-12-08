@@ -532,6 +532,22 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   };
   openProjectorRef.current = openProjector;
 
+  const openConnect = async (intent: SignInIntent | "failed" | null = null): Promise<void> => {
+    const id = intent && intent !== "failed" ? (intent.quizId ?? selectedId) : selectedId;
+    setConnect({ quiz: id ? await library.load(id) : null, intent });
+    setScreen("connect");
+  };
+
+  // Back from Meowerse sign-in: finish it (the only network use at startup, and only when we
+  // started a sign-in ourselves) and reopen the connect screen.
+  useEffect(() => {
+    if (!isSignInReturn()) return;
+    void import("../sync/connected/auth").then(async ({ completeSignIn }) => {
+      const outcome = await completeSignIn();
+      if (outcome) await openConnect(outcome);
+    });
+  }, []);
+
   if (!ready) {
     return (
       <main className="app app-loading">
@@ -548,22 +564,6 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     setPresenterPref(next);
     writePresenter(next);
   };
-
-  const openConnect = async (intent: SignInIntent | "failed" | null = null): Promise<void> => {
-    const id = intent && intent !== "failed" ? (intent.quizId ?? selectedId) : selectedId;
-    setConnect({ quiz: id ? await library.load(id) : null, intent });
-    setScreen("connect");
-  };
-
-  // Back from Meowerse sign-in: finish it (the only network use at startup, and only when we
-  // started a sign-in ourselves) and reopen the connect screen.
-  useEffect(() => {
-    if (!isSignInReturn()) return;
-    void import("../sync/connected/auth").then(async ({ completeSignIn }) => {
-      const outcome = await completeSignIn();
-      if (outcome) await openConnect(outcome);
-    });
-  }, []);
 
   return (
     <ServicesProvider storage={storage}>

@@ -23,6 +23,14 @@ interface Attachment {
 
 const MAX_SOCKETS_PER_DEVICE = 3;
 
+function isResume(message: string): boolean {
+  try {
+    return (JSON.parse(message) as { t?: unknown }).t === "resume";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One Room Durable Object (`newUniqueId()`). No `setTimeout`/`setInterval` (they block
  * hibernation) and no `await` between a read and its write: every handler is synchronous in
@@ -250,6 +258,8 @@ export class Room {
       }
     }
     this.apply(ws, outcome);
+    // A device (re)connecting changes who is online: tell the hosts, so their display list is live.
+    if (isResume(message)) this.pushPriv();
     if (outcome.alarmAt !== undefined) await this.ctx.storage.setAlarm(outcome.alarmAt);
     if (outcome.registry?.some((op) => op.op === "closeRoom")) {
       await this.registry(outcome.registry.filter((op) => op.op === "closeRoom"));
@@ -259,6 +269,21 @@ export class Room {
   webSocketClose(ws: WebSocket, code: number): void {
     // Echo the close so the runtime releases the socket (1005/1006 are not valid to send).
     ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
+    if (ws.deserializeAttachment() !== null) this.pushPriv();
+  }
+
+  /** Fresh privileged state (device presence) to every host socket; per-socket guarded. */
+  private pushPriv(): void {
+    if (!this.core.isLive()) return;
+    for (const ws of this.sockets("role:priv")) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att) continue;
+      try {
+        trySend(ws, this.core.privState(att.deviceId));
+      } catch (error) {
+        this.fail(ws, error);
+      }
+    }
   }
 
   webSocketError(ws: WebSocket): void {

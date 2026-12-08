@@ -7,6 +7,9 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
   plugins: [react()],
+  // Synthetic sign-in exists only in the connected e2e build (tools/build-connected.ts); a literal
+  // `false` lets the minifier delete it, and tools/check-no-synthetic.ts proves it per build.
+  define: { __MQ_SYNTHETIC__: JSON.stringify(process.env["VITE_MQ_SYNTHETIC"] === "1") },
   build: {
     rollupOptions: {
       input: {

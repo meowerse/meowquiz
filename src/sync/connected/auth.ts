@@ -1,4 +1,4 @@
-import { OIDC, SYNTHETIC } from "./config";
+import { OIDC } from "./config";
 import { TX_KEY } from "./return";
 
 /**
@@ -53,14 +53,14 @@ function make(sub: string, accessToken: string, idToken: string | null): AuthSes
     headers: (fresh = false) => ({
       authorization: `Bearer ${accessToken}`,
       ...(fresh && idToken ? { "x-id-token": idToken } : {}),
-      ...(fresh && SYNTHETIC ? { "x-synthetic-fresh": "1" } : {}),
+      ...(fresh && __MQ_SYNTHETIC__ ? { "x-synthetic-fresh": "1" } : {}),
     }),
   };
 }
 
 /** Test-build only: folded away (with its caller) in a normal build. */
 export function signInSynthetic(sub: string): AuthSession {
-  if (!SYNTHETIC) throw new Error("synthetic sign-in is not available");
+  if (!__MQ_SYNTHETIC__) throw new Error("synthetic sign-in is not available");
   session = make(sub, `synthetic:${sub}`, null);
   return session;
 }

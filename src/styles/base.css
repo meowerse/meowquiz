@@ -4004,3 +4004,11 @@ main.app[tabindex="-1"]:focus {
   font-weight: 700;
   text-align: center;
 }
+
+.display-escape {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 40;
+  transform: translateX(-50%);
+}

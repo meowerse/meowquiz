@@ -322,5 +322,20 @@ function Attached({ creds, onForget }: { creds: Creds; onForget: () => void }) {
       </main>
     );
   }
-  return <ViewerStage view={snap.view} stale={snap.link !== "live" && snap.view !== null} />;
+  return (
+    <>
+      <ViewerStage view={snap.view} stale={snap.link !== "live" && snap.view !== null} />
+      {/* Never reached the room (dead or wrong room after a reload): offer a way out. */}
+      {snap.view === null && snap.link === "stale" ? (
+        <button
+          type="button"
+          className="button button-ghost display-escape"
+          data-testid="display-again"
+          onClick={onForget}
+        >
+          {t("display.again")}
+        </button>
+      ) : null}
+    </>
+  );
 }

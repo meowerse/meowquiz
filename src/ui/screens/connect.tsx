@@ -19,7 +19,7 @@ import {
   type AuthSession,
   type SignInIntent,
 } from "../../sync/connected/auth";
-import { hostAvailable, SYNTHETIC, wsUrl } from "../../sync/connected/config";
+import { hostAvailable, wsUrl } from "../../sync/connected/config";
 import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
 import type { GameCommand } from "../../core/commands";
 import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
@@ -138,7 +138,7 @@ export default function ConnectScreen({
 
   const signIn = (fresh: boolean, base: SignInIntent): void => {
     const next = { ...base, ...(quiz ? { quizId: quiz.id } : {}) };
-    if (SYNTHETIC) {
+    if (__MQ_SYNTHETIC__) {
       setAuth(signInSynthetic(localStorage.getItem("mq:synthetic-sub") ?? "tester"));
       if (next.after === "recover" && next.roomId) setRecoverRoom(next.roomId);
       return;
