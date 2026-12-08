@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /** Storage boundary. UI never touches the filesystem; it uses this adapter. */
 
 export interface StorageInfo {
@@ -39,12 +40,12 @@ export const DATA_LAYOUT = {
 export function assertSafePath(path: string): string {
   const normalised = path.replace(/\\/g, "/").trim();
   if (!normalised || normalised.startsWith("/") || /^[A-Za-z]:/.test(normalised)) {
-    throw new Error(`недопустимый путь: ${path}`);
+    throw new Error(t("err.invalidPath", { path }));
   }
   const segments = normalised.split("/");
   for (const segment of segments) {
     if (!segment || segment === "." || segment === "..") {
-      throw new Error(`недопустимый путь: ${path}`);
+      throw new Error(t("err.invalidPath", { path }));
     }
   }
   return segments.join("/");

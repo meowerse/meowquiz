@@ -1,9 +1,14 @@
 import type { GameSession } from "../../core/session";
 import { Button, IconButton, PresenterButton, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
+import { t } from "../../i18n";
 
 /** New user-visible copy, kept in one place for translation. */
-const BOARD_TEXT = { undo: "Отменить ответ" };
+const BOARD_TEXT = {
+  get undo() {
+    return t("board.undoAnswer");
+  },
+};
 
 export function Board({
   session,
@@ -56,7 +61,10 @@ export function Board({
             disabled={answered}
             onClick={() => onOpen(themeIndex, questionIndex)}
             data-testid={`tile-${themeIndex}-${questionIndex}`}
-            aria-label={`${theme.name}, вопрос за ${(questionIndex + 1) * 100}`}
+            aria-label={t("board.tileLabel", {
+              name: theme.name,
+              questionIndex: (questionIndex + 1) * 100,
+            })}
           >
             <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
             {answered ? (
@@ -81,7 +89,7 @@ export function Board({
       ) : (
         <header className="toolbar">
           <Button variant="ghost" icon="back" onClick={onMenu}>
-            Меню
+            {t("board.menu")}
           </Button>
           <div className="toolbar-title-group">
             <span className="toolbar-title">{session.quiz.title}</span>
@@ -91,7 +99,7 @@ export function Board({
             {viewerConnected ? (
               <span className="viewer-status is-live" data-testid="viewer-status">
                 <span className="live-dot" aria-hidden="true" />
-                Проектор подключён
+                {t("board.projectorLive")}
               </span>
             ) : null}
           </div>
@@ -101,10 +109,10 @@ export function Board({
                 {BOARD_TEXT.undo}
               </Button>
             ) : null}
-            <IconButton name="users" label="Изменить счёт" onClick={onScores} />
-            <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
-            <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
-            <IconButton name="settings" label="Настройки" onClick={onSettings} />
+            <IconButton name="users" label={t("board.editScores")} onClick={onScores} />
+            <IconButton name="monitor" label={t("ui.projector")} onClick={onOpenViewer} />
+            <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />
+            <IconButton name="settings" label={t("ui.settings")} onClick={onSettings} />
             <PresenterButton active={false} onToggle={onPresenter} />
           </div>
         </header>
@@ -120,8 +128,12 @@ export function Board({
       </div>
 
       {viewerConnected ? (
-        <aside className="host-rail" data-testid="host-rail" aria-label="Ход и счёт команд">
-          <span className="host-rail-label">Ход и счёт</span>
+        <aside
+          className="host-rail"
+          data-testid="host-rail"
+          aria-label={t("board.turnAndScoreLong")}
+        >
+          <span className="host-rail-label">{t("board.turnAndScore")}</span>
           {session.teams.map((team, index) => (
             <div
               key={`${team.name}-${index}`}
@@ -132,7 +144,7 @@ export function Board({
                 className="host-team-pick"
                 onClick={() => onSetTurn?.(index)}
                 aria-pressed={index === session.currentTeamIndex}
-                aria-label={`Передать ход: ${team.name}`}
+                aria-label={t("board.passTurn", { name: team.name })}
               >
                 <TeamDot colorIndex={team.colorIndex} />
                 <span className="host-team-name">{team.name}</span>
@@ -144,7 +156,7 @@ export function Board({
                     type="button"
                     className="mini-button"
                     onClick={() => onAdjustScore(index, -100)}
-                    aria-label={`Снять 100 у ${team.name}`}
+                    aria-label={t("board.minus100", { name: team.name })}
                   >
                     −100
                   </button>
@@ -152,7 +164,7 @@ export function Board({
                     type="button"
                     className="mini-button"
                     onClick={() => onAdjustScore(index, 100)}
-                    aria-label={`Добавить 100: ${team.name}`}
+                    aria-label={t("board.plus100", { name: team.name })}
                   >
                     +100
                   </button>
@@ -166,7 +178,7 @@ export function Board({
       {viewerConnected ? null : (
         <footer className="board-footer">
           <div className="turn-chip">
-            <span className="turn-label">Ход</span>
+            <span className="turn-label">{t("board.turn")}</span>
             {session.currentTeam ? (
               <>
                 <TeamDot colorIndex={session.currentTeam.colorIndex} />

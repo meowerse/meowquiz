@@ -12,6 +12,7 @@ import type { Team } from "../contracts/session";
 import { parseRichText } from "../core/rich-text";
 import { readMediaBlob } from "../services/media";
 import { Icon, type IconName } from "./icons";
+import { t } from "../i18n";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "success";
 
@@ -54,7 +55,7 @@ export function PresenterButton({ active, onToggle }: { active: boolean; onToggl
   return (
     <IconButton
       name={active ? "eyeOff" : "eye"}
-      label="Режим показа"
+      label={t("ui.presenterMode")}
       aria-pressed={active}
       onClick={onToggle}
       data-testid="presenter-toggle"
@@ -95,7 +96,7 @@ export function Stepper({
     <div className="stepper" role="group" aria-label={label}>
       <IconButton
         name="minus"
-        label={`Уменьшить: ${label}`}
+        label={t("ui.decrease", { label })}
         onClick={() => onChange(Math.max(min, value - 1))}
         disabled={value <= min}
       />
@@ -104,7 +105,7 @@ export function Stepper({
       </output>
       <IconButton
         name="plus"
-        label={`Увеличить: ${label}`}
+        label={t("ui.increase", { label })}
         onClick={() => onChange(Math.min(max, value + 1))}
         disabled={value >= max}
       />
@@ -128,7 +129,7 @@ export function Scoreboard({
   return (
     <ol
       className={`scoreboard ${compact ? "scoreboard-compact" : ""}`.trim()}
-      aria-label="Счёт команд"
+      aria-label={t("ui.teamScores")}
     >
       {teams.map((team, index) => (
         <li
@@ -183,7 +184,7 @@ function InlineImage({
     <img
       className={`inline-image inline-image-${size}`}
       src={url}
-      alt="Изображение к вопросу"
+      alt={t("ui.questionImage")}
       loading="eager"
     />
   );
@@ -193,7 +194,7 @@ function InlineImage({
       type="button"
       className="inline-image-button"
       onClick={() => onOpen(url)}
-      aria-label="Увеличить изображение"
+      aria-label={t("ui.enlargeImage")}
     >
       {image}
     </button>
@@ -226,8 +227,8 @@ function ImageLightbox({ url, onClose }: { url: string; onClose: () => void }) {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <img src={url} alt="Изображение крупным планом" />
-      <button type="button" className="lightbox-close" onClick={onClose} aria-label="Закрыть">
+      <img src={url} alt={t("ui.imageCloseup")} />
+      <button type="button" className="lightbox-close" onClick={onClose} aria-label={t("ui.close")}>
         ×
       </button>
     </dialog>,
@@ -282,8 +283,8 @@ export function ConfirmDialog({
   open,
   title,
   message,
-  confirmLabel = "Удалить",
-  cancelLabel = "Отмена",
+  confirmLabel = t("ui.delete"),
+  cancelLabel = t("ui.cancel"),
   tone = "danger",
   onConfirm,
   onCancel,
@@ -373,7 +374,12 @@ export function Notice({
     >
       <span>{message}</span>
       {onDismiss ? (
-        <button type="button" className="notice-close" onClick={onDismiss} aria-label="Скрыть">
+        <button
+          type="button"
+          className="notice-close"
+          onClick={onDismiss}
+          aria-label={t("ui.hide")}
+        >
           <Icon name="x" size={16} />
         </button>
       ) : null}

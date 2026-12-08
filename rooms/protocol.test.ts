@@ -31,6 +31,7 @@ function publicView(reveal: boolean): Record<string, unknown> {
   const {
     quiz: _quiz,
     seq: _seq,
+    language: _language,
     ...rest
   } = createSessionView(session, 0, "dark") as unknown as Record<string, unknown>;
   return rest;

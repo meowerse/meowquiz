@@ -26,3 +26,26 @@ describe("sync helpers", () => {
     expect(ctEqual("abc", "abcd")).toBe(false);
   });
 });
+
+describe("i18n without DOM globals", () => {
+  test("a fresh module with no navigator/localStorage/document resolves to Russian and validates", async () => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", { value: undefined, configurable: true });
+    try {
+      expect(g["document"]).toBeUndefined();
+      expect(g["localStorage"]).toBeUndefined();
+      // The query makes Bun evaluate a fresh module instance (initial state is read at import).
+      const specifier = "../src/i18n/index.ts?workers";
+      const fresh = (await import(specifier)) as typeof import("../src/i18n");
+      expect(fresh.getLanguage()).toBe("ru");
+      expect(fresh.t("val.titleMissing")).toBe("Не заполнено название набора");
+      const { validateStructure, createBlankQuiz } = await import("../src/core/quiz");
+      const quiz = createBlankQuiz();
+      quiz.title = "";
+      expect(validateStructure(quiz).length).toBeGreaterThan(0);
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "navigator", saved);
+    }
+  });
+});

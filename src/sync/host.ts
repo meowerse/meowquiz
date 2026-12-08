@@ -1,3 +1,4 @@
+import type { Language } from "../i18n";
 import { idleView, type SessionView } from "../contracts/session";
 import {
   isSyncMessage,
@@ -103,6 +104,7 @@ export class HostLink {
       panelOpacity: number;
       presenterScale: number;
       reducedMotion: boolean;
+      language: Language;
     },
     verdict: { correct: boolean; awarded: number; teamName: string } | null = null,
   ): void {
@@ -125,6 +127,8 @@ export class HostLink {
             verdict,
             appearance.panelOpacity,
             appearance.presenterScale,
+            Date.now(),
+            appearance.language,
           )
       : (seq) => {
           const view = idleView(this.sessionId, seq, appearance.themeMode);
@@ -138,6 +142,7 @@ export class HostLink {
             panelOpacity: appearance.panelOpacity,
             presenterScale: appearance.presenterScale,
             reducedMotion: appearance.reducedMotion,
+            language: appearance.language,
           };
         };
     this.emit();

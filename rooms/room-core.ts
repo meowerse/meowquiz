@@ -494,7 +494,8 @@ export class RoomCore {
       a.presenterScale,
       now,
     );
-    const { quiz: _quiz, seq: _seq, ...view } = full;
+    // Language is per display in a room: viewers pick their own, so it is never part of the view.
+    const { quiz: _quiz, seq: _seq, language: _language, ...view } = full;
     return view as PublicView;
   }
 

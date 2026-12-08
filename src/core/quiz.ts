@@ -11,6 +11,8 @@ import {
 } from "../contracts/quiz";
 import { hasMeaningfulContent } from "./rich-text";
 import { cleanText } from "./text";
+import { getLanguage, t, tn, type Language } from "../i18n";
+import { enDemoQuiz, ruDemoQuiz } from "./demo-quiz";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -205,37 +207,23 @@ export function cloneQuiz(quiz: Quiz): Quiz {
   };
 }
 
-function pluralRu(count: number, one: string, few: string, many: string): string {
-  const mod100 = Math.abs(count) % 100;
-  const mod10 = Math.abs(count) % 10;
-  if (mod100 >= 11 && mod100 <= 14) return many;
-  if (mod10 === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4) return few;
-  return many;
-}
-
 export function summaryText(quiz: Quiz): string {
   const themes = quiz.themes.length;
   const questions = totalQuestions(quiz);
-  return `${themes} ${pluralRu(themes, "тема", "темы", "тем")} · ${questions} ${pluralRu(
-    questions,
-    "вопрос",
-    "вопроса",
-    "вопросов",
-  )}`;
+  return `${tn("plural.themes", themes)} · ${tn("plural.questions", questions)}`;
 }
 
 /** Structural checks: enough to persist an unfinished draft. */
 export function validateStructure(quiz: Quiz): string[] {
   const errors: string[] = [];
-  if (!cleanText(quiz.title)) errors.push("Не заполнено название набора");
+  if (!cleanText(quiz.title)) errors.push(t("val.titleMissing"));
   const { minThemes, maxThemes, minQuestions, maxQuestions } = QUIZ_LIMITS;
   if (quiz.themes.length < minThemes || quiz.themes.length > maxThemes) {
-    errors.push(`В наборе должно быть от ${minThemes} до ${maxThemes} тем`);
+    errors.push(t("val.themeCount", { minThemes, maxThemes }));
   }
   quiz.themes.forEach((theme, index) => {
     if (theme.questions.length < minQuestions || theme.questions.length > maxQuestions) {
-      errors.push(`Тема ${index + 1}: должно быть от ${minQuestions} до ${maxQuestions} вопросов`);
+      errors.push(t("val.questionCount", { index: index + 1, minQuestions, maxQuestions }));
     }
   });
   return errors;
@@ -248,30 +236,34 @@ export function validateQuiz(quiz: Quiz): string[] {
   quiz.themes.forEach((theme, themeIndex) => {
     const name = cleanText(theme.name);
     if (!name) {
-      errors.push(`Тема ${themeIndex + 1}: не заполнено название темы`);
+      errors.push(t("val.themeNameMissing", { themeIndex: themeIndex + 1 }));
     } else if (seenNames.has(name.toLowerCase())) {
-      errors.push(`Тема ${themeIndex + 1}: название «${name}» уже используется`);
+      errors.push(t("val.themeNameDup", { themeIndex: themeIndex + 1, name }));
     } else {
       seenNames.add(name.toLowerCase());
     }
 
     theme.questions.forEach((question, questionIndex) => {
-      const label = `Тема ${themeIndex + 1}, вопрос ${questionIndex + 1}`;
-      if (!hasMeaningfulContent(question.text)) errors.push(`${label}: пустой текст вопроса`);
+      const label = t("val.questionLabel", {
+        themeIndex: themeIndex + 1,
+        questionIndex: questionIndex + 1,
+      });
+      if (!hasMeaningfulContent(question.text))
+        errors.push(t("val.questionTextMissing", { label }));
       if (question.type === "text") {
-        if (!hasMeaningfulContent(question.answer)) errors.push(`${label}: нет ответа`);
+        if (!hasMeaningfulContent(question.answer)) errors.push(t("val.answerMissing", { label }));
         return;
       }
       if (question.options.length !== QUIZ_LIMITS.options) {
-        errors.push(`${label}: нужно ровно ${QUIZ_LIMITS.options} варианта ответа`);
+        errors.push(t("val.optionCount", { label, options: QUIZ_LIMITS.options }));
       }
       const seenOptions = new Set<string>();
       question.options.forEach((option, optionIndex) => {
         const trimmed = option.trim();
         if (!hasMeaningfulContent(option)) {
-          errors.push(`${label}: вариант ${optionIndex + 1} пуст`);
+          errors.push(t("val.optionEmpty", { label, optionIndex: optionIndex + 1 }));
         } else if (seenOptions.has(trimmed.toLowerCase())) {
-          errors.push(`${label}: вариант «${trimmed}» повторяется`);
+          errors.push(t("val.optionDup", { label, trimmed }));
         } else {
           seenOptions.add(trimmed.toLowerCase());
         }
@@ -281,7 +273,7 @@ export function validateQuiz(quiz: Quiz): string[] {
         question.correctIndex < 0 ||
         question.correctIndex >= question.options.length
       ) {
-        errors.push(`${label}: не выбран правильный вариант`);
+        errors.push(t("val.correctMissing", { label }));
       }
     });
   });
@@ -292,14 +284,14 @@ export function isPlayable(quiz: Quiz): boolean {
   return validateQuiz(quiz).length === 0;
 }
 
-export function createBlankQuiz(title = "Новый набор"): Quiz {
+export function createBlankQuiz(title = t("quiz.newTitle")): Quiz {
   return {
     schema: 2,
     id: "",
     title,
     version: CURRENT_CONTENT_VERSION,
     themes: Array.from({ length: 5 }, (_, themeIndex) => ({
-      name: `Тема ${themeIndex + 1}`,
+      name: t("quiz.themeDefault", { themeIndex: themeIndex + 1 }),
       questions: Array.from({ length: 5 }, (): TextQuestion => ({
         type: "text",
         text: "",
@@ -309,124 +301,7 @@ export function createBlankQuiz(title = "Новый набор"): Quiz {
   };
 }
 
-function textQuestion(text: string, answer: string): TextQuestion {
-  return { type: "text", text, answer };
-}
-
-function choiceQuestion(text: string, options: string[], correctIndex: number): ChoiceQuestion {
-  return { type: "choice", text, options, correctIndex };
-}
-
-/** Built-in demo set, playable out of the box. */
-export function createDemoQuiz(): Quiz {
-  return {
-    schema: 2,
-    id: "демо-набор",
-    title: "Демо-набор",
-    version: CURRENT_CONTENT_VERSION,
-    themes: [
-      {
-        name: "История",
-        questions: [
-          choiceQuestion(
-            "Кто был первым космонавтом?",
-            ["Юрий Гагарин", "Нил Армстронг", "Алексей Леонов", "Валентина Терешкова"],
-            0,
-          ),
-          textQuestion("В каком году пал Константинополь?", "1453"),
-          choiceQuestion(
-            "Кто командовал русской армией в 1812 году?",
-            ["Кутузов", "Наполеон", "Барклай", "Суворов"],
-            0,
-          ),
-          textQuestion("Кто написал «Войну и мир»?", "Лев Толстой"),
-          choiceQuestion(
-            "Какой город был столицей Древней Руси?",
-            ["Киев", "Москва", "Новгород", "Владимир"],
-            0,
-          ),
-        ],
-      },
-      {
-        name: "Наука",
-        questions: [
-          choiceQuestion(
-            "Какой газ преобладает в атмосфере Земли?",
-            ["Кислород", "Азот", "Углекислый газ", "Аргон"],
-            1,
-          ),
-          textQuestion("Химическая формула воды?", "H2O"),
-          choiceQuestion("Сколько планет в Солнечной системе?", ["8", "9", "7", "10"], 0),
-          textQuestion("Какой орган качает кровь?", "Сердце"),
-          choiceQuestion(
-            "Символ какого элемента — Au?",
-            ["Серебро", "Алюминий", "Медь", "Золото"],
-            3,
-          ),
-        ],
-      },
-      {
-        name: "Кино",
-        questions: [
-          choiceQuestion(
-            "Кто снял «Матрицу»?",
-            ["Кристофер Нолан", "Братья Вачовски", "Джеймс Кэмерон", "Ридли Скотт"],
-            1,
-          ),
-          textQuestion("Как звали главного героя «Терминатора»?", "Терминатор"),
-          choiceQuestion(
-            "Какой фильм получил «Оскар» за лучший фильм в 2020 году?",
-            ["1917", "Джокер", "Паразиты", "Ирландец"],
-            2,
-          ),
-          textQuestion("В какой стране проходит Каннский кинофестиваль?", "Франция"),
-          choiceQuestion(
-            "Кто озвучил Шрека в русской версии?",
-            ["Сергей Безруков", "Алексей Серебряков", "Владимир Машков", "Константин Хабенский"],
-            1,
-          ),
-        ],
-      },
-      {
-        name: "География",
-        questions: [
-          choiceQuestion("Самая длинная река мира?", ["Амазонка", "Нил", "Янцзы", "Миссисипи"], 1),
-          textQuestion("Столица Австралии?", "Канберра"),
-          choiceQuestion(
-            "Какой океан самый большой?",
-            ["Атлантический", "Индийский", "Тихий", "Северный Ледовитый"],
-            2,
-          ),
-          textQuestion("На каком материке находится пустыня Сахара?", "Африка"),
-          choiceQuestion(
-            "Какая страна имеет самую большую площадь?",
-            ["Канада", "Китай", "США", "Россия"],
-            3,
-          ),
-        ],
-      },
-      {
-        name: "Спорт",
-        questions: [
-          choiceQuestion(
-            "Сколько игроков в футбольной команде на поле?",
-            ["11", "10", "12", "9"],
-            0,
-          ),
-          textQuestion("Как называется теннисный счёт 0?", "Ноль"),
-          choiceQuestion(
-            "В каком виде спорта используется шайба?",
-            ["Хоккей", "Кёрлинг", "Гольф", "Регби"],
-            0,
-          ),
-          textQuestion("Сколько колец на олимпийском флаге?", "5"),
-          choiceQuestion(
-            "Какой город принимал летние Олимпийские игры 1980 года?",
-            ["Москва", "Лос-Анджелес", "Монреаль", "Сеул"],
-            0,
-          ),
-        ],
-      },
-    ],
-  };
+/** Built-in demo set in the given language (default: the current UI language). */
+export function createDemoQuiz(language: Language = getLanguage()): Quiz {
+  return language === "en" ? enDemoQuiz() : ruDemoQuiz();
 }

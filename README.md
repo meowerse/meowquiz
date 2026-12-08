@@ -1,6 +1,6 @@
 # MeowQuiz
 
-Russian team quiz for a host and a projector. Two windows, one game: the
+Team quiz (Russian and English UI, chosen automatically) for a host and a projector. Two windows, one game: the
 operator runs the board and scoring, the audience sees only what players should
 see.
 

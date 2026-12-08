@@ -1,6 +1,7 @@
 import type { GameSession } from "../../core/session";
 import { Button, Eyebrow, PresenterButton } from "../components";
 import { Icon } from "../icons";
+import { t } from "../../i18n";
 
 function standings(session: GameSession): { team: GameSession["teams"][number]; rank: number }[] {
   let previousScore: number | null = null;
@@ -47,10 +48,10 @@ export function Results({
           <span className="toolbar-title">{session.quiz.title}</span>
           <div className="toolbar-actions">
             <Button variant="ghost" icon="users" onClick={onScores}>
-              Изменить счёт
+              {t("board.editScores")}
             </Button>
             <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-              Проектор
+              {t("ui.projector")}
             </Button>
             <PresenterButton active={false} onToggle={onPresenter} />
           </div>
@@ -61,14 +62,16 @@ export function Results({
         <div className="winner-icon" aria-hidden="true">
           <Icon name="trophy" size={40} />
         </div>
-        <Eyebrow>{winners.length > 1 ? "Ничья" : "Победитель"}</Eyebrow>
+        <Eyebrow>{winners.length > 1 ? t("results.tie") : t("results.winner")}</Eyebrow>
         <h1 className="winner-name">
-          {winners.length > 1 ? winners.map((team) => team.name).join(" и ") : winners[0]?.name}
+          {winners.length > 1
+            ? winners.map((team) => team.name).join(t("results.and"))
+            : winners[0]?.name}
         </h1>
         <p className="winner-score tabular">{topScore}</p>
       </section>
 
-      <section className="standings" aria-label="Итоговое положение">
+      <section className="standings" aria-label={t("results.finalStandings")}>
         <ol className="standings-list">
           {rows.map(({ team, rank }) => (
             <li key={team.name} className="standings-row">
@@ -86,10 +89,10 @@ export function Results({
 
       <div className="results-actions">
         <Button variant="secondary" icon="back" onClick={onMenu}>
-          Главное меню
+          {t("results.mainMenu")}
         </Button>
         <Button variant="primary" icon="play" onClick={onRestart} data-testid="play-again">
-          Сыграть ещё раз
+          {t("results.playAgain")}
         </Button>
       </div>
     </main>

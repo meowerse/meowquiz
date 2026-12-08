@@ -132,6 +132,10 @@ export function isSessionView(value: unknown): value is SessionView {
   }
   if (typeof value.timerRunning !== "boolean") return false;
   if (typeof value.reducedMotion !== "boolean") return false;
+  // Absent from an older host build: the projector keeps its own language.
+  if (value.language !== undefined && value.language !== "ru" && value.language !== "en") {
+    return false;
+  }
   if (value.verdict !== null) {
     if (!isRecord(value.verdict)) return false;
     if (typeof value.verdict.correct !== "boolean") return false;

@@ -22,10 +22,16 @@ import {
   type MonitorInfo,
 } from "../../services/shell";
 import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
-import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
+import {
+  fmtMegabytes,
+  formatBytes,
+  loadStorageStats,
+  type StorageStats,
+} from "../../services/stats";
 import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
+import { t, tn, type LanguagePref, type MsgKey } from "../../i18n";
 
 /** One calm line on whether the browser may evict this site's data (web only). */
 function PersistNotice() {
@@ -36,41 +42,55 @@ function PersistNotice() {
   if (persisted === null) return null;
   return (
     <p className="field-hint" data-testid="persist-notice">
-      {persisted
-        ? "Данные защищены от очистки браузером"
-        : "Браузер может очистить данные этого сайта — скачайте резервную копию"}
+      {persisted ? t("menu.storageProtected") : t("menu.storageUnprotected")}
     </p>
   );
 }
 
 /** New user-visible copy of the timer start mode and the unfinished-game actions. */
 const TIMER_MODE_TEXT = {
-  label: "Запуск таймера",
-  manual: "Вручную",
-  auto: (seconds: number) => `Автозапуск через ${seconds} с`,
-  hint: "Автозапуск даёт время прочитать вопрос вслух: сначала виден отсчёт ожидания. Таймер не открывает ответ и не ставит вердикт.",
+  get label() {
+    return t("menu.timerStart");
+  },
+  get manual() {
+    return t("menu.timerManual");
+  },
+  auto: (seconds: number) => t("menu.timerAuto", { seconds }),
+  get hint() {
+    return t("menu.timerAutoHint");
+  },
 };
 
 const SAVED_GAME_TEXT = {
-  finish: "Завершить",
-  remove: "Удалить",
-  finishTitle: "Завершить игру?",
-  finishMessage: (title: string) =>
-    `«${title}» перейдёт к итогам. Очки сохранятся, неигранные вопросы будут закрыты без очков.`,
-  finishConfirm: "Завершить игру",
-  removeTitle: "Удалить игру?",
-  removeMessage: (title: string) =>
-    `Незавершённая игра «${title}» будет удалена безвозвратно. Наборы вопросов не пострадают.`,
-  removeConfirm: "Удалить игру",
-  finishLabel: (title: string) => `Завершить игру «${title}»`,
-  removeLabel: (title: string) => `Удалить игру «${title}»`,
+  get finish() {
+    return t("ui.finish");
+  },
+  get remove() {
+    return t("ui.delete");
+  },
+  get finishTitle() {
+    return t("menu.finishTitle");
+  },
+  finishMessage: (title: string) => t("menu.finishBody", { title }),
+  get finishConfirm() {
+    return t("ui.finishGame");
+  },
+  get removeTitle() {
+    return t("menu.removeTitle");
+  },
+  removeMessage: (title: string) => t("menu.removeBody", { title }),
+  get removeConfirm() {
+    return t("menu.removeConfirm");
+  },
+  finishLabel: (title: string) => t("menu.finishLabel", { title }),
+  removeLabel: (title: string) => t("menu.removeLabel", { title }),
 };
 
-const READINESS: Record<string, string> = {
-  installing: "Загрузка для работы офлайн…",
-  ready: "Доступно офлайн",
-  updating: "Скачивается новая версия…",
-  failed: "Офлайн-режим недоступен",
+const READINESS: Record<string, MsgKey> = {
+  installing: "offline.installing",
+  ready: "offline.ready",
+  updating: "offline.updating",
+  failed: "offline.failed",
 };
 
 /** Menu only: offline readiness, and a waiting update (applying it reloads, so never mid-game). */
@@ -80,19 +100,17 @@ function UpdateNotice() {
   if (state !== "waiting" && state !== "busy") {
     return (
       <p className="field-hint" data-testid="offline-status" data-state={state} role="status">
-        {READINESS[state]}
+        {t(READINESS[state] ?? "offline.failed")}
       </p>
     );
   }
   return (
     <div className="resume-head" data-testid="update-notice" data-state={state}>
       <p className="field-hint" role="status">
-        {state === "busy"
-          ? "Закройте остальные окна MeowQuiz и нажмите «Обновить» снова"
-          : "Доступна новая версия"}
+        {state === "busy" ? t("offline.closeOthers") : t("offline.updateAvailable")}
       </p>
       <Button variant="ghost" onClick={applyUpdate} data-testid="update-apply">
-        Обновить
+        {t("offline.update")}
       </Button>
     </div>
   );
@@ -103,14 +121,16 @@ function Segmented<T extends string>({
   options,
   onChange,
   label,
+  testId = "theme-segmented",
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   label: string;
+  testId?: string;
 }) {
   return (
-    <div className="segmented" role="group" aria-label={label} data-testid="theme-segmented">
+    <div className="segmented" role="group" aria-label={label} data-testid={testId}>
       {options.map((option) => (
         <button
           type="button"
@@ -160,12 +180,12 @@ function Switch({
   );
 }
 
-function plural(count: number, one: string, few: string, many: string): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-  return many;
+function restoreSummary(result: { quizzes: number; settings: boolean; session: boolean }): string {
+  return (
+    t("settings.restored", { quizzes: tn("plural.quizzes", result.quizzes) }) +
+    (result.settings ? t("settings.restoredSettings") : "") +
+    (result.session ? t("settings.restoredSession") : "")
+  );
 }
 
 /** Live 16:9 wallpaper preview, including the scrim the projector will apply. */
@@ -228,9 +248,14 @@ export function SettingsDialog({
   const base = defaultBase(theme);
   const native = isTauri();
   const themeOptions: { value: ThemeMode; label: string }[] = [
-    { value: "auto", label: "Система" },
-    { value: "dark", label: "Тёмная" },
-    { value: "light", label: "Светлая" },
+    { value: "auto", label: t("settings.themeSystem") },
+    { value: "dark", label: t("settings.themeDark") },
+    { value: "light", label: t("settings.themeLight") },
+  ];
+  const languageOptions: { value: LanguagePref; label: string }[] = [
+    { value: "auto", label: t("settings.languageAuto") },
+    { value: "ru", label: t("settings.languageRu") },
+    { value: "en", label: t("settings.languageEn") },
   ];
 
   useEffect(() => {
@@ -263,7 +288,7 @@ export function SettingsDialog({
 
   const acceptBackground = async (file: File): Promise<void> => {
     if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
-      setError("Перетащите изображение: PNG, JPEG или WebP");
+      setError(t("settings.dropBackground"));
       return;
     }
     try {
@@ -271,7 +296,7 @@ export function SettingsDialog({
       setError("");
       onChange({ ...settings, backgroundImage: name });
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : "Не удалось загрузить фон");
+      setError(uploadError instanceof Error ? uploadError.message : t("settings.backgroundFailed"));
     }
   };
 
@@ -298,7 +323,7 @@ export function SettingsDialog({
     if (settings.backgroundImage) {
       void storage.remove(`backgrounds/${settings.backgroundImage}`).catch(() => undefined);
     }
-    onChange({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId });
+    onChange({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId, language: settings.language });
     void setWindowGeometry({
       width: DEFAULT_SETTINGS.windowWidth,
       height: DEFAULT_SETTINGS.windowHeight,
@@ -317,15 +342,18 @@ export function SettingsDialog({
       if (native) {
         const path = await saveExportFile(backup.bytes, backup.filename);
         setLastExport(backup.filename);
-        setMessage(`Сохранено: ${path ?? `exports/${backup.filename}`}`);
+        setMessage(t("settings.savedTo", { path: path ?? `exports/${backup.filename}` }));
       } else {
         downloadBytes(backup.bytes, backup.filename);
         setMessage(
-          `Резервная копия: ${backup.files} файлов, ${(backup.size / 1024 / 1024).toFixed(1)} МБ`,
+          t("settings.backupDone", {
+            files: tn("plural.files", backup.files),
+            value: fmtMegabytes(backup.size / 1024 / 1024),
+          }),
         );
       }
     } catch (exportError) {
-      setError(exportError instanceof Error ? exportError.message : "Не удалось создать копию");
+      setError(exportError instanceof Error ? exportError.message : t("settings.backupFailed"));
     } finally {
       setBusy("");
     }
@@ -338,7 +366,7 @@ export function SettingsDialog({
     setMessage("");
     try {
       const bytes = await storage.readBytes(`exports/${lastExport}`);
-      if (!bytes) throw new Error("Копия не найдена");
+      if (!bytes) throw new Error(t("settings.backupMissing"));
       await onBeforeRestore();
       const result = await (await import("../../services/backup")).restoreBackup(storage, bytes);
       await onRestored();
@@ -352,18 +380,9 @@ export function SettingsDialog({
             .at(-1) ?? "",
         ),
       );
-      setMessage(
-        `Восстановлено: ${result.quizzes} ${plural(
-          result.quizzes,
-          "набор",
-          "набора",
-          "наборов",
-        )}${result.settings ? " · настройки" : ""}${result.session ? " · сохранённая игра" : ""}`,
-      );
+      setMessage(restoreSummary(result));
     } catch (restoreError) {
-      setError(
-        restoreError instanceof Error ? restoreError.message : "Не удалось восстановить копию",
-      );
+      setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
     } finally {
       setBusy("");
     }
@@ -380,7 +399,7 @@ export function SettingsDialog({
       // Loaded on demand: backup.ts pulls fflate, which must stay out of the main chunk.
       const backup = await import("../../services/backup");
       if (file.size === 0 || file.size > backup.MAX_BACKUP) {
-        throw new Error("Файл копии пустой или больше 512 МБ");
+        throw new Error(t("settings.backupFileSize"));
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
@@ -396,18 +415,9 @@ export function SettingsDialog({
             .at(-1) ?? "",
         ),
       );
-      setMessage(
-        `Восстановлено: ${result.quizzes} ${plural(
-          result.quizzes,
-          "набор",
-          "набора",
-          "наборов",
-        )}${result.settings ? " · настройки" : ""}${result.session ? " · сохранённая игра" : ""}`,
-      );
+      setMessage(restoreSummary(result));
     } catch (restoreError) {
-      setError(
-        restoreError instanceof Error ? restoreError.message : "Не удалось восстановить копию",
-      );
+      setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
     } finally {
       setBusy("");
     }
@@ -424,49 +434,57 @@ export function SettingsDialog({
         <div className="dialog-panel settings-panel">
           <header className="settings-header">
             <h2 id="settings-title" className="dialog-title">
-              Настройки
+              {t("ui.settings")}
             </h2>
             <Button variant="primary" onClick={onClose}>
-              Готово
+              {t("ui.done")}
             </Button>
           </header>
 
           <div className="settings-body">
             <section className="settings-section" aria-labelledby="settings-appearance">
               <h3 className="settings-heading" id="settings-appearance">
-                Внешний вид
+                {t("settings.appearance")}
               </h3>
               <Segmented
                 value={settings.themeMode}
                 options={themeOptions}
                 onChange={(value) => onChange({ ...settings, themeMode: value })}
-                label="Тема"
+                label={t("settings.theme")}
               />
+              <Segmented
+                value={settings.language}
+                options={languageOptions}
+                onChange={(value) => onChange({ ...settings, language: value })}
+                label={t("settings.language")}
+                testId="language-segmented"
+              />
+              <span className="field-hint">{t("settings.languageHint")}</span>
               <Switch
                 checked={settings.reducedMotion}
                 onChange={(value) => onChange({ ...settings, reducedMotion: value })}
-                label="Меньше движения"
-                hint="Отключает анимации и переходы"
+                label={t("settings.reduceMotion")}
+                hint={t("settings.reduceMotionHint")}
                 testId="reduced-motion"
               />
               <div className="settings-colors">
-                <span className="field-label">Свои цвета</span>
+                <span className="field-label">{t("settings.customColors")}</span>
                 {[
                   {
                     key: "accentColor" as const,
-                    label: "Акцент",
+                    label: t("settings.accent"),
                     fallback: base.accent,
                     testId: "accent-color",
                   },
                   {
                     key: "backgroundColor" as const,
-                    label: "Фон",
+                    label: t("settings.background"),
                     fallback: base.bg,
                     testId: "background-color",
                   },
                   {
                     key: "focusColor" as const,
-                    label: "Фокус",
+                    label: t("settings.focus"),
                     fallback: base.focus,
                     testId: "focus-color",
                   },
@@ -489,19 +507,17 @@ export function SettingsDialog({
                           className="color-reset"
                           onClick={() => onChange({ ...settings, [field.key]: "" })}
                         >
-                          Авто
+                          {t("settings.auto")}
                         </button>
                       ) : null}
                     </span>
                   </label>
                 ))}
               </div>
-              <p className="field-hint">
-                Контраст текста, кнопок и фокуса проверяется автоматически для любого цвета.
-              </p>
+              <p className="field-hint">{t("settings.contrastHint")}</p>
               <label className="field">
                 <span className="field-label">
-                  Прозрачность панелей · {Math.round(settings.panelOpacity * 100)}%
+                  {t("settings.panelOpacity", { percent: Math.round(settings.panelOpacity * 100) })}
                 </span>
                 <input
                   type="range"
@@ -515,13 +531,11 @@ export function SettingsDialog({
                   }
                   data-testid="panel-opacity"
                 />
-                <span className="field-hint">
-                  Меньше — сильнее виден фон сцены; текст остаётся читаемым.
-                </span>
+                <span className="field-hint">{t("settings.dimHint")}</span>
               </label>
               <label className="field">
                 <span className="field-label">
-                  Масштаб интерфейса · {Math.round(settings.uiScale * 100)}%
+                  {t("settings.uiScale", { percent: Math.round(settings.uiScale * 100) })}
                 </span>
                 <input
                   type="range"
@@ -535,16 +549,16 @@ export function SettingsDialog({
                   }
                   data-testid="ui-scale"
                 />
-                <span className="field-hint">Кнопки и текст на экране ведущего.</span>
+                <span className="field-hint">{t("settings.uiScaleHint")}</span>
               </label>
             </section>
 
             <section className="settings-section" aria-labelledby="settings-game">
               <h3 className="settings-heading" id="settings-game">
-                Игра
+                {t("settings.game")}
               </h3>
               <label className="field">
-                <span className="field-label">Таймер вопроса</span>
+                <span className="field-label">{t("settings.timer")}</span>
                 <select
                   className="input"
                   value={settings.timerSeconds}
@@ -553,16 +567,14 @@ export function SettingsDialog({
                   }
                   data-testid="timer-seconds"
                 >
-                  <option value={0}>Выключен</option>
+                  <option value={0}>{t("settings.timerOff")}</option>
                   {[30, 60, 90, 120, 180, 300].map((seconds) => (
                     <option key={seconds} value={seconds}>
-                      {seconds} секунд
+                      {t("settings.seconds", { seconds })}
                     </option>
                   ))}
                 </select>
-                <span className="field-hint">
-                  Запускается ведущим вручную на экране вопроса; очки не меняет.
-                </span>
+                <span className="field-hint">{t("settings.timerHint")}</span>
               </label>
               <label className="field">
                 <span className="field-label">{TIMER_MODE_TEXT.label}</span>
@@ -588,21 +600,21 @@ export function SettingsDialog({
 
             <section className="settings-section" aria-labelledby="settings-projector">
               <h3 className="settings-heading" id="settings-projector">
-                Экран зрителей
+                {t("settings.audienceScreen")}
               </h3>
               <p className="settings-status">
                 <span
                   className={`live-dot ${viewerConnected ? "is-live" : ""}`.trim()}
                   aria-hidden="true"
                 />
-                {viewerConnected ? "Подключён" : "Не открыт"}
+                {viewerConnected ? t("settings.connected") : t("settings.notOpen")}
                 <Button
                   variant="ghost"
                   icon="monitor"
                   onClick={onToggleViewer}
                   data-testid="toggle-viewer"
                 >
-                  {viewerConnected ? "Закрыть экран" : "Открыть экран"}
+                  {viewerConnected ? t("settings.closeScreen") : t("settings.openScreen")}
                 </Button>
               </p>
               {viewerConnected && native ? (
@@ -616,12 +628,12 @@ export function SettingsDialog({
                     })
                   }
                 >
-                  Переместить на выбранный монитор
+                  {t("settings.moveToMonitor")}
                 </Button>
               ) : null}
               {native ? (
                 <label className="field">
-                  <span className="field-label">Монитор</span>
+                  <span className="field-label">{t("settings.monitor")}</span>
                   <select
                     className="input"
                     value={settings.presenterMonitor}
@@ -630,42 +642,45 @@ export function SettingsDialog({
                     }
                     data-testid="monitor-select"
                   >
-                    <option value={-1}>Авто · второй экран</option>
+                    <option value={-1}>{t("settings.monitorAuto")}</option>
                     {monitors.map((monitor) => (
                       <option key={monitor.index} value={monitor.index}>
-                        Монитор {monitor.index + 1} · {monitor.width}×{monitor.height}
-                        {monitor.primary ? " (основной)" : ""}
+                        {t("settings.monitorOption", {
+                          n: monitor.index + 1,
+                          width: monitor.width,
+                          height: monitor.height,
+                        })}
+                        {monitor.primary ? t("settings.primarySuffix") : ""}
                       </option>
                     ))}
                   </select>
                   <span className="field-hint">
                     {monitors.length > 1
-                      ? "Проектор откроется на выбранном мониторе."
-                      : "Второй монитор не найден — проектор откроется окном, чтобы не закрыть ведущего."}
+                      ? t("settings.monitorChosen")
+                      : t("settings.monitorMissing")}
                   </span>
                 </label>
               ) : (
-                <p className="field-hint">
-                  В браузере проектор открывается отдельным окном — перенесите его на второй экран и
-                  нажмите «На весь экран».
-                </p>
+                <p className="field-hint">{t("settings.browserProjector")}</p>
               )}
               {native ? (
                 <Switch
                   checked={settings.presenterFullscreen}
                   onChange={(value) => onChange({ ...settings, presenterFullscreen: value })}
-                  label="Открывать на весь экран"
+                  label={t("settings.openFullscreen")}
                   hint={
                     monitors.length > 1
-                      ? "Рекомендуется, когда проектор на втором экране"
-                      : "Сработает, когда подключён второй экран"
+                      ? t("settings.fullscreenRecommended")
+                      : t("settings.fullscreenWhenSecond")
                   }
                   testId="presenter-fullscreen"
                 />
               ) : null}
               <label className="field">
                 <span className="field-label">
-                  Масштаб текста проектора · {Math.round(settings.presenterScale * 100)}%
+                  {t("settings.presenterScale", {
+                    percent: Math.round(settings.presenterScale * 100),
+                  })}
                 </span>
                 <input
                   type="range"
@@ -679,13 +694,13 @@ export function SettingsDialog({
                   }
                   data-testid="presenter-scale"
                 />
-                <span className="field-hint">Для больших залов текст можно увеличить до 200%.</span>
+                <span className="field-hint">{t("settings.scaleHint")}</span>
               </label>
             </section>
 
             <section className="settings-section" aria-labelledby="settings-background">
               <h3 className="settings-heading" id="settings-background">
-                Фон сцены
+                {t("settings.stageBackground")}
               </h3>
               <div
                 className={`background-preview ${dragging ? "is-dragging" : ""}`.trim()}
@@ -699,7 +714,7 @@ export function SettingsDialog({
               >
                 {previewUrl ? (
                   <>
-                    <img src={previewUrl} alt="Предпросмотр фона" />
+                    <img src={previewUrl} alt={t("settings.backgroundPreview")} />
                     <span
                       className="background-preview-scrim"
                       style={{ opacity: settings.backgroundDim }}
@@ -707,29 +722,29 @@ export function SettingsDialog({
                     />
                   </>
                 ) : (
-                  <span className="background-preview-empty">Без картинки · чистый фон</span>
+                  <span className="background-preview-empty">{t("settings.noImage")}</span>
                 )}
-                <span className="background-preview-hint">Перетащите картинку сюда</span>
+                <span className="background-preview-hint">{t("settings.dropHere")}</span>
               </div>
-              <span className="field-label">Своя картинка</span>
+              <span className="field-label">{t("settings.ownImage")}</span>
               <div className="media-row">
                 <Button
                   variant="secondary"
                   icon="image"
                   onClick={() => backgroundInput.current?.click()}
                 >
-                  Загрузить
+                  {t("settings.upload")}
                 </Button>
                 {settings.backgroundImage ? (
                   <Button variant="danger" icon="trash" onClick={removeBackground}>
-                    Убрать
+                    {t("settings.remove")}
                   </Button>
                 ) : null}
               </div>
               {settings.backgroundImage ? (
                 <label className="field">
                   <span className="field-hint">
-                    Затемнение {Math.round(settings.backgroundDim * 100)}%
+                    {t("settings.dim", { percent: Math.round(settings.backgroundDim * 100) })}
                   </span>
                   <input
                     type="range"
@@ -749,31 +764,18 @@ export function SettingsDialog({
 
             <section className="settings-section" aria-labelledby="settings-data">
               <h3 className="settings-heading" id="settings-data">
-                Данные
+                {t("settings.data")}
               </h3>
-              <p className="field-hint">
-                Резервная копия содержит все наборы, картинки, фон, настройки и сохранённую игру. Её
-                можно перенести на другой компьютер или флешку.
-              </p>
+              <p className="field-hint">{t("settings.backupAbout")}</p>
               {native ? null : <PersistNotice />}
               {native ? null : (
                 <details className="field-hint" data-testid="offline-recovery">
-                  <summary>Если офлайн-режим или обновление работает неправильно</summary>
+                  <summary>{t("settings.troubleshoot")}</summary>
                   <ol>
-                    <li>Сначала нажмите «Скачать копию» и сохраните файл .mquiz.</li>
-                    <li>
-                      Закройте все окна приложения и откройте сайт снова: новая версия применяется
-                      при следующем визите.
-                    </li>
-                    <li>
-                      Если не помогло: в настройках сайта удалите service worker (но не данные
-                      сайта) и обновите страницу.
-                    </li>
-                    <li>
-                      Данные хранятся отдельно для каждого адреса. Переходя со старого адреса вида
-                      *.workers.dev на quiz.alxnko.dev, сначала скачайте копию, затем восстановите
-                      её на новом адресе.
-                    </li>
+                    <li>{t("settings.tipBackup")}</li>
+                    <li>{t("settings.tipClose")}</li>
+                    <li>{t("settings.tipWorker")}</li>
+                    <li>{t("settings.tipAddress")}</li>
                   </ol>
                 </details>
               )}
@@ -785,7 +787,7 @@ export function SettingsDialog({
                   disabled={busy !== ""}
                   data-testid="export-backup"
                 >
-                  {busy === "export" ? "Сохранение…" : "Скачать копию"}
+                  {busy === "export" ? t("settings.saving") : t("settings.downloadBackup")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -794,7 +796,7 @@ export function SettingsDialog({
                   disabled={busy !== ""}
                   data-testid="restore-backup"
                 >
-                  {busy === "import" ? "Восстановление…" : "Восстановить"}
+                  {busy === "import" ? t("settings.restoring") : t("settings.restore")}
                 </Button>
                 {native && lastExport ? (
                   <Button
@@ -804,82 +806,83 @@ export function SettingsDialog({
                     disabled={busy !== ""}
                     data-testid="restore-last-export"
                   >
-                    Восстановить последнюю
+                    {t("settings.restoreLast")}
                   </Button>
                 ) : null}
                 {native ? (
                   <Button variant="ghost" icon="monitor" onClick={() => void openDataFolder()}>
-                    Папка данных
+                    {t("settings.dataFolder")}
                   </Button>
                 ) : null}
               </div>
               {native && info ? (
                 <p className="field-hint settings-path" title={info.root}>
-                  {info.portable ? "Портативная папка" : "Папка пользователя"}: {info.root}
+                  {info.portable ? t("settings.portableFolder") : t("settings.userFolder")}:{" "}
+                  {info.root}
                 </p>
               ) : null}
               {stats ? (
                 <dl className="stats-grid" data-testid="storage-stats">
                   <div>
-                    <dt>Наборы</dt>
+                    <dt>{t("editor.quizzes")}</dt>
                     <dd>
                       {stats.quizzes.files} · {formatBytes(stats.quizzes.bytes)}
                     </dd>
                   </div>
                   <div>
-                    <dt>Изображения</dt>
+                    <dt>{t("settings.images")}</dt>
                     <dd>
                       {stats.media.files} · {formatBytes(stats.media.bytes)}
                     </dd>
                   </div>
                   <div>
-                    <dt>Фоны</dt>
+                    <dt>{t("settings.backgrounds")}</dt>
                     <dd>
                       {stats.backgrounds.files} · {formatBytes(stats.backgrounds.bytes)}
                     </dd>
                   </div>
                   <div>
-                    <dt>Всего</dt>
+                    <dt>{t("settings.total")}</dt>
                     <dd>
-                      {stats.totalFiles} файлов · {formatBytes(stats.totalBytes)}
+                      {tn("plural.files", stats.totalFiles)} · {formatBytes(stats.totalBytes)}
                     </dd>
                   </div>
                 </dl>
               ) : null}
               <Button variant="ghost" onClick={() => void loadStorageStats(storage).then(setStats)}>
-                Обновить сведения
+                {t("settings.refreshInfo")}
               </Button>
               {message ? <p className="field-hint settings-ok">{message}</p> : null}
             </section>
 
             <section className="settings-section" aria-labelledby="settings-keys">
               <h3 className="settings-heading" id="settings-keys">
-                Горячие клавиши
+                {t("settings.hotkeys")}
               </h3>
               <dl className="shortcut-list">
                 <div>
                   <dt>F10</dt>
-                  <dd>Открыть или закрыть экран зрителей</dd>
+                  <dd>{t("settings.keyViewer")}</dd>
                 </div>
                 <div>
                   <dt>F11</dt>
-                  <dd>Полный экран ведущего</dd>
+                  <dd>{t("settings.keyFullscreen")}</dd>
                 </div>
                 <div>
-                  <dt>Пробел</dt>
-                  <dd>Показать ответ</dd>
+                  <dt>{t("settings.keySpace")}</dt>
+                  <dd>{t("settings.keyReveal")}</dd>
                 </div>
                 <div>
                   <dt>1 / 2</dt>
-                  <dd>Верно / неверно</dd>
+                  <dd>{t("settings.keyVerdict")}</dd>
                 </div>
                 <div>
                   <dt>Esc</dt>
-                  <dd>Вернуться к полю</dd>
+                  <dd>{t("settings.keyBack")}</dd>
                 </div>
                 <div>
                   <dt>Ctrl + S</dt>
-                  <dd>Сохранить набор в редакторе</dd>
+                  <dd>{t("settings.keySave")}</dd>
                 </div>
               </dl>
             </section>
@@ -892,7 +895,7 @@ export function SettingsDialog({
               className="dialog-reset"
               onClick={() => setResetOpen(true)}
             >
-              Сбросить настройки
+              {t("settings.reset")}
             </Button>
           </footer>
 
@@ -920,9 +923,9 @@ export function SettingsDialog({
       </dialog>
       <ConfirmDialog
         open={resetOpen}
-        title="Сбросить настройки?"
-        message="Тема, цвета, фон, монитор и число команд вернутся к значениям по умолчанию."
-        confirmLabel="Сбросить"
+        title={t("settings.resetTitle")}
+        message={t("settings.resetBody")}
+        confirmLabel={t("settings.resetConfirm")}
         onConfirm={resetSettings}
         onCancel={() => setResetOpen(false)}
       />
@@ -971,7 +974,7 @@ export function Menu({
   return (
     <main className="app app-menu">
       <a className="skip-link" href="#main">
-        Перейти к содержимому
+        {t("menu.skipToContent")}
       </a>
       <header className="toolbar">
         <div className="menu-brand">
@@ -982,17 +985,17 @@ export function Menu({
           {viewerConnected ? (
             <span className="viewer-status is-live" data-testid="viewer-status">
               <span className="live-dot" aria-hidden="true" />
-              Проектор
+              {t("ui.projector")}
             </span>
           ) : null}
-          <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
-          <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
-          <IconButton name="settings" label="Настройки" onClick={onSettings} />
+          <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />
+          <IconButton name="monitor" label={t("ui.projector")} onClick={onOpenViewer} />
+          <IconButton name="settings" label={t("ui.settings")} onClick={onSettings} />
         </div>
       </header>
 
       <section className="menu-panel" id="main">
-        <h1 className="title">Игра</h1>
+        <h1 className="title">{t("settings.game")}</h1>
         <UpdateNotice />
 
         <Card className="launch-card">
@@ -1001,7 +1004,7 @@ export function Menu({
               <div className="resume-info">
                 <div className="resume-head">
                   <span className="eyebrow" id="resume-heading">
-                    Незавершённая игра
+                    {t("menu.unfinished")}
                   </span>
                   <span className="value-chip tabular">
                     {resume.answered} / {resume.total}
@@ -1012,12 +1015,15 @@ export function Menu({
                   className="resume-progress"
                   value={resume.answered}
                   max={Math.max(resume.total, 1)}
-                  aria-label={`Пройдено ${resume.answered} из ${resume.total}`}
+                  aria-label={t("menu.progress", {
+                    answered: resume.answered,
+                    total: resume.total,
+                  })}
                 />
               </div>
               <div className="resume-actions">
                 <Button variant="primary" icon="play" onClick={onResume} data-testid="resume-game">
-                  Продолжить
+                  {t("menu.continue")}
                 </Button>
                 <Button
                   variant="secondary"
@@ -1045,30 +1051,36 @@ export function Menu({
           <section className="launch-section" aria-labelledby="new-game-heading">
             {resume ? (
               <p className="eyebrow" id="new-game-heading">
-                Новая игра
+                {t("menu.newGame")}
               </p>
             ) : null}
-            <Field label="Набор">
+            <Field label={t("menu.quiz")}>
               <select
                 className="input"
                 value={selectedId}
                 onChange={(event) => onSelect(event.target.value)}
                 data-testid="quiz-select"
               >
-                {quizzes.length === 0 ? <option value="">Нет наборов</option> : null}
+                {quizzes.length === 0 ? <option value="">{t("menu.noQuizzes")}</option> : null}
                 {quizzes.map((quiz) => (
                   <option key={quiz.id} value={quiz.id}>
                     {quiz.title}
-                    {quiz.playable ? "" : " · черновик"}
+                    {quiz.playable ? "" : t("editor.draftSuffix")}
                   </option>
                 ))}
               </select>
             </Field>
-            <p className="hint">{selected ? selected.summary : "Создайте набор в редакторе"}</p>
+            <p className="hint">{selected ? selected.summary : t("menu.createInEditor")}</p>
 
             <div className="launch-row">
-              <span className="field-label">Команды</span>
-              <Stepper value={teamCount} min={2} max={5} onChange={onTeamCount} label="Команды" />
+              <span className="field-label">{t("menu.teams")}</span>
+              <Stepper
+                value={teamCount}
+                min={2}
+                max={5}
+                onChange={onTeamCount}
+                label={t("menu.teams")}
+              />
             </div>
 
             <div className="launch-actions">
@@ -1079,7 +1091,7 @@ export function Menu({
                 disabled={!selected?.playable}
                 data-testid="start-game"
               >
-                {resume ? "Новая игра" : "Начать игру"}
+                {resume ? t("menu.newGame") : t("menu.startGame")}
               </Button>
               <Button
                 variant="secondary"
@@ -1087,11 +1099,11 @@ export function Menu({
                 onClick={onEditor}
                 data-testid="open-editor"
               >
-                Редактор
+                {t("editor.title")}
               </Button>
             </div>
             {selected && !selected.playable ? (
-              <Notice inline tone="danger" message="Набор не готов. Заполните его в редакторе." />
+              <Notice inline tone="danger" message={t("menu.quizNotReady")} />
             ) : null}
           </section>
         </Card>
@@ -1121,9 +1133,9 @@ export function Menu({
       />
       <ConfirmDialog
         open={confirmNew}
-        title="Начать новую игру?"
-        message="Сохранённая незавершённая игра будет заменена."
-        confirmLabel="Новая игра"
+        title={t("menu.startNewTitle")}
+        message={t("menu.startNewBody")}
+        confirmLabel={t("menu.newGame")}
         tone="primary"
         onConfirm={() => {
           setConfirmNew(false);

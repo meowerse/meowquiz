@@ -1,3 +1,4 @@
+import { setLanguagePref } from "../i18n";
 import { describe, expect, test } from "bun:test";
 import { formatBytes, loadStorageStats } from "./stats";
 import { MemoryStorage } from "./memory";
@@ -22,7 +23,14 @@ describe("storage stats", () => {
     expect(formatBytes(0)).toBe("0 КБ");
     expect(formatBytes(512)).toBe("1 КБ");
     expect(formatBytes(2048)).toBe("2 КБ");
-    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 МБ");
+    expect(formatBytes(5 * 1024 * 1024)).toBe("5,0 МБ");
     expect(formatBytes(24 * 1024 * 1024)).toBe("24 МБ");
+  });
+
+  test("formats sizes in English with a decimal point", () => {
+    setLanguagePref("en");
+    expect(formatBytes(2048)).toBe("2 KB");
+    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MB");
+    setLanguagePref("ru");
   });
 });

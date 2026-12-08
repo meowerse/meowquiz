@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { GameSession } from "../core/session";
 import { Button, ConfirmDialog, IconButton } from "./components";
+import { t } from "../i18n";
 
 /**
  * Host-side score correction and early finish. Kept in one native dialog so
@@ -45,7 +46,7 @@ export function ScoreDialog({
       >
         <div className="dialog-panel">
           <h2 id="scores-title" className="dialog-title">
-            Счёт
+            {t("score.title")}
           </h2>
           <ul className="score-edit-list">
             {session.teams.map((team, index) => (
@@ -57,7 +58,7 @@ export function ScoreDialog({
                 <span className="score-edit-name">{team.name}</span>
                 <IconButton
                   name="minus"
-                  label={`Минус 100: ${team.name}`}
+                  label={t("score.minus100", { name: team.name })}
                   onClick={() => {
                     session.adjustTeamScore(index, -100);
                     onChange();
@@ -66,7 +67,7 @@ export function ScoreDialog({
                 <span className="score-edit-value tabular">{team.score}</span>
                 <IconButton
                   name="plus"
-                  label={`Плюс 100: ${team.name}`}
+                  label={t("score.plus100", { name: team.name })}
                   onClick={() => {
                     session.adjustTeamScore(index, 100);
                     onChange();
@@ -82,10 +83,10 @@ export function ScoreDialog({
               disabled={session.isFinished()}
               onClick={() => setConfirmFinish(true)}
             >
-              Завершить игру
+              {t("ui.finishGame")}
             </Button>
             <Button variant="primary" onClick={onClose}>
-              Готово
+              {t("ui.done")}
             </Button>
           </div>
         </div>
@@ -93,9 +94,9 @@ export function ScoreDialog({
 
       <ConfirmDialog
         open={confirmFinish}
-        title="Завершить игру сейчас?"
-        message="Оставшиеся вопросы будут закрыты без начисления очков. Итоги можно посмотреть сразу."
-        confirmLabel="Завершить"
+        title={t("score.finishNowTitle")}
+        message={t("score.finishNowBody")}
+        confirmLabel={t("ui.finish")}
         onConfirm={() => {
           setConfirmFinish(false);
           session.finishEarly();

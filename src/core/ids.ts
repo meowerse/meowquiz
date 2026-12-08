@@ -1,6 +1,7 @@
 /** File-name ids, exactly like the Godot `SaveStore.make_id` sanitiser. */
 
 import { cleanText } from "./text";
+import { t } from "../i18n";
 
 const FORBIDDEN = ["<", ">", ":", '"', "/", "\\", "|", "?", "*", "\n", "\r", "\t"];
 export const MAX_ID_LENGTH = 80;
@@ -48,7 +49,7 @@ export function safeId(raw: string): string {
     .trimEnd()
     .replace(/[ .]+$/, "");
   if (id.length > MAX_ID_LENGTH) id = id.slice(0, MAX_ID_LENGTH).replace(/[ .]+$/, "");
-  if (!id) return "набор";
+  if (!id) return t("quiz.fallbackId");
   if (reservedName(id)) return `_${id}`;
   return id;
 }

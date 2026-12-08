@@ -4,7 +4,7 @@ Single source of truth for every agent (OpenCode, Claude Code, T3 delegates).
 
 ## What this is
 
-MeowQuiz: a Russian team quiz for 2-5 teams, played live. The host drives the
+MeowQuiz: a team quiz (Russian and English UI) for 2-5 teams, played live. The host drives the
 board on a laptop; players watch a second window full screen on a projector.
 Web build and desktop build share one TypeScript codebase.
 
@@ -35,12 +35,13 @@ src/contracts/  Frozen wire types: quiz, session view, sync protocol, storage
 src/core/       Pure TypeScript: models, scoring, validation, rich-text, ids
 src/services/   Storage adapters (Tauri FS | IndexedDB | memory), library, media
 src/sync/       BroadcastChannel host link, viewer hook, audience view builder
+src/i18n/       ru/en dictionaries, t()/tn(), language store (no dependency)
 src/ui/         React screens, components, native dialogs, editor helpers
 src-tauri/      Thin Rust: portable root, safe joins, atomic writes, viewer window
 docs/           Design, media and save-format contracts
 e2e/            Playwright specs, including the two-window projector flow
 public/         Pre-paint theme script, manifest, favicon, security headers
-tools/          Guards, token generator, strict-CSP static server
+tools/          Guards (colours, determinism, disables, i18n), token generator, strict-CSP static server
 ```
 
 Rules:
@@ -71,7 +72,13 @@ validation, data-loss handling, security or accessibility. No new dependency
 before the slice that needs it.
 
 - TypeScript strict, no `any` in `src/core`.
-- UI copy in Russian; identifiers, comments and docs in English.
+- UI copy is localised, Russian (source) and English: every user-visible string
+  lives in `src/i18n/ru.ts` + `src/i18n/en.ts` and is read through `t()` / `tn()`
+  (plurals via `Intl.PluralRules`). No Cyrillic literals elsewhere in `src/`
+  (`bun tools/check-i18n.ts`; demo quiz data and tests are allowlisted). Language is
+  autodetected from `navigator.languages` (Russian -> ru, anything else -> en) with a
+  Settings override; the projector follows the host via `SessionView.language`.
+  Quiz content is never translated. Identifiers, comments and docs in English.
 - UTF-8 without BOM, LF line endings.
 - Never rewrite files through PowerShell `Set-Content`/`Out-File`; PowerShell 5.1
   mangles UTF-8 Cyrillic. Use editor tools or explicit UTF-8 APIs.

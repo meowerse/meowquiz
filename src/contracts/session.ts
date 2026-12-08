@@ -62,6 +62,8 @@ interface SessionViewBase {
   /** Projector typography multiplier (0.8–2). */
   presenterScale: number;
   reducedMotion: boolean;
+  /** Host's resolved UI language; the projector follows it so both windows always match. */
+  language: "ru" | "en";
   /** Host-controlled countdown for the open question. */
   timerDuration: number;
   timerEndsAt: number | null;
@@ -126,6 +128,7 @@ export function idleView(
     panelOpacity: 0.96,
     presenterScale: 1,
     reducedMotion: false,
+    language: "ru",
     timerDuration: 0,
     timerEndsAt: null,
     timerStartsAt: null,

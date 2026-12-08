@@ -13,6 +13,7 @@ import {
 import { refsFromQuiz } from "../core/rich-text";
 import { GameSession } from "../core/session";
 import { clearMediaCache } from "./media";
+import { t } from "../i18n";
 
 export interface QuizSummary {
   id: string;
@@ -135,7 +136,7 @@ export class QuizLibrary {
    */
   async save(quiz: Quiz, previousId = "", draftMediaId = ""): Promise<{ quiz: Quiz; id: string }> {
     const baseTitle = quiz.title.trim();
-    if (!baseTitle) throw new Error("Введите название набора");
+    if (!baseTitle) throw new Error(t("err.titleRequired"));
     const previous = previousId ? makeId(previousId) : "";
     let title = baseTitle;
     let id = makeId(title);
@@ -151,7 +152,7 @@ export class QuizLibrary {
       title = `${stem}${tail}`;
       id = makeId(title);
       suffix += 1;
-      if (suffix > 10_000) throw new Error("Не удалось подобрать имя набора");
+      if (suffix > 10_000) throw new Error(t("err.nameExhausted"));
     }
 
     const saved: Quiz = { ...cloneQuiz(quiz), id, title };
@@ -249,11 +250,11 @@ export class QuizLibrary {
 
   async duplicate(id: string): Promise<string> {
     const quiz = await this.load(id);
-    if (!quiz) throw new Error("Набор не найден");
+    if (!quiz) throw new Error(t("err.quizNotFound"));
     const copy: Quiz = {
       ...cloneQuiz(quiz),
       id: "",
-      title: `${quiz.title} (копия)`,
+      title: t("quiz.copyTitle", { title: quiz.title }),
     };
     const saved = await this.save(copy);
     await copyTree(

@@ -1,5 +1,6 @@
 import { QUIZ_LIMITS } from "../contracts/quiz";
 import tokens from "../../design/tokens.json";
+import { isLanguagePref, type LanguagePref } from "../i18n";
 import { normalizeHex } from "./palette";
 
 export type ThemeMode = "auto" | "dark" | "light";
@@ -8,6 +9,8 @@ export interface Settings {
   schema: 1;
   themeMode: ThemeMode;
   preset: "quiet";
+  /** UI language; `auto` follows the browser/OS (navigator.languages). Absent in old files. */
+  language: LanguagePref;
   teamCount: number;
   reducedMotion: boolean;
   lastQuizId: string;
@@ -52,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   schema: 1,
   themeMode: "dark",
   preset: "quiet",
+  language: "auto",
   teamCount: 2,
   reducedMotion: false,
   lastQuizId: "",
@@ -166,6 +170,7 @@ export function normalizeSettings(raw: unknown): Settings {
     schema: 1,
     themeMode,
     preset: "quiet",
+    language: isLanguagePref(input.language) ? input.language : DEFAULT_SETTINGS.language,
     teamCount,
     reducedMotion: (input.reducedMotion ?? input.reduced_motion) === true,
     lastQuizId: (() => {
@@ -221,6 +226,7 @@ export function serializeSettings(settings: Settings): string {
     backgroundDim: settings.backgroundDim,
     backgroundImage: settings.backgroundImage,
     focusColor: settings.focusColor,
+    language: settings.language,
     lastQuizId: settings.lastQuizId,
     panelOpacity: settings.panelOpacity,
     preset: settings.preset,

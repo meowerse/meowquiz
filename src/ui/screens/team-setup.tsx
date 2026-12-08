@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button, Card, TeamDot } from "../components";
 import { Icon } from "../icons";
+import { t } from "../../i18n";
 
 export function TeamSetup({
   quizTitle,
@@ -38,13 +39,13 @@ export function TeamSetup({
     <main className="app app-narrow">
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={onBack}>
-          Назад
+          {t("team.back")}
         </Button>
         <span className="toolbar-title">{quizTitle}</span>
       </header>
 
       <form ref={formRef} className="team-form" onSubmit={submit}>
-        <h1 className="title">Команды</h1>
+        <h1 className="title">{t("menu.teams")}</h1>
 
         <Card>
           {names.map((name, index) => (
@@ -57,8 +58,8 @@ export function TeamSetup({
                 ref={(element) => {
                   inputs.current[index] = element;
                 }}
-                placeholder={`Команда ${index + 1}`}
-                aria-label={`Команда ${index + 1}`}
+                placeholder={t("team.default", { index: index + 1 })}
+                aria-label={t("team.default", { index: index + 1 })}
                 onChange={(event) => update(index, event.target.value)}
                 onKeyDown={(event) => onEnter(event, index)}
                 data-testid={`team-name-${index}`}
@@ -70,7 +71,7 @@ export function TeamSetup({
         <div className="form-actions">
           <button type="submit" className="button button-primary" data-testid="start-quiz">
             <Icon name="play" size={18} />
-            <span>Начать</span>
+            <span>{t("team.start")}</span>
           </button>
         </div>
       </form>

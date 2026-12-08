@@ -11,14 +11,19 @@ import {
 } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
+import { t } from "../../i18n";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
 /** New user-visible copy of the timer controls, kept in one place for translation. */
 const TIMER_TEXT = {
-  waiting: (seconds: number) => `Старт через ${seconds} с`,
-  startNow: "Запустить сейчас",
-  cancelAuto: "Отменить автозапуск",
+  waiting: (seconds: number) => t("question.startIn", { seconds }),
+  get startNow() {
+    return t("question.startNow");
+  },
+  get cancelAuto() {
+    return t("question.cancelAuto");
+  },
 };
 
 function clockLabel(remainingMs: number): string {
@@ -73,7 +78,7 @@ function TimerControl({
   if (session.timerDuration === 0) {
     return (
       <Button variant="ghost" icon="timer" onClick={onStart} data-testid="timer-start">
-        Таймер {timerSeconds} с
+        {t("question.timerLabel", { timerSeconds })}
       </Button>
     );
   }
@@ -91,18 +96,18 @@ function TimerControl({
         ) : null}
       </span>
       {active ? (
-        <IconButton name="pause" label="Пауза таймера" onClick={onPause} />
+        <IconButton name="pause" label={t("question.pauseTimer")} onClick={onPause} />
       ) : (
         <IconButton
           name="play"
-          label={waiting ? TIMER_TEXT.startNow : "Продолжить таймер"}
+          label={waiting ? TIMER_TEXT.startNow : t("question.resumeTimer")}
           onClick={onResume}
           disabled={remaining <= 0}
         />
       )}
       <IconButton
         name="refresh"
-        label={waiting ? TIMER_TEXT.cancelAuto : "Сбросить таймер"}
+        label={waiting ? TIMER_TEXT.cancelAuto : t("question.resetTimer")}
         onClick={onReset}
       />
     </span>
@@ -237,7 +242,7 @@ export function Question({
       data-testid="reveal-answer"
       disabled={session.reveal}
     >
-      {session.reveal ? "Ответ открыт" : "Показать ответ"}
+      {session.reveal ? t("question.answerOpen") : t("settings.keyReveal")}
     </Button>
   );
 
@@ -249,7 +254,7 @@ export function Question({
         onClick={() => onResolve(true)}
         data-testid="verdict-correct"
       >
-        Верно +{value}
+        {t("question.correctPlus", { value })}
       </Button>
       <Button
         variant="danger"
@@ -257,7 +262,7 @@ export function Question({
         onClick={() => onResolve(false)}
         data-testid="verdict-wrong"
       >
-        Неверно
+        {t("question.wrong")}
       </Button>
     </div>
   ) : null;
@@ -268,12 +273,12 @@ export function Question({
       : `${LETTERS[question.correctIndex] ?? ""}. ${question.options[question.correctIndex] ?? ""}`;
 
   const keyHint = !choice
-    ? "Пробел — показать ответ · 1 — верно · 2 — неверно"
+    ? t("question.keysText")
     : session.reveal
-      ? "1 — верно · 2 — неверно"
+      ? t("question.keysVerdict")
       : armed !== null
-        ? `Выбран ${LETTERS[armed] ?? armed + 1} — Enter или та же цифра, чтобы открыть`
-        : "1–" + choice.options.length + " — выбрать вариант, Enter — подтвердить";
+        ? t("question.armed", { armed: LETTERS[armed] ?? armed + 1 })
+        : "1–" + choice.options.length + t("question.keysChoice");
 
   const options = choice ? (
     <div className={`options-grid ${viewerConnected ? "cockpit-options" : ""}`.trim()}>
@@ -303,7 +308,7 @@ export function Question({
               <RichText text={option} storage={storage} quizId={quiz.id} />
             </span>
             {viewerConnected && index === choice.correctIndex ? (
-              <span className="option-host-tag">верный</span>
+              <span className="option-host-tag">{t("question.correctWord")}</span>
             ) : null}
           </button>
         );
@@ -335,23 +340,24 @@ export function Question({
             icon="back"
             onClick={() => (session.reveal ? setConfirmLeave(true) : onCancel())}
           >
-            К полю
+            {t("question.toBoard")}
           </Button>
           <div className="toolbar-title-group">
             <span className="hint">
-              {session.currentThemeName} · <span className="tabular">{value} б.</span>
+              {session.currentThemeName} ·{" "}
+              <span className="tabular">{t("ui.pointsShort", { value })}</span>
             </span>
             {viewerConnected ? (
               <span className="viewer-status is-live" data-testid="viewer-status">
                 <span className="live-dot" aria-hidden="true" />
-                Проектор подключён
+                {t("board.projectorLive")}
               </span>
             ) : null}
           </div>
           <div className="toolbar-actions">
             {session.currentTeam ? (
               <span className="turn-chip turn-chip-inline">
-                <span className="turn-label">Отвечает</span>
+                <span className="turn-label">{t("question.answering")}</span>
                 <TeamDot colorIndex={session.currentTeam.colorIndex} />
                 <span className="turn-team">{session.currentTeam.name}</span>
               </span>
@@ -367,7 +373,7 @@ export function Question({
             />
             <IconButton
               name="monitor"
-              label="Проектор"
+              label={t("ui.projector")}
               onClick={(event) => {
                 event.currentTarget.blur();
                 onOpenViewer();
@@ -381,27 +387,29 @@ export function Question({
       {viewerConnected ? (
         <section className="cockpit" data-testid="host-cockpit">
           <div className="cockpit-main">
-            <p className="eyebrow">Вопрос за {value}</p>
+            <p className="eyebrow">{t("question.forPoints", { value })}</p>
             <h1 className="question-text cockpit-question">
               <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
             </h1>
             {options}
-            {choice && !session.reveal ? (
-              <p className="hint">Нажмите вариант, который назвала команда.</p>
-            ) : null}
+            {choice && !session.reveal ? <p className="hint">{t("question.pickOption")}</p> : null}
           </div>
 
-          <aside className="host-card" data-testid="host-answer" aria-label="Ответ для ведущего">
+          <aside
+            className="host-card"
+            data-testid="host-answer"
+            aria-label={t("question.hostAnswer")}
+          >
             <header className="host-card-head">
               <span className="host-card-title">
                 <Icon name="eye" size={16} />
-                Только для ведущего
+                {t("question.hostOnly")}
               </span>
               <span
                 className={`host-card-state ${session.reveal ? "is-open" : ""}`.trim()}
                 data-testid="host-answer-state"
               >
-                {session.reveal ? "Открыто зрителям" : "Не видно зрителям"}
+                {session.reveal ? t("question.shownToAudience") : t("question.hiddenFromAudience")}
               </span>
             </header>
             <p className="host-answer-text">
@@ -409,7 +417,7 @@ export function Question({
             </p>
             {question.notes ? (
               <p className="host-notes" data-testid="host-notes">
-                <span>Заметка</span>
+                <span>{t("question.note")}</span>
                 {question.notes}
               </p>
             ) : null}
@@ -430,13 +438,13 @@ export function Question({
 
           {session.reveal ? (
             <div className="answer-panel" data-testid="answer-panel">
-              <p className="eyebrow">Ответ</p>
+              <p className="eyebrow">{t("editor.answer")}</p>
               <p className="answer-text">
                 <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
               </p>
               {question.notes && !presenter ? (
                 <p className="host-notes" data-testid="host-notes">
-                  <span>Заметка ведущего</span>
+                  <span>{t("question.hostNote")}</span>
                   {question.notes}
                 </p>
               ) : null}
@@ -452,9 +460,9 @@ export function Question({
       <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
       <ConfirmDialog
         open={confirmLeave}
-        title="Закрыть вопрос?"
-        message="Ответ уже показан. Вопрос будет засчитан сыгранным без очков."
-        confirmLabel="Закрыть без очков"
+        title={t("question.closeTitle")}
+        message={t("question.closeBody")}
+        confirmLabel={t("question.closeConfirm")}
         tone="primary"
         onConfirm={() => {
           setConfirmLeave(false);

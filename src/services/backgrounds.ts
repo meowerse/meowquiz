@@ -1,5 +1,6 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { encodeImage, sha256Hex } from "./media";
+import { t } from "../i18n";
 
 function mimeFor(file: string): string {
   if (file.endsWith(".png")) return "image/png";
@@ -9,7 +10,7 @@ function mimeFor(file: string): string {
 
 /** Imports a stage wallpaper into `backgrounds/` with content-addressed dedupe. */
 export async function importBackground(storage: StorageAdapter, file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) throw new Error("Выберите файл изображения");
+  if (!file.type.startsWith("image/")) throw new Error(t("err.pickImage"));
   const { bytes, ext } = await encodeImage(file);
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;
