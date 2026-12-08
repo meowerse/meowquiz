@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "r
 import type { StorageAdapter, StorageInfo } from "../../contracts/storage";
 import { defaultBase } from "../../core/palette";
 import { DEFAULT_SETTINGS, type Settings, type ThemeMode } from "../../core/settings";
-import { exportBackup, restoreBackup } from "../../services/backup";
+import { exportBackup, MAX_BACKUP, restoreBackup } from "../../services/backup";
 import { importBackground, readBackgroundBlob } from "../../services/backgrounds";
 import type { QuizSummary } from "../../services/library";
 import {
@@ -298,6 +298,9 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
+      if (file.size === 0 || file.size > MAX_BACKUP) {
+        throw new Error("Файл копии пустой или больше 512 МБ");
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
       const result = await restoreBackup(storage, bytes);

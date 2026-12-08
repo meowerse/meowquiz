@@ -69,6 +69,16 @@ Behavior:
 - **Delete (`Saves.delete_quiz(id)`)**: deletes the quiz JSON and recursively removes `media/<id>`, invalidating cache entries.
 - **Backgrounds**: `Saves.backgrounds_dir()`, `Saves.background_path(filename)`, `Saves.import_background(source_path)`, `Saves.load_background_texture(filename)`, `Saves.delete_background(filename)`.
 
+## Saved Game Media (MeowQuiz)
+
+`session.json` carries its own quiz copy but loads images by quiz id from `media/<quiz_id>/`. So:
+
+- Saving a quiz never prunes an image the saved game of that quiz still uses.
+- Renaming a quiz moves the media folder and rewrites the saved game's `quizId` to the new id (before the old folder is removed).
+- Deleting a quiz keeps only the images its saved game uses (the game stays playable); other quizzes' media is removed as before.
+- Backups contain `media/` and `session.json` together, so a restorable game keeps its images.
+- Image headers (PNG/JPEG/WebP/GIF/BMP) are read before decoding; edges outside `1..8192` px, or an unreadable header, are rejected (`src/core/image-size.ts`). Backup (512 MiB), bundle (64 MiB) and legacy JSON (8 MiB) files are size-checked before they are read.
+
 ## `.justquiz` Bundle Format & Security (`QuizBundle`)
 
 A `.justquiz` file is a standard ZIP archive containing a single quiz and every image it references:

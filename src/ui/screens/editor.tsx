@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEv
 import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
-import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
-import { importLegacyQuiz } from "../../services/legacy";
+import { exportQuizBundle, importQuizBundle, MAX_ARCHIVE } from "../../services/bundles";
+import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
@@ -282,7 +282,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!file) return;
     const run = async (): Promise<void> => {
       try {
-        if (file.name.toLowerCase().endsWith(".json")) {
+        const isJson = file.name.toLowerCase().endsWith(".json");
+        if (file.size === 0 || file.size > (isJson ? MAX_LEGACY_FILE : MAX_ARCHIVE)) {
+          throw new Error(
+            isJson ? "Файл набора пустой или больше 8 МБ" : "Файл набора пустой или больше 64 МБ",
+          );
+        }
+        if (isJson) {
           const imported = await importLegacyQuiz(library, await file.text(), file.name);
           await refresh();
           await openQuiz(imported.id);
