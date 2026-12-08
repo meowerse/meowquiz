@@ -28,11 +28,21 @@ describe("path guard", () => {
   });
 });
 
+async function withSession() {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const first = await library.save(quizWithImage("Игра"));
+  await storage.writeBytesAtomic(`media/${first.id}/pic.webp`, bytes(1, 2, 3));
+  await saveSession(storage, GameSession.create(first.quiz, ["A", "B"]));
+  return { storage, library, first };
+}
+
 describe("quiz library", () => {
   test("first launch seeds one playable demo", async () => {
     const library = new QuizLibrary(new MemoryStorage());
+    const first = await library.ensureDemo();
     await library.ensureDemo();
-    await library.ensureDemo();
+    expect(first).toHaveLength(1);
     const list = await library.list();
     expect(list).toHaveLength(1);
     expect(list[0]?.playable).toBe(true);
@@ -201,5 +211,43 @@ describe("workspace persistence", () => {
 
     await clearSession(storage);
     expect((await loadWorkspace(storage)).session).toBeNull();
+  });
+
+  describe("saved session media", () => {
+    test("renaming the quiz moves media and redirects the saved game", async () => {
+      const { storage, library, first } = await withSession();
+      await library.save({ ...first.quiz, title: "Игра 2" }, first.id);
+      const session = (await loadWorkspace(storage)).session;
+      expect(session?.quiz.id).toBe("Игра 2");
+      expect(await storage.readBytes("media/Игра 2/pic.webp")).toEqual(bytes(1, 2, 3));
+    });
+
+    test("an image the edited quiz dropped survives while a game needs it", async () => {
+      const { storage, library, first } = await withSession();
+      const edited = createBlankQuiz("Игра");
+      await library.save(edited, first.id);
+      expect(await storage.readBytes("media/Игра/pic.webp")).toEqual(bytes(1, 2, 3));
+      // No saved game: the same edit prunes the orphan as before.
+      await clearSession(storage);
+      await library.save(edited, "Игра");
+      expect(await storage.readBytes("media/Игра/pic.webp")).toBeNull();
+    });
+
+    test("deleting the quiz keeps only the images its saved game uses", async () => {
+      const { storage, library, first } = await withSession();
+      await storage.writeBytesAtomic(`media/${first.id}/orphan.webp`, bytes(9));
+      await library.remove(first.id);
+      expect(await storage.readBytes("media/Игра/pic.webp")).toEqual(bytes(1, 2, 3));
+      expect(await storage.readBytes("media/Игра/orphan.webp")).toBeNull();
+      expect((await loadWorkspace(storage)).session).not.toBeNull();
+    });
+
+    test("deleting an unrelated quiz still removes all its media", async () => {
+      const { storage, library } = await withSession();
+      const other = await library.save(quizWithImage("Другой"));
+      await storage.writeBytesAtomic(`media/${other.id}/pic.webp`, bytes(7));
+      await library.remove(other.id);
+      expect(await storage.list("media/Другой")).toEqual([]);
+    });
   });
 });

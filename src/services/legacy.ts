@@ -16,7 +16,7 @@ import type { QuizLibrary } from "./library";
  * `_legacy_backup/` only after the converted file is safely written.
  */
 export const LEGACY_BACKUP_DIR = "_legacy_backup";
-const MAX_LEGACY_FILE = 8 * 1024 * 1024;
+export const MAX_LEGACY_FILE = 8 * 1024 * 1024;
 
 export interface LegacyReport {
   imported: string[];

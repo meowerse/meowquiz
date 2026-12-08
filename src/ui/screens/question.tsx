@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GameSession } from "../../core/session";
-import { Button, IconButton, RichText, Scoreboard } from "../components";
+import { Button, ConfirmDialog, IconButton, RichText, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 
@@ -115,14 +115,24 @@ export function Question({
   const question = session.currentQuestion;
   const choice = question?.type === "choice" ? question : null;
   const canResolve = session.reveal || viewerConnected;
+  // Keyboard picks are two-step (digit selects, same digit or Enter/Space confirms) so a
+  // stray key cannot irrevocably reveal the answer to the room. Clicks stay one action.
+  const [armed, setArmed] = useState<number | null>(null);
+  // After a reveal, leaving the question would let it be re-opened: confirm, then score 0.
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const openKey = `${session.open?.themeIndex}:${session.open?.questionIndex}`;
+  useEffect(() => setArmed(null), [openKey]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("dialog")) return;
+      // Auto-repeat and browser chords must never arm or confirm a pick (a held key would reveal the answer).
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        onCancel();
+        if (session.reveal) setConfirmLeave(true);
+        else onCancel();
         return;
       }
       // Space/Enter on a focused button must activate that button, not the
@@ -137,14 +147,16 @@ export function Question({
       if (!session.reveal) {
         if (event.key === " " || event.key === "Enter") {
           event.preventDefault();
-          onReveal();
+          if (!choice) onReveal();
+          else if (armed !== null) onPick(armed);
           return;
         }
         if (choice && /^[1-6]$/.test(event.key)) {
           const index = Number(event.key) - 1;
           if (index < choice.options.length) {
             event.preventDefault();
-            onPick(index);
+            if (armed === index) onPick(index);
+            else setArmed(index);
           }
         } else if (!choice && viewerConnected && (event.key === "1" || event.key === "2")) {
           // In cockpit mode the host may judge a text question without
@@ -164,7 +176,17 @@ export function Question({
     };
     globalThis.addEventListener("keydown", onKey);
     return () => globalThis.removeEventListener("keydown", onKey);
-  }, [choice, onCancel, onPick, onReveal, onResolve, session.reveal, viewerConnected]);
+  }, [
+    armed,
+    choice,
+    onCancel,
+    onPick,
+    onReveal,
+    onResolve,
+    session,
+    session.reveal,
+    viewerConnected,
+  ]);
 
   if (!question) return null;
   const value = session.currentValue();
@@ -207,6 +229,14 @@ export function Question({
       ? question.answer
       : `${LETTERS[question.correctIndex] ?? ""}. ${question.options[question.correctIndex] ?? ""}`;
 
+  const keyHint = !choice
+    ? "Пробел — показать ответ · 1 — верно · 2 — неверно"
+    : session.reveal
+      ? "1 — верно · 2 — неверно"
+      : armed !== null
+        ? `Выбран ${LETTERS[armed] ?? armed + 1} — Enter или та же цифра, чтобы открыть`
+        : "1–" + choice.options.length + " — выбрать вариант, Enter — подтвердить";
+
   const options = choice ? (
     <div className={`options-grid ${viewerConnected ? "cockpit-options" : ""}`.trim()}>
       {choice.options.map((option, index) => {
@@ -216,7 +246,7 @@ export function Question({
             : index === session.pickedOption
               ? "is-wrong"
               : "is-dim"
-          : index === session.pickedOption
+          : index === session.pickedOption || index === armed
             ? "is-picked"
             : "";
         return (
@@ -246,7 +276,11 @@ export function Question({
   return (
     <main className={`app question-screen ${viewerConnected ? "is-cockpit" : ""}`.trim()}>
       <header className="toolbar">
-        <Button variant="ghost" icon="back" onClick={onCancel}>
+        <Button
+          variant="ghost"
+          icon="back"
+          onClick={() => (session.reveal ? setConfirmLeave(true) : onCancel())}
+        >
           К полю
         </Button>
         <div className="toolbar-title-group">
@@ -262,7 +296,11 @@ export function Question({
         </div>
         <div className="toolbar-actions">
           {session.currentTeam ? (
-            <span className="turn-chip turn-chip-inline">{session.currentTeam.name}</span>
+            <span className="turn-chip turn-chip-inline">
+              <span className="turn-label">Отвечает</span>
+              <TeamDot colorIndex={session.currentTeam.colorIndex} />
+              <span className="turn-team">{session.currentTeam.name}</span>
+            </span>
           ) : null}
           <TimerControl
             session={session}
@@ -322,7 +360,7 @@ export function Question({
               {revealButton}
               {verdictButtons}
             </div>
-            <p className="hint host-card-hint">Пробел — показать ответ · 1 — верно · 2 — неверно</p>
+            <p className="hint host-card-hint">{keyHint}</p>
           </aside>
         </section>
       ) : (
@@ -355,6 +393,18 @@ export function Question({
       )}
 
       <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
+      <ConfirmDialog
+        open={confirmLeave}
+        title="Закрыть вопрос?"
+        message="Ответ уже показан. Вопрос будет засчитан сыгранным без очков."
+        confirmLabel="Закрыть без очков"
+        tone="primary"
+        onConfirm={() => {
+          setConfirmLeave(false);
+          onResolve(false);
+        }}
+        onCancel={() => setConfirmLeave(false)}
+      />
     </main>
   );
 }

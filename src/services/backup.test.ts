@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { strToU8, zipSync } from "fflate";
 import { exportBackup, restoreBackup } from "./backup";
+import { createBlankQuiz } from "../core/quiz";
+import { GameSession } from "../core/session";
+import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
+import { loadWorkspace, saveSession } from "./persistence";
 
 const encoder = new TextEncoder();
 
@@ -179,5 +183,23 @@ describe("portable backup", () => {
       "quizzes/CON.json": [strToU8("{}"), { level: 6 }],
     });
     await expect(restoreBackup(new MemoryStorage(), reserved)).rejects.toThrow("Недопустимый путь");
+  });
+
+  test("a backup taken after dropping an image keeps what the saved game needs", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const first = await library.save(createBlankQuiz("Игра"));
+    const quiz = first.quiz;
+    const theme = quiz.themes[0];
+    if (!theme) throw new Error("нет темы");
+    theme.questions[0] = { type: "text", text: "[[img:pic.webp]]", answer: "Да" };
+    await storage.writeBytesAtomic("media/Игра/pic.webp", new Uint8Array([1]));
+    await saveSession(storage, GameSession.create(quiz, ["A", "B"]));
+    await library.save(createBlankQuiz("Игра"), "Игра");
+    const archive = await exportBackup(storage);
+    const target = new MemoryStorage();
+    await restoreBackup(target, archive.bytes);
+    expect(await target.readBytes("media/Игра/pic.webp")).toEqual(new Uint8Array([1]));
+    expect((await loadWorkspace(target)).session?.quiz.id).toBe("Игра");
   });
 });

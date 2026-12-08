@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { idleView } from "../contracts/session";
 import { SYNC_PROTOCOL_VERSION, type SyncMessage } from "../contracts/sync";
-import { decideMessage, HOST_LEASE_MS, type HostLatch } from "./latch";
+import { decideMessage, HOST_LEASE_MS, leaseExpired, type HostLatch } from "./latch";
 
 const view = idleView("s", 1);
 
@@ -73,5 +73,32 @@ describe("host latch", () => {
       decideMessage(latch(), { type: "bye", epoch: "host-1", sessionId: "s" }, 2000).kind,
     ).toBe("clear");
     expect(decideMessage(null, { type: "hello", version: 1 }, 2000).kind).toBe("ignore");
+  });
+});
+
+describe("lease renewal", () => {
+  test("an equal sequence number does not renew a dead host's lease", () => {
+    const decision = decideMessage(latch({ seenAt: 1000 }), snapshot(5), 9000);
+    expect(decision).toEqual({ kind: "apply", latch: latch({ seenAt: 1000 }) });
+    const after = decideMessage(
+      latch({ seenAt: 1000 }),
+      snapshot(1, "host-2"),
+      1000 + HOST_LEASE_MS + 1,
+    );
+    expect(after.kind).toBe("apply");
+  });
+
+  test("a strictly newer sequence number renews it", () => {
+    expect(decideMessage(latch({ seenAt: 1000 }), snapshot(6), 9000)).toEqual({
+      kind: "apply",
+      latch: latch({ lastSeq: 6, seenAt: 9000 }),
+    });
+  });
+});
+
+describe("lease expiry", () => {
+  test("a silent host expires strictly after the lease", () => {
+    expect(leaseExpired(latch({ seenAt: 1000 }), 1000 + HOST_LEASE_MS)).toBe(false);
+    expect(leaseExpired(latch({ seenAt: 1000 }), 1000 + HOST_LEASE_MS + 1)).toBe(true);
   });
 });

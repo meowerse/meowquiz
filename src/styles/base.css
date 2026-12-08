@@ -2,7 +2,7 @@
 
 @font-face {
   font-family: "Golos Text";
-  src: url("../../assets/fonts/GolosText-Variable.ttf") format("truetype");
+  src: url("../../assets/fonts/GolosText-Variable.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -3189,4 +3189,270 @@ html {
 
 .viewer-results .standings-row {
   padding: 16px 22px;
+}
+
+/* ---------------------------------------------------- polish pass (v0.5) */
+
+:root {
+  /* Bottom space the docked verdict bar needs (bar height + its offset). */
+  --verdict-reserve: clamp(76px, 11vh, 86px);
+}
+
+/* Ghost toolbar buttons hug the content edge: text aligns with the cards. */
+.toolbar .button-ghost {
+  padding: 0 12px;
+}
+
+.toolbar > .button-ghost:first-child {
+  margin-left: -12px;
+}
+
+.button-secondary {
+  border-color: color-mix(in srgb, var(--control) 18%, var(--line));
+  background-color: color-mix(in srgb, var(--text) 4%, var(--surface));
+}
+
+.button-secondary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--text) 8%, var(--surface));
+}
+
+select.input {
+  padding-right: 40px;
+  border-color: color-mix(in srgb, var(--control) 18%, var(--line));
+  background-color: color-mix(in srgb, var(--text) 4%, var(--surface));
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 21px) 50%,
+    calc(100% - 15px) 50%;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+  appearance: none;
+}
+
+select.input:hover {
+  border-color: var(--control);
+}
+
+/* ---- scoreboard: the team on turn is unmistakable */
+
+.scoreboard-item.is-active,
+.host-team.is-active {
+  border-color: var(--accent-text);
+  background-color: color-mix(in srgb, var(--accent) 14%, var(--panel-raised));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.scoreboard-item.is-active .scoreboard-name {
+  font-weight: 700;
+}
+
+.question-screen .toolbar-title-group .hint {
+  font-size: 15px;
+}
+
+.turn-chip-inline .turn-label {
+  letter-spacing: 0.08em;
+}
+
+/* ---- board: tonal layering instead of identical flat tiles */
+
+.board-grid {
+  grid-template-rows: auto;
+}
+
+.board-header {
+  min-height: 52px;
+  max-height: clamp(64px, 11vh, 96px);
+  border-color: transparent;
+  background-color: color-mix(
+    in srgb,
+    var(--sunken) calc(var(--panel-opacity) * 100%),
+    transparent
+  );
+  color: var(--muted);
+  font-size: clamp(12px, 1vw, 14px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.board-tile {
+  position: relative;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent);
+  transition:
+    transform 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.board-value {
+  transition: color 120ms ease;
+}
+
+.board-tile:hover:not(:disabled),
+.board-tile:focus-visible:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--control);
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--panel-raised));
+  box-shadow: var(--elevation);
+}
+
+.board-tile:hover:not(:disabled) .board-value,
+.board-tile:focus-visible:not(:disabled) .board-value {
+  color: var(--accent-text);
+}
+
+.board-tile:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+  box-shadow: none;
+}
+
+.board-tile.is-answered {
+  border-style: dashed;
+  background-color: transparent;
+  box-shadow: none;
+  opacity: 0.5;
+}
+
+.board-tile.is-answered .board-value {
+  color: var(--muted);
+}
+
+.board-done {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  color: var(--success);
+}
+
+/* ---- menu: identity + compact grouping */
+
+.app-menu {
+  justify-content: center;
+  gap: clamp(12px, 2.4vh, 24px);
+}
+
+.app-menu > .toolbar,
+.app-menu > .menu-panel {
+  width: min(100%, 540px);
+  margin-inline: auto;
+}
+
+.app-menu .menu-panel {
+  flex: none;
+  padding-bottom: 0;
+}
+
+.menu-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-brand .brand-name {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+/* ---- question stage: anchored to the top so revealing never moves it */
+
+.question-stage {
+  justify-content: flex-start;
+  padding-top: clamp(24px, 10vh, 140px);
+}
+
+/* ---- results rank never clips at large type sizes */
+
+.rank {
+  width: auto;
+  min-width: 1.8em;
+  flex: 0 0 auto;
+}
+
+/* ---- settings */
+
+.settings-heading {
+  color: var(--text);
+  font-size: 13px;
+  letter-spacing: 0.1em;
+}
+
+.color-input {
+  width: 52px;
+  height: 52px;
+}
+
+/* ---- editor library actions: labelled 2x2 */
+
+.editor-sidebar-actions .button-ghost {
+  flex: 1 1 calc(50% - 4px);
+  padding: 0 8px;
+  border-color: var(--line);
+  font-size: 13px;
+}
+
+/* ---- verdict bar: compact; its space is reserved so the board never shifts */
+
+.verdict-bar {
+  bottom: clamp(10px, 2vh, 20px);
+  padding-block: 6px;
+}
+
+.board-screen,
+html[data-verdict-bar="true"] .app {
+  padding-bottom: var(--verdict-reserve);
+}
+
+/* ---- 1920x1080 tier */
+
+@media (min-width: 1700px) {
+  .app {
+    max-width: 1800px;
+  }
+
+  .app-narrow {
+    max-width: 1040px;
+  }
+
+  .board-header {
+    font-size: 16px;
+  }
+
+  .board-value {
+    font-size: clamp(36px, 2.4vw, 56px);
+  }
+
+  .question-text {
+    font-size: clamp(42px, 2.7vw, 60px);
+  }
+
+  .scoreboard-item {
+    padding: 10px 16px;
+    font-size: 16px;
+  }
+
+  .scoreboard-score {
+    font-size: 20px;
+  }
+
+  .app-menu > .toolbar,
+  .app-menu > .menu-panel {
+    width: min(100%, 720px);
+  }
+
+  .menu-panel .title {
+    font-size: 40px;
+  }
+
+  .menu-brand .brand-name {
+    font-size: 24px;
+  }
+
+  .launch-card {
+    padding: 36px;
+  }
 }

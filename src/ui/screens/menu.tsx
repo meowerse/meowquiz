@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "r
 import type { StorageAdapter, StorageInfo } from "../../contracts/storage";
 import { defaultBase } from "../../core/palette";
 import { DEFAULT_SETTINGS, type Settings, type ThemeMode } from "../../core/settings";
-import { exportBackup, restoreBackup } from "../../services/backup";
 import { importBackground, readBackgroundBlob } from "../../services/backgrounds";
 import type { QuizSummary } from "../../services/library";
 import {
@@ -16,6 +15,7 @@ import {
   type MonitorInfo,
 } from "../../services/shell";
 import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
+import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
 
@@ -234,7 +234,7 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
-      const backup = await exportBackup(storage);
+      const backup = await (await import("../../services/backup")).exportBackup(storage);
       if (native) {
         const path = await saveExportFile(backup.bytes, backup.filename);
         setLastExport(backup.filename);
@@ -261,7 +261,7 @@ export function SettingsDialog({
       const bytes = await storage.readBytes(`exports/${lastExport}`);
       if (!bytes) throw new Error("Копия не найдена");
       await onBeforeRestore();
-      const result = await restoreBackup(storage, bytes);
+      const result = await (await import("../../services/backup")).restoreBackup(storage, bytes);
       await onRestored();
       void loadStorageStats(storage).then(setStats);
       void storage.info().then(setInfo);
@@ -298,9 +298,14 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
+      // Loaded on demand: backup.ts pulls fflate, which must stay out of the main chunk.
+      const backup = await import("../../services/backup");
+      if (file.size === 0 || file.size > backup.MAX_BACKUP) {
+        throw new Error("Файл копии пустой или больше 512 МБ");
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
-      const result = await restoreBackup(storage, bytes);
+      const result = await backup.restoreBackup(storage, bytes);
       await onRestored();
       void loadStorageStats(storage).then(setStats);
       void storage.info().then(setInfo);
@@ -342,7 +347,7 @@ export function SettingsDialog({
             <h2 id="settings-title" className="dialog-title">
               Настройки
             </h2>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="primary" onClick={onClose}>
               Готово
             </Button>
           </header>
@@ -607,9 +612,10 @@ export function SettingsDialog({
                 )}
                 <span className="background-preview-hint">Перетащите картинку сюда</span>
               </div>
+              <span className="field-label">Своя картинка</span>
               <div className="media-row">
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   icon="image"
                   onClick={() => backgroundInput.current?.click()}
                 >
@@ -833,6 +839,8 @@ export function Menu({
   onFullscreen: () => void;
 }) {
   const selected = quizzes.find((quiz) => quiz.id === selectedId) ?? null;
+  // A saved unfinished game is overwritten by a new one: ask first.
+  const [confirmNew, setConfirmNew] = useState(false);
 
   return (
     <main className="app app-menu">
@@ -840,6 +848,10 @@ export function Menu({
         Перейти к содержимому
       </a>
       <header className="toolbar">
+        <div className="menu-brand">
+          <BrandMark size={32} />
+          <span className="brand-name">MeowQuiz</span>
+        </div>
         <div className="toolbar-actions">
           {viewerConnected ? (
             <span className="viewer-status is-live" data-testid="viewer-status">
@@ -917,13 +929,18 @@ export function Menu({
               <Button
                 variant={resume ? "secondary" : "primary"}
                 icon="play"
-                onClick={onStart}
+                onClick={() => (resume ? setConfirmNew(true) : onStart())}
                 disabled={!selected?.playable}
                 data-testid="start-game"
               >
                 {resume ? "Новая игра" : "Начать игру"}
               </Button>
-              <Button variant="ghost" icon="settings" onClick={onEditor} data-testid="open-editor">
+              <Button
+                variant="secondary"
+                icon="settings"
+                onClick={onEditor}
+                data-testid="open-editor"
+              >
                 Редактор
               </Button>
             </div>
@@ -933,6 +950,18 @@ export function Menu({
           </section>
         </Card>
       </section>
+      <ConfirmDialog
+        open={confirmNew}
+        title="Начать новую игру?"
+        message="Сохранённая незавершённая игра будет заменена."
+        confirmLabel="Новая игра"
+        tone="primary"
+        onConfirm={() => {
+          setConfirmNew(false);
+          onStart();
+        }}
+        onCancel={() => setConfirmNew(false)}
+      />
     </main>
   );
 }

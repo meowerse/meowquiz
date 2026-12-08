@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { makeId } from "../core/ids";
-import { readMediaBlob } from "./media";
+import { encodeImage, readMediaBlob } from "./media";
 import { MemoryStorage } from "./memory";
 
 const PNG = new Uint8Array([
@@ -29,5 +29,19 @@ describe("media blob cache", () => {
 
     const other = new MemoryStorage();
     expect(await readMediaBlob(other, "Кэш", "shot.png")).toBeNull();
+  });
+});
+
+describe("encodeImage header guard", () => {
+  test("rejects a declared 50000x50000 PNG before any decode", async () => {
+    const huge = new Uint8Array(PNG);
+    huge.set([0, 0, 0xc3, 0x50, 0, 0, 0xc3, 0x50], 16);
+    const file = new File([huge], "huge.png", { type: "image/png" });
+    await expect(encodeImage(file)).rejects.toThrow("Недопустимый размер");
+  });
+
+  test("rejects a truncated header", async () => {
+    const file = new File([PNG.slice(0, 12)], "cut.png", { type: "image/png" });
+    await expect(encodeImage(file)).rejects.toThrow("Недопустимый размер");
   });
 });

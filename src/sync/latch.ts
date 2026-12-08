@@ -10,6 +10,9 @@ export interface HostLatch {
   seenAt: number;
 }
 
+export const leaseExpired = (latch: HostLatch, now: number, leaseMs = HOST_LEASE_MS): boolean =>
+  now - latch.seenAt > leaseMs;
+
 export type LatchDecision =
   | { kind: "apply"; latch: HostLatch }
   | { kind: "clear" }
@@ -56,9 +59,11 @@ export function decideMessage(
   });
 
   if (message.epoch !== latch.epoch) {
-    return now - latch.seenAt > leaseMs ? next() : { kind: "ignore" };
+    return leaseExpired(latch, now, leaseMs) ? next() : { kind: "ignore" };
   }
   if (message.sessionId !== latch.sessionId) return next();
   if (!shouldApply(latch.lastSeq, message)) return { kind: "ignore" };
+  // Re-reading the same stored snapshot must not renew a dead host's lease.
+  if (message.seq === latch.lastSeq) return { kind: "apply", latch };
   return next();
 }

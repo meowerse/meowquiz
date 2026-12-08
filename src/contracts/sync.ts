@@ -9,8 +9,8 @@ export const SYNC_PROTOCOL_VERSION = 4;
 export type SyncMessage =
   | { type: "hello"; version: number }
   /** Viewer liveness; the host uses it to switch into split/cockpit mode. */
-  | { type: "viewer-ping"; version: number }
-  | { type: "viewer-bye"; version: number }
+  | { type: "viewer-ping"; version: number; hostId?: string }
+  | { type: "viewer-bye"; version: number; hostId?: string }
   | {
       type: "snapshot";
       version: number;
@@ -156,7 +156,10 @@ export function isSyncMessage(value: unknown): value is SyncMessage {
       return typeof value.version === "number";
     case "viewer-ping":
     case "viewer-bye":
-      return value.version === SYNC_PROTOCOL_VERSION;
+      return (
+        value.version === SYNC_PROTOCOL_VERSION &&
+        (value.hostId === undefined || typeof value.hostId === "string")
+      );
     case "snapshot":
     case "patch":
       return (

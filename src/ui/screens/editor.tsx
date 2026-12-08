@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEv
 import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
-import { exportQuizBundle, importQuizBundle } from "../../services/bundles";
-import { importLegacyQuiz } from "../../services/legacy";
+import { exportQuizBundle, importQuizBundle, MAX_ARCHIVE } from "../../services/bundles";
+import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
@@ -217,7 +217,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     const id = previousId;
     setConfirm({
       title: "Удалить набор?",
-      message: `«${draft?.title ?? id}» будет удалён вместе с изображениями. Это нельзя отменить.`,
+      message: `«${draft?.title ?? id}» будет удалён. Это нельзя отменить.`,
       run: () => {
         void library
           .remove(id)
@@ -282,7 +282,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!file) return;
     const run = async (): Promise<void> => {
       try {
-        if (file.name.toLowerCase().endsWith(".json")) {
+        const isJson = file.name.toLowerCase().endsWith(".json");
+        if (file.size === 0 || file.size > (isJson ? MAX_LEGACY_FILE : MAX_ARCHIVE)) {
+          throw new Error(
+            isJson ? "Файл набора пустой или больше 8 МБ" : "Файл набора пустой или больше 64 МБ",
+          );
+        }
+        if (isJson) {
           const imported = await importLegacyQuiz(library, await file.text(), file.name);
           await refresh();
           await openQuiz(imported.id);
@@ -521,29 +527,41 @@ export function Editor({ onClose }: { onClose: () => void }) {
             <Button variant="secondary" icon="plus" onClick={newQuiz} data-testid="editor-new">
               Новый
             </Button>
-            <IconButton
-              name="copy"
-              label="Дублировать набор"
+            <Button
+              variant="ghost"
+              icon="copy"
+              aria-label="Дублировать набор"
               onClick={duplicate}
               disabled={!previousId}
-            />
-            <IconButton
-              name="trash"
-              label="Удалить набор"
+            >
+              Дублировать
+            </Button>
+            <Button
+              variant="ghost"
+              icon="trash"
+              aria-label="Удалить набор"
               onClick={removeQuiz}
               disabled={!previousId}
-            />
-            <IconButton
-              name="upload"
-              label="Импортировать набор (.justquiz или старый .json)"
+            >
+              Удалить
+            </Button>
+            <Button
+              variant="ghost"
+              icon="upload"
+              aria-label="Импортировать набор (.justquiz или старый .json)"
               onClick={() => bundleInput.current?.click()}
-            />
-            <IconButton
-              name="download"
-              label="Экспортировать .justquiz"
+            >
+              Импортировать
+            </Button>
+            <Button
+              variant="ghost"
+              icon="download"
+              aria-label="Экспортировать .justquiz"
               onClick={() => void exportBundle()}
               disabled={!draft}
-            />
+            >
+              Экспортировать
+            </Button>
           </div>
         </aside>
 

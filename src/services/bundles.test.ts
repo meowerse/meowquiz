@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import type { Quiz } from "../contracts/quiz";
-import { createBlankQuiz } from "../core/quiz";
+import { createBlankQuiz, serializeQuizText } from "../core/quiz";
 import { exportQuizBundle, importQuizBundle } from "./bundles";
 import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
@@ -176,5 +176,33 @@ describe(".justquiz bundles", () => {
     await expect(
       importQuizBundle(new MemoryStorage(), new QuizLibrary(new MemoryStorage()), zipSync(entries)),
     ).rejects.toThrow("слишком много файлов");
+  });
+});
+
+describe("bundle image header limits", () => {
+  test("rejects an image whose header declares a gigantic canvas", async () => {
+    const huge = new Uint8Array(PNG);
+    // IHDR width/height live at bytes 16..23; 50000 = 0x0000C350.
+    huge.set([0, 0, 0xc3, 0x50, 0, 0, 0xc3, 0x50], 16);
+    const quiz = quizWithImage("Огромный");
+    const bad = zipSync({
+      "manifest.json": strToU8(
+        JSON.stringify({
+          format: "justgame.quiz",
+          format_version: 1,
+          id: "Огромный",
+          media: ["pic.png"],
+          schema: 2,
+          title: "Огромный",
+        }),
+      ),
+      "quiz.json": strToU8(serializeQuizText(quiz)),
+      "media/pic.png": huge,
+    });
+    const storage = new MemoryStorage();
+    await expect(importQuizBundle(storage, new QuizLibrary(storage), bad)).rejects.toThrow(
+      "не декодируется",
+    );
+    expect(await storage.list("media")).toEqual([]);
   });
 });
