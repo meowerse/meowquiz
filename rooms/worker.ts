@@ -1,7 +1,14 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Env, Stub } from "./env";
-import { LIMITS, SUBPROTOCOL, TOKEN_PREFIX, claimBodySchema, codeBodySchema } from "./protocol";
+import {
+  LIMITS,
+  SUBPROTOCOL,
+  TOKEN_PREFIX,
+  claimBodySchema,
+  codeBodySchema,
+  pairingBodySchema,
+} from "./protocol";
 import type { ErrorCode } from "./protocol";
 import type { Gate } from "./registry-core";
 import { TOKEN_PATTERN } from "./util";
@@ -204,10 +211,15 @@ function safeJson(text: string): unknown {
 app.post("/api/pairings", async (c) => {
   const blocked = retryAfter(c, await reg<Gate>(c.env, "pairingGate", addressOf(c)));
   if (blocked) return blocked;
-  return c.json(await reg(c.env, "createPairing"), 201);
+  const raw = await readLimited(c.req.raw, 1024);
+  const parsed = pairingBodySchema.safeParse(raw === null ? null : safeJson(raw));
+  if (!parsed.success) return c.json({ error: "BAD_MESSAGE" }, 400);
+  return c.json(await reg(c.env, "createPairing", parsed.data.tokenHash), 201);
 });
 
 app.get("/api/pairings/:code", async (c) => {
+  // The answer is a one-shot delivery: never cache it.
+  c.header("Cache-Control", "no-store");
   const secret = c.req.header("x-pairing-secret") ?? "";
   if (!TOKEN_PATTERN.test(secret)) return c.json({ error: "CODE_INVALID" }, 404);
   const polled = await reg<{ status: string; payload?: unknown } | null>(
@@ -229,6 +241,8 @@ app.post("/api/pairings/claim", async (c) => {
   const raw = await readLimited(c.req.raw, 1024);
   const parsed = claimBodySchema.safeParse(raw === null ? null : safeJson(raw));
   const deviceToken = c.req.header("x-device-token") ?? "";
+  // Every refusal looks the same and counts toward the failure limit: no oracle on codes,
+  // rooms, roles or capacity.
   const fail = async (): Promise<Response> => {
     await reg(c.env, "redeemFailed", address);
     return c.json({ error: "CODE_INVALID" }, 400);
@@ -236,19 +250,18 @@ app.post("/api/pairings/claim", async (c) => {
   if (!parsed.success || !TOKEN_PATTERN.test(deviceToken)) return fail();
   const { code, roomId } = parsed.data;
   const stub = roomStub(c.env, roomId);
-  if (!stub || !(await reg<boolean>(c.env, "isClaimable", code))) return fail();
-  const minted = await roomCall(stub, "/pair-viewer", "", {
+  const tokenHash = stub ? await reg<string | null>(c.env, "pairingHash", code) : null;
+  if (!stub || !tokenHash) return fail();
+  const minted = await roomCall(stub, "/pair-viewer", JSON.stringify({ tokenHash }), {
     "x-room-sub": sub,
     "x-device-token": deviceToken,
   });
-  const device = (await minted.json()) as { error?: ErrorCode; deviceId?: string; token?: string };
-  if (device.error || !device.deviceId || !device.token) {
-    return c.json({ error: device.error ?? "INTERNAL" }, STATUS[device.error ?? "INTERNAL"]);
-  }
+  const device = (await minted.json()) as { error?: ErrorCode; deviceId?: string };
+  if (device.error === "INTERNAL") return c.json({ error: "INTERNAL" }, 500);
+  if (device.error || !device.deviceId) return fail();
   const won = await reg<boolean>(c.env, "claimPairing", code, {
     roomId,
     deviceId: device.deviceId,
-    token: device.token,
   });
   if (!won) {
     await roomCall(stub, "/discard", JSON.stringify({ deviceId: device.deviceId }));

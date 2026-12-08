@@ -20,6 +20,7 @@ interface RouteRow {
   payload_json: string | null;
   expires_at: number;
   revoked_at: number | null;
+  device_hash: string | null;
 }
 
 export type Gate = { ok: true } | { ok: false; retryAfter: number };
@@ -39,7 +40,7 @@ export class RegistryCore {
     // The Registry is a singleton (`idFromName`), so creating its tables on first use is fine.
     for (const ddl of [
       `CREATE TABLE IF NOT EXISTS routes(code TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN('viewer','privileged','display')),
-        room_id TEXT, secret_hash TEXT, payload_json TEXT, expires_at INTEGER NOT NULL, revoked_at INTEGER)`,
+        room_id TEXT, secret_hash TEXT, payload_json TEXT, expires_at INTEGER NOT NULL, revoked_at INTEGER, device_hash TEXT)`,
       "CREATE TABLE IF NOT EXISTS hits(key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)",
       `CREATE TABLE IF NOT EXISTS owners(sub TEXT NOT NULL, room_id TEXT NOT NULL, created_at INTEGER NOT NULL,
         PRIMARY KEY(sub, room_id))`,
@@ -64,7 +65,7 @@ export class RegistryCore {
     const taken = this.rows<RouteRow>("SELECT * FROM routes WHERE code=?", code)[0];
     if (taken && taken.revoked_at === null && taken.expires_at > this.env.now()) return false;
     this.env.sql.exec(
-      "INSERT OR REPLACE INTO routes VALUES(?,?,?,NULL,NULL,?,NULL)",
+      "INSERT OR REPLACE INTO routes VALUES(?,?,?,NULL,NULL,?,NULL,NULL)",
       code,
       kind,
       roomId,
@@ -102,7 +103,7 @@ export class RegistryCore {
 
   // ---- flow A: display pairing -------------------------------------------------------------
 
-  createPairing(): { code: string; secret: string; expiresAt: number } {
+  createPairing(tokenHash: string): { code: string; secret: string; expiresAt: number } {
     const now = this.env.now();
     const secret = newToken();
     const expiresAt = now + LIMITS.pairingTtlMs;
@@ -111,33 +112,34 @@ export class RegistryCore {
       const taken = this.rows<RouteRow>("SELECT * FROM routes WHERE code=?", code)[0];
       if (taken && taken.revoked_at === null && taken.expires_at > now) continue;
       this.env.sql.exec(
-        "INSERT OR REPLACE INTO routes VALUES(?,'display',NULL,?,NULL,?,NULL)",
+        "INSERT OR REPLACE INTO routes VALUES(?,'display',NULL,?,NULL,?,NULL,?)",
         code,
         sha256Hex(secret),
         expiresAt,
+        tokenHash,
       );
       return { code, secret, expiresAt };
     }
     throw new Error("could not allocate a pairing code");
   }
 
-  /** True while the pairing exists, is unexpired and has not been claimed (no side effect). */
-  isClaimable(code: string): boolean {
+  /**
+   * The display's token hash while the pairing exists, is unexpired and unclaimed, else `null`
+   * (no side effect). The display keeps the plaintext token; the Registry never sees it.
+   */
+  pairingHash(code: string): string | null {
     const row = this.rows<RouteRow>("SELECT * FROM routes WHERE code=?", code)[0];
-    return (
+    const claimable =
       row !== undefined &&
       row.kind === "display" &&
       row.revoked_at === null &&
       row.expires_at > this.env.now() &&
-      row.payload_json === null
-    );
+      row.payload_json === null;
+    return claimable ? row.device_hash : null;
   }
 
   /** Single use: the first claim wins, a second returns `false`. */
-  claimPairing(
-    code: string,
-    payload: { roomId: string; deviceId: string; token: string },
-  ): boolean {
+  claimPairing(code: string, payload: { roomId: string; deviceId: string }): boolean {
     const won = this.rows<{ code: string }>(
       "UPDATE routes SET payload_json=? WHERE code=? AND kind='display' AND payload_json IS NULL AND revoked_at IS NULL AND expires_at>? RETURNING code",
       JSON.stringify(payload),
@@ -153,7 +155,7 @@ export class RegistryCore {
     secret: string,
   ):
     | { status: "pending" }
-    | { status: "ready"; payload: { roomId: string; deviceId: string; token: string } }
+    | { status: "ready"; payload: { roomId: string; deviceId: string } }
     | null {
     const row = this.rows<RouteRow>("SELECT * FROM routes WHERE code=?", code)[0];
     if (
@@ -166,11 +168,7 @@ export class RegistryCore {
     }
     if (row.secret_hash === null || !ctEqual(row.secret_hash, sha256Hex(secret))) return null;
     if (row.payload_json === null) return { status: "pending" };
-    const payload = JSON.parse(row.payload_json) as {
-      roomId: string;
-      deviceId: string;
-      token: string;
-    };
+    const payload = JSON.parse(row.payload_json) as { roomId: string; deviceId: string };
     this.env.sql.exec(
       "UPDATE routes SET payload_json=NULL, revoked_at=? WHERE code=?",
       this.env.now(),

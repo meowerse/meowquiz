@@ -126,14 +126,37 @@ function walkKeys(value: unknown, out: string[]): void {
   }
 }
 
-/** The L1 invariants (a)-(d) for one viewer-bound string. `[]` means no violation. */
-export function leakViolations(text: string): string[] {
+/** What the walk itself knows: derived only from accepted commands, never from a frame. */
+export interface LeakModel {
+  revealed: boolean;
+  open: { t: number; q: number } | null;
+}
+
+/**
+ * The L1 invariants (a)-(d) for one viewer-bound string. `[]` means no violation. With a model,
+ * rule (b) is judged against the walk's own bookkeeping (an answer may appear only after an
+ * accepted reveal on the open question), so a schema-legal frame that wrongly claims
+ * `reveal:true` is still caught. Without one (real-socket suite) the frame's own flag is used.
+ */
+export function leakViolations(text: string, model?: LeakModel): string[] {
   const frame = JSON.parse(text) as { view?: Record<string, unknown> };
   const violations: string[] = [];
   if (text.includes("NOTE_")) violations.push("note marker present");
   const view = frame.view;
-  const open = view?.["open"] as { themeIndex: number; questionIndex: number } | null | undefined;
-  const revealed = view?.["reveal"] === true;
+  const frameOpen = view?.["open"] as
+    | { themeIndex: number; questionIndex: number }
+    | null
+    | undefined;
+  const frameRevealed = view?.["reveal"] === true;
+  const revealed = model ? model.revealed : frameRevealed;
+  const open = model
+    ? model.open && { themeIndex: model.open.t, questionIndex: model.open.q }
+    : frameOpen;
+  if (model && view && frameRevealed !== model.revealed) {
+    violations.push(
+      `view.reveal=${String(frameRevealed)} but the walk says ${String(model.revealed)}`,
+    );
+  }
   for (const match of text.matchAll(/ANS_(\d+)_(\d+)_x9/g)) {
     const allowed =
       revealed &&

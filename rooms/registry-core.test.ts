@@ -17,7 +17,8 @@ function registry(): { reg: RegistryCore; clock: { now: number } } {
   };
 }
 
-const PAYLOAD = { roomId: "room-1", deviceId: "dev-1", token: "tok-1" };
+const PAYLOAD = { roomId: "room-1", deviceId: "dev-1" };
+const HASH = "a".repeat(64);
 
 describe("codes (scenario 19)", () => {
   test("a code routes only for its own kind, until it expires or is revoked", () => {
@@ -49,14 +50,14 @@ describe("codes (scenario 19)", () => {
 
   test("flow A: single-use claim; the payload is delivered on one poll only", () => {
     const { reg } = registry();
-    const pairing = reg.createPairing();
+    const pairing = reg.createPairing(HASH);
     expect(pairing.code).toHaveLength(6);
     expect(reg.pollPairing(pairing.code, pairing.secret)).toEqual({ status: "pending" });
     expect(reg.pollPairing(pairing.code, "wrong".padEnd(43, "x"))).toBeNull();
-    expect(reg.isClaimable(pairing.code)).toBe(true);
+    expect(reg.pairingHash(pairing.code)).toBe(HASH);
     expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(true);
     expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(false);
-    expect(reg.isClaimable(pairing.code)).toBe(false);
+    expect(reg.pairingHash(pairing.code)).toBeNull();
     expect(reg.pollPairing(pairing.code, pairing.secret)).toEqual({
       status: "ready",
       payload: PAYLOAD,
@@ -67,7 +68,7 @@ describe("codes (scenario 19)", () => {
 
   test("an expired pairing cannot be claimed or polled", () => {
     const { reg, clock } = registry();
-    const pairing = reg.createPairing();
+    const pairing = reg.createPairing(HASH);
     clock.now += LIMITS.pairingTtlMs;
     expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(false);
     expect(reg.pollPairing(pairing.code, pairing.secret)).toBeNull();

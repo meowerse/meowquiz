@@ -9,7 +9,7 @@ const METHODS = new Set([
   "lookup",
   "closeRoom",
   "createPairing",
-  "isClaimable",
+  "pairingHash",
   "claimPairing",
   "pollPairing",
   "redeemGate",

@@ -79,6 +79,8 @@ export interface Outcome {
   closeAll?: true;
   registry?: RegistryOp[];
   alarmAt?: number;
+  /** Set on a mint: the DO rolls it back with `failMint` if the Registry write fails. */
+  mint?: { code: string; id: string };
 }
 
 /** Outbound validation failed: never send, close 1011 and log the code only. */
@@ -274,7 +276,7 @@ export class RoomCore {
         JSON.stringify(appearance),
         now,
       );
-      this.insertDevice(deviceId, "owner", sub, "Хост", token, now);
+      this.insertDevice(deviceId, "owner", sub, "Хост", sha256Hex(token), now);
     });
     return { ok: true, deviceId, token, alarmAt };
   }
@@ -284,7 +286,7 @@ export class RoomCore {
     role: Role,
     sub: string | null,
     label: string,
-    token: string,
+    tokenHash: string,
     now: number,
   ): void {
     this.sql.exec(
@@ -293,7 +295,7 @@ export class RoomCore {
       role,
       sub,
       label,
-      sha256Hex(token),
+      tokenHash,
       now,
     );
   }
@@ -307,9 +309,14 @@ export class RoomCore {
     );
   }
 
-  private newDevice(role: Role, sub: string | null): { deviceId: string; token: string } {
+  /** `tokenHash` is supplied only by pairing, where the display keeps the plaintext token. */
+  private newDevice(
+    role: Role,
+    sub: string | null,
+    tokenHash?: string,
+  ): { deviceId: string; token: string } {
     const deviceId = newId();
-    const token = newToken();
+    const token = tokenHash === undefined ? newToken() : "";
     const now = this.env.now();
     const label =
       role === "owner"
@@ -317,7 +324,7 @@ export class RoomCore {
         : role === "co_host"
           ? "Соведущий"
           : `Экран ${this.count("viewer") + 1}`;
-    this.insertDevice(deviceId, role, sub, label, token, now);
+    this.insertDevice(deviceId, role, sub, label, tokenHash ?? sha256Hex(token), now);
     return { deviceId, token };
   }
 
@@ -368,21 +375,45 @@ export class RoomCore {
     return { ok: true, ...device };
   }
 
-  /** Owner recovery: the same `sub` as the creator gets a new owner device (cap still applies). */
-  createOwnerDevice(sub: string): Result<{ deviceId: string; token: string }> {
+  /**
+   * Owner recovery: the same `sub` as the creator gets a new owner device and every OTHER owner
+   * device is revoked (a lost or stolen owner phone must not keep its power). That also frees
+   * the slot, so the privileged cap cannot lock the owner out. If the revoked device was the
+   * active operator the seat becomes empty (epoch + 1) and the new device takes over.
+   */
+  createOwnerDevice(
+    sub: string,
+  ): Result<{ deviceId: string; token: string; revoked: string[]; operatorChanged: boolean }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     const room = this.room();
     if (room.status !== "active") return fail("ROOM_CLOSED");
     if (!ctEqual(sha256Hex(room.owner_sub), sha256Hex(sub))) return fail("FORBIDDEN");
-    if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
-    return { ok: true, ...this.env.tx(() => this.newDevice("owner", sub)) };
+    const owners = rowsOf<{ device_id: string }>(
+      this.sql,
+      "SELECT device_id FROM devices WHERE role='owner' AND revoked_at IS NULL",
+    ).map((d) => d.device_id);
+    if (this.count("privileged") - owners.length >= LIMITS.privileged) return fail("ROOM_FULL");
+    const now = this.env.now();
+    const active = this.gameRow().active_device;
+    const wasActive = active !== null && owners.includes(active);
+    const device = this.env.tx(() => {
+      this.sql.exec(
+        "UPDATE devices SET revoked_at=? WHERE role='owner' AND revoked_at IS NULL",
+        now,
+      );
+      if (wasActive) this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
+      return this.newDevice("owner", sub);
+    });
+    return { ok: true, ...device, revoked: owners, operatorChanged: wasActive };
   }
 
   /**
-   * Flow A: an owner or the active operator mints the viewer device a display is waiting for.
-   * The device token alone is not enough: the signed-in principal must be the device's account.
+   * Flow A: an owner or the active operator registers the viewer device a display is waiting
+   * for. The display generated its own token and sent only the hash, so no plaintext token is
+   * ever stored. The caller's principal must be the device's account (a stolen device token
+   * alone is not enough).
    */
-  pairViewer(callerToken: string, sub: string): Result<{ deviceId: string; token: string }> {
+  pairViewer(callerToken: string, sub: string, tokenHash: string): Result<{ deviceId: string }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     if (this.room().status !== "active") return fail("ROOM_CLOSED");
     const caller = this.authenticate(callerToken);
@@ -392,7 +423,31 @@ export class RoomCore {
       return fail("FORBIDDEN");
     }
     if (this.count("viewer") >= LIMITS.viewers) return fail("ROOM_FULL");
-    return { ok: true, ...this.env.tx(() => this.newDevice("viewer", null)) };
+    if (this.one("SELECT 1 FROM devices WHERE token_hash=?", tokenHash)) return fail("INTERNAL");
+    const { deviceId } = this.env.tx(() => this.newDevice("viewer", null, tokenHash));
+    return { ok: true, deviceId };
+  }
+
+  /** Expiry step one: refuse everything new synchronously, before any await. */
+  markClosed(): void {
+    if (!RoomCore.exists(this.sql)) return;
+    const now = this.env.now();
+    this.env.tx(() => {
+      this.sql.exec(
+        "UPDATE room SET status='closed', closed_at=? WHERE id=1 AND status='active'",
+        now,
+      );
+      this.sql.exec("UPDATE codes SET revoked_at=? WHERE revoked_at IS NULL", now);
+    });
+  }
+
+  /** Undoes a mint whose Registry route could not be written, including its command-log entry. */
+  failMint(deviceId: string, commandId: string, code: string): string {
+    this.env.tx(() => {
+      this.sql.exec("DELETE FROM codes WHERE code=?", code);
+      this.sql.exec("DELETE FROM commands WHERE device_id=? AND command_id=?", deviceId, commandId);
+    });
+    return this.nack(commandId, "INTERNAL");
   }
 
   /** Revokes a code whose Registry route could not be written (it would be unusable anyway). */
@@ -792,7 +847,7 @@ export class RoomCore {
           );
           log(row.revision);
         });
-        return done({ registry: [{ op: "register", code, kind, expiresAt }] });
+        return done({ registry: [{ op: "register", code, kind, expiresAt }], mint: { code, id } });
       }
       case "revoke_viewers": {
         if (!manage) return no("FORBIDDEN");

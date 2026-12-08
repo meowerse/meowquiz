@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUBPROTOCOL } from "./protocol";
+import { newToken, sha256Hex } from "./util";
 import { leakViolations, markedQuiz, type Frame } from "./test-fixtures";
 
 // Enabled by naming this file on the command line (`bun run rooms:e2e`); the default run skips it.
@@ -337,7 +338,12 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
     const owner = await createRoom("erin");
     const op = await Client.open(owner);
     await snapshot(op);
-    const pairing = await api("/api/pairings", { method: "POST", body: {} });
+    // the display keeps its own token and sends only the hash: the Registry never holds it
+    const displayToken = newToken();
+    const pairing = await api("/api/pairings", {
+      method: "POST",
+      body: { tokenHash: sha256Hex(displayToken) },
+    });
     const code = pairing.body["code"] as string;
     const secret = pairing.body["secret"] as string;
     const poll = (): Promise<Api> =>
@@ -349,13 +355,16 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
         body: { code, roomId: owner.roomId },
         headers: { "x-device-token": owner.token },
       });
-    expect((await claim("mallory")).body["error"]).toBe("FORBIDDEN");
+    // every refusal is the same CODE_INVALID (no oracle on roles or accounts)
+    expect((await claim("mallory")).body["error"]).toBe("CODE_INVALID");
     expect((await claim("erin")).status).toBe(200);
     expect((await claim("erin")).body["error"]).toBe("CODE_INVALID");
     const delivered = await poll();
     expect(delivered.status).toBe(200);
     expect((await poll()).status).toBe(404);
-    const display = delivered.body as unknown as Device;
+    expect(delivered.headers.get("cache-control")).toBe("no-store");
+    expect(delivered.body).not.toHaveProperty("token");
+    const display = { ...(delivered.body as unknown as Device), token: displayToken };
     const screen = await Client.open(display);
     expect((await snapshot(screen))["self"]).toMatchObject({ role: "viewer" });
 
@@ -376,6 +385,35 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
       4001, 4001,
     ]);
     await op.close();
+  }, 60_000);
+
+  test("26: owner recovery over HTTP closes the lost owner socket with 4001 and takes the seat", async () => {
+    const owner = await createRoom("judy");
+    const lost = await Client.open(owner);
+    await snapshot(lost);
+    expect(
+      (
+        await api(`/api/rooms/${owner.roomId}/devices`, {
+          sub: "mallory",
+          method: "POST",
+          body: {},
+        })
+      ).body["error"],
+    ).toBe("FORBIDDEN");
+    const recovered = await api(`/api/rooms/${owner.roomId}/devices`, {
+      sub: "judy",
+      method: "POST",
+      body: {},
+    });
+    expect(recovered.status).toBe(200);
+    expect((await lost.closed()).code).toBe(4001);
+    expect((await api("/api/rooms/mine", { sub: "judy" })).body["rooms"]).toContain(owner.roomId);
+    const fresh = await Client.open({ ...owner, ...(recovered.body as unknown as Device) });
+    const snap = await snapshot(fresh);
+    expect(snap["operator"]).toEqual({ deviceId: null });
+    fresh.send({ t: "takeover", id: crypto.randomUUID(), expectEpoch: snap["epoch"] });
+    expect((await fresh.next((f) => f.t === "ack")).t).toBe("ack");
+    await fresh.close();
   }, 60_000);
 
   test("22: close deletes everything (tables, alarm); probes of unknown rooms answer 404 and write nothing", async () => {

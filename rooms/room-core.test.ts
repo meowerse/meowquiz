@@ -15,6 +15,7 @@ import {
   type Harness,
 } from "./test-fixtures";
 import { bunSql, FakePresence, testEnv } from "./test-sql";
+import { newToken, sha256Hex } from "./util";
 
 const SELECT: unknown = { type: "select_question", theme: 0, question: 0 };
 const REVEAL: unknown = { type: "reveal_answer" };
@@ -24,10 +25,14 @@ function view(core: RoomCore): Record<string, unknown> {
   return (JSON.parse(core.viewerState()) as { view: Record<string, unknown> }).view;
 }
 
+/** A second live owner device, inserted directly (recovery would revoke the first one). */
 function ownerTwo(h: Harness): { deviceId: string; token: string } {
-  const second = h.core.createOwnerDevice("owner-sub");
-  if (!second.ok) throw new Error(second.code);
-  return second;
+  const token = newToken();
+  const deviceId = crypto.randomUUID();
+  h.db
+    .query("INSERT INTO devices VALUES(?,?,?,?,?,?,NULL)")
+    .run(deviceId, "owner", "owner-sub", "Хост 2", sha256Hex(token), h.clock.now);
+  return { deviceId, token };
 }
 
 function coHost(h: Harness): { deviceId: string; token: string } {
@@ -193,25 +198,84 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
     }
   });
 
-  test("26: owner recovery: the same sub gets a new owner device, a different sub does not", () => {
+  test("26: owner recovery: the same sub gets a new owner device and the old one is revoked", () => {
     const h = createHarness();
     expect(h.core.createOwnerDevice("someone-else")).toEqual({ ok: false, code: "FORBIDDEN" });
-    const fresh = ownerTwo(h);
+    const fresh = h.core.createOwnerDevice("owner-sub");
+    if (!fresh.ok) throw new Error(fresh.code);
+    // the lost phone (also the active operator) loses its token and its seat at once
+    expect(fresh.revoked).toEqual([h.owner.deviceId]);
+    expect(fresh.operatorChanged).toBe(true);
+    expect(h.core.authenticate(h.owner.token)).toBeNull();
+    expect(
+      h.core.handleFrame(h.owner.deviceId, JSON.stringify({ t: "resume", rev: 0 })).close?.code,
+    ).toBe(4001);
+    expect(h.core.authenticate(fresh.token)).toMatchObject({ role: "owner" });
     const take = first(
-      sendFrame(h.core, fresh.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 }),
+      sendFrame(h.core, fresh.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 2 }),
     );
     expect(take.t).toBe("ack");
-    // the lost device can now be revoked and its token stops working
-    const revoke = first(
-      sendFrame(h.core, fresh.deviceId, {
-        t: "admin",
-        id: crypto.randomUUID(),
-        a: { type: "revoke", deviceId: h.owner.deviceId },
-      }),
-    );
-    expect(revoke.t).toBe("ack");
+    expect(position(h)).toEqual({ rev: 0, epoch: 3 });
+  });
+
+  test("26b: owner + 3 co-hosts, owner phone lost: recovery still succeeds (slot freed)", () => {
+    const h = createHarness();
+    for (let i = 0; i < 3; i += 1) coHost(h);
+    const full = h.core.redeemPrivileged(mint(h, "privileged"), "extra");
+    expect(full).toEqual({ ok: false, code: "ROOM_FULL" });
+    const fresh = h.core.createOwnerDevice("owner-sub");
+    expect(fresh.ok).toBe(true);
     expect(h.core.authenticate(h.owner.token)).toBeNull();
-    expect(h.core.authenticate(fresh.token)).toMatchObject({ role: "owner" });
+    // co-hosts are untouched
+    const roles = (
+      JSON.parse(h.core.snapshot((fresh as { deviceId: string }).deviceId)) as {
+        priv: { devices: { role: string }[] };
+      }
+    ).priv.devices.map((d) => d.role);
+    expect(roles.toSorted()).toEqual(["co_host", "co_host", "co_host", "owner"]);
+  });
+
+  test("M4: a mint whose Registry write failed is rolled back: no code, no log entry, a nack", () => {
+    const h = createHarness();
+    const id = "00000000-0000-4000-8000-0000000000b1";
+    const out = sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id,
+      a: { type: "mint", kind: "viewer" },
+    });
+    const minted = out.mint;
+    if (!minted) throw new Error("no mint");
+    const nack = JSON.parse(h.core.failMint(h.owner.deviceId, id, minted.code)) as { code: string };
+    expect(nack.code).toBe("INTERNAL");
+    const codes = (JSON.parse(h.core.snapshot(h.owner.deviceId)) as { priv: { codes: unknown[] } })
+      .priv.codes;
+    expect(codes).toEqual([]);
+    expect(h.core.redeemViewer(minted.code)).toEqual({ ok: false, code: "CODE_INVALID" });
+    // the same id can be retried and mints a fresh code instead of replaying the failure
+    const again = sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id,
+      a: { type: "mint", kind: "viewer" },
+    });
+    expect(again.mint?.code).toBeDefined();
+    expect(JSON.parse(again.reply[0] ?? "{}")).toMatchObject({ t: "ack", replay: false });
+  });
+
+  test("M2: flow A stores only a token hash; the paired viewer authenticates with the display's token", () => {
+    const h = createHarness();
+    const token = newToken();
+    const paired = h.core.pairViewer(h.owner.token, "owner-sub", sha256Hex(token));
+    if (!paired.ok) throw new Error(paired.code);
+    expect(h.core.authenticate(token)).toMatchObject({ deviceId: paired.deviceId, role: "viewer" });
+    expect(h.core.pairViewer(h.owner.token, "mallory", sha256Hex(newToken()))).toEqual({
+      ok: false,
+      code: "FORBIDDEN",
+    });
+    // the same hash twice is refused instead of colliding on the UNIQUE index
+    expect(h.core.pairViewer(h.owner.token, "owner-sub", sha256Hex(token))).toEqual({
+      ok: false,
+      code: "INTERNAL",
+    });
   });
 
   test("27: a lost ack on takeover or mint replays the result exactly once", () => {
@@ -443,7 +507,10 @@ describe("expiry and probes (scenario 22)", () => {
     expect(core.redeemViewer("ABCDEFGH")).toEqual({ ok: false, code: "ROOM_CLOSED" });
     expect(core.redeemPrivileged("ABCDEFGH", "s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
     expect(core.createOwnerDevice("s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
-    expect(core.pairViewer("A".repeat(43), "s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(core.pairViewer("A".repeat(43), "s", "b".repeat(64))).toEqual({
+      ok: false,
+      code: "ROOM_CLOSED",
+    });
     expect(core.handleFrame("x", "{}").close?.code).toBe(4002);
     expect(core.onAlarm()).toEqual({ action: "none" });
     expect(core.isLive()).toBe(false);

@@ -8,6 +8,7 @@ import {
   type RegistryOp,
   type Result,
 } from "./room-core";
+import { expireRoom, spend, tryClose, trySend, type Budget } from "./sockets";
 import { TOKEN_PATTERN } from "./util";
 
 /** Socket attachment: small (well under 512 B) and re-validated on every frame. */
@@ -15,6 +16,8 @@ interface Attachment {
   deviceId: string;
   role: "owner" | "co_host" | "viewer";
   lastSeen: number;
+  /** Viewer frame budget (fixed window). */
+  b?: Budget;
 }
 
 const MAX_SOCKETS_PER_DEVICE = 3;
@@ -75,7 +78,12 @@ export class Room {
 
   private result<T extends object>(result: Result<T>, status = 200): Response {
     if (result.ok) {
-      const { ok: _ok, ...rest } = result;
+      const {
+        ok: _ok,
+        revoked: _revoked,
+        operatorChanged: _changed,
+        ...rest
+      } = result as Record<string, unknown>;
       return this.json({ ...rest, roomId: this.ctx.id.toString() }, status);
     }
     return this.json({ error: result.code }, 200);
@@ -84,6 +92,10 @@ export class Room {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const sub = request.headers.get("x-room-sub") ?? "";
+    // Defence in depth: the Worker already gates these, the object must not rely on that.
+    if (url.pathname.startsWith("/debug") && this.env.ENVIRONMENT !== "test") {
+      return this.json({ error: "NOT_FOUND" }, 404);
+    }
     switch (url.pathname) {
       case "/create": {
         const created = this.core.createRoom(await request.text(), sub);
@@ -102,10 +114,27 @@ export class Room {
         const { code } = (await request.json()) as { code: string };
         return this.result(this.core.redeemPrivileged(code, sub));
       }
-      case "/devices":
-        return this.result(this.core.createOwnerDevice(sub));
-      case "/pair-viewer":
-        return this.result(this.core.pairViewer(request.headers.get("x-device-token") ?? "", sub));
+      case "/devices": {
+        const recovered = this.core.createOwnerDevice(sub);
+        if (recovered.ok) {
+          // The lost or stolen owner devices lose their sockets at once.
+          for (const deviceId of recovered.revoked) {
+            for (const ws of this.sockets(`dev:${deviceId}`))
+              tryClose(ws, CLOSE.revoked, "revoked");
+          }
+          if (recovered.operatorChanged) {
+            const frame = this.core.operatorFrame();
+            for (const ws of this.sockets("role:priv")) trySend(ws, frame);
+          }
+        }
+        return this.result(recovered);
+      }
+      case "/pair-viewer": {
+        const { tokenHash } = (await request.json()) as { tokenHash: string };
+        return this.result(
+          this.core.pairViewer(request.headers.get("x-device-token") ?? "", sub, tokenHash),
+        );
+      }
       case "/discard": {
         const { deviceId } = (await request.json()) as { deviceId: string };
         this.core.discardDevice(deviceId);
@@ -193,6 +222,15 @@ export class Room {
       ws.close(CLOSE.policy, "text frames only");
       return;
     }
+    if (attachment.role === "viewer") {
+      // Viewers send only `resume`: a cheap frame budget stops a reconnect-spam loop.
+      const { budget, over } = spend(attachment.b, Date.now());
+      if (over) {
+        tryClose(ws, CLOSE.policy, "rate");
+        return;
+      }
+      ws.serializeAttachment({ ...attachment, b: budget });
+    }
     let outcome: Outcome;
     try {
       outcome = this.core.handleFrame(attachment.deviceId, message);
@@ -200,8 +238,15 @@ export class Room {
       this.fail(ws, error);
       return;
     }
-    if (outcome.registry?.some((op) => op.op !== "closeRoom"))
-      await this.registry(outcome.registry);
+    if (outcome.registry?.some((op) => op.op !== "closeRoom")) {
+      const registered = await this.registry(outcome.registry);
+      if (!registered && outcome.mint) {
+        // The code is unroutable: roll the mint back and answer with a nack, never an ack,
+        // and never show the code to anyone.
+        const nack = this.core.failMint(attachment.deviceId, outcome.mint.id, outcome.mint.code);
+        outcome = { reply: [nack] };
+      }
+    }
     this.apply(ws, outcome);
     if (outcome.alarmAt !== undefined) await this.ctx.storage.setAlarm(outcome.alarmAt);
     if (outcome.registry?.some((op) => op.op === "closeRoom")) {
@@ -224,7 +269,7 @@ export class Room {
     console.error(
       `room: ${error instanceof OutboundError ? "outbound validation failed" : "internal error"}`,
     );
-    ws.close(CLOSE.outbound, "internal");
+    tryClose(ws, CLOSE.outbound, "internal");
   }
 
   private sockets(tag: string): WebSocket[] {
@@ -232,47 +277,50 @@ export class Room {
   }
 
   private apply(sender: WebSocket, outcome: Outcome): void {
+    // Every send and close is per-socket guarded: the tag lists include sockets that were
+    // already closed (rejected, kicked, policy), and one of them must not abort the fan-out.
     try {
-      for (const frame of outcome.reply) sender.send(frame);
+      for (const frame of outcome.reply) trySend(sender, frame);
       for (const kick of outcome.kick ?? []) {
-        for (const ws of this.sockets(`dev:${kick.deviceId}`)) ws.close(kick.code, "revoked");
+        for (const ws of this.sockets(`dev:${kick.deviceId}`)) tryClose(ws, kick.code, "revoked");
       }
       if (outcome.operator) {
         const frame = this.core.operatorFrame();
-        for (const ws of this.sockets("role:priv")) ws.send(frame);
+        for (const ws of this.sockets("role:priv")) trySend(ws, frame);
       }
       if (outcome.broadcast === "game") {
         const viewers = this.sockets("role:viewer");
         if (viewers.length > 0) {
           const text = this.core.viewerState();
-          for (const ws of viewers) ws.send(text);
+          for (const ws of viewers) trySend(ws, text);
         }
       }
       if (outcome.broadcast) {
         for (const ws of this.sockets("role:priv")) {
           const att = ws.deserializeAttachment() as Attachment | null;
-          if (att) ws.send(this.core.privState(att.deviceId));
+          if (att) trySend(ws, this.core.privState(att.deviceId));
         }
       }
       if (outcome.closeAll) {
         const frame = this.core.closedFrame("closed");
         for (const ws of this.ctx.getWebSockets()) {
-          ws.send(frame);
-          ws.close(CLOSE.closed, "closed");
+          trySend(ws, frame);
+          tryClose(ws, CLOSE.closed, "closed");
         }
       }
-      if (outcome.close) sender.close(outcome.close.code, outcome.close.reason);
+      if (outcome.close) tryClose(sender, outcome.close.code, outcome.close.reason);
     } catch (error) {
+      // Only core failures reach here (outbound validation): drop viewers so they resync.
       this.fail(sender, error);
-      // A failed viewer frame must not leave other viewers on stale data: drop them to resync.
-      for (const ws of this.sockets("role:viewer")) ws.close(CLOSE.outbound, "internal");
+      for (const ws of this.sockets("role:viewer")) tryClose(ws, CLOSE.outbound, "internal");
     }
   }
 
   /** Registry bookkeeping runs after the commit; a failure revokes the unroutable code. */
-  private async registry(ops: RegistryOp[]): Promise<void> {
+  private async registry(ops: RegistryOp[]): Promise<boolean> {
     const stub = this.env.REGISTRY.get(this.env.REGISTRY.idFromName("registry-v1") as never);
     const roomId = this.ctx.id.toString();
+    let allRegistered = true;
     for (const op of ops) {
       const [m, a] =
         op.op === "register"
@@ -285,11 +333,14 @@ export class Room {
           method: "POST",
           body: JSON.stringify({ m, a }),
         });
-        if (op.op === "register" && (await response.json()) !== true) this.core.revokeCode(op.code);
+        if (op.op === "register" && (await response.json()) !== true) {
+          allRegistered = false;
+        }
       } catch {
-        if (op.op === "register") this.core.revokeCode(op.code);
+        if (op.op === "register") allRegistered = false;
       }
     }
+    return allRegistered;
   }
 
   async alarm(): Promise<void> {
@@ -300,15 +351,17 @@ export class Room {
       return;
     }
     if (decision.action === "none") return;
-    const frame = this.core.closedFrame("expired");
-    for (const ws of this.ctx.getWebSockets()) {
-      ws.send(frame);
-      ws.close(CLOSE.closed, "expired");
-    }
-    await this.registry([{ op: "closeRoom" }]);
-    // The alarm is removed explicitly, whether or not deleteAll also clears it (checked in e2e).
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+    await expireRoom({
+      markClosed: () => this.core.markClosed(),
+      closedFrame: (reason) => this.core.closedFrame(reason),
+      sockets: () => this.ctx.getWebSockets(),
+      closeRoomInRegistry: async () => {
+        await this.registry([{ op: "closeRoom" }]);
+      },
+      // The alarm is removed explicitly, whether or not deleteAll also clears it (checked in e2e).
+      deleteAlarm: () => this.ctx.storage.deleteAlarm(),
+      deleteAll: () => this.ctx.storage.deleteAll(),
+    });
     this.cached = null;
   }
 }

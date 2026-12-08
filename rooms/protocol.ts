@@ -324,6 +324,8 @@ export const createRoomSchema = z.strictObject({
   appearance: appearanceSchema.optional(),
 });
 export const codeBodySchema = z.strictObject({ code: z.string().regex(/^[2-9A-HJ-NP-Z]{8}$/) });
+/** The display generates its own device token and sends only the SHA-256 hex of it. */
+export const pairingBodySchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/) });
 export const claimBodySchema = z.strictObject({
   code: z.string().regex(/^[2-9A-HJ-NP-Z]{6}$/),
   roomId: z.string().min(1).max(128),
