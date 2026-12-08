@@ -65,7 +65,17 @@ export const appearanceSchema = z.strictObject({
 });
 
 export const gameCommandSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("select_question"), theme: int.min(0), question: int.min(0) }),
+  z.strictObject({
+    type: z.literal("select_question"),
+    theme: int.min(0),
+    question: int.min(0),
+    autostart: z
+      .strictObject({
+        seconds: int.min(1).max(300),
+        delay: z.union([z.literal(3), z.literal(5), z.literal(10)]),
+      })
+      .optional(),
+  }),
   z.strictObject({ type: z.literal("reveal_answer") }),
   z.strictObject({ type: z.literal("pick_option"), option: int.min(0) }),
   z.strictObject({ type: z.literal("award_points"), correct: z.boolean() }),
@@ -159,6 +169,7 @@ const publicBase = {
   reducedMotion: z.boolean(),
   timerDuration: z.number().min(0).max(300),
   timerEndsAt: z.number().nullable(),
+  timerStartsAt: z.number().nullable(),
   timerRemaining: z.number().min(0),
   timerRunning: z.boolean(),
   verdict: verdict.nullable(),
@@ -223,6 +234,7 @@ export const sessionStateSchema = z.strictObject({
   timerDuration: z.number().optional(),
   timerDeadline: z.number().nullable().optional(),
   timerRemainingMs: z.number().optional(),
+  timerStartsAt: z.number().nullable().optional(),
   lastUndo: z
     .strictObject({ themeIndex: int, questionIndex: int, teamIndex: int, awarded: z.number() })
     .optional(),

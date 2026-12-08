@@ -35,8 +35,19 @@ export const SCORE_DELTA_MAX = 10000;
 /** Total score stays far from float precision limits however often it is adjusted. */
 export const SCORE_ABS_MAX = 1_000_000_000;
 
+/** Mirrors the operator: autostart is armed only for a configured timer and read-delay. */
+export interface Autostart {
+  seconds: number;
+  delay: 3 | 5 | 10;
+}
+
 export type GameCommand =
-  | { type: "select_question"; theme: number; question: number }
+  | {
+      type: "select_question";
+      theme: number;
+      question: number;
+      autostart?: Autostart | undefined;
+    }
   | { type: "reveal_answer" }
   | { type: "pick_option"; option: number }
   | { type: "award_points"; correct: boolean }
@@ -57,6 +68,15 @@ export interface RoomGame {
   session: GameSession;
   verdict: VerdictInfo | null;
   appearance: Appearance;
+}
+
+function validAutostart(a: Autostart): boolean {
+  return (
+    Number.isInteger(a.seconds) &&
+    a.seconds >= 1 &&
+    a.seconds <= 300 &&
+    (a.delay === 3 || a.delay === 5 || a.delay === 10)
+  );
 }
 
 const HEX_OR_EMPTY = /^(#[0-9a-f]{6})?$/i;
@@ -88,7 +108,10 @@ export function applyCommand(game: RoomGame, cmd: GameCommand, now: number): boo
   switch (cmd.type) {
     case "select_question":
       if (session.open !== null) return false;
+      if (cmd.autostart && !validAutostart(cmd.autostart)) return false;
       if (!session.openQuestion(cmd.theme, cmd.question)) return false;
+      // `now` is the room's server clock: the read-delay and the deadline never use a host clock.
+      if (cmd.autostart) session.armTimer(cmd.autostart.seconds, cmd.autostart.delay * 1000, now);
       game.verdict = null;
       return true;
     case "reveal_answer":

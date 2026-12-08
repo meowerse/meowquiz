@@ -215,6 +215,10 @@ export class RoomCore {
       quiz: this.quizWire(room),
     });
     if (!session) throw new Error("session could not be rebuilt");
+    // Autostart is lazy: a finished read-delay becomes a running countdown from the absolute
+    // timestamps (startsAt + remaining), on the SERVER clock. No alarm or timer is needed, and
+    // every projection and command sees the same settled state.
+    session.tickTimer(this.env.now());
     return {
       session,
       verdict: row.verdict_json ? (JSON.parse(row.verdict_json) as VerdictInfo) : null,

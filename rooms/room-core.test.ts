@@ -305,6 +305,55 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
   });
 });
 
+describe("autostart on the server clock", () => {
+  const select = {
+    type: "select_question",
+    theme: 0,
+    question: 0,
+    autostart: { seconds: 20, delay: 5 },
+  };
+
+  test("waiting, then running from absolute timestamps, identical after a rebuild; host clocks are not consulted", () => {
+    const h = createHarness();
+    const t0 = h.clock.now;
+    expect(drive(h, select).t).toBe("ack");
+    expect(view(h.core)).toMatchObject({
+      timerStartsAt: t0 + 5000,
+      timerEndsAt: null,
+      timerRunning: false,
+    });
+    h.clock.now = t0 + 5000;
+    const settled = view(h.core);
+    expect(settled).toMatchObject({
+      timerStartsAt: null,
+      timerEndsAt: t0 + 5000 + 20_000,
+      timerRunning: true,
+    });
+    // a rebuilt object (eviction) agrees, and so does a later command that persists it
+    expect(view(h.rebuild())).toEqual(settled);
+    expect(drive(h, { type: "pause_timer" }).t).toBe("ack");
+    expect(view(h.core)["timerEndsAt"]).toBeNull();
+  });
+
+  test("start now and cancel autostart over the wire; never armed without the parameter", () => {
+    const h = createHarness();
+    drive(h, select);
+    expect(drive(h, { type: "resume_timer" }).t).toBe("ack");
+    expect(view(h.core)).toMatchObject({ timerStartsAt: null, timerEndsAt: h.clock.now + 20_000 });
+    const g = createHarness();
+    drive(g, { type: "select_question", theme: 0, question: 0 });
+    expect(view(g.core)).toMatchObject({ timerStartsAt: null, timerDuration: 0 });
+    drive(g, { type: "cancel_question" });
+    drive(g, select);
+    expect(drive(g, { type: "reset_timer" }).t).toBe("ack");
+    expect(view(g.core)).toMatchObject({
+      timerStartsAt: null,
+      timerEndsAt: null,
+      timerDuration: 20,
+    });
+  });
+});
+
 describe("viewers and leaks (scenarios 10, 11, 13, 16)", () => {
   test("10: a viewer command closes the socket with 1008 and changes nothing; code kinds do not mix", () => {
     const h = createHarness();

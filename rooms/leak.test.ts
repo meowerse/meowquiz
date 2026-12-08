@@ -34,7 +34,16 @@ function randomCommand(next: () => number): Cmd {
     theme: Math.floor(next() * THEMES),
     question: Math.floor(next() * QUESTIONS),
   });
+  // select with an autostart puts the room in the "waiting" timer state
+  const selectWaiting = (): Cmd =>
+    ({
+      type: "select_question",
+      theme: Math.floor(next() * THEMES),
+      question: Math.floor(next() * QUESTIONS),
+      autostart: { seconds: 5 + Math.floor(next() * 30), delay: 3 },
+    }) as Cmd;
   return pick<Cmd>([
+    selectWaiting,
     () => ({
       type: "select_question",
       theme: Math.floor(next() * (THEMES + 1)),

@@ -111,6 +111,69 @@ describe("applyCommand guards (false means no mutation)", () => {
   });
 });
 
+const select = (autostart?: { seconds: number; delay: 3 | 5 | 10 }): GameCommand => ({
+  type: "select_question",
+  theme: 0,
+  question: 0,
+  autostart,
+});
+
+describe("autostart (mirrors the operator's armTimer)", () => {
+  const auto = { seconds: 30, delay: 5 as const };
+  test("a plain select never arms a timer", () => {
+    const game = newGame();
+    run(game, select());
+    expect(game.session.timerDuration).toBe(0);
+    expect(game.session.timerWaiting).toBe(false);
+  });
+
+  test("select with autostart waits for the read-delay on the supplied (server) clock", () => {
+    const game = newGame();
+    expect(run(game, select(auto))).toEqual([true]);
+    expect(game.session.timerWaiting).toBe(true);
+    expect(game.session.timerStartsAt).toBe(1000 + 5000);
+    expect(game.session.timerDeadline).toBeNull();
+    expect(game.session.timerRemainingMs).toBe(30_000);
+  });
+
+  test("start now (resume) runs it, cancel autostart (reset) returns to a manual timer, pause is refused while waiting", () => {
+    const now = newGame();
+    run(now, select(auto));
+    expect(run(now, { type: "pause_timer" })).toEqual([false]);
+    expect(run(now, { type: "resume_timer" })).toEqual([true]);
+    expect(now.session.timerWaiting).toBe(false);
+    expect(now.session.timerDeadline).toBe(1000 + 30_000);
+
+    const cancel = newGame();
+    run(cancel, select(auto));
+    expect(run(cancel, { type: "reset_timer" })).toEqual([true]);
+    expect(cancel.session.timerWaiting).toBe(false);
+    expect(cancel.session.timerDeadline).toBeNull();
+    expect(cancel.session.timerRemainingMs).toBe(30_000);
+  });
+
+  test("a finished read-delay settles from absolute timestamps", () => {
+    const game = newGame();
+    run(game, select(auto));
+    expect(game.session.tickTimer(5999)).toBe(false);
+    expect(game.session.tickTimer(6000)).toBe(true);
+    expect(game.session.timerDeadline).toBe(6000 + 30_000);
+  });
+
+  test("an invalid autostart is refused before anything changes", () => {
+    const game = newGame();
+    const before = JSON.stringify(game.session.toState(0));
+    for (const bad of [
+      { seconds: 0, delay: 5 as const },
+      { seconds: 301, delay: 5 as const },
+      { seconds: 30, delay: 4 as unknown as 5 },
+    ]) {
+      expect(run(game, select(bad))).toEqual([false]);
+    }
+    expect(JSON.stringify(game.session.toState(0))).toBe(before);
+  });
+});
+
 describe("parity with direct GameSession calls (scenario 24)", () => {
   test("a scripted game ends in the same state through both paths", () => {
     const game = newGame();
