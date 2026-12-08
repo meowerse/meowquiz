@@ -111,10 +111,18 @@ describe("audience redaction", () => {
       correct: true,
       awarded,
       teamName: "A",
+      returnAt: null,
+      returnMs: 0,
     });
     expect(view.stage).toBe("verdict");
     expect(view.reveal).toBe(false);
-    expect(view.verdict).toEqual({ correct: true, awarded, teamName: "A" });
+    expect(view.verdict).toEqual({
+      correct: true,
+      awarded,
+      teamName: "A",
+      returnAt: null,
+      returnMs: 0,
+    });
     expect(JSON.stringify(view)).not.toContain(SECRET);
   });
 

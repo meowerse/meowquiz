@@ -11,6 +11,9 @@ export default defineConfig({
     trace: "retain-on-failure",
     // Existing specs select by Russian text; i18n.spec.ts / *-en specs override the locale.
     locale: "ru-RU",
+    // Transitions block pointer input while they run; the suite checks end states, so it runs
+    // with reduced motion (also the instant path). e2e/motion.spec.ts opts back in.
+    reducedMotion: "reduce",
     extraHTTPHeaders: { "Accept-Language": "ru-RU,ru;q=0.9" },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],

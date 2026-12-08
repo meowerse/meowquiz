@@ -251,3 +251,41 @@ test("a display paired in this browser never replaces the local projector", asyn
 
   await ctx.close();
 });
+
+test("the verdict returns to the board on its own on the room clock, and Stay here cancels it", async ({
+  browser,
+}) => {
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const tvCtx = await browser.newContext();
+  await signedInAs(phoneCtx, "alice");
+  const phone = await phoneCtx.newPage();
+  const tv = await tvCtx.newPage();
+
+  await createRoom(phone);
+  await joinDisplay(tv, await mintViewerCode(phone));
+  await phone.getByTestId(TILE).click();
+  await phone.getByTestId("remote-correct").click();
+  await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
+  // Nobody pressed Next: the countdown (settings default, 5 s) ends it on the display and the phone.
+  await expect(tv.getByTestId("viewer-board")).toBeVisible({ timeout: 15_000 });
+  await expect(phone.getByTestId("remote")).toHaveAttribute("data-stage", "board");
+  // Undo outlives the verdict: the board keeps it.
+  await phone.getByTestId("remote-undo").click();
+  await expect(phone.getByTestId(TILE)).toBeEnabled();
+  await phone.getByTestId(TILE).click();
+  await phone.getByTestId("remote-correct").click();
+  await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
+  await expect(tv.getByTestId("viewer-board")).toBeVisible({ timeout: 15_000 });
+
+  await phone.getByTestId("remote-tile-0-2").click();
+  await phone.getByTestId("remote-correct").click();
+  await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
+  await phone.getByTestId("remote-hold").click();
+  await expect(tv.getByTestId("verdict-held")).toBeVisible();
+  await expect(tv.getByTestId("verdict-screen")).toBeVisible();
+  await phone.getByTestId("remote-continue").click();
+  await expect(tv.getByTestId("viewer-board")).toBeVisible();
+
+  await phoneCtx.close();
+  await tvCtx.close();
+});

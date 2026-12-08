@@ -58,7 +58,20 @@ describe("sync guard", () => {
   });
 
   test("accepts a well-formed verdict and rejects mismatched stages", () => {
-    const verdict = { correct: true, awarded: 200, teamName: "A" };
+    const verdict = { correct: true, awarded: 200, teamName: "A", returnAt: null, returnMs: 0 };
+    const armed = { ...verdict, returnAt: 5000, returnMs: 5000 };
+    expect(isSessionView({ ...idleView("s", 1, "dark"), stage: "verdict", verdict: armed })).toBe(
+      true,
+    );
+    for (const bad of [
+      { ...armed, returnAt: Number.NaN },
+      { ...armed, returnMs: -1 },
+      { ...verdict, returnAt: "5" },
+    ]) {
+      expect(isSessionView({ ...idleView("s", 1, "dark"), stage: "verdict", verdict: bad })).toBe(
+        false,
+      );
+    }
     expect(
       isSessionView({
         ...idleView("s", 1, "dark"),

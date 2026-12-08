@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
 import { fmtDate, t, tn } from "../../i18n";
+import { autoReturnArg } from "../../core/verdict-timer";
+import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
 import {
   ApiError,
   claimPairing,
@@ -87,11 +89,14 @@ function remoteError(code: string): string {
 export default function ConnectScreen({
   quiz,
   teamCount,
+  verdictAutoReturn,
   intent,
   onBack,
 }: {
   quiz: Quiz | null;
   teamCount: number;
+  /** Settings: seconds the verdict stays before the room returns to the board; 0 is off. */
+  verdictAutoReturn: number;
   /** Set when this page load is the return from Meowerse sign-in. */
   intent: SignInIntent | "failed" | null;
   onBack: () => void;
@@ -152,6 +157,7 @@ export default function ConnectScreen({
   else if (stored) {
     body = (
       <Room
+        verdictAutoReturn={verdictAutoReturn}
         stored={stored}
         auth={auth}
         onGone={() => {
@@ -364,9 +370,11 @@ function JoinCoHost({ busy, onJoin }: { busy: boolean; onJoin: (code: string) =>
 function Room({
   stored,
   auth,
+  verdictAutoReturn,
   onGone,
   onSignIn,
 }: {
+  verdictAutoReturn: number;
   stored: Stored;
   auth: AuthSession | null;
   onGone: () => void;
@@ -444,7 +452,12 @@ function Room({
         {snap.lastError ? (
           <Notice inline tone="danger" message={remoteError(snap.lastError)} />
         ) : null}
-        <Remote snap={snap} isOperator={isOperator} send={(c) => session.command(c)} />
+        <Remote
+          snap={snap}
+          isOperator={isOperator}
+          autoReturn={verdictAutoReturn}
+          send={(c) => session.command(c)}
+        />
       </Card>
 
       <Card>
@@ -620,13 +633,18 @@ function Room({
 function Remote({
   snap,
   isOperator,
+  autoReturn,
   send,
 }: {
   snap: RemoteSnapshot;
   isOperator: boolean;
+  autoReturn: number;
   send: (command: GameCommand) => boolean;
 }) {
-  const { view, quiz } = snap;
+  const view = useVerdictExpiry(snap.view);
+  const { quiz } = snap;
+  // Absent (not 0) when off: the schema only knows the real delays.
+  const arm = autoReturnArg(autoReturn, snap.features);
   if (!view || !quiz) return <p className="hint">{t("connect.link.connecting")}</p>;
   const off = snap.pending || snap.link !== "live";
   const act = (command: GameCommand) => () => void send(command);
@@ -675,6 +693,17 @@ function Remote({
           <Button variant="ghost" disabled={off} onClick={act({ type: "finish_early" })}>
             {t("connect.r.finish")}
           </Button>
+          {/* The verdict may already be gone (auto-return): undo must still be reachable. */}
+          {snap.priv?.canUndo ? (
+            <Button
+              variant="ghost"
+              data-testid="remote-undo"
+              disabled={off}
+              onClick={act({ type: "undo" })}
+            >
+              {t("connect.r.undo")}
+            </Button>
+          ) : null}
         </>
       ) : view.stage === "question" && open ? (
         <>
@@ -705,7 +734,7 @@ function Remote({
               variant="success"
               data-testid="remote-correct"
               disabled={off}
-              onClick={act({ type: "award_points", correct: true })}
+              onClick={act({ type: "award_points", correct: true, ...arm })}
             >
               {t("connect.r.correct")}
             </Button>
@@ -713,7 +742,7 @@ function Remote({
               variant="danger"
               data-testid="remote-wrong"
               disabled={off}
-              onClick={act({ type: "award_points", correct: false })}
+              onClick={act({ type: "award_points", correct: false, ...arm })}
             >
               {t("connect.r.wrong")}
             </Button>
@@ -744,6 +773,16 @@ function Remote({
           >
             {t("connect.r.continue")}
           </Button>
+          {typeof view.verdict?.returnAt === "number" ? (
+            <Button
+              variant="ghost"
+              data-testid="remote-hold"
+              disabled={off}
+              onClick={act({ type: "hold_verdict" })}
+            >
+              {t("verdict.hold")}
+            </Button>
+          ) : null}
           <Button
             variant="ghost"
             data-testid="remote-undo"

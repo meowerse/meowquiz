@@ -1,5 +1,8 @@
 import { expect, test } from "./fixtures";
 
+// The spec deletes settings.json itself to model an install that only has the legacy file.
+test.use({ manualVerdict: false });
+
 async function seedLegacyFiles(page: import("@playwright/test").Page): Promise<void> {
   await page.evaluate(async () => {
     type Entry = { kind: "text"; text: string };

@@ -5,10 +5,16 @@ import {
   resolveThemeMode,
   serializeSettings,
 } from "./settings";
+import { MANUAL_SETTINGS } from "../../e2e/manual-settings";
 
 describe("settings", () => {
+  test("the e2e manual-verdict seed is the canonical serialisation", () => {
+    expect(MANUAL_SETTINGS).toBe(serializeSettings(normalizeSettings({})));
+  });
+
   test("normalizes partial and legacy input with defaults", () => {
-    expect(normalizeSettings(null)).toEqual(DEFAULT_SETTINGS);
+    // no stored value is an "existing file without the key": auto-return off
+    expect(normalizeSettings(null)).toEqual({ ...DEFAULT_SETTINGS, verdictAutoReturn: 0 });
     expect(normalizeSettings({ themeMode: "light", teamCount: 9 })).toMatchObject({
       themeMode: "light",
       teamCount: 5,
@@ -32,6 +38,13 @@ describe("settings", () => {
     expect(normalizeSettings({}).timerAutoDelay).toBe(0);
     expect(normalizeSettings({ timerAutoDelay: 5 }).timerAutoDelay).toBe(5);
     expect(normalizeSettings({ timerAutoDelay: 7 }).timerAutoDelay).toBe(0);
+    // Fresh install (no file): DEFAULT_SETTINGS carries 5; an existing file without the key is off.
+    expect(DEFAULT_SETTINGS.verdictAutoReturn).toBe(5);
+    expect(normalizeSettings({}).verdictAutoReturn).toBe(0);
+    expect(normalizeSettings(DEFAULT_SETTINGS).verdictAutoReturn).toBe(5);
+    expect(normalizeSettings({ verdictAutoReturn: 0 }).verdictAutoReturn).toBe(0);
+    expect(normalizeSettings({ verdictAutoReturn: 8 }).verdictAutoReturn).toBe(8);
+    expect(normalizeSettings({ verdictAutoReturn: 7 }).verdictAutoReturn).toBe(0);
     expect(normalizeSettings({ presenterMonitor: 2 }).presenterMonitor).toBe(2);
     expect(normalizeSettings({ presenterMonitor: -5 }).presenterMonitor).toBe(-1);
     expect(normalizeSettings({ presenterMonitor: 99 }).presenterMonitor).toBe(15);

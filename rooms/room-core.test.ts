@@ -658,3 +658,49 @@ describe("display-side confirm payload and server-state language", () => {
     for (const row of labels) expect(row.label).toBe("");
   });
 });
+
+describe("verdict auto-return (server clock, no translated text)", () => {
+  test("award arms returnAt from the server clock, hold cancels it, junk delays are refused", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    expect(drive(h, { type: "award_points", correct: true, autoReturn: 4 }).t).toBe("nack");
+    const at = h.clock.now;
+    expect(drive(h, { type: "award_points", correct: true, autoReturn: 5 }).t).toBe("ack");
+    expect(view(h.core)["verdict"]).toMatchObject({ returnAt: at + 5000, returnMs: 5000 });
+    // snapshots announce the capability so clients can gate `autoReturn`
+    expect(JSON.parse(h.core.snapshot(h.owner.deviceId)).features).toContain("verdict_return");
+    expect(drive(h, { type: "hold_verdict" }).t).toBe("ack");
+    expect(view(h.core)["verdict"]).toMatchObject({ returnAt: null, returnMs: 5000 });
+    expect(drive(h, { type: "hold_verdict" }).t).toBe("nack");
+  });
+});
+
+describe("rows written before the auto-return fields existed", () => {
+  test("a stored verdict without returnAt/returnMs loads as a manual verdict", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, AWARD);
+    h.db
+      .query("UPDATE game SET verdict_json=? WHERE id=1")
+      .run('{"correct":true,"awarded":100,"teamName":"A"}');
+    expect(view(h.core)["verdict"]).toEqual({
+      correct: true,
+      awarded: 100,
+      teamName: "A",
+      returnAt: null,
+      returnMs: 0,
+    });
+    // and the viewer frame still validates (strict schema)
+    expect(drive(h, { type: "continue" }).t).toBe("ack");
+  });
+});
+
+describe("hold_verdict after the countdown ran out", () => {
+  test("is refused on the server clock", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, { type: "award_points", correct: true, autoReturn: 3 });
+    h.clock.now += 3000;
+    expect(drive(h, { type: "hold_verdict" }).t).toBe("nack");
+  });
+});

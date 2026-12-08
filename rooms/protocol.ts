@@ -80,8 +80,13 @@ export const gameCommandSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("reveal_answer") }),
   z.strictObject({ type: z.literal("pick_option"), option: int.min(0) }),
-  z.strictObject({ type: z.literal("award_points"), correct: z.boolean() }),
+  z.strictObject({
+    type: z.literal("award_points"),
+    correct: z.boolean(),
+    autoReturn: z.union([z.literal(3), z.literal(5), z.literal(8), z.literal(10)]).optional(),
+  }),
   z.strictObject({ type: z.literal("continue") }),
+  z.strictObject({ type: z.literal("hold_verdict") }),
   z.strictObject({ type: z.literal("cancel_question") }),
   z.strictObject({ type: z.literal("undo") }),
   z.strictObject({ type: z.literal("start_timer"), seconds: int.min(1).max(300) }),
@@ -131,6 +136,8 @@ const verdict = z.strictObject({
   correct: z.boolean(),
   awarded: z.number().finite(),
   teamName: z.string(),
+  returnAt: z.number().finite().nullable(),
+  returnMs: z.number().finite().min(0),
 });
 
 export const audienceQuizSchema = z.strictObject({
@@ -269,7 +276,14 @@ export type Priv = z.infer<typeof privSchema>;
 // ---------------------------------------------------------------------------------------------
 // Server -> client frames.
 
+/**
+ * Capabilities a server announces in every snapshot. A client only uses a command that needs one
+ * when it is listed, so an old server (strict schemas) is never sent a key it would refuse.
+ */
+export const FEATURES = ["verdict_return"] as const;
+
 const common = {
+  features: z.array(z.string()),
   rev,
   epoch: int,
   serverNow: z.number(),

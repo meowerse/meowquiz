@@ -24,6 +24,10 @@ const out = [
   ":root {",
   ...Object.entries(tokens.radius).map(([key, value]) => `  --radius-${key}: ${value}px;`),
   ...Object.entries(tokens.space).map(([key, value]) => `  --space-${key}: ${value}px;`),
+  ...Object.entries(tokens.motion.dur).map(([key, value]) => `  --motion-dur-${key}: ${value}ms;`),
+  ...Object.entries(tokens.motion.ease).map(
+    ([key, value]) => `  --motion-ease-${cssVar(key)}: ${value};`,
+  ),
   ...tokens.teams.map((color, index) => `  --team-${index + 1}: ${color};`),
   `  --scrim-floor: ${tokens.scrimFloor};`,
   '  --font-body: "Golos Text", system-ui, sans-serif;',

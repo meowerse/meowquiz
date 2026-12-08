@@ -18,6 +18,7 @@ import {
   viewerFrameSchema,
   type AdminAction,
   type ClientFrame,
+  FEATURES,
   type ErrorCode,
   type Priv,
   type PrivFrame,
@@ -221,7 +222,10 @@ export class RoomCore {
     session.tickTimer(this.env.now());
     return {
       session,
-      verdict: row.verdict_json ? (JSON.parse(row.verdict_json) as VerdictInfo) : null,
+      // Rows written before the auto-return fields existed carry no countdown.
+      verdict: row.verdict_json
+        ? ({ returnAt: null, returnMs: 0, ...JSON.parse(row.verdict_json) } as VerdictInfo)
+        : null,
       appearance: JSON.parse(row.appearance_json) as Appearance,
     };
   }
@@ -617,6 +621,7 @@ export class RoomCore {
     const dev = this.device(deviceId);
     if (!dev) throw new OutboundError("unknown device");
     const common = {
+      features: [...FEATURES],
       rev: row.revision,
       epoch: row.epoch,
       serverNow: now,

@@ -4,7 +4,7 @@ import type { SessionView } from "./session";
 
 export const SYNC_CHANNEL = "meowquiz-session";
 export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
-export const SYNC_PROTOCOL_VERSION = 4;
+export const SYNC_PROTOCOL_VERSION = 5;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
@@ -143,6 +143,11 @@ export function isSessionView(value: unknown): value is SessionView {
       return false;
     }
     if (typeof value.verdict.teamName !== "string") return false;
+    const { returnAt, returnMs } = value.verdict;
+    if (returnAt !== null && (typeof returnAt !== "number" || !Number.isFinite(returnAt))) {
+      return false;
+    }
+    if (typeof returnMs !== "number" || !Number.isFinite(returnMs) || returnMs < 0) return false;
     if (value.stage !== "verdict") return false;
   } else if (value.stage === "verdict") {
     return false;

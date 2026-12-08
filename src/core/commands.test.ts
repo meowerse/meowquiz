@@ -52,7 +52,13 @@ describe("applyCommand guards (false means no mutation)", () => {
     const game = newGame();
     run(game, { type: "select_question", theme: 0, question: 0 });
     expect(run(game, { type: "award_points", correct: true })).toEqual([true]);
-    expect(game.verdict).toEqual({ correct: true, awarded: 100, teamName: "A" });
+    expect(game.verdict).toEqual({
+      correct: true,
+      awarded: 100,
+      teamName: "A",
+      returnAt: null,
+      returnMs: 0,
+    });
     expect(game.session.teams[0]?.score).toBe(100);
     expect(run(game, { type: "continue" }, { type: "continue" })).toEqual([true, false]);
     expect(game.verdict).toBeNull();
@@ -81,7 +87,7 @@ describe("applyCommand guards (false means no mutation)", () => {
 
   test("score adjustment on a finished game drops the verdict (score-dialog parity)", () => {
     const game = newGame();
-    game.verdict = { correct: true, awarded: 100, teamName: "A" };
+    game.verdict = { correct: true, awarded: 100, teamName: "A", returnAt: null, returnMs: 0 };
     expect(run(game, { type: "adjust_score", team: 0, delta: 10 })).toEqual([true]);
     expect(game.verdict).not.toBeNull();
     game.session.finishEarly();
@@ -251,5 +257,27 @@ describe("lastUndo persistence (blast radius of the only GameSession change)", (
       const restored = GameSession.fromState({ ...base, lastUndo });
       expect(restored?.canUndo()).toBe(false);
     }
+  });
+});
+
+describe("verdict auto-return (server clock)", () => {
+  test("award arms a countdown from `now`; hold cancels; bad delay mutates nothing", () => {
+    const game = newGame();
+    run(game, { type: "select_question", theme: 0, question: 0 });
+    const before = JSON.stringify(game.session.toState(0));
+    // @ts-expect-error 4 s is not a settings choice
+    expect(applyCommand(game, { type: "award_points", correct: true, autoReturn: 4 }, 1000)).toBe(
+      false,
+    );
+    expect(JSON.stringify(game.session.toState(0))).toBe(before);
+    expect(run(game, { type: "award_points", correct: false, autoReturn: 5 })).toEqual([true]);
+    expect(game.verdict).toMatchObject({ correct: false, returnAt: 6000, returnMs: 5000 });
+    // due at 6000 on the server clock: too late to hold
+    expect(applyCommand(game, { type: "hold_verdict" }, 6000)).toBe(false);
+    expect(game.verdict?.returnAt).toBe(6000);
+    expect(run(game, { type: "hold_verdict" }, { type: "hold_verdict" })).toEqual([true, false]);
+    expect(game.verdict?.returnAt).toBeNull();
+    expect(run(game, { type: "continue" })).toEqual([true]);
+    expect(run(game, { type: "hold_verdict" })).toEqual([false]);
   });
 });

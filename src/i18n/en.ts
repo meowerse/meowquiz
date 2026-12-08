@@ -395,6 +395,14 @@ export const en: Record<MsgKey, string> = {
   // --- verdict
   "verdict.correct": "Correct",
   "verdict.next": "Next",
+  "verdict.returnIn": "Back to the board in {seconds} s",
+  "verdict.hold": "Stay here",
+  "verdict.held": "Auto-return is off",
+  "settings.verdictReturn": "Return to the board after a verdict",
+  "settings.verdictReturnOff": "Off (use the Next button)",
+  "settings.verdictReturnAfter": "After {seconds} s",
+  "settings.verdictReturnHint":
+    "After a verdict the board returns by itself and a countdown shows on the host and audience screens. Any host action cancels the return.",
   // --- viewer
   "viewer.waitingSeconds": "Waiting · {seconds} s",
   "viewer.exitFullscreen": "Exit fullscreen",

@@ -23,6 +23,8 @@ export interface RemoteSnapshot {
   lastError: string | null;
   /** Server clock at last frame, for the room expiry display. */
   serverNow: number;
+  /** Capabilities the server announced; empty for a server that predates the field. */
+  features: string[];
 }
 
 type Env = Pick<LinkOptions, "open" | "timers" | "random"> & {
@@ -51,6 +53,7 @@ export class RemoteSession {
     pending: false,
     lastError: null,
     serverNow: 0,
+    features: [],
   };
   private quizRev: string | undefined;
   private inflight: { id: string; frame: Record<string, unknown> } | null = null;
@@ -153,6 +156,7 @@ export class RemoteSession {
           operatorId: operator.deviceId,
           priv: f["priv"] as Priv,
           serverNow: f["serverNow"] as number,
+          features: Array.isArray(f["features"]) ? (f["features"] as string[]) : [],
         });
         // Reconnected with an unacked action: resend it unchanged (idempotent on the server).
         if (this.inflight) this.link.send(this.inflight.frame);

@@ -7,6 +7,10 @@ export interface VerdictInfo {
   correct: boolean;
   awarded: number;
   teamName: string;
+  /** Auto-return instant on the clock that owns the verdict; `null` while held or switched off. */
+  returnAt: number | null;
+  /** Full countdown length in ms (progress bar); 0 without a countdown. */
+  returnMs: number;
 }
 
 export interface Team {

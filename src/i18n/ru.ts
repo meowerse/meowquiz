@@ -392,6 +392,14 @@ export const ru = {
   // --- verdict
   "verdict.correct": "Верно",
   "verdict.next": "Дальше",
+  "verdict.returnIn": "К доске через {seconds} с",
+  "verdict.hold": "Остаться",
+  "verdict.held": "Автовозврат отключён",
+  "settings.verdictReturn": "Возврат к доске после ответа",
+  "settings.verdictReturnOff": "Выключен (кнопка «Дальше»)",
+  "settings.verdictReturnAfter": "Через {seconds} с",
+  "settings.verdictReturnHint":
+    "После вердикта доска возвращается сама, на экране ведущего и у зрителей виден отсчёт. Любое действие ведущего отменяет возврат.",
   // --- viewer
   "viewer.waitingSeconds": "Ожидание · {seconds} с",
   "viewer.exitFullscreen": "Выйти из полноэкранного режима",

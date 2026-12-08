@@ -7,6 +7,7 @@ import { Eyebrow, RichText, Scoreboard } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { isViewerFullscreen, toggleViewerFullscreen } from "../../services/shell";
+import { useStagedView } from "../motion";
 import { Verdict } from "./verdict";
 import { t } from "../../i18n";
 import { useLanguage } from "../../i18n/react";
@@ -38,6 +39,7 @@ function ViewerBoard({ view }: { view: SessionView }) {
           <div
             className={`board-tile ${answered ? "is-answered" : ""}`.trim()}
             key={key}
+            data-tile={`${themeIndex}-${questionIndex}`}
             aria-label={t("board.tileLabel", {
               name: theme.name,
               questionIndex: (questionIndex + 1) * 100,
@@ -241,7 +243,7 @@ export function Viewer({
  * screen but says so: a lost connection is never shown as live.
  */
 export function ViewerStage({
-  view,
+  view: incoming,
   stale = false,
   onConnect,
 }: {
@@ -250,6 +252,7 @@ export function ViewerStage({
   onConnect?: () => void;
 }) {
   useLanguage();
+  const view = useStagedView(incoming);
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
   const [, setTick] = useState(0);

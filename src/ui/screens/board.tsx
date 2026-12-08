@@ -2,6 +2,7 @@ import type { GameSession } from "../../core/session";
 import { Button, IconButton, PresenterButton, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
+import { useStageFocus } from "../motion";
 
 /** New user-visible copy, kept in one place for translation. */
 const BOARD_TEXT = {
@@ -39,6 +40,7 @@ export function Board({
   onSetTurn?: (teamIndex: number) => void;
   onAdjustScore?: (teamIndex: number, delta: number) => void;
 }) {
+  useStageFocus();
   const themes = session.quiz.themes;
   const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
   const cells = [
@@ -61,6 +63,7 @@ export function Board({
             disabled={answered}
             onClick={() => onOpen(themeIndex, questionIndex)}
             data-testid={`tile-${themeIndex}-${questionIndex}`}
+            data-tile={`${themeIndex}-${questionIndex}`}
             aria-label={t("board.tileLabel", {
               name: theme.name,
               questionIndex: (questionIndex + 1) * 100,
