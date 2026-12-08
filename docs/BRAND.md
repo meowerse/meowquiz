@@ -10,12 +10,16 @@ functional; the only copy is the label a host needs to act.
 
 ## Mark
 
-The cat is mint, matching the existing `catuser` artwork and app icon.
+The mark is a bold question mark whose hook is a cat's head: two ears grow
+tangent out of the hook, the dot is round. One flat colour, one stroke weight,
+one tip radius, no gradients; at 16 px it is a bold "?" whose ears shrink to 1–2 px bumps.
+Source of truth: `design/logo/v2/final.svg`, built by
+`design/logo/v2/qmark.py`; the exploration is recorded in
+`design/logo/v2/NOTES.md`.
 
-| Token                 | Dark      | Light     |
-| --------------------- | --------- | --------- |
-| Mark                  | `#3DDC97` | `#178A5E` |
-| Mark ink (eyes/mouth) | `#07130D` | `#07130D` |
+| Token | Dark      | Light     |
+| ----- | --------- | --------- |
+| Mark  | `#3DDC97` | `#178A5E` |
 
 The mark is decorative: `aria-hidden`, never the only label for a control.
 
@@ -61,7 +65,10 @@ Type: **Golos Text** (bundled). One accent, no gradients, no glow, no glass.
 
 ## Files
 
-- `public/favicon.svg` — mint cat, sharp at 16–64 px.
-- `public/icon-192.png`, `public/icon-512.png` — PWA icons from the cat artwork.
-- `src-tauri/icons/icon.ico` — Windows executable/installer icon.
-- `src/ui/icons.tsx` — `BrandMark`, inline SVG locked to the same shape.
+- `public/favicon.svg` — mint ?-cat at 90% of the dark `#0B0C0F` rounded tile, sharp at 16–64 px.
+- `public/icon-192.png`, `public/icon-512.png` — PWA icons, mark at 80% of the dark tile (maskable-safe).
+- `src-tauri/icons/icon.ico` — Windows icon, 16/24/32/48/64 (mark at 90%) and 128/256 (80%).
+- `src-tauri/icons/*.png` — same tile at 32 (90%), 128, 256 and 512 px (80%).
+- `assets/branding-catuser.png` — mark alone on transparent, 256 px.
+- `src/ui/icons.tsx` — `BrandMark`, inline SVG with the same paths, coloured by `currentColor`.
+- Rebuild all rasters with `design/logo/v2/export.sh` (rsvg-convert + ImageMagick).
