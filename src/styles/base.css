@@ -2655,7 +2655,13 @@ input[type="range"] {
   }
 
   .editor-sidebar {
-    max-height: 260px;
+    max-height: none;
+  }
+
+  /* The list keeps room for ~3 rows so the set picker is never clipped behind the buttons. */
+  .quiz-list {
+    flex: none;
+    max-height: 184px;
   }
 
   .display {
@@ -2666,6 +2672,27 @@ input[type="range"] {
 @media (max-width: 640px) {
   .app {
     padding: 16px;
+  }
+
+  /* Editor on a phone: two-column action grid; move buttons share a row, delete gets its own. */
+  .editor-sidebar-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .editor-sidebar-actions .button:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .editor-theme-head {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .editor-theme-head .input,
+  .editor-theme-head .button:last-child {
+    grid-column: 1 / -1;
+    min-width: 0;
   }
 
   .options-grid {
