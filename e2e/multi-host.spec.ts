@@ -1,3 +1,4 @@
+import { SYNC_PROTOCOL_VERSION } from "../src/contracts/sync";
 import { expect, startGame, test } from "./fixtures";
 
 test("a second operator tab is refused and cannot touch the live projector", async ({
@@ -32,9 +33,12 @@ test("a second operator tab is refused and cannot touch the live projector", asy
 test("viewer pings not addressed to this host never open the answer cockpit", async ({ page }) => {
   await startGame(page);
   await expect(page.getByTestId("host-cockpit")).toHaveCount(0);
-  await page.evaluate(() => {
+  const { epoch } = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("meowquiz:session-snapshot") ?? "{}"),
+  );
+  await page.evaluate((version) => {
     const channel = new BroadcastChannel("meowquiz-session");
-    const ping = { type: "viewer-ping", version: 4 };
+    const ping = { type: "viewer-ping", version };
     const send = (message: object): void => {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
       channel.postMessage(message);
@@ -43,10 +47,21 @@ test("viewer pings not addressed to this host never open the answer cockpit", as
       send(ping);
       send({ ...ping, hostId: "another-host" });
     }, 300);
-  });
+  }, SYNC_PROTOCOL_VERSION);
   const seqOf = (): Promise<number> =>
     page.evaluate(() => JSON.parse(localStorage.getItem("meowquiz:session-snapshot") ?? "{}").seq);
   const seq = await seqOf();
   await expect.poll(seqOf, { timeout: 8000 }).toBeGreaterThan(seq + 1);
   await expect(page.getByTestId("host-cockpit")).toHaveCount(0);
+
+  // Positive control: a ping carrying this host's epoch does open the cockpit.
+  await page.evaluate(
+    ([version, hostId]) => {
+      const channel = new BroadcastChannel("meowquiz-session");
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
+      channel.postMessage({ type: "viewer-ping", version, hostId });
+    },
+    [SYNC_PROTOCOL_VERSION, epoch] as const,
+  );
+  await expect(page.getByTestId("host-cockpit")).toBeVisible();
 });

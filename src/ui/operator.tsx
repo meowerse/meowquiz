@@ -68,6 +68,14 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
 }
 
 function HostApp({ storage }: { storage: StorageAdapter }) {
+  // A bfcache-restored page keeps the lock but its HostLink is dead.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent): void => {
+      if (event.persisted) location.reload();
+    };
+    globalThis.addEventListener("pageshow", onShow);
+    return () => globalThis.removeEventListener("pageshow", onShow);
+  }, []);
   const [library] = useState(() => new QuizLibrary(storage));
   const [ready, setReady] = useState(false);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);

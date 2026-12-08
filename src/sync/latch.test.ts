@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { idleView } from "../contracts/session";
 import { SYNC_PROTOCOL_VERSION, type SyncMessage } from "../contracts/sync";
-import { decideMessage, HOST_LEASE_MS, type HostLatch } from "./latch";
+import { decideMessage, HOST_LEASE_MS, leaseExpired, type HostLatch } from "./latch";
 
 const view = idleView("s", 1);
 
@@ -93,5 +93,12 @@ describe("lease renewal", () => {
       kind: "apply",
       latch: latch({ lastSeq: 6, seenAt: 9000 }),
     });
+  });
+});
+
+describe("lease expiry", () => {
+  test("a silent host expires strictly after the lease", () => {
+    expect(leaseExpired(latch({ seenAt: 1000 }), 1000 + HOST_LEASE_MS)).toBe(false);
+    expect(leaseExpired(latch({ seenAt: 1000 }), 1000 + HOST_LEASE_MS + 1)).toBe(true);
   });
 });
