@@ -6,6 +6,17 @@ test("an operator reload resumes the question and the projector recovers", async
 }) => {
   await startGame(page);
   const viewer = await context.newPage();
+  // A crashed or bfcached host never says `bye`: the projector must still drop
+  // its question through the removed snapshot, not wait out the 10 s lease.
+  await viewer.addInitScript(() => {
+    const add = BroadcastChannel.prototype.addEventListener;
+    // @ts-expect-error -- test-only patch that swallows host `bye` messages
+    BroadcastChannel.prototype.addEventListener = function (type: string, fn: EventListener) {
+      return add.call(this, type, (event: Event) => {
+        if ((event as MessageEvent).data?.type !== "bye") fn.call(this, event);
+      });
+    };
+  });
   await viewer.goto("/viewer.html");
   await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
   const epochOf = (): Promise<string | undefined> =>
@@ -42,7 +53,7 @@ test("an operator reload resumes the question and the projector recovers", async
   // gone well before the 10 s lease, and no snapshot of the old epoch remains.
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();
   await expect(viewer.getByTestId("viewer-waiting")).toBeVisible({ timeout: 2000 });
-  await expect.poll(epochOf).not.toBe(oldEpoch);
+  await expect.poll(epochOf, { timeout: 2000 }).not.toBe(oldEpoch);
 
   await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByRole("main")).toContainText("Константинополь");
