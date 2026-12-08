@@ -235,3 +235,61 @@ test("without a projector the verdict fills this window and can be undone", asyn
   await page.getByTestId("tile-0-1").click();
   await expect(page.getByTestId("question-stage")).toBeVisible();
 });
+
+test("the full-screen verdict traps Tab, continues on Escape and restores focus", async ({
+  page,
+}) => {
+  await startGame(page, { tile: "tile-0-1" });
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  const screen = page.getByTestId("verdict-screen");
+  const undo = screen.getByRole("button", { name: "Отменить" });
+  const next = screen.getByRole("button", { name: "Дальше" });
+  await expect(next).toBeFocused();
+  // Tab and Shift+Tab cycle inside the verdict; focus never leaves it.
+  await page.keyboard.press("Tab");
+  await expect(undo).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(undo).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(next).toBeFocused();
+  // Escape continues even while a button has focus; focus lands on the board.
+  await page.keyboard.press("Escape");
+  await expect(screen).toHaveCount(0);
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expect(page.locator("main.app.board-screen")).toBeFocused();
+  // Space on a focused Дальше continues (the button's own action).
+  await page.getByTestId("tile-0-2").click();
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-wrong").click();
+  await expect(next).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(screen).toHaveCount(0);
+});
+
+test("an operator re-render does not steal focus from the verdict's Отменить", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-1" });
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  const undo = page.getByTestId("verdict-screen").getByRole("button", { name: "Отменить" });
+  await undo.focus();
+  // A colour-scheme change re-renders the operator (new onContinue identity).
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(undo).toBeFocused();
+  await expect(page.locator(".app").first()).toHaveJSProperty("inert", true);
+});
+
+test("a held Tab cannot leave the verdict", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-1" });
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  const screen = page.getByTestId("verdict-screen");
+  await page.keyboard.down("Tab");
+  await page.keyboard.down("Tab");
+  await page.keyboard.down("Tab");
+  await page.keyboard.up("Tab");
+  expect(await screen.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+});

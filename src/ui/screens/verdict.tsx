@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { VerdictInfo } from "../../contracts/session";
 import { Button } from "../components";
 import { Icon } from "../icons";
@@ -18,38 +18,68 @@ export function Verdict({
   onUndo?: () => void;
   readOnly?: boolean;
 }) {
+  const screen = useRef<HTMLElement>(null);
+  // Read during the first render: the child's autoFocus has not run yet at that point.
+  const opener = useRef<HTMLElement | null | undefined>(undefined);
+  if (opener.current === undefined) opener.current = document.activeElement as HTMLElement | null;
+  // The latest callback without re-running the modal effect on every operator render.
+  const continueRef = useRef(onContinue);
+  continueRef.current = onContinue;
   const tone = verdict.correct ? "is-correct" : "is-wrong";
 
   useEffect(() => {
     if (readOnly) return undefined;
     // Modal behaviour for the operator's own window: nothing behind it can be reached
-    // while it is open, and focus returns to where it was.
-    const previous = document.activeElement as HTMLElement | null;
+    // while it is open, and focus returns to the opener if it still exists.
+    const previous = opener.current;
     const behind = [...document.querySelectorAll<HTMLElement>(".app")];
     for (const element of behind) element.inert = true;
     const onKey = (event: KeyboardEvent): void => {
-      // A held key must not dismiss a verdict that just appeared, and a focused
-      // button (Отменить, Дальше) keeps its own Enter/Space activation.
-      if (
-        event.repeat ||
-        (event.target as HTMLElement | null)?.closest("button, a, [role='button']")
-      )
+      if (event.key === "Tab") {
+        // Focus trap: the page behind is inert, so cycle within the verdict's buttons.
+        const buttons = [...(screen.current?.querySelectorAll<HTMLElement>("button") ?? [])];
+        const first = buttons[0];
+        const last = buttons.at(-1);
+        if (!first || !last) return;
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !buttons.includes(active as HTMLElement))) {
+          event.preventDefault();
+          last.focus();
+        } else if (
+          !event.shiftKey &&
+          (active === last || !buttons.includes(active as HTMLElement))
+        ) {
+          event.preventDefault();
+          first.focus();
+        }
         return;
-      if (event.key === " " || event.key === "Enter" || event.key === "Escape") {
+      }
+      if (event.repeat) return; // a held key must not dismiss a verdict that just appeared
+      // Escape always continues; Space/Enter on a focused button keep that button's own action.
+      const onButton = (event.target as HTMLElement | null)?.closest("button, a, [role='button']");
+      if (event.key === "Escape" || (!onButton && (event.key === " " || event.key === "Enter"))) {
         event.preventDefault();
-        onContinue?.();
+        continueRef.current?.();
       }
     };
     globalThis.addEventListener("keydown", onKey);
     return () => {
       globalThis.removeEventListener("keydown", onKey);
       for (const element of behind) element.inert = false;
-      if (previous?.isConnected) previous.focus();
+      // The opener if it is still in the document, else the board itself.
+      const target = previous?.isConnected
+        ? previous
+        : document.querySelector<HTMLElement>("main.app");
+      if (target) {
+        if (!target.matches("button, a, input, select, textarea, [tabindex]")) target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+      }
     };
-  }, [onContinue, readOnly]);
+  }, [readOnly]);
 
   return (
     <section
+      ref={screen}
       {...(readOnly ? {} : { role: "dialog", "aria-modal": true })}
       className={`verdict-screen ${tone} ${readOnly ? "is-embedded" : ""}`.trim()}
       data-testid="verdict-screen"
