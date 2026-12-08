@@ -19,5 +19,5 @@
     "types": ["@cloudflare/workers-types"]
   },
   "include": ["./**/*.ts"],
-  "exclude": ["./**/*.test.ts", "./test-sql.ts", "./e2e-*.ts"]
+  "exclude": ["./**/*.test.ts", "./test-*.ts", "./e2e-*.ts"]
 }

@@ -1,0 +1,855 @@
+import { toAudienceQuiz, type VerdictInfo } from "../src/contracts/session";
+import {
+  applyCommand,
+  DEFAULT_APPEARANCE,
+  type Appearance,
+  type RoomGame,
+} from "../src/core/commands";
+import { parseQuiz, serializeQuizText, validateQuiz } from "../src/core/quiz";
+import { GameSession } from "../src/core/session";
+import { createSessionView } from "../src/sync/protocol";
+import {
+  CLOSE,
+  LIMITS,
+  clientFrameSchema,
+  createRoomSchema,
+  privFrameSchema,
+  quizWireSchema,
+  viewerFrameSchema,
+  type AdminAction,
+  type ClientFrame,
+  type ErrorCode,
+  type Priv,
+  type PrivFrame,
+  type PublicView,
+  type Role,
+  type ViewerFrame,
+} from "./protocol";
+import { ctEqual, newCode, newId, newToken, sha256Hex } from "./util";
+
+// ---------------------------------------------------------------------------------------------
+// Storage seam: `SqlStorage` in a Durable Object, `bun:sqlite` in tests (see test-sql.ts).
+
+export type SqlValue = string | number | null;
+export interface SqlCursor<T> {
+  toArray(): T[];
+}
+export interface Sql {
+  exec<T = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;
+}
+
+/** Socket-side facts the core cannot know. The lease lives here, never in a table. */
+export interface Presence {
+  /** Renews the lease of an open socket of `deviceId` (attachment write, no row write). */
+  touch(deviceId: string, now: number): void;
+  /** Newest `lastSeen` over the device's open sockets, `null` when it has none. */
+  lastSeen(deviceId: string): number | null;
+  connected(deviceId: string): boolean;
+}
+
+export interface RoomEnv {
+  sql: Sql;
+  /** `ctx.storage.transactionSync` in the DO. */
+  tx<T>(fn: () => T): T;
+  now(): number;
+  presence: Presence;
+}
+
+export type RegistryOp =
+  | { op: "register"; code: string; kind: "viewer" | "privileged"; expiresAt: number }
+  | { op: "revoke"; code: string }
+  | { op: "closeRoom" };
+
+/** What the socket layer must do after a frame. The core never touches a socket. */
+export interface Outcome {
+  /** Frames for the sender only. */
+  reply: string[];
+  /** `game`: `state` to everybody (per role). `priv`: `state` to privileged sockets only. */
+  broadcast?: "game" | "priv";
+  /** Send an `operator` frame to privileged sockets. */
+  operator?: true;
+  close?: { code: number; reason: string };
+  kick?: { deviceId: string; code: number }[];
+  /** Room closed or expired: `closed` frame to all, then close 4002. */
+  closeAll?: true;
+  registry?: RegistryOp[];
+  alarmAt?: number;
+}
+
+/** Outbound validation failed: never send, close 1011 and log the code only. */
+export class OutboundError extends Error {}
+
+type Fail = { ok: false; code: ErrorCode };
+type Ok<T> = { ok: true } & T;
+export type Result<T> = Ok<T> | Fail;
+const fail = (code: ErrorCode): Fail => ({ ok: false, code });
+
+interface RoomRow {
+  status: "active" | "closed";
+  owner_sub: string;
+  quiz_json: string;
+  quiz_rev: string;
+  public_rev: string;
+  created_at: number;
+  closed_at: number | null;
+}
+interface GameRow {
+  revision: number;
+  epoch: number;
+  active_device: string | null;
+  session_json: string;
+  verdict_json: string | null;
+  appearance_json: string;
+  last_cmd_at: number;
+}
+interface DeviceRow {
+  device_id: string;
+  role: Role;
+  sub: string | null;
+  label: string;
+  token_hash: string;
+  created_at: number;
+  revoked_at: number | null;
+}
+interface CodeRow {
+  code: string;
+  kind: "viewer" | "privileged";
+  expires_at: number;
+  uses: number;
+  max_uses: number;
+  revoked_at: number | null;
+}
+
+const DDL = [
+  `CREATE TABLE room(id INTEGER PRIMARY KEY CHECK(id=1), status TEXT NOT NULL CHECK(status IN('active','closed')),
+    owner_sub TEXT NOT NULL, quiz_json TEXT NOT NULL, quiz_rev TEXT NOT NULL, public_rev TEXT NOT NULL,
+    created_at INTEGER NOT NULL, closed_at INTEGER)`,
+  `CREATE TABLE game(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, epoch INTEGER NOT NULL,
+    active_device TEXT, session_json TEXT NOT NULL, verdict_json TEXT, appearance_json TEXT NOT NULL,
+    last_cmd_at INTEGER NOT NULL)`,
+  `CREATE TABLE devices(device_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN('owner','co_host','viewer')),
+    sub TEXT, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, revoked_at INTEGER,
+    CHECK((role='viewer' AND sub IS NULL) OR (role!='viewer' AND sub IS NOT NULL)))`,
+  `CREATE TABLE codes(code TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN('viewer','privileged')),
+    expires_at INTEGER NOT NULL, uses INTEGER NOT NULL, max_uses INTEGER NOT NULL, revoked_at INTEGER)`,
+  `CREATE TABLE commands(device_id TEXT NOT NULL, command_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
+    revision INTEGER NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(device_id, command_id))`,
+];
+
+function canon(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canon).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : 1));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canon(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const byteLength = (text: string): number => new TextEncoder().encode(text).length;
+
+export class RoomCore {
+  private quizCache: { rev: string; wire: ReturnType<typeof quizWireSchema.parse> } | null = null;
+
+  private readonly env: RoomEnv;
+
+  constructor(env: RoomEnv) {
+    this.env = env;
+  }
+
+  /** DDL runs only in `create`; every other entry point checks this first (no write). */
+  static exists(sql: Sql): boolean {
+    return (
+      sql
+        .exec<{ n: number }>("SELECT 1 AS n FROM sqlite_master WHERE type='table' AND name='room'")
+        .toArray().length > 0
+    );
+  }
+
+  private get sql(): Sql {
+    return this.env.sql;
+  }
+
+  private one<T>(query: string, ...bindings: SqlValue[]): T | undefined {
+    return this.sql.exec<T>(query, ...bindings).toArray()[0];
+  }
+
+  private room(): RoomRow {
+    const row = this.one<RoomRow>("SELECT * FROM room WHERE id=1");
+    if (!row) throw new Error("room row missing");
+    return row;
+  }
+
+  private gameRow(): GameRow {
+    const row = this.one<GameRow>("SELECT * FROM game WHERE id=1");
+    if (!row) throw new Error("game row missing");
+    return row;
+  }
+
+  private device(deviceId: string): DeviceRow | undefined {
+    return this.one<DeviceRow>("SELECT * FROM devices WHERE device_id=?", deviceId);
+  }
+
+  /** The parsed quiz wire is cached by `quiz_rev` and rebuilt after a wake. */
+  private quizWire(room: RoomRow): ReturnType<typeof quizWireSchema.parse> {
+    if (this.quizCache?.rev !== room.quiz_rev) {
+      this.quizCache = {
+        rev: room.quiz_rev,
+        wire: quizWireSchema.parse(JSON.parse(room.quiz_json)),
+      };
+    }
+    return this.quizCache.wire;
+  }
+
+  private loadGame(room: RoomRow, row: GameRow): RoomGame {
+    const stored: unknown = JSON.parse(row.session_json);
+    const session = GameSession.fromState({
+      ...(stored as Record<string, unknown>),
+      quiz: this.quizWire(room),
+    });
+    if (!session) throw new Error("session could not be rebuilt");
+    return {
+      session,
+      verdict: row.verdict_json ? (JSON.parse(row.verdict_json) as VerdictInfo) : null,
+      appearance: JSON.parse(row.appearance_json) as Appearance,
+    };
+  }
+
+  private sessionJson(game: RoomGame, now: number): string {
+    const { quiz: _quiz, ...rest } = game.session.toState(now);
+    return JSON.stringify(rest);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Creation.
+
+  createRoom(
+    body: string,
+    sub: string,
+  ): Result<{ deviceId: string; token: string; alarmAt: number }> {
+    if (byteLength(body) > LIMITS.uploadBytes) return fail("TOO_LARGE");
+    if (RoomCore.exists(this.sql)) return fail("INTERNAL");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(body);
+    } catch {
+      return fail("BAD_MESSAGE");
+    }
+    const parsed = createRoomSchema.safeParse(raw);
+    if (!parsed.success) return fail("BAD_MESSAGE");
+    const wire = quizWireSchema.safeParse(parsed.data.quiz);
+    if (!wire.success) return fail("QUIZ_INVALID");
+    if (JSON.stringify(wire.data).includes("[[img:")) return fail("QUIZ_HAS_MEDIA");
+    const quiz = parseQuiz(wire.data, "room");
+    quiz.id = "room";
+    if (validateQuiz(quiz).length > 0) return fail("QUIZ_INVALID");
+
+    const now = this.env.now();
+    const appearance = parsed.data.appearance ?? DEFAULT_APPEARANCE;
+    const session = GameSession.create(quiz, parsed.data.teams, newId());
+    const quizText = serializeQuizText(quiz);
+    const token = newToken();
+    const deviceId = newId();
+    const alarmAt = now + LIMITS.idleMs;
+    const { quiz: _quiz, ...state } = session.toState(now);
+    this.env.tx(() => {
+      for (const statement of DDL) this.sql.exec(statement);
+      this.sql.exec(
+        "INSERT INTO room VALUES(1,'active',?,?,?,?,?,NULL)",
+        sub,
+        quizText,
+        sha256Hex(quizText),
+        sha256Hex(canon(toAudienceQuiz(quiz))),
+        now,
+      );
+      this.sql.exec(
+        "INSERT INTO game VALUES(1,0,1,?,?,NULL,?,?)",
+        deviceId,
+        JSON.stringify(state),
+        JSON.stringify(appearance),
+        now,
+      );
+      this.insertDevice(deviceId, "owner", sub, "Хост", token, now);
+    });
+    return { ok: true, deviceId, token, alarmAt };
+  }
+
+  private insertDevice(
+    deviceId: string,
+    role: Role,
+    sub: string | null,
+    label: string,
+    token: string,
+    now: number,
+  ): void {
+    this.sql.exec(
+      "INSERT INTO devices VALUES(?,?,?,?,?,?,NULL)",
+      deviceId,
+      role,
+      sub,
+      label,
+      sha256Hex(token),
+      now,
+    );
+  }
+
+  private count(role: "viewer" | "privileged"): number {
+    const where = role === "viewer" ? "role='viewer'" : "role!='viewer'";
+    return (
+      this.one<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM devices WHERE ${where} AND revoked_at IS NULL`,
+      )?.n ?? 0
+    );
+  }
+
+  private newDevice(role: Role, sub: string | null): { deviceId: string; token: string } {
+    const deviceId = newId();
+    const token = newToken();
+    const now = this.env.now();
+    const label =
+      role === "owner"
+        ? "Хост"
+        : role === "co_host"
+          ? "Соведущий"
+          : `Экран ${this.count("viewer") + 1}`;
+    this.insertDevice(deviceId, role, sub, label, token, now);
+    return { deviceId, token };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Credentials: redeem, recover, pair.
+
+  /** Resolves a device token. Revoked or unknown -> `null` (the caller closes 4001 / 401). */
+  authenticate(token: string): { deviceId: string; role: Role } | null {
+    if (!RoomCore.exists(this.sql)) return null;
+    const row = this.one<DeviceRow>(
+      "SELECT * FROM devices WHERE token_hash=? AND revoked_at IS NULL",
+      sha256Hex(token),
+    );
+    return row ? { deviceId: row.device_id, role: row.role } : null;
+  }
+
+  private takeCode(code: string, kind: "viewer" | "privileged"): CodeRow | null {
+    const row = this.one<CodeRow>("SELECT * FROM codes WHERE code=?", code);
+    // Wrong kind, expired, revoked and used-up all look identical: no oracle.
+    if (!row || !ctEqual(row.code, code) || row.kind !== kind) return null;
+    if (row.revoked_at !== null || row.expires_at <= this.env.now() || row.uses >= row.max_uses) {
+      return null;
+    }
+    return row;
+  }
+
+  redeemViewer(code: string): Result<{ deviceId: string; token: string }> {
+    if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
+    if (this.room().status !== "active") return fail("ROOM_CLOSED");
+    if (!this.takeCode(code, "viewer")) return fail("CODE_INVALID");
+    if (this.count("viewer") >= LIMITS.viewers) return fail("ROOM_FULL");
+    const device = this.env.tx(() => {
+      this.sql.exec("UPDATE codes SET uses=uses+1 WHERE code=?", code);
+      return this.newDevice("viewer", null);
+    });
+    return { ok: true, ...device };
+  }
+
+  redeemPrivileged(code: string, sub: string): Result<{ deviceId: string; token: string }> {
+    if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
+    if (this.room().status !== "active") return fail("ROOM_CLOSED");
+    if (!this.takeCode(code, "privileged")) return fail("CODE_INVALID");
+    if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
+    const device = this.env.tx(() => {
+      this.sql.exec("UPDATE codes SET uses=uses+1 WHERE code=?", code);
+      return this.newDevice("co_host", sub);
+    });
+    return { ok: true, ...device };
+  }
+
+  /** Owner recovery: the same `sub` as the creator gets a new owner device (cap still applies). */
+  createOwnerDevice(sub: string): Result<{ deviceId: string; token: string }> {
+    if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
+    const room = this.room();
+    if (room.status !== "active") return fail("ROOM_CLOSED");
+    if (!ctEqual(sha256Hex(room.owner_sub), sha256Hex(sub))) return fail("FORBIDDEN");
+    if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
+    return { ok: true, ...this.env.tx(() => this.newDevice("owner", sub)) };
+  }
+
+  /** Flow A: an owner or the active operator mints the viewer device a display is waiting for. */
+  pairViewer(callerToken: string): Result<{ deviceId: string; token: string }> {
+    if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
+    if (this.room().status !== "active") return fail("ROOM_CLOSED");
+    const caller = this.authenticate(callerToken);
+    if (!caller || caller.role === "viewer") return fail("FORBIDDEN");
+    if (caller.role !== "owner" && this.gameRow().active_device !== caller.deviceId) {
+      return fail("FORBIDDEN");
+    }
+    if (this.count("viewer") >= LIMITS.viewers) return fail("ROOM_FULL");
+    return { ok: true, ...this.env.tx(() => this.newDevice("viewer", null)) };
+  }
+
+  /** Deletes a device that was minted for a pairing that then lost its race. */
+  discardDevice(deviceId: string): void {
+    this.sql.exec(
+      "UPDATE devices SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
+      this.env.now(),
+      deviceId,
+    );
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Projections. Everything is rebuilt from SQLite; nothing authoritative lives in memory.
+
+  private publicView(game: RoomGame, now: number): PublicView {
+    const a = game.appearance;
+    const full = createSessionView(
+      game.session,
+      0,
+      a.themeMode,
+      "",
+      a.backgroundDim,
+      a.reducedMotion,
+      a.backgroundColor,
+      a.accentColor,
+      a.focusColor,
+      game.verdict,
+      a.panelOpacity,
+      a.presenterScale,
+      now,
+    );
+    const { quiz: _quiz, seq: _seq, ...view } = full;
+    return view as PublicView;
+  }
+
+  private privPayload(
+    deviceId: string,
+    role: Role,
+    row: GameRow,
+    game: RoomGame,
+    now: number,
+  ): Priv {
+    const { quiz: _quiz, ...session } = game.session.toState(now);
+    const isActive = row.active_device === deviceId;
+    const devices = this.sql
+      .exec<DeviceRow>(
+        "SELECT * FROM devices WHERE revoked_at IS NULL ORDER BY created_at, device_id",
+      )
+      .toArray()
+      .map((d) => ({
+        deviceId: d.device_id,
+        label: d.label,
+        role: d.role,
+        connected: this.env.presence.connected(d.device_id),
+      }));
+    const kinds = role === "owner" ? ["viewer", "privileged"] : isActive ? ["viewer"] : [];
+    const codes = this.sql
+      .exec<CodeRow>(
+        "SELECT * FROM codes WHERE revoked_at IS NULL AND expires_at>? AND uses<max_uses",
+        now,
+      )
+      .toArray()
+      .filter((c) => kinds.includes(c.kind))
+      .map((c) => ({
+        code: c.code,
+        kind: c.kind,
+        expiresAt: c.expires_at,
+        uses: c.uses,
+        maxUses: c.max_uses,
+      }));
+    return {
+      session,
+      verdict: game.verdict,
+      canUndo: game.session.canUndo(),
+      devices,
+      codes,
+    };
+  }
+
+  private encodeViewer(frame: ViewerFrame): string {
+    const parsed = viewerFrameSchema.safeParse(frame);
+    if (!parsed.success) throw new OutboundError("viewer frame failed strict validation");
+    const text = JSON.stringify(parsed.data);
+    if (byteLength(text) > (frame.t === "snapshot" ? LIMITS.snapshotBytes : LIMITS.stateBytes)) {
+      throw new OutboundError("viewer frame too large");
+    }
+    return text;
+  }
+
+  private encodePriv(frame: PrivFrame): string {
+    const parsed = privFrameSchema.safeParse(frame);
+    if (!parsed.success) throw new OutboundError("privileged frame failed validation");
+    return JSON.stringify(parsed.data);
+  }
+
+  /** One string per revision, shared by every viewer socket. */
+  viewerState(): string {
+    const now = this.env.now();
+    const row = this.gameRow();
+    const game = this.loadGame(this.room(), row);
+    return this.encodeViewer({
+      t: "state",
+      rev: row.revision,
+      serverNow: now,
+      view: this.publicView(game, now),
+    });
+  }
+
+  privState(deviceId: string): string {
+    const now = this.env.now();
+    const room = this.room();
+    const row = this.gameRow();
+    const game = this.loadGame(room, row);
+    const dev = this.device(deviceId);
+    if (!dev) throw new OutboundError("unknown device");
+    return this.encodePriv({
+      t: "state",
+      rev: row.revision,
+      serverNow: now,
+      view: this.publicView(game, now),
+      priv: this.privPayload(deviceId, dev.role, row, game, now),
+    });
+  }
+
+  operatorFrame(): string {
+    const row = this.gameRow();
+    return this.encodePriv({ t: "operator", epoch: row.epoch, deviceId: row.active_device });
+  }
+
+  /** Full snapshot; the quiz is omitted when the client already holds this revision. */
+  snapshot(deviceId: string, clientQuizRev?: string): string {
+    const now = this.env.now();
+    const room = this.room();
+    const row = this.gameRow();
+    const game = this.loadGame(room, row);
+    const dev = this.device(deviceId);
+    if (!dev) throw new OutboundError("unknown device");
+    const common = {
+      rev: row.revision,
+      epoch: row.epoch,
+      serverNow: now,
+      self: { deviceId, role: dev.role },
+      operator: { deviceId: row.active_device },
+      view: this.publicView(game, now),
+    };
+    if (dev.role === "viewer") {
+      return this.encodeViewer({
+        t: "snapshot",
+        ...common,
+        quizRev: room.public_rev,
+        ...(clientQuizRev === room.public_rev ? {} : { quiz: toAudienceQuiz(game.session.quiz) }),
+      });
+    }
+    return this.encodePriv({
+      t: "snapshot",
+      ...common,
+      quizRev: room.quiz_rev,
+      ...(clientQuizRev === room.quiz_rev ? {} : { quiz: this.quizWire(room) }),
+      priv: this.privPayload(deviceId, dev.role, row, game, now),
+    });
+  }
+
+  closedFrame(reason: string): string {
+    return JSON.stringify({ t: "closed", reason });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Frame handling (§2.4). Fully synchronous between the read and the write.
+
+  private nack(id: string, code: ErrorCode): string {
+    const row = this.gameRow();
+    return JSON.stringify({ t: "nack", id, code, rev: row.revision, epoch: row.epoch });
+  }
+
+  private ack(id: string, rev: number, replay: boolean): string {
+    return JSON.stringify({ t: "ack", id, rev, replay });
+  }
+
+  handleFrame(deviceId: string, raw: string): Outcome {
+    if (!RoomCore.exists(this.sql)) {
+      return { reply: [], close: { code: CLOSE.closed, reason: "closed" } };
+    }
+    const dev = this.device(deviceId);
+    if (!dev || dev.revoked_at !== null) {
+      return { reply: [], close: { code: CLOSE.revoked, reason: "revoked" } };
+    }
+    const isViewer = dev.role === "viewer";
+    const policy: Outcome = { reply: [], close: { code: CLOSE.policy, reason: "policy" } };
+    if (byteLength(raw) > LIMITS.frameBytes) return policy;
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      return isViewer ? policy : { reply: [this.nack("", "BAD_MESSAGE")] };
+    }
+    const parsed = clientFrameSchema.safeParse(json);
+    // A viewer may send nothing but `resume`; anything else, valid or not, ends the socket.
+    if (isViewer && (!parsed.success || parsed.data.t !== "resume")) return policy;
+    if (!parsed.success) return { reply: [this.nack("", "BAD_MESSAGE")] };
+    const frame = parsed.data;
+
+    const room = this.room();
+    if (room.status === "closed") {
+      return isViewer
+        ? { reply: [this.closedFrame("closed")], close: { code: CLOSE.closed, reason: "closed" } }
+        : { reply: [this.nack("id" in frame ? frame.id : "", "ROOM_CLOSED")] };
+    }
+
+    const now = this.env.now();
+    switch (frame.t) {
+      case "resume":
+        return { reply: [this.snapshot(deviceId, frame.quizRev)] };
+      case "ping": {
+        const row = this.gameRow();
+        if (row.active_device === deviceId) this.env.presence.touch(deviceId, now);
+        return {
+          reply: [JSON.stringify({ t: "pong", clientNow: frame.clientNow, serverNow: now })],
+        };
+      }
+      default:
+        return this.handleLogged(dev, frame, room, now);
+    }
+  }
+
+  private leaseExpired(row: GameRow, now: number): boolean {
+    if (row.active_device === null) return true;
+    const seen = this.env.presence.lastSeen(row.active_device);
+    return seen === null || seen <= now - LIMITS.leaseMs;
+  }
+
+  private handleLogged(
+    dev: DeviceRow,
+    frame: Exclude<ClientFrame, { t: "resume" } | { t: "ping" }>,
+    room: RoomRow,
+    now: number,
+  ): Outcome {
+    const { id } = frame;
+    const hashInput: Record<string, unknown> = { ...frame };
+    delete hashInput["id"];
+    const payloadHash = sha256Hex(canon(hashInput));
+    // Step 4: idempotency first, keyed by (device, id) and checked against the payload.
+    const logged = this.one<{ payload_hash: string; revision: number }>(
+      "SELECT payload_hash, revision FROM commands WHERE device_id=? AND command_id=?",
+      dev.device_id,
+      id,
+    );
+    if (logged) {
+      return logged.payload_hash === payloadHash
+        ? { reply: [this.ack(id, logged.revision, true)] }
+        : { reply: [this.nack(id, "ID_REUSED")] };
+    }
+    const row = this.gameRow();
+    const rejected = (code: ErrorCode): Outcome => ({ reply: [this.nack(id, code)] });
+    const log = (revision: number): void => {
+      this.sql.exec(
+        "INSERT INTO commands VALUES(?,?,?,?,?)",
+        dev.device_id,
+        id,
+        payloadHash,
+        revision,
+        now,
+      );
+      const last = this.one<{ m: number }>("SELECT MAX(rowid) AS m FROM commands")?.m ?? 0;
+      if (last % 64 === 0) {
+        this.sql.exec("DELETE FROM commands WHERE rowid <= ?", last - 256);
+      }
+    };
+
+    switch (frame.t) {
+      case "cmd": {
+        if (row.active_device === dev.device_id) this.env.presence.touch(dev.device_id, now);
+        if (row.active_device !== dev.device_id || frame.epoch !== row.epoch) {
+          return rejected("STALE_EPOCH");
+        }
+        if (frame.rev !== row.revision) return rejected("REVISION_CONFLICT");
+        const game = this.loadGame(room, row);
+        if (!applyCommand(game, frame.c, now)) return rejected("INVALID_TRANSITION");
+        const revision = row.revision + 1;
+        this.env.tx(() => {
+          this.sql.exec(
+            "UPDATE game SET revision=?, session_json=?, verdict_json=?, appearance_json=?, last_cmd_at=? WHERE id=1",
+            revision,
+            this.sessionJson(game, now),
+            game.verdict ? JSON.stringify(game.verdict) : null,
+            JSON.stringify(game.appearance),
+            now,
+          );
+          log(revision);
+        });
+        return { reply: [this.ack(id, revision, false)], broadcast: "game" };
+      }
+      case "takeover": {
+        const mayAlways = dev.role === "owner";
+        if (!mayAlways && !this.leaseExpired(row, now)) return rejected("FORBIDDEN");
+        if (frame.expectEpoch !== row.epoch) return rejected("STALE_EPOCH");
+        if (row.active_device === dev.device_id) return rejected("INVALID_TRANSITION");
+        this.env.tx(() => {
+          this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=? WHERE id=1", dev.device_id);
+          log(row.revision);
+        });
+        this.env.presence.touch(dev.device_id, now);
+        return { reply: [this.ack(id, row.revision, false)], operator: true, broadcast: "priv" };
+      }
+      case "release": {
+        if (row.active_device !== dev.device_id || frame.epoch !== row.epoch) {
+          return rejected("STALE_EPOCH");
+        }
+        this.env.tx(() => {
+          this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
+          log(row.revision);
+        });
+        return { reply: [this.ack(id, row.revision, false)], operator: true, broadcast: "priv" };
+      }
+      case "admin":
+        return this.handleAdmin(dev, frame.a, row, now, id, log);
+    }
+  }
+
+  private handleAdmin(
+    dev: DeviceRow,
+    action: AdminAction,
+    row: GameRow,
+    now: number,
+    id: string,
+    log: (revision: number) => void,
+  ): Outcome {
+    const isOwner = dev.role === "owner";
+    const isActiveCoHost = dev.role === "co_host" && row.active_device === dev.device_id;
+    const manage = isOwner || isActiveCoHost;
+    const done = (extra: Partial<Outcome> = {}): Outcome => ({
+      reply: [this.ack(id, row.revision, false)],
+      broadcast: "priv",
+      ...extra,
+    });
+    const no = (code: ErrorCode): Outcome => ({ reply: [this.nack(id, code)] });
+
+    switch (action.type) {
+      case "label": {
+        if (!manage) return no("FORBIDDEN");
+        const target = this.device(action.deviceId);
+        if (!target || target.revoked_at !== null) return no("INVALID_TRANSITION");
+        this.env.tx(() => {
+          this.sql.exec(
+            "UPDATE devices SET label=? WHERE device_id=?",
+            action.label,
+            action.deviceId,
+          );
+          log(row.revision);
+        });
+        return done();
+      }
+      case "revoke": {
+        const target = this.device(action.deviceId);
+        if (!target || target.revoked_at !== null || target.device_id === dev.device_id) {
+          return no("INVALID_TRANSITION");
+        }
+        if (!(isOwner || (isActiveCoHost && target.role === "viewer"))) return no("FORBIDDEN");
+        const wasActive = row.active_device === target.device_id;
+        this.env.tx(() => {
+          this.sql.exec("UPDATE devices SET revoked_at=? WHERE device_id=?", now, target.device_id);
+          if (wasActive)
+            this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
+          log(row.revision);
+        });
+        return done({
+          kick: [{ deviceId: target.device_id, code: CLOSE.revoked }],
+          ...(wasActive ? { operator: true as const } : {}),
+        });
+      }
+      case "mint": {
+        if (action.kind === "privileged" ? !isOwner : !manage) return no("FORBIDDEN");
+        const live =
+          this.one<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM codes WHERE revoked_at IS NULL AND expires_at>? AND uses<max_uses",
+            now,
+          )?.n ?? 0;
+        if (live >= LIMITS.liveCodes) return no("ROOM_FULL");
+        const kind = action.kind;
+        const code = newCode(8);
+        const expiresAt =
+          now + (kind === "viewer" ? LIMITS.viewerCodeTtlMs : LIMITS.privilegedCodeTtlMs);
+        this.env.tx(() => {
+          this.sql.exec(
+            "INSERT INTO codes VALUES(?,?,?,0,?,NULL)",
+            code,
+            kind,
+            expiresAt,
+            kind === "viewer" ? LIMITS.viewers : 1,
+          );
+          log(row.revision);
+        });
+        return done({ registry: [{ op: "register", code, kind, expiresAt }] });
+      }
+      case "revoke_viewers": {
+        if (!manage) return no("FORBIDDEN");
+        const viewers = this.sql
+          .exec<{ device_id: string }>(
+            "SELECT device_id FROM devices WHERE role='viewer' AND revoked_at IS NULL",
+          )
+          .toArray();
+        const codes = this.sql
+          .exec<{ code: string }>(
+            "SELECT code FROM codes WHERE kind='viewer' AND revoked_at IS NULL",
+          )
+          .toArray();
+        this.env.tx(() => {
+          this.sql.exec(
+            "UPDATE devices SET revoked_at=? WHERE role='viewer' AND revoked_at IS NULL",
+            now,
+          );
+          this.sql.exec(
+            "UPDATE codes SET revoked_at=? WHERE kind='viewer' AND revoked_at IS NULL",
+            now,
+          );
+          log(row.revision);
+        });
+        return done({
+          kick: viewers.map((v) => ({ deviceId: v.device_id, code: CLOSE.revoked })),
+          registry: codes.map((c) => ({ op: "revoke" as const, code: c.code })),
+        });
+      }
+      case "close": {
+        if (!isOwner) return no("FORBIDDEN");
+        const alarmAt = now + LIMITS.closeDeleteMs;
+        this.env.tx(() => {
+          this.sql.exec("UPDATE room SET status='closed', closed_at=? WHERE id=1", now);
+          this.sql.exec("UPDATE codes SET revoked_at=? WHERE revoked_at IS NULL", now);
+          log(row.revision);
+        });
+        return {
+          reply: [this.ack(id, row.revision, false)],
+          closeAll: true,
+          registry: [{ op: "closeRoom" }],
+          alarmAt,
+        };
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Expiry (§2.9). The DO runs the deletion steps; the core only decides.
+
+  onAlarm(): { action: "reschedule"; at: number } | { action: "delete" } | { action: "none" } {
+    if (!RoomCore.exists(this.sql)) return { action: "none" };
+    const now = this.env.now();
+    const room = this.room();
+    if (room.status === "closed") return { action: "delete" };
+    const row = this.gameRow();
+    if (now - row.last_cmd_at < LIMITS.idleMs && now < room.created_at + LIMITS.hardMs) {
+      return {
+        action: "reschedule",
+        at: Math.min(row.last_cmd_at + LIMITS.idleMs, room.created_at + LIMITS.hardMs),
+      };
+    }
+    return { action: "delete" };
+  }
+
+  /** Pure read for the Worker's 404 path; never writes. */
+  isLive(): boolean {
+    return RoomCore.exists(this.sql);
+  }
+
+  ownerSub(): string {
+    return this.room().owner_sub;
+  }
+
+  status(): "active" | "closed" {
+    return this.room().status;
+  }
+}

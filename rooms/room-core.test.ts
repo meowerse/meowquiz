@@ -1,0 +1,511 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { LIMITS, rebaseDeadline } from "./protocol";
+import { RoomCore, type Sql } from "./room-core";
+import {
+  cmdFrame,
+  createHarness,
+  drive,
+  first,
+  markedQuiz,
+  mint,
+  position,
+  sendFrame,
+  viewer,
+  type Harness,
+} from "./test-fixtures";
+import { bunSql, FakePresence, testEnv } from "./test-sql";
+
+const SELECT: unknown = { type: "select_question", theme: 0, question: 0 };
+const REVEAL: unknown = { type: "reveal_answer" };
+const AWARD: unknown = { type: "award_points", correct: true };
+
+function view(core: RoomCore): Record<string, unknown> {
+  return (JSON.parse(core.viewerState()) as { view: Record<string, unknown> }).view;
+}
+
+function ownerTwo(h: Harness): { deviceId: string; token: string } {
+  const second = h.core.createOwnerDevice("owner-sub");
+  if (!second.ok) throw new Error(second.code);
+  return second;
+}
+
+function coHost(h: Harness): { deviceId: string; token: string } {
+  const redeemed = h.core.redeemPrivileged(mint(h, "privileged"), "guest-sub");
+  if (!redeemed.ok) throw new Error(redeemed.code);
+  return redeemed;
+}
+
+describe("scenario 1 happy path", () => {
+  test("create, select, reveal, award, continue: revision 0 to 4", () => {
+    const h = createHarness();
+    expect(position(h)).toEqual({ rev: 0, epoch: 1 });
+    for (const c of [SELECT, REVEAL, AWARD, { type: "continue" }]) {
+      expect(drive(h, c).t).toBe("ack");
+    }
+    expect(position(h).rev).toBe(4);
+    const v = view(h.core);
+    expect(v["stage"]).toBe("board");
+    expect((v["teams"] as { score: number }[])[0]?.score).toBe(100);
+  });
+});
+
+describe("idempotency and revision CAS (scenarios 2-5, 8)", () => {
+  test("2: a resent command replays with the original rev and does not broadcast", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    const frame = cmdFrame(1, 1, AWARD, "00000000-0000-4000-8000-000000000001");
+    const a = sendFrame(h.core, h.owner.deviceId, frame);
+    const b = sendFrame(h.core, h.owner.deviceId, frame);
+    expect(first(a)).toMatchObject({ t: "ack", rev: 2, replay: false });
+    expect(a.broadcast).toBe("game");
+    expect(first(b)).toMatchObject({ t: "ack", rev: 2, replay: true });
+    expect(b.broadcast).toBeUndefined();
+    expect((view(h.core)["teams"] as { score: number }[])[0]?.score).toBe(100);
+  });
+
+  test("3: the same id with a different payload is ID_REUSED and changes nothing", () => {
+    const h = createHarness();
+    const id = "00000000-0000-4000-8000-000000000002";
+    sendFrame(h.core, h.owner.deviceId, cmdFrame(0, 1, SELECT, id));
+    const before = h.core.viewerState();
+    const reused = first(sendFrame(h.core, h.owner.deviceId, cmdFrame(1, 1, REVEAL, id)));
+    expect(reused).toMatchObject({ t: "nack", code: "ID_REUSED" });
+    expect(h.core.viewerState()).toBe(before);
+  });
+
+  test("4: a stale revision is REVISION_CONFLICT with the current rev", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, REVEAL);
+    const nack = first(sendFrame(h.core, h.owner.deviceId, cmdFrame(1, 1, AWARD)));
+    expect(nack).toMatchObject({ t: "nack", code: "REVISION_CONFLICT", rev: 2 });
+    expect(position(h).rev).toBe(2);
+  });
+
+  test("5: a pipelined outbox acks in order; an invalid middle command poisons the rest", () => {
+    const h = createHarness();
+    const chain = [SELECT, REVEAL, AWARD].map((c, i) => cmdFrame(i, 1, c));
+    expect(chain.map((f) => first(sendFrame(h.core, h.owner.deviceId, f)).t)).toEqual([
+      "ack",
+      "ack",
+      "ack",
+    ]);
+
+    const g = createHarness();
+    const mixed = [SELECT, { type: "continue" }, REVEAL].map((c, i) => cmdFrame(i, 1, c));
+    const codes = mixed.map((f) => first(sendFrame(g.core, g.owner.deviceId, f)));
+    expect(codes[0]?.t).toBe("ack");
+    expect(codes[1]).toMatchObject({ code: "INVALID_TRANSITION" });
+    // the invalid command did not bump the revision, so the third (rev 2) conflicts
+    expect(codes[2]).toMatchObject({ code: "REVISION_CONFLICT", rev: 1 });
+    expect(position(g).rev).toBe(1);
+  });
+
+  test("8: a double tap (two ids, same rev) scores once", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    const one = first(sendFrame(h.core, h.owner.deviceId, cmdFrame(1, 1, AWARD)));
+    const two = first(sendFrame(h.core, h.owner.deviceId, cmdFrame(1, 1, AWARD)));
+    expect([one.t, two.code]).toEqual(["ack", "REVISION_CONFLICT"]);
+    expect((view(h.core)["teams"] as { score: number }[])[0]?.score).toBe(100);
+  });
+});
+
+describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
+  test("6: two owners racing a takeover: exactly one ack, the other STALE_EPOCH", () => {
+    const h = createHarness();
+    const b = ownerTwo(h);
+    const release = sendFrame(h.core, h.owner.deviceId, {
+      t: "release",
+      id: crypto.randomUUID(),
+      epoch: 1,
+    });
+    expect(first(release).t).toBe("ack");
+    expect(position(h).epoch).toBe(2);
+    const a = first(
+      sendFrame(h.core, b.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 2 }),
+    );
+    const c = first(
+      sendFrame(h.core, h.owner.deviceId, {
+        t: "takeover",
+        id: crypto.randomUUID(),
+        expectEpoch: 2,
+      }),
+    );
+    expect(a.t).toBe("ack");
+    expect(c).toMatchObject({ code: "STALE_EPOCH" });
+    expect(position(h).epoch).toBe(3);
+  });
+
+  test("7: after a takeover the old operator's queued command is STALE_EPOCH and nothing moved", () => {
+    const h = createHarness();
+    const b = ownerTwo(h);
+    drive(h, SELECT);
+    const before = position(h);
+    sendFrame(h.core, b.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 });
+    expect(position(h)).toEqual({ rev: before.rev, epoch: 2 });
+    const stale = first(sendFrame(h.core, h.owner.deviceId, cmdFrame(before.rev, 1, AWARD)));
+    expect(stale).toMatchObject({ code: "STALE_EPOCH" });
+    expect((view(h.core)["teams"] as { score: number }[])[0]?.score).toBe(0);
+  });
+
+  test("9: a co-host may take over only after the lease expired", () => {
+    const h = createHarness();
+    const co = coHost(h);
+    h.presence.touch(h.owner.deviceId, h.clock.now);
+    const take = (): ReturnType<typeof first> =>
+      first(
+        sendFrame(h.core, co.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 }),
+      );
+    expect(take()).toMatchObject({ code: "FORBIDDEN" });
+    h.clock.now += LIMITS.leaseMs - 1;
+    expect(take()).toMatchObject({ code: "FORBIDDEN" });
+    h.clock.now += 1;
+    expect(take().t).toBe("ack");
+    expect(position(h).epoch).toBe(2);
+  });
+
+  test("15: the lease and the deadline use server time, not the client's clock", () => {
+    const h = createHarness();
+    const co = coHost(h);
+    const skew = 10 * 60_000;
+    const pong = first(
+      sendFrame(h.core, h.owner.deviceId, { t: "ping", clientNow: h.clock.now + skew }),
+    );
+    expect(pong).toMatchObject({
+      t: "pong",
+      serverNow: h.clock.now,
+      clientNow: h.clock.now + skew,
+    });
+    // a ping renews the lease at server time, so a co-host is still refused 44 s later
+    h.clock.now += 44_000;
+    const refused = first(
+      sendFrame(h.core, co.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 }),
+    );
+    expect(refused).toMatchObject({ code: "FORBIDDEN" });
+    // the adapter keeps the countdown right whichever way the local clock is off
+    for (const offset of [-skew, 0, skew]) {
+      const serverNow = 5_000_000;
+      expect(rebaseDeadline(serverNow + 30_000, serverNow, serverNow + offset)).toBe(
+        serverNow + offset + 30_000,
+      );
+    }
+  });
+
+  test("26: owner recovery: the same sub gets a new owner device, a different sub does not", () => {
+    const h = createHarness();
+    expect(h.core.createOwnerDevice("someone-else")).toEqual({ ok: false, code: "FORBIDDEN" });
+    const fresh = ownerTwo(h);
+    const take = first(
+      sendFrame(h.core, fresh.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 }),
+    );
+    expect(take.t).toBe("ack");
+    // the lost device can now be revoked and its token stops working
+    const revoke = first(
+      sendFrame(h.core, fresh.deviceId, {
+        t: "admin",
+        id: crypto.randomUUID(),
+        a: { type: "revoke", deviceId: h.owner.deviceId },
+      }),
+    );
+    expect(revoke.t).toBe("ack");
+    expect(h.core.authenticate(h.owner.token)).toBeNull();
+    expect(h.core.authenticate(fresh.token)).toMatchObject({ role: "owner" });
+  });
+
+  test("27: a lost ack on takeover or mint replays the result exactly once", () => {
+    const h = createHarness();
+    const b = ownerTwo(h);
+    const takeover = { t: "takeover", id: "00000000-0000-4000-8000-0000000000a1", expectEpoch: 1 };
+    expect(first(sendFrame(h.core, b.deviceId, takeover)).t).toBe("ack");
+    expect(first(sendFrame(h.core, b.deviceId, takeover))).toMatchObject({
+      t: "ack",
+      replay: true,
+    });
+    expect(position(h).epoch).toBe(2);
+
+    const mintFrame = {
+      t: "admin",
+      id: "00000000-0000-4000-8000-0000000000a2",
+      a: { type: "mint", kind: "viewer" },
+    };
+    const one = sendFrame(h.core, b.deviceId, mintFrame);
+    const two = sendFrame(h.core, b.deviceId, mintFrame);
+    expect(one.registry).toHaveLength(1);
+    expect(first(two)).toMatchObject({ replay: true });
+    expect(two.registry).toBeUndefined();
+    const live = (JSON.parse(h.core.snapshot(b.deviceId)) as { priv: { codes: unknown[] } }).priv
+      .codes;
+    expect(live).toHaveLength(1);
+  });
+});
+
+describe("viewers and leaks (scenarios 10, 11, 13, 16)", () => {
+  test("10: a viewer command closes the socket with 1008 and changes nothing; code kinds do not mix", () => {
+    const h = createHarness();
+    const v = viewer(h);
+    drive(h, SELECT);
+    const before = h.core.viewerState();
+    const out = sendFrame(h.core, v.deviceId, cmdFrame(1, 1, REVEAL));
+    expect(out.close).toEqual({ code: 1008, reason: "policy" });
+    expect(out.reply).toEqual([]);
+    expect(h.core.viewerState()).toBe(before);
+    for (const junk of [
+      "not json",
+      JSON.stringify({ t: "ping", clientNow: 1 }),
+      "x".repeat(5000),
+    ]) {
+      expect(h.core.handleFrame(v.deviceId, junk).close?.code).toBe(1008);
+    }
+    expect(h.core.redeemPrivileged(mint(h, "viewer"), "guest")).toEqual({
+      ok: false,
+      code: "CODE_INVALID",
+    });
+    expect(h.core.redeemViewer(mint(h, "privileged"))).toEqual({ ok: false, code: "CODE_INVALID" });
+  });
+
+  test("11 and 16: a late viewer and an award before reveal never see the answer", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    const v = viewer(h);
+    const snap = h.core.snapshot(v.deviceId);
+    expect(snap).not.toContain("ANS_");
+    expect(snap).not.toContain("NOTE_");
+    expect((JSON.parse(snap) as { view: { reveal: boolean } }).view.reveal).toBe(false);
+    drive(h, AWARD);
+    const state = h.core.viewerState();
+    expect(state).not.toContain("ANS_");
+    const frame = JSON.parse(state) as { view: Record<string, unknown> };
+    expect(frame.view["reveal"]).toBe(false);
+    expect("answerText" in frame.view).toBe(false);
+    expect(frame.view["stage"]).toBe("verdict");
+  });
+
+  test("viewer and privileged quiz revisions differ (a viewer cannot brute-force the answer hash)", () => {
+    const h = createHarness();
+    const v = viewer(h);
+    const pub = (JSON.parse(h.core.snapshot(v.deviceId)) as { quizRev: string }).quizRev;
+    const priv = (JSON.parse(h.core.snapshot(h.owner.deviceId)) as { quizRev: string }).quizRev;
+    expect(pub).not.toBe(priv);
+    const again = JSON.parse(h.core.snapshot(v.deviceId, pub)) as { quiz?: unknown };
+    expect(again.quiz).toBeUndefined();
+    expect((JSON.parse(h.core.snapshot(v.deviceId)) as { quiz?: unknown }).quiz).toBeDefined();
+  });
+
+  test("13: a core rebuilt over the same SQLite shows the same view, timer and undo", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, { type: "start_timer", seconds: 30 });
+    const before = h.core.viewerState();
+    const rebuilt = h.rebuild();
+    expect(rebuilt.viewerState()).toBe(before);
+    expect(view(rebuilt)["timerEndsAt"]).toBe(h.clock.now + 30_000);
+    drive(h, AWARD);
+    const after = h.rebuild();
+    const snap = JSON.parse(after.snapshot(h.owner.deviceId)) as {
+      rev: number;
+      epoch: number;
+      priv: { canUndo: boolean };
+    };
+    expect(snap.priv.canUndo).toBe(true);
+    const undo = first(
+      sendFrame(after, h.owner.deviceId, cmdFrame(snap.rev, snap.epoch, { type: "undo" })),
+    );
+    expect(undo.t).toBe("ack");
+  });
+});
+
+describe("credentials and caps (scenario 19, room side)", () => {
+  test("a code is single-use for privileged, the 21st viewer gets ROOM_FULL, expiry is CODE_INVALID", () => {
+    const h = createHarness();
+    const code = mint(h, "privileged");
+    expect(h.core.redeemPrivileged(code, "g1").ok).toBe(true);
+    expect(h.core.redeemPrivileged(code, "g2")).toEqual({ ok: false, code: "CODE_INVALID" });
+
+    const vcode = mint(h, "viewer");
+    for (let i = 0; i < LIMITS.viewers; i += 1) expect(h.core.redeemViewer(vcode).ok).toBe(true);
+    expect(h.core.redeemViewer(vcode)).toEqual({ ok: false, code: "CODE_INVALID" });
+    const fresh = mint(h, "viewer");
+    expect(h.core.redeemViewer(fresh)).toEqual({ ok: false, code: "ROOM_FULL" });
+
+    const g = createHarness();
+    const expiring = mint(g, "viewer");
+    g.clock.now += LIMITS.viewerCodeTtlMs;
+    expect(g.core.redeemViewer(expiring)).toEqual({ ok: false, code: "CODE_INVALID" });
+  });
+
+  test("revoke closes one device; revoke_viewers closes them all; tokens stop working", () => {
+    const h = createHarness();
+    const v1 = viewer(h);
+    const v2 = viewer(h);
+    const revoke = sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id: crypto.randomUUID(),
+      a: { type: "revoke", deviceId: v1.deviceId },
+    });
+    expect(revoke.kick).toEqual([{ deviceId: v1.deviceId, code: 4001 }]);
+    expect(h.core.authenticate(v1.token)).toBeNull();
+    expect(
+      h.core.handleFrame(v1.deviceId, JSON.stringify({ t: "resume", rev: 0 })).close?.code,
+    ).toBe(4001);
+    const all = sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id: crypto.randomUUID(),
+      a: { type: "revoke_viewers" },
+    });
+    expect(all.kick?.map((k) => k.deviceId)).toEqual([v2.deviceId]);
+    expect(h.core.authenticate(v2.token)).toBeNull();
+    expect(h.core.authenticate(h.owner.token)).not.toBeNull();
+  });
+
+  test("permissions: co-host cannot mint privileged codes, close, or revoke a co-host", () => {
+    const h = createHarness();
+    const co = coHost(h);
+    sendFrame(h.core, co.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 });
+    const admin = (a: unknown): unknown =>
+      first(sendFrame(h.core, co.deviceId, { t: "admin", id: crypto.randomUUID(), a }));
+    expect(admin({ type: "mint", kind: "privileged" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(admin({ type: "close" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(admin({ type: "revoke", deviceId: h.owner.deviceId })).toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(admin({ type: "mint", kind: "viewer" })).toMatchObject({ t: "ack" });
+  });
+
+  test("a standby co-host cannot command and sees no codes", () => {
+    const h = createHarness();
+    const co = coHost(h);
+    const nack = first(sendFrame(h.core, co.deviceId, cmdFrame(0, 1, SELECT)));
+    expect(nack).toMatchObject({ code: "STALE_EPOCH" });
+    expect(
+      (JSON.parse(h.core.snapshot(co.deviceId)) as { priv: { codes: unknown[] } }).priv.codes,
+    ).toEqual([]);
+  });
+
+  test("close: later frames are ROOM_CLOSED and the alarm deletes", () => {
+    const h = createHarness();
+    const v = viewer(h);
+    const out = sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id: crypto.randomUUID(),
+      a: { type: "close" },
+    });
+    expect(out.closeAll).toBe(true);
+    expect(out.alarmAt).toBe(h.clock.now + LIMITS.closeDeleteMs);
+    expect(first(sendFrame(h.core, h.owner.deviceId, cmdFrame(0, 1, SELECT)))).toMatchObject({
+      code: "ROOM_CLOSED",
+    });
+    expect(
+      h.core.handleFrame(v.deviceId, JSON.stringify({ t: "resume", rev: 0 })).close?.code,
+    ).toBe(4002);
+    expect(h.core.redeemViewer("ABCDEFGH")).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(h.core.onAlarm()).toEqual({ action: "delete" });
+  });
+});
+
+describe("expiry and probes (scenario 22)", () => {
+  test("an active room reschedules, an idle or hard-expired room is deleted", () => {
+    const h = createHarness();
+    const created = h.clock.now;
+    h.clock.now = created + LIMITS.idleMs;
+    expect(h.core.onAlarm()).toEqual({ action: "delete" });
+
+    const g = createHarness();
+    const start = g.clock.now;
+    g.clock.now = start + 6 * 3_600_000;
+    drive(g, SELECT);
+    g.clock.now = start + LIMITS.idleMs;
+    expect(g.core.onAlarm()).toEqual({
+      action: "reschedule",
+      at: start + 6 * 3_600_000 + LIMITS.idleMs,
+    });
+    g.clock.now = start + 20 * 3_600_000;
+    drive(g, REVEAL);
+    g.clock.now = start + LIMITS.hardMs - 1;
+    expect(g.core.onAlarm()).toEqual({ action: "reschedule", at: start + LIMITS.hardMs });
+    g.clock.now = start + LIMITS.hardMs;
+    expect(g.core.onAlarm()).toEqual({ action: "delete" });
+  });
+
+  test("a probe on an empty Durable Object answers 'gone' and writes nothing", () => {
+    const db = new Database(":memory:");
+    const statements: string[] = [];
+    const inner = bunSql(db);
+    const spy: Sql = {
+      exec: <T>(query: string, ...b: never[]) => {
+        statements.push(query);
+        return inner.exec<T>(query, ...b);
+      },
+    };
+    const core = new RoomCore({ ...testEnv(db, { now: 1 }, new FakePresence()), sql: spy });
+    expect(core.authenticate("A".repeat(43))).toBeNull();
+    expect(core.redeemViewer("ABCDEFGH")).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(core.redeemPrivileged("ABCDEFGH", "s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(core.createOwnerDevice("s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(core.pairViewer("A".repeat(43))).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(core.handleFrame("x", "{}").close?.code).toBe(4002);
+    expect(core.onAlarm()).toEqual({ action: "none" });
+    expect(core.isLive()).toBe(false);
+    expect(statements.every((s) => s.startsWith("SELECT"))).toBe(true);
+    expect(db.query("SELECT COUNT(*) AS n FROM sqlite_master").get()).toEqual({ n: 0 });
+  });
+});
+
+const create = (body: unknown): unknown => {
+  const h = new Database(":memory:");
+  const core = new RoomCore(testEnv(h, { now: 1 }));
+  return core.createRoom(typeof body === "string" ? body : JSON.stringify(body), "sub");
+};
+
+describe("limits (scenario 23)", () => {
+  test("a 257 KB upload is TOO_LARGE, images are refused, invalid quizzes are QUIZ_INVALID", () => {
+    expect(create("x".repeat(257 * 1024))).toEqual({ ok: false, code: "TOO_LARGE" });
+    expect(create("{nope")).toEqual({ ok: false, code: "BAD_MESSAGE" });
+
+    const withImage = markedQuiz();
+    const firstQuestion = withImage.themes[0]?.questions[0];
+    if (firstQuestion) firstQuestion.text = "look [[img:cat.webp]]";
+    expect(create({ quiz: withImage, teams: ["a", "b"] })).toEqual({
+      ok: false,
+      code: "QUIZ_HAS_MEDIA",
+    });
+
+    const noteImage = markedQuiz();
+    const q = noteImage.themes[0]?.questions[0];
+    if (q) q.notes = "[[img:x.png]]";
+    expect(create({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_HAS_MEDIA" });
+
+    const broken = markedQuiz();
+    const target = broken.themes[0]?.questions[1];
+    if (target?.type === "choice") target.correct = 9;
+    expect(create({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
+    expect(create({ quiz: { schema: 2, extra: 1 } })).toEqual({ ok: false, code: "QUIZ_INVALID" });
+    expect(create({ quiz: markedQuiz(), teams: ["a"], surplus: true })).toEqual({
+      ok: false,
+      code: "BAD_MESSAGE",
+    });
+  });
+});
+
+describe("command log", () => {
+  test("only accepted commands are logged and the log is pruned to the newest 256", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, { type: "undo" });
+    sendFrame(h.core, h.owner.deviceId, cmdFrame(2, 1, { type: "continue" }));
+    expect(h.db.query("SELECT COUNT(*) AS n FROM commands").get()).toEqual({ n: 1 });
+    for (let i = 0; i < 400; i += 1)
+      drive(h, { type: "adjust_score", team: 0, delta: i % 2 === 0 ? 1 : -1 });
+    const n = (h.db.query("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n;
+    expect(n).toBeLessThanOrEqual(256 + 64);
+    expect(n).toBeGreaterThan(200);
+  });
+
+  test("a state frame stays well under 16 KB", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, REVEAL);
+    expect(new TextEncoder().encode(h.core.viewerState()).length).toBeLessThan(LIMITS.stateBytes);
+  });
+});

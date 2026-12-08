@@ -330,3 +330,15 @@ export const claimBodySchema = z.strictObject({
 });
 
 export type { GameCommand };
+
+/**
+ * Client clock adapter (used by E): rewrites a server deadline into local time so the unchanged
+ * `viewer.tsx` can keep computing `timerEndsAt - Date.now()`. Error is at most one-way latency.
+ */
+export function rebaseDeadline(
+  timerEndsAt: number | null,
+  serverNow: number,
+  localNow: number,
+): number | null {
+  return timerEndsAt === null ? null : localNow + (timerEndsAt - serverNow);
+}
