@@ -25,8 +25,22 @@ export function detectLanguage(languages: readonly string[] | undefined): Langua
   return first === "ru" || first.startsWith("ru-") ? "ru" : "en";
 }
 
+/**
+ * Minimal structural view of the browser globals. Core code is also compiled for
+ * the Workers runtime (no DOM lib, no navigator/localStorage), where every member
+ * is simply absent and the language stays the fixed default.
+ */
+interface BrowserEnv {
+  navigator?: { languages?: readonly string[]; language?: string };
+  localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  document?: { title: string; documentElement: { lang: string } };
+}
+const env = globalThis as unknown as BrowserEnv;
+
 function systemLanguage(): Language {
-  const nav = (globalThis as { navigator?: Navigator }).navigator;
+  const nav = env.navigator;
+  // No language info at all (Workers / Durable Objects, tests): fixed default, as before i18n.
+  if (!nav?.languages?.length && !nav?.language) return "ru";
   return detectLanguage(
     nav?.languages?.length ? nav.languages : nav?.language ? [nav.language] : [],
   );
@@ -34,7 +48,7 @@ function systemLanguage(): Language {
 
 function storedPref(): LanguagePref {
   try {
-    const raw = globalThis.localStorage?.getItem(PREF_KEY);
+    const raw = env.localStorage?.getItem(PREF_KEY);
     return isLanguagePref(raw) ? raw : "auto";
   } catch {
     return "auto";
@@ -50,7 +64,7 @@ const listeners = new Set<() => void>();
 function apply(next: Language): void {
   const changed = next !== current;
   current = next;
-  const doc = (globalThis as { document?: Document }).document;
+  const doc = env.document;
   if (doc) {
     doc.documentElement.lang = next;
     doc.title = DICT[next]["app.title"];
@@ -70,7 +84,7 @@ export function getLanguagePref(): LanguagePref {
 export function setLanguagePref(next: LanguagePref): void {
   pref = next;
   try {
-    globalThis.localStorage?.setItem(PREF_KEY, next);
+    env.localStorage?.setItem(PREF_KEY, next);
   } catch {
     // Private mode can reject writes; the in-memory language still applies.
   }

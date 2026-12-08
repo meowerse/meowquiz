@@ -191,7 +191,7 @@ export const publicViewSchema = z.union([
  */
 export type PublicView = SessionView extends infer V
   ? V extends unknown
-    ? Omit<V, "quiz" | "seq" | "backgroundImage"> & { backgroundImage: "" }
+    ? Omit<V, "quiz" | "seq" | "backgroundImage" | "language"> & { backgroundImage: "" }
     : never
   : never;
 
