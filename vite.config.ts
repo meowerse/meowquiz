@@ -9,7 +9,12 @@ export default defineConfig({
   plugins: [react()],
   // Synthetic sign-in exists only in the connected e2e build (tools/build-connected.ts); a literal
   // `false` lets the minifier delete it, and tools/check-no-synthetic.ts proves it per build.
-  define: { __MQ_SYNTHETIC__: JSON.stringify(process.env["VITE_MQ_SYNTHETIC"] === "1") },
+  // Connected mode (rooms, sign-in, connected display) is OFF unless VITE_MQ_CONNECTED=1; off, the
+  // minifier drops every connected path and /viewer is always the local projector.
+  define: {
+    __MQ_SYNTHETIC__: JSON.stringify(process.env["VITE_MQ_SYNTHETIC"] === "1"),
+    __MQ_CONNECTED__: JSON.stringify(process.env["VITE_MQ_CONNECTED"] === "1"),
+  },
   build: {
     rollupOptions: {
       input: {

@@ -48,7 +48,7 @@ const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.E
 
 // Connected mode (rooms, sign-in, QR) is its own chunk: the offline app never loads it unless the
 // host opens "Connect displays".
-const ConnectScreen = lazy(() => import("./screens/connect"));
+const ConnectScreen = __MQ_CONNECTED__ ? lazy(() => import("./screens/connect")) : () => null;
 
 let sharedHost: HostLink | null = null;
 
@@ -541,7 +541,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   // Back from Meowerse sign-in: finish it (the only network use at startup, and only when we
   // started a sign-in ourselves) and reopen the connect screen.
   useEffect(() => {
-    if (!isSignInReturn()) return;
+    if (!__MQ_CONNECTED__ || !isSignInReturn()) return;
     void import("../sync/connected/auth").then(async ({ completeSignIn }) => {
       const outcome = await completeSignIn();
       if (outcome) await openConnect(outcome);
@@ -580,7 +580,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
             }}
           />
         </Suspense>
-      ) : screen === "connect" ? (
+      ) : __MQ_CONNECTED__ && screen === "connect" ? (
         <Suspense fallback={null}>
           <ConnectScreen
             quiz={connect.quiz}
@@ -701,7 +701,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
           onStart={() => void startGame()}
           onEditor={() => setScreen("editor")}
           onOpenViewer={openProjector}
-          onConnect={() => void openConnect()}
+          {...(__MQ_CONNECTED__ ? { onConnect: () => void openConnect() } : {})}
           viewerConnected={viewerConnected}
           resume={
             savedSession && !savedSession.isFinished()
