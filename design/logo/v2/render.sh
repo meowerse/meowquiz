@@ -3,7 +3,7 @@
 # Each row: dark 512/128/32/16 + 16px zoomed x6, light the same, then the app tile 128/32/16.
 set -euo pipefail
 out=$1; shift
-w=/var/tmp/meowquiz-logo/work; mkdir -p "$w"; rm -f "$w"/*
+w=$(mktemp -d /var/tmp/meowquiz-logo.XXXXXX)
 rows=()
 for svg in "$@"; do
   n=$(basename "$svg" .svg)

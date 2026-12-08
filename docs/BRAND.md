@@ -12,7 +12,7 @@ functional; the only copy is the label a host needs to act.
 
 The mark is a bold question mark whose hook is a cat's head: two ears grow
 tangent out of the hook, the dot is round. One flat colour, one stroke weight,
-one tip radius, no gradients; at 16 px it reads as a bold "?" with ears.
+one tip radius, no gradients; at 16 px it is a bold "?" whose ears shrink to 1–2 px bumps.
 Source of truth: `design/logo/v2/final.svg`, built by
 `design/logo/v2/qmark.py`; the exploration is recorded in
 `design/logo/v2/NOTES.md`.

@@ -2,7 +2,7 @@
 # Rebuild every raster icon from public/favicon.svg (tile, mark at 90%) and design/logo/v2/final.svg.
 # Run from the repo root. Needs rsvg-convert + ImageMagick 7 (machine tools, not repo deps).
 set -euo pipefail
-w=/var/tmp/meowquiz-logo/apply; mkdir -p "$w"; rm -f "$w"/*
+w=$(mktemp -d /var/tmp/meowquiz-logo.XXXXXX)
 sed 's#translate(3.2 3.2) scale(.9)#translate(6.4 6.4) scale(.8)#' public/favicon.svg > "$w/tile80.svg"   # maskable-safe 80%
 grep -q 'scale(.8)' "$w/tile80.svg"
 t80() { rsvg-convert -w "$1" -h "$1" "$w/tile80.svg" -o "$2"; }
