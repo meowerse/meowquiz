@@ -16,6 +16,7 @@ import {
   type MonitorInfo,
 } from "../../services/shell";
 import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
+import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
 
@@ -342,7 +343,7 @@ export function SettingsDialog({
             <h2 id="settings-title" className="dialog-title">
               Настройки
             </h2>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="primary" onClick={onClose}>
               Готово
             </Button>
           </header>
@@ -607,9 +608,10 @@ export function SettingsDialog({
                 )}
                 <span className="background-preview-hint">Перетащите картинку сюда</span>
               </div>
+              <span className="field-label">Своя картинка</span>
               <div className="media-row">
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   icon="image"
                   onClick={() => backgroundInput.current?.click()}
                 >
@@ -840,6 +842,10 @@ export function Menu({
         Перейти к содержимому
       </a>
       <header className="toolbar">
+        <div className="menu-brand">
+          <BrandMark size={32} />
+          <span className="brand-name">MeowQuiz</span>
+        </div>
         <div className="toolbar-actions">
           {viewerConnected ? (
             <span className="viewer-status is-live" data-testid="viewer-status">
@@ -923,7 +929,12 @@ export function Menu({
               >
                 {resume ? "Новая игра" : "Начать игру"}
               </Button>
-              <Button variant="ghost" icon="settings" onClick={onEditor} data-testid="open-editor">
+              <Button
+                variant="secondary"
+                icon="settings"
+                onClick={onEditor}
+                data-testid="open-editor"
+              >
                 Редактор
               </Button>
             </div>
