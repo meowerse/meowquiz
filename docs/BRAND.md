@@ -10,15 +10,16 @@ functional; the only copy is the label a host needs to act.
 
 ## Mark
 
-The mark is a flat mint cat head (two pointed ears) with an ink question mark
-cut into the face: a cat that asks. One shape, no gradients; it stays legible
-at 16 px. Source of truth: `design/logo/candidate-1.svg` (the other concepts
-are kept there as rejected alternatives).
+The mark is a cat head drawn as the letter **Q** (for Quiz): one ring, two
+ears that grow tangent out of it, and a short Q tail at the bottom right. One
+flat colour, one corner radius, no gradients; it keeps its silhouette at
+16 px. Source of truth: `design/logo/v2/final.svg`, built by
+`design/logo/v2/qcat.py`; exploration and the runner-up are in
+`design/logo/v2/NOTES.md`.
 
-| Token                    | Dark      | Light     |
-| ------------------------ | --------- | --------- |
-| Mark                     | `#3DDC97` | `#178A5E` |
-| Mark ink (question mark) | `#07130D` | `#07130D` |
+| Token | Dark      | Light     |
+| ----- | --------- | --------- |
+| Mark  | `#3DDC97` | `#178A5E` |
 
 The mark is decorative: `aria-hidden`, never the only label for a control.
 
@@ -64,9 +65,10 @@ Type: **Golos Text** (bundled). One accent, no gradients, no glow, no glass.
 
 ## Files
 
-- `public/favicon.svg` — mint cat head + “?” on the dark tile, sharp at 16–64 px.
-- `public/icon-192.png`, `public/icon-512.png` — PWA icons, mark at 80% of the dark `#0B0C0F` tile (maskable-safe).
-- `src-tauri/icons/icon.ico` — Windows icon, 16/24/32/48/64/128/256.
-- `src-tauri/icons/*.png` — same tile at 32, 128, 256 and 512 px.
+- `public/favicon.svg` — mint Q-cat at 90% of the dark `#0B0C0F` rounded tile, sharp at 16–64 px.
+- `public/icon-192.png`, `public/icon-512.png` — PWA icons, mark at 80% of the dark tile (maskable-safe).
+- `src-tauri/icons/icon.ico` — Windows icon, 16/24/32/48/64 (mark at 90%) and 128/256 (80%).
+- `src-tauri/icons/*.png` — same tile at 32 (90%), 128, 256 and 512 px (80%).
 - `assets/branding-catuser.png` — mark alone on transparent, 256 px.
-- `src/ui/icons.tsx` — `BrandMark`, inline SVG locked to the same shape.
+- `src/ui/icons.tsx` — `BrandMark`, inline SVG with the same path, coloured by `currentColor`.
+- Rebuild all rasters with `design/logo/v2/export.sh` (rsvg-convert + ImageMagick).

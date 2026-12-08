@@ -143,7 +143,7 @@ const PATHS: Record<IconName, ReactNode> = {
   x: <path d="M6 6l12 12M18 6L6 18" />,
 };
 
-/** MeowQuiz mark: mint cat head with an ink question mark. */
+/** MeowQuiz mark: a cat head drawn as the letter Q (single colour, follows currentColor). */
 export function BrandMark({ size = 24 }: { size?: number }) {
   return (
     <svg
@@ -154,16 +154,13 @@ export function BrandMark({ size = 24 }: { size?: number }) {
       aria-hidden="true"
       focusable="false"
     >
-      <path d="M8 8l16 11q8-2 16 0L56 8v28q0 19-24 19T8 36z" fill="currentColor" />
       <path
-        d="M25 31q0-9 7-9t7 7q0 4-7 7v3"
-        fill="none"
-        stroke="var(--brand-ink)"
-        strokeWidth="5.5"
-        strokeLinecap="round"
+        d="M12.79 28.93L19.39 6.18L25.66 15.53A20.0 20.0 0 0 1 38.34 15.53L44.61 6.18L51.21 28.93A20.0 20.0 0 1 1 12.79 28.93ZM18.00 34.5a14.0 14.0 0 0 0 28.00 0a14.0 14.0 0 0 0 -28.00 0ZM37.30 40.51L49.32 52.53L44.37 57.48L32.35 45.46Z"
+        fill="currentColor"
+        stroke="currentColor"
+        strokeWidth="4"
         strokeLinejoin="round"
       />
-      <circle cx="32" cy="47" r="3.2" fill="var(--brand-ink)" />
     </svg>
   );
 }
