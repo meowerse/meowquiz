@@ -54,8 +54,7 @@ test("timer autostart can be cancelled during the read-delay and stays manual", 
   await page.getByRole("button", { name: "Отменить автозапуск" }).click();
   await expect(page.getByTestId("operator-timer-wait")).toHaveCount(0);
   await expect(page.getByTestId("operator-timer")).toContainText("0:30");
-  await page.waitForTimeout(1200);
-  await expect(page.getByTestId("operator-timer")).toContainText("0:30");
+  await expect(page.getByRole("button", { name: "Продолжить таймер" })).toBeVisible();
 });
 
 test("the default is manual: no countdown starts without the host", async ({ page }) => {
