@@ -53,23 +53,23 @@ export class HostLink {
   private readonly handleMessage = (event: MessageEvent<unknown>): void => {
     if (!isSyncMessage(event.data)) return;
     const message = event.data;
+    if (message.type === "hello") {
+      // A stale-version viewer gets nothing; a `bye` would blank the current one.
+      if (message.version === SYNC_PROTOCOL_VERSION && this.last)
+        this.channel?.postMessage(this.last);
+      return;
+    }
+    if (message.type !== "viewer-ping" && message.type !== "viewer-bye") return;
+    // Only a viewer latched to this host counts: other tabs' viewers, or an
+    // unlatched one, must not flip this operator into the answer cockpit.
+    if (message.hostId !== this.epoch) return;
     if (message.type === "viewer-bye") {
       this.viewerSeenAt = 0;
       this.setViewer(false);
       return;
     }
-    if (message.type !== "hello" && message.type !== "viewer-ping") return;
-    if (message.type === "hello" && message.version !== SYNC_PROTOCOL_VERSION) {
-      this.channel?.postMessage({
-        type: "bye",
-        epoch: this.epoch,
-        sessionId: this.sessionId,
-      } satisfies SyncMessage);
-      return;
-    }
     this.viewerSeenAt = Date.now();
     this.setViewer(true);
-    if (message.type === "hello" && this.last) this.channel?.postMessage(this.last);
   };
 
   private setViewer(connected: boolean): void {
@@ -168,6 +168,12 @@ export class HostLink {
   }
 
   private stop(): void {
+    // A leftover snapshot would let the projector re-read a dead host forever.
+    try {
+      localStorage.removeItem(SYNC_STORAGE_KEY);
+    } catch {
+      // Storage may be blocked.
+    }
     if (this.heartbeat !== null) {
       globalThis.clearInterval(this.heartbeat);
       this.heartbeat = null;
