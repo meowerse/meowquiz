@@ -80,5 +80,6 @@ export async function joinDisplay(page: Page, code: string): Promise<void> {
   await page.goto(`/viewer#join=${code}`);
   await expect(page.getByTestId("display-confirm")).toBeVisible();
   await page.getByTestId("display-confirm-join").click();
-  await expect(page.getByTestId("viewer-root")).toBeVisible();
+  // The first snapshot has arrived (the waiting screen has no stage).
+  await expect(page.getByTestId("viewer-root")).toHaveAttribute("data-stage", /.+/);
 }

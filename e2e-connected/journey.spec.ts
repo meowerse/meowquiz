@@ -1,6 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "../e2e/fixtures";
-import { createRoom, joinDisplay, mintViewerCode, signedInAs, watchSockets } from "./helpers";
+import { expect, startGame, test } from "../e2e/fixtures";
+import {
+  createRoom,
+  joinDisplay,
+  mintViewerCode,
+  openConnect,
+  signedInAs,
+  watchSockets,
+} from "./helpers";
 
 // Demo quiz (ru): theme 0 / question 1 is the text question "1453".
 const ANSWER = "1453";
@@ -101,4 +108,117 @@ test("a second display joins midway and never sees an unrevealed answer", async 
   await phoneCtx.close();
   await tv1Ctx.close();
   await tv2Ctx.close();
+});
+
+test("connection loss shows a stale banner, recovers on its own and never leaks the answer", async ({
+  browser,
+}) => {
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const tvCtx = await browser.newContext();
+  await signedInAs(phoneCtx, "alice");
+  const phone = await phoneCtx.newPage();
+  const tv = await tvCtx.newPage();
+  const net = await watchSockets(tv);
+
+  await createRoom(phone);
+  await joinDisplay(tv, await mintViewerCode(phone));
+  await expect(tv.getByTestId("viewer-stale")).toHaveCount(0);
+
+  net.block(true);
+  net.drop();
+  await expect(tv.getByTestId("viewer-stale")).toBeVisible();
+  // The host moves on while the display is offline.
+  await phone.getByTestId(TILE).click();
+  await expect(tv.getByTestId("viewer-stale")).toBeVisible();
+  const before = net.frames.length;
+
+  net.block(false);
+  await expect(tv.getByTestId("viewer-question")).toBeVisible({ timeout: 40_000 });
+  await expect(tv.getByTestId("viewer-stale")).toHaveCount(0);
+  await expect(tv.getByTestId("viewer-answer")).toHaveCount(0);
+  expect(net.frames.slice(before).join("\n")).not.toContain(ANSWER);
+
+  await phoneCtx.close();
+  await tvCtx.close();
+});
+
+test("transfer of control: the old operator is rejected, the new one drives the display", async ({
+  browser,
+}) => {
+  const aliceCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const bobCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const tvCtx = await browser.newContext();
+  await signedInAs(aliceCtx, "alice");
+  await signedInAs(bobCtx, "bob");
+  const alice = await aliceCtx.newPage();
+  const bob = await bobCtx.newPage();
+  const tv = await tvCtx.newPage();
+
+  await createRoom(alice);
+  await joinDisplay(tv, await mintViewerCode(alice));
+  await alice.getByTestId("connect-mint-privileged").click();
+  const invite =
+    (await alice.getByTestId("connect-invite").locator(".display-code").textContent()) ?? "";
+
+  await openConnect(bob);
+  const mine = bob.waitForResponse("**/api/rooms/mine");
+  await bob.getByTestId("connect-signin").click();
+  await mine;
+  await bob.getByTestId("connect-join-input").fill(invite);
+  await bob.getByTestId("connect-join-go").click();
+  await expect(bob.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
+
+  await expect(alice.getByTestId("connect-release")).toBeVisible();
+  // A co-host may only take over once the operator lets go (the owner could take it any time).
+  await alice.getByTestId("connect-release").click();
+  await expect(alice.getByTestId("connect-takeover")).toBeVisible();
+  await bob.getByTestId("connect-takeover").click();
+  await expect(bob.getByTestId("connect-release")).toBeVisible();
+  await expect(alice.getByTestId("connect-takeover")).toBeVisible();
+  // Alice's remote is read-only now: she cannot open a question.
+  await expect(alice.getByTestId(TILE)).toHaveCount(0);
+
+  await bob.getByTestId(TILE).click();
+  await expect(tv.getByTestId("viewer-question")).toBeVisible();
+  await expect(tv.getByTestId("viewer-answer")).toHaveCount(0);
+
+  await aliceCtx.close();
+  await bobCtx.close();
+  await tvCtx.close();
+});
+
+test("closing the room invalidates the display's credentials", async ({ browser }) => {
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const tvCtx = await browser.newContext();
+  await signedInAs(phoneCtx, "alice");
+  const phone = await phoneCtx.newPage();
+  const tv = await tvCtx.newPage();
+
+  await createRoom(phone);
+  await joinDisplay(tv, await mintViewerCode(phone));
+  await phone.getByTestId("connect-end").click();
+  await phone.getByRole("dialog").locator("button").last().click();
+  await expect(tv.getByTestId("display-ended")).toBeVisible();
+  await expect(phone.getByTestId("connect-ended")).toBeVisible();
+
+  // A reload must not bring the display back: the stored credentials are dead.
+  await tv.reload();
+  await expect(tv.getByTestId("viewer-root")).toHaveCount(0);
+
+  await phoneCtx.close();
+  await tvCtx.close();
+});
+
+test("offline standalone never touches the network and works without an account", async ({
+  page,
+}) => {
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/api/")) calls.push(request.url());
+  });
+  await page.goto("/");
+  await startGame(page, { teams: ["Альфа", "Бета"] });
+  await page.getByRole("button", { name: "К полю" }).click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  expect(calls).toEqual([]);
 });
