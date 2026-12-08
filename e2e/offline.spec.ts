@@ -103,7 +103,22 @@ test("a new worker version waits, shows a menu notice and applies only on reques
   };
   await expect.poll(async () => (await names()).length).toBe(2);
 
+  // Another MeowQuiz window is open (the projector): the update must refuse to swap under it.
+  await page.evaluate(() => Object.assign(window, { mqMarker: 1 }));
+  const projector = await context.newPage();
+  await projector.goto("/viewer.html");
+  await expect(projector.getByTestId("viewer-root")).toBeVisible();
   await page.getByTestId("update-apply").click();
+  await expect(page.getByTestId("update-notice")).toContainText("Закройте остальные окна");
+  expect(await names()).toHaveLength(2);
+  expect(await page.evaluate(() => "mqMarker" in window)).toBe(true); // no reload happened
+
+  await projector.close();
+  await expect(async () => {
+    if (await page.getByTestId("update-apply").count())
+      await page.getByTestId("update-apply").click();
+    expect((await names()).join()).toMatch(/^meowquiz-[0-9a-f]+next$/);
+  }).toPass();
   await expect.poll(async () => (await names()).join()).toMatch(/^meowquiz-[0-9a-f]+next$/);
   await expect(page.getByTestId("start-game")).toBeEnabled();
   await expect(page.getByTestId("update-notice")).toHaveCount(0);

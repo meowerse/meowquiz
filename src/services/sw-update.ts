@@ -24,6 +24,10 @@ function track(worker: ServiceWorker): void {
   if (worker.state === "installed" && navigator.serviceWorker.controller) {
     waiting = worker;
     set("waiting");
+    // Applied or replaced from another tab: the button would do nothing.
+    worker.addEventListener("statechange", () => {
+      if (worker.state === "redundant" || worker.state === "activated") set("none");
+    });
   }
 }
 

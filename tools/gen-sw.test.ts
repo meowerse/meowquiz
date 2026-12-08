@@ -36,7 +36,10 @@ test("version changes with file content, path, _headers and the worker template"
 
 // A tiny ServiceWorkerGlobalScope fake: runs the generated script and exposes its listeners.
 type Handler = (event: Record<string, unknown>) => void;
-function load(js: string, opts: { windows?: number; responses?: Record<string, Response> } = {}) {
+function load(
+  js: string,
+  opts: { windows?: number; controlled?: number; responses?: Record<string, Response> } = {},
+) {
   const handlers: Record<string, Handler> = {};
   const store = new Map<string, Map<string, Response>>();
   const log = { skip: 0, unregistered: 0, posted: [] as unknown[], deleted: [] as string[] };
@@ -58,12 +61,16 @@ function load(js: string, opts: { windows?: number; responses?: Record<string, R
     skipWaiting: () => ((log.skip += 1), Promise.resolve()),
     registration: { unregister: () => ((log.unregistered += 1), Promise.resolve(true)) },
     clients: {
-      matchAll: () =>
+      // Like the browser: only controlled windows unless includeUncontrolled is set.
+      matchAll: (options?: { includeUncontrolled?: boolean }) =>
         Promise.resolve(
-          Array.from({ length: opts.windows ?? 1 }, () => ({
-            url: "u",
-            navigate: (u: string) => log.posted.push(["nav", u]),
-          })),
+          Array.from(
+            { length: options?.includeUncontrolled ? (opts.windows ?? 1) : (opts.controlled ?? 0) },
+            () => ({
+              url: "u",
+              navigate: (u: string) => log.posted.push(["nav", u]),
+            }),
+          ),
         ),
     },
   };
@@ -167,7 +174,7 @@ test("navigations map to the precached html; unknown paths and other methods pas
 });
 
 test("kill worker skips waiting, wipes meowquiz caches, unregisters and reloads windows", async () => {
-  const w = load(renderKillWorker(), { windows: 2 });
+  const w = load(renderKillWorker(), { windows: 2, controlled: 2 });
   await w.fire("install");
   expect(w.log.skip).toBe(1);
   w.store.set("meowquiz-a", new Map());

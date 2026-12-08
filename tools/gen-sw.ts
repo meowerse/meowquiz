@@ -86,7 +86,8 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data?.type !== "SKIP_WAITING") return;
   event.waitUntil(
-    self.clients.matchAll({ type: "window" }).then((windows) => {
+    // The waiting worker controls no window, so count uncontrolled ones too (the sender is one).
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       if (windows.length <= 1) return self.skipWaiting();
       event.source?.postMessage({ type: "UPDATE_BUSY" });
     }),
@@ -117,7 +118,7 @@ self.addEventListener("activate", (event) => {
     (async () => {
       for (const key of await caches.keys()) if (key.startsWith("meowquiz-")) await caches.delete(key);
       await self.registration.unregister();
-      for (const client of await self.clients.matchAll({ type: "window" })) client.navigate(client.url);
+      for (const client of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) client.navigate(client.url);
     })(),
   );
 });

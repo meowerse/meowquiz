@@ -53,3 +53,9 @@ Another browser or profile starts empty; use Settings, Данные, backup to m
 Settings shows whether the browser has marked the data as protected from clearing.
 Safari clears site data (including IndexedDB) after 7 days without a visit unless the
 site is installed to the Home Screen or Dock: keep a backup copy.
+
+## After the first production deploy
+
+Check on the live site that `caches.keys()` lists a `meowquiz-*` cache holding every
+file of `sw.js`. If a Cloudflare feature rewrites HTML, the byte check fails every
+install and the app silently never goes offline.
