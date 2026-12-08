@@ -123,3 +123,12 @@ test("a new worker version waits, shows a menu notice and applies only on reques
   await expect(page.getByTestId("start-game")).toBeEnabled();
   await expect(page.getByTestId("update-notice")).toHaveCount(0);
 });
+
+test("the menu says when the app is available offline", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("offline-status")).toHaveAttribute("data-state", "ready");
+  await expect(page.getByTestId("offline-status")).toHaveText("Доступно офлайн");
+  await page.getByRole("button", { name: "Настройки" }).click();
+  await expect(page.getByTestId("offline-recovery")).toContainText("quiz.alxnko.dev");
+  await expect(page.getByTestId("offline-recovery")).toContainText(".mquiz");
+});

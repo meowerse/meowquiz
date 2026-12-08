@@ -1,4 +1,4 @@
-import { expect, openMenu, test } from "./fixtures";
+import { expect, openMenu, test, TOUCH_MIN } from "./fixtures";
 
 test("menu renders with the seeded demo set and no remote requests", async ({ page }) => {
   const response = await page.goto("/");
@@ -15,7 +15,7 @@ test("the primary action is at least 44px tall", async ({ page }) => {
   await openMenu(page);
   const box = await page.getByTestId("start-game").boundingBox();
   expect(box).not.toBeNull();
-  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(TOUCH_MIN);
 });
 
 test("the viewer route shows the waiting screen", async ({ page }) => {
