@@ -61,6 +61,7 @@ export function Board({
             disabled={answered}
             onClick={() => onOpen(themeIndex, questionIndex)}
             data-testid={`tile-${themeIndex}-${questionIndex}`}
+            data-tile={`${themeIndex}-${questionIndex}`}
             aria-label={t("board.tileLabel", {
               name: theme.name,
               questionIndex: (questionIndex + 1) * 100,

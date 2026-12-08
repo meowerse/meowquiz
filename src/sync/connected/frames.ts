@@ -19,8 +19,20 @@ export function toSessionView(
   const view = raw as Record<string, unknown>;
   const ends = typeof view["timerEndsAt"] === "number" ? view["timerEndsAt"] : null;
   const starts = typeof view["timerStartsAt"] === "number" ? view["timerStartsAt"] : null;
+  // The verdict countdown is a server instant too; the rest of the verdict is left to the schema.
+  const verdict = view["verdict"];
+  const rebasedVerdict =
+    typeof verdict === "object" &&
+    verdict !== null &&
+    typeof (verdict as { returnAt?: unknown }).returnAt === "number"
+      ? {
+          ...verdict,
+          returnAt: rebaseDeadline((verdict as { returnAt: number }).returnAt, serverNow, localNow),
+        }
+      : verdict;
   const candidate = {
     ...view,
+    verdict: rebasedVerdict,
     seq: rev,
     quiz,
     language: getLanguage(),
@@ -29,4 +41,16 @@ export function toSessionView(
     timerStartsAt: rebaseDeadline(starts, serverNow, localNow),
   };
   return isSessionView(candidate) ? candidate : null;
+}
+
+/**
+ * The room keeps a verdict until someone sends `continue`; the countdown ends it on every client
+ * at the same server instant instead. Past `returnAt` the view is what the server would send once
+ * the verdict is gone: the board, or the results when that was the last question.
+ */
+export function expireVerdict(view: SessionView, now: number): SessionView {
+  const { verdict } = view;
+  if (!verdict || verdict.returnAt === null || now < verdict.returnAt) return view;
+  const finished = view.totalQuestions > 0 && view.answered.length >= view.totalQuestions;
+  return { ...view, stage: finished ? "results" : "board", verdict: null, reveal: false };
 }

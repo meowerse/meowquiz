@@ -1,5 +1,6 @@
 import type { VerdictInfo } from "../contracts/session";
 import type { GameSession } from "./session";
+import { holdVerdict, isArmingDelay, newVerdict } from "./verdict-timer";
 
 /**
  * Pure command layer shared by the connected room. Mirrors the `operator.tsx`
@@ -50,8 +51,10 @@ export type GameCommand =
     }
   | { type: "reveal_answer" }
   | { type: "pick_option"; option: number }
-  | { type: "award_points"; correct: boolean }
+  | { type: "award_points"; correct: boolean; autoReturn?: 3 | 5 | 8 | 10 | undefined }
   | { type: "continue" }
+  /** Cancels the verdict auto-return; the verdict stays until `continue`. */
+  | { type: "hold_verdict" }
   | { type: "cancel_question" }
   | { type: "undo" }
   | { type: "start_timer"; seconds: number }
@@ -125,9 +128,20 @@ export function applyCommand(game: RoomGame, cmd: GameCommand, now: number): boo
       if (!session.open) return false;
       const teamName = session.currentTeam?.name;
       if (teamName === undefined) return false;
-      game.verdict = { correct: cmd.correct, awarded: session.resolve(cmd.correct), teamName };
+      if (cmd.autoReturn !== undefined && !isArmingDelay(cmd.autoReturn)) return false;
+      const awarded = session.resolve(cmd.correct);
+      // `now` is the room's server clock, like the autostart read-delay.
+      game.verdict = newVerdict(
+        { correct: cmd.correct, awarded, teamName },
+        cmd.autoReturn ?? 0,
+        now,
+      );
       return true;
     }
+    case "hold_verdict":
+      if (!game.verdict || game.verdict.returnAt === null) return false;
+      game.verdict = holdVerdict(game.verdict);
+      return true;
     case "continue":
       if (!game.verdict) return false;
       game.verdict = null;

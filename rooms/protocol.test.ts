@@ -97,3 +97,27 @@ describe("wire protocol", () => {
     expect(clientFrameSchema.safeParse({ ...ok, c: bad }).success).toBe(false);
   });
 });
+
+const ok = (c: unknown): boolean => gameCommandSchema.safeParse(c).success;
+
+describe("verdict auto-return on the wire", () => {
+  test("commands stay strict: only the real delays, no extra keys", () => {
+    expect(ok({ type: "award_points", correct: true, autoReturn: 5 })).toBe(true);
+    expect(ok({ type: "award_points", correct: true })).toBe(true);
+    expect(ok({ type: "hold_verdict" })).toBe(true);
+    expect(ok({ type: "award_points", correct: true, autoReturn: 4 })).toBe(false);
+    expect(ok({ type: "award_points", correct: true, autoReturn: 0 })).toBe(false);
+    expect(ok({ type: "hold_verdict", extra: 1 })).toBe(false);
+  });
+
+  test("the viewer verdict is strict: both countdown fields are required, nothing else", () => {
+    const verdict = { correct: true, awarded: 100, teamName: "A", returnAt: 1, returnMs: 5000 };
+    const view = { ...publicView(false), stage: "verdict", verdict };
+    expect(publicViewSchema.safeParse(view).success).toBe(true);
+    const { returnMs: _gone, ...partial } = verdict;
+    expect(publicViewSchema.safeParse({ ...view, verdict: partial }).success).toBe(false);
+    expect(
+      publicViewSchema.safeParse({ ...view, verdict: { ...verdict, hint: "x" } }).success,
+    ).toBe(false);
+  });
+});

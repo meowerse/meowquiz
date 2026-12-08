@@ -9,6 +9,7 @@ import {
   type DisplayJoin,
 } from "../../sync/connected/api";
 import { wsUrl } from "../../sync/connected/config";
+import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
 import { ViewerSession } from "../../sync/connected/viewer-session";
 import { Button, Card } from "../components";
 import { ViewerStage } from "./viewer";
@@ -307,6 +308,8 @@ function Attached({ creds, onForget }: { creds: Creds; onForget: () => void }) {
     };
   }, [session]);
 
+  const view = useVerdictExpiry(snap.view);
+
   if (snap.link === "ended") {
     return (
       <main className="viewer viewer-idle display-pane" data-testid="display-ended">
@@ -324,7 +327,7 @@ function Attached({ creds, onForget }: { creds: Creds; onForget: () => void }) {
   }
   return (
     <>
-      <ViewerStage view={snap.view} stale={snap.link !== "live" && snap.view !== null} />
+      <ViewerStage view={view} stale={snap.link !== "live" && snap.view !== null} />
       {/* Never reached the room (dead or wrong room after a reload): offer a way out. */}
       {snap.view === null && snap.link === "stale" ? (
         <button

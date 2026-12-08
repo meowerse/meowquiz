@@ -1,5 +1,5 @@
 import type { Language } from "../i18n";
-import { idleView, type SessionView } from "../contracts/session";
+import { idleView, type SessionView, type VerdictInfo } from "../contracts/session";
 import {
   isSyncMessage,
   SYNC_CHANNEL,
@@ -106,7 +106,7 @@ export class HostLink {
       reducedMotion: boolean;
       language: Language;
     },
-    verdict: { correct: boolean; awarded: number; teamName: string } | null = null,
+    verdict: VerdictInfo | null = null,
   ): void {
     if (session && session.sessionId !== this.sessionId) {
       this.sessionId = session.sessionId;

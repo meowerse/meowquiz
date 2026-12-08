@@ -30,7 +30,9 @@ import { HostLink } from "../sync/host";
 import { isSignInReturn } from "../sync/connected/return";
 import type { SignInIntent } from "../sync/connected/auth";
 import { useHostLock } from "../sync/lock";
+import { holdVerdict, newVerdict } from "../core/verdict-timer";
 import { Notice } from "./components";
+import { stageElement, tileElement, transition, verdictElement } from "./motion";
 import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
 import { Menu, SettingsDialog } from "./screens/menu";
@@ -134,6 +136,12 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const geometryApplied = useRef(false);
+  // The tile of the question in play: the morph target when the board comes back.
+  const lastTile = useRef<[number, number] | null>(null);
+  const dialogsOpen = useRef(false);
+  dialogsOpen.current = settingsOpen || scoresOpen;
+  const viewerRef = useRef(viewerConnected);
+  viewerRef.current = viewerConnected;
 
   const theme = resolveThemeMode(settings.themeMode, prefersDark());
   const bump = (): void => setVersion((current) => current + 1);
@@ -404,6 +412,51 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     document.documentElement.dataset.verdictBar = verdict ? "true" : "false";
   }, [verdict]);
 
+  const tileOf = (): HTMLElement | null =>
+    lastTile.current ? tileElement(lastTile.current[0], lastTile.current[1]) : null;
+
+  /** Leaves the verdict, collapsing the full-screen result into the tile it came from. */
+  const dismissVerdict = useCallback((): void => {
+    if (viewerRef.current) {
+      setVerdict(null);
+      return;
+    }
+    transition(() => setVerdict(null), {
+      from: verdictElement(),
+      to: () => (lastTile.current ? tileElement(lastTile.current[0], lastTile.current[1]) : null),
+    });
+  }, []);
+
+  // Auto-return: the host clock owns the verdict countdown unless a room does (rooms/ commands).
+  const returnAt = verdict?.returnAt ?? null;
+  useEffect(() => {
+    if (returnAt === null) return undefined;
+    const fire = (): void => {
+      // Never yank the board away from an open dialog: the countdown just stops.
+      if (dialogsOpen.current) setVerdict((current) => (current ? holdVerdict(current) : null));
+      else dismissVerdict();
+    };
+    const id = globalThis.setTimeout(fire, Math.max(0, returnAt - Date.now()));
+    // Any host interaction wins over the countdown (the buttons act on their own).
+    // Its own buttons already act (and must not re-render under the pointer mid-click).
+    const hold = (event: Event): void => {
+      const target = event.target as HTMLElement | null;
+      if (event.type === "pointerdown" && target?.closest(".verdict-screen, .verdict-bar")) return;
+      if (event.type === "keydown") {
+        const key = (event as KeyboardEvent).key;
+        if (key === "Enter" || key === " " || key === "Escape") return;
+      }
+      setVerdict((current) => (current ? holdVerdict(current) : null));
+    };
+    globalThis.addEventListener("pointerdown", hold, true);
+    globalThis.addEventListener("keydown", hold, true);
+    return () => {
+      globalThis.clearTimeout(id);
+      globalThis.removeEventListener("pointerdown", hold, true);
+      globalThis.removeEventListener("keydown", hold, true);
+    };
+  }, [returnAt, dismissVerdict]);
+
   const updateSettings = (next: Settings): void => {
     if (next.language !== settingsRef.current.language) setLanguagePref(next.language);
     setSettings(next);
@@ -512,9 +565,16 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   const resolveQuestion = (correct: boolean): void => {
     if (!session || !session.open) return;
     const teamName = session.currentTeam?.name ?? "";
-    const awarded = session.resolve(correct);
-    setVerdict({ correct, awarded, teamName });
-    bump();
+    const from = stageElement();
+    // Docked beside a projector the board is already there: the stage collapses into its tile.
+    const hero = viewerConnected ? { from, to: tileOf } : {};
+    transition(() => {
+      const awarded = session.resolve(correct);
+      setVerdict(
+        newVerdict({ correct, awarded, teamName }, settings.verdictAutoReturn, Date.now()),
+      );
+      bump();
+    }, hero);
   };
 
   const openProjector = (): void => {
@@ -585,6 +645,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
           <ConnectScreen
             quiz={connect.quiz}
             teamCount={settings.teamCount}
+            verdictAutoReturn={settings.verdictAutoReturn}
             intent={connect.intent}
             onBack={() => setScreen("menu")}
           />
@@ -634,8 +695,13 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
             }}
             onResolve={resolveQuestion}
             onCancel={() => {
-              session.cancelQuestion();
-              bump();
+              transition(
+                () => {
+                  session.cancelQuestion();
+                  bump();
+                },
+                { from: stageElement(), to: tileOf },
+              );
             }}
             onOpenViewer={openProjector}
           />
@@ -656,16 +722,22 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
             presenter={presenter}
             onPresenter={togglePresenter}
             onOpen={(themeIndex, questionIndex) => {
-              setVerdict(null);
-              // Autostart only for a configured timer; the host still reads first.
-              if (
-                session.openQuestion(themeIndex, questionIndex) &&
-                settings.timerSeconds > 0 &&
-                settings.timerAutoDelay > 0
-              ) {
-                session.armTimer(settings.timerSeconds, settings.timerAutoDelay * 1000);
-              }
-              bump();
+              lastTile.current = [themeIndex, questionIndex];
+              transition(
+                () => {
+                  setVerdict(null);
+                  // Autostart only for a configured timer; the host still reads first.
+                  if (
+                    session.openQuestion(themeIndex, questionIndex) &&
+                    settings.timerSeconds > 0 &&
+                    settings.timerAutoDelay > 0
+                  ) {
+                    session.armTimer(settings.timerSeconds, settings.timerAutoDelay * 1000);
+                  }
+                  bump();
+                },
+                { from: tileElement(themeIndex, questionIndex), to: stageElement },
+              );
             }}
             onUndo={() => {
               setVerdict(null);
@@ -748,7 +820,8 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
         <VerdictView
           verdict={verdict}
           docked={viewerConnected}
-          onContinue={() => setVerdict(null)}
+          onContinue={dismissVerdict}
+          onHold={() => setVerdict((current) => (current ? holdVerdict(current) : null))}
           {...(session.canUndo()
             ? {
                 onUndo: () => {

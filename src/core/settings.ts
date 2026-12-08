@@ -2,6 +2,7 @@ import { QUIZ_LIMITS } from "../contracts/quiz";
 import tokens from "../../design/tokens.json";
 import { isLanguagePref, type LanguagePref } from "../i18n";
 import { normalizeHex } from "./palette";
+import { AUTO_RETURN_CHOICES, DEFAULT_AUTO_RETURN } from "./verdict-timer";
 
 export type ThemeMode = "auto" | "dark" | "light";
 
@@ -38,6 +39,8 @@ export interface Settings {
   timerSeconds: number;
   /** Read-delay in seconds before the timer starts itself; 0 keeps the manual start. */
   timerAutoDelay: number;
+  /** Seconds the verdict stays before the board returns by itself; 0 keeps the manual "Next". */
+  verdictAutoReturn: number;
   /** Last operator window geometry; -1 x/y means "let the OS place it". */
   windowWidth: number;
   windowHeight: number;
@@ -72,6 +75,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiScale: 1,
   timerSeconds: 0,
   timerAutoDelay: 0,
+  verdictAutoReturn: DEFAULT_AUTO_RETURN,
   windowWidth: 1280,
   windowHeight: 720,
   windowX: -1,
@@ -212,6 +216,9 @@ export function normalizeSettings(raw: unknown): Settings {
     timerAutoDelay: [3, 5, 10].includes(Number(input.timerAutoDelay))
       ? Number(input.timerAutoDelay)
       : 0,
+    verdictAutoReturn: (AUTO_RETURN_CHOICES as readonly unknown[]).includes(input.verdictAutoReturn)
+      ? Number(input.verdictAutoReturn)
+      : DEFAULT_SETTINGS.verdictAutoReturn,
     windowWidth: clamp(Math.round(windowSize[0]), 960, 7680),
     windowHeight: clamp(Math.round(windowSize[1]), 540, 4320),
     windowX: clamp(Math.round(windowPosition[0]), -16384, 16384),
@@ -241,6 +248,7 @@ export function serializeSettings(settings: Settings): string {
     timerAutoDelay: settings.timerAutoDelay,
     timerSeconds: settings.timerSeconds,
     uiScale: settings.uiScale,
+    verdictAutoReturn: settings.verdictAutoReturn,
     windowHeight: settings.windowHeight,
     windowWidth: settings.windowWidth,
     windowX: settings.windowX,

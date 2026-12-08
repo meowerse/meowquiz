@@ -32,6 +32,10 @@ describe("settings", () => {
     expect(normalizeSettings({}).timerAutoDelay).toBe(0);
     expect(normalizeSettings({ timerAutoDelay: 5 }).timerAutoDelay).toBe(5);
     expect(normalizeSettings({ timerAutoDelay: 7 }).timerAutoDelay).toBe(0);
+    expect(normalizeSettings({}).verdictAutoReturn).toBe(5);
+    expect(normalizeSettings({ verdictAutoReturn: 0 }).verdictAutoReturn).toBe(0);
+    expect(normalizeSettings({ verdictAutoReturn: 8 }).verdictAutoReturn).toBe(8);
+    expect(normalizeSettings({ verdictAutoReturn: 7 }).verdictAutoReturn).toBe(5);
     expect(normalizeSettings({ presenterMonitor: 2 }).presenterMonitor).toBe(2);
     expect(normalizeSettings({ presenterMonitor: -5 }).presenterMonitor).toBe(-1);
     expect(normalizeSettings({ presenterMonitor: 99 }).presenterMonitor).toBe(15);

@@ -21,6 +21,7 @@ import {
   setWindowGeometry,
   type MonitorInfo,
 } from "../../services/shell";
+import { AUTO_RETURN_CHOICES } from "../../core/verdict-timer";
 import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
 import {
   fmtMegabytes,
@@ -595,6 +596,26 @@ export function SettingsDialog({
                   ))}
                 </select>
                 <span className="field-hint">{TIMER_MODE_TEXT.hint}</span>
+              </label>
+              <label className="field">
+                <span className="field-label">{t("settings.verdictReturn")}</span>
+                <select
+                  className="input"
+                  value={settings.verdictAutoReturn}
+                  onChange={(event) =>
+                    onChange({ ...settings, verdictAutoReturn: Number(event.target.value) })
+                  }
+                  data-testid="verdict-auto-return"
+                >
+                  {AUTO_RETURN_CHOICES.map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {seconds === 0
+                        ? t("settings.verdictReturnOff")
+                        : t("settings.verdictReturnAfter", { seconds })}
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">{t("settings.verdictReturnHint")}</span>
               </label>
             </section>
 

@@ -101,7 +101,7 @@ a {
   color: var(--accent-ink);
   font-weight: 700;
   text-decoration: none;
-  transition: top 120ms ease;
+  transition: top var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .skip-link:focus-visible {
@@ -123,6 +123,13 @@ a {
 
 .app-narrow {
   max-width: 920px;
+}
+
+/* Game screens fill the window (board, question): forms and menus keep a readable measure. */
+.board-screen,
+.question-screen {
+  max-width: none;
+  margin: 0;
 }
 
 .app-loading {
@@ -219,10 +226,10 @@ a {
   white-space: nowrap;
   cursor: pointer;
   transition:
-    transform 120ms ease,
-    opacity 120ms ease,
-    border-color 120ms ease,
-    background-color 120ms ease;
+    transform var(--motion-dur-fast) var(--motion-ease-out),
+    opacity var(--motion-dur-fast) var(--motion-ease-out),
+    border-color var(--motion-dur-fast) var(--motion-ease-out),
+    background-color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .button:active:not(:disabled) {
@@ -298,9 +305,9 @@ a {
   color: var(--text);
   cursor: pointer;
   transition:
-    border-color 120ms ease,
-    opacity 120ms ease,
-    transform 120ms ease;
+    border-color var(--motion-dur-fast) var(--motion-ease-out),
+    opacity var(--motion-dur-fast) var(--motion-ease-out),
+    transform var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .icon-button:hover:not(:disabled) {
@@ -330,7 +337,7 @@ a {
   color: var(--text);
   font-size: 15px;
   line-height: 1.4;
-  transition: border-color 120ms ease;
+  transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .input::placeholder {
@@ -785,10 +792,10 @@ select.input {
   color: var(--text);
   cursor: pointer;
   transition:
-    transform 120ms ease,
-    border-color 120ms ease,
-    background-color 120ms ease,
-    opacity 120ms ease;
+    transform var(--motion-dur-fast) var(--motion-ease-out),
+    border-color var(--motion-dur-fast) var(--motion-ease-out),
+    background-color var(--motion-dur-fast) var(--motion-ease-out),
+    opacity var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .board-tile:hover:not(:disabled) {
@@ -875,7 +882,6 @@ select.input {
   gap: clamp(16px, 2.4vh, 30px);
   flex: 1;
   width: 100%;
-  max-width: 1040px;
   margin: 0 auto;
   padding: clamp(8px, 2vh, 28px) 0;
   text-align: center;
@@ -918,9 +924,9 @@ select.input {
 button.option-card {
   cursor: pointer;
   transition:
-    border-color 120ms ease,
-    background-color 120ms ease,
-    opacity 120ms ease;
+    border-color var(--motion-dur-fast) var(--motion-ease-out),
+    background-color var(--motion-dur-fast) var(--motion-ease-out),
+    opacity var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 button.option-card:hover:not(:disabled) {
@@ -977,7 +983,7 @@ button.option-card:hover:not(:disabled) {
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   text-align: left;
-  animation: answer-in 180ms ease-out;
+  animation: answer-in var(--motion-dur-exit) var(--motion-ease-out);
 }
 
 .answer-text {
@@ -1275,7 +1281,7 @@ button.option-card:hover:not(:disabled) {
   background: color-mix(in srgb, var(--success) 12%, var(--raised));
   box-shadow: var(--elevation);
   transform: translateX(-50%);
-  animation: verdict-bar-in 180ms ease-out;
+  animation: verdict-bar-in var(--motion-dur-exit) var(--motion-ease-out);
 }
 
 .verdict-bar.is-wrong {
@@ -1415,7 +1421,6 @@ html[data-verdict-bar="true"] .app {
   border-radius: 50%;
   background: color-mix(in srgb, var(--success) 14%, var(--surface));
   color: var(--success);
-  animation: verdict-pop 240ms ease-out;
 }
 
 .is-wrong .verdict-mark {
@@ -1454,18 +1459,6 @@ html[data-verdict-bar="true"] .app {
   justify-content: center;
   gap: 12px;
   margin-top: 12px;
-}
-
-@keyframes verdict-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.9);
-  }
-
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 
 /* ---------------------------------------------------------------- results */
@@ -1587,7 +1580,7 @@ html[data-verdict-bar="true"] .app {
   color: var(--muted);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 160ms ease;
+  transition: opacity var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .viewer:hover .viewer-fullscreen,
@@ -2064,7 +2057,7 @@ html[data-verdict-bar="true"] .app {
 }
 
 .dialog[open] {
-  animation: dialog-in 180ms ease-out;
+  animation: dialog-in var(--motion-dur-exit) var(--motion-ease-out);
 }
 
 .dialog-panel {
@@ -2333,7 +2326,7 @@ html[data-verdict-bar="true"] .app {
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--sunken);
-  transition: background-color 140ms ease;
+  transition: background-color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .switch-row.is-on .switch-track {
@@ -2350,8 +2343,8 @@ html[data-verdict-bar="true"] .app {
   border-radius: 50%;
   background: var(--faint);
   transition:
-    transform 140ms ease,
-    background-color 140ms ease;
+    transform var(--motion-dur-fast) var(--motion-ease-out),
+    background-color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .switch-row.is-on .switch-thumb {
@@ -2395,7 +2388,7 @@ html[data-verdict-bar="true"] .app {
 }
 
 .background-preview-empty {
-  color: var(--faint);
+  color: var(--muted);
   font-size: 13px;
 }
 
@@ -3324,14 +3317,14 @@ select.input:hover {
   position: relative;
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent);
   transition:
-    transform 120ms ease,
-    border-color 120ms ease,
-    background-color 120ms ease,
-    box-shadow 120ms ease;
+    transform var(--motion-dur-fast) var(--motion-ease-out),
+    border-color var(--motion-dur-fast) var(--motion-ease-out),
+    background-color var(--motion-dur-fast) var(--motion-ease-out),
+    box-shadow var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .board-value {
-  transition: color 120ms ease;
+  transition: color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .board-tile:hover:not(:disabled),
@@ -4006,4 +3999,229 @@ main.app[tabindex="-1"]:focus {
   left: 50%;
   z-index: 40;
   transform: translateX(-50%);
+}
+
+/* ------------------------------------------------------------ motion (docs/MOTION.md) */
+
+/* One shared element, `hero`, morphs between a tile and the question / verdict view. */
+::view-transition-group(root) {
+  animation-duration: var(--motion-dur-base);
+  animation-timing-function: var(--motion-ease-out);
+}
+
+::view-transition-group(hero) {
+  animation-duration: var(--motion-dur-hero);
+  animation-timing-function: var(--motion-ease-drawer);
+  z-index: 2;
+}
+
+::view-transition-old(hero),
+::view-transition-new(hero) {
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The tile and the stage are different shapes: cross-blend instead of stretching one image. */
+::view-transition-old(hero) {
+  animation-duration: calc(var(--motion-dur-hero) * 0.6);
+}
+
+::view-transition-new(hero) {
+  animation-duration: calc(var(--motion-dur-hero) * 0.8);
+  animation-delay: calc(var(--motion-dur-hero) * 0.1);
+}
+
+/* Without the View Transitions API the stage still arrives with one soft entrance. */
+@supports not (view-transition-name: none) {
+  .question-stage,
+  .verdict-screen:not(.is-embedded) {
+    animation: stage-in var(--motion-dur-enter) var(--motion-ease-out);
+  }
+}
+
+@keyframes stage-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Press feedback on the tiles: pointer devices only, the board is used every few seconds. */
+.board-tile:not(:disabled, .is-empty):active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .board-tile:hover:not(:disabled, .is-empty) {
+    transform: translateY(-1px);
+  }
+}
+
+.board-tile {
+  transition-duration: var(--motion-dur-fast);
+  transition-timing-function: var(--motion-ease-out);
+}
+
+/* Verdict: icon pops once, the word and score settle in behind it, nothing loops. */
+.verdict-screen .verdict-mark {
+  animation: verdict-pop var(--motion-dur-enter) var(--motion-ease-out) both;
+}
+
+.verdict-screen .verdict-headline,
+.verdict-screen .verdict-award,
+.verdict-screen .verdict-team,
+.verdict-screen .verdict-actions,
+.verdict-screen .verdict-countdown {
+  animation: verdict-rise var(--motion-dur-enter) var(--motion-ease-out) both;
+}
+
+.verdict-screen .verdict-headline {
+  animation-delay: var(--motion-dur-fast);
+}
+
+.verdict-screen .verdict-award {
+  animation-delay: calc(var(--motion-dur-fast) + 40ms);
+}
+
+.verdict-screen .verdict-team {
+  animation-delay: calc(var(--motion-dur-fast) + 80ms);
+}
+
+.verdict-screen .verdict-actions,
+.verdict-screen .verdict-countdown {
+  animation-delay: calc(var(--motion-dur-fast) + 120ms);
+}
+
+@keyframes verdict-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes verdict-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+
+  60% {
+    transform: scale(1.04);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Auto-return countdown: the bar drains with transform only; the label carries the seconds. */
+.verdict-countdown {
+  min-height: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(360px, 70%);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.verdict-countdown.is-held {
+  justify-content: center;
+  font-weight: 500;
+}
+
+.verdict-countdown-track {
+  display: block;
+  width: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.verdict-countdown-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success);
+  transform-origin: left center;
+  animation: verdict-drain var(--return-ms, 5000ms) linear forwards;
+}
+
+.is-wrong .verdict-countdown-bar {
+  background: var(--danger);
+}
+
+@keyframes verdict-drain {
+  from {
+    transform: scaleX(var(--return-from, 1));
+  }
+
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Docked bar: the label stays for assistive tech, the line sits on its lower edge. */
+.verdict-bar {
+  overflow: hidden;
+  width: min(720px, calc(100vw - 32px));
+}
+
+.verdict-bar .verdict-countdown {
+  position: absolute;
+  inset: auto 0 0;
+  width: auto;
+  gap: 0;
+  min-height: 0;
+}
+
+.verdict-bar .verdict-countdown-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.verdict-bar .verdict-countdown-track {
+  height: 3px;
+  border-radius: 0;
+}
+
+.verdict-bar .verdict-countdown.is-held {
+  position: static;
+  font-size: 13px;
+}
+
+/* Reduced motion: no drain (it would snap to empty); the seconds in the label remain. */
+@media (prefers-reduced-motion: reduce) {
+  .verdict-countdown-track {
+    display: none;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+  }
+}
+
+[data-reduced-motion="true"] .verdict-countdown-track {
+  display: none;
 }
