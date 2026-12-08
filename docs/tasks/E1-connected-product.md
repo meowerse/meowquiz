@@ -1,6 +1,6 @@
 # E1 - Connected product (first real phone + display journey)
 
-**Status:** in progress (branch `feat/connected-product`).
+**Status:** review-ready (branch `feat/connected-product`); checks: `bun run check`, `bun run test`, `bun run e2e:connected`.
 
 Spec: `meowverse-design/2026-12-08-connected-room-contracts.md` (incl. post-review addendum) and
 roadmap Addendum 3. Builds on the merged rooms foundation (PR #22).

@@ -36,6 +36,10 @@ CSS          50.4 kB /  9.8 kB  ->  51.5 kB / 10.0 kB
 dist/assets 478.0 kB            ->  482.2 kB
 ```
 
+Connected-product batch (E1): main 83.8 kB -> 87.5 kB raw / 25.3 kB gzip, CSS 55.6 kB / 10.8 kB,
+dist/assets 583.7 kB. The host screen is a lazy chunk (`connect`, 20.8 kB raw / 6.6 kB gzip), so
+offline play only pays the main-chunk growth.
+
 Keep the first-load JS (main + base) under 400 kB raw; the editor stays lazy.
 
 Run it yourself:
