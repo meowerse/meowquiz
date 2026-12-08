@@ -39,6 +39,11 @@ function ViewerBoard({ view }: { view: SessionView }) {
             aria-label={`${theme.name}, вопрос за ${(questionIndex + 1) * 100}`}
           >
             <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
+            {answered ? (
+              <span className="board-done">
+                <Icon name="check" size={18} />
+              </span>
+            ) : null}
           </div>
         );
       }),
