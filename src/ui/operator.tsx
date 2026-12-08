@@ -568,6 +568,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
               session.resetTimer();
               bump();
             }}
+            onTimerTick={bump}
             onReveal={() => {
               session.revealAnswer();
               bump();
@@ -601,7 +602,14 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
             onPresenter={togglePresenter}
             onOpen={(themeIndex, questionIndex) => {
               setVerdict(null);
-              session.openQuestion(themeIndex, questionIndex);
+              // Autostart only for a configured timer; the host still reads first.
+              if (
+                session.openQuestion(themeIndex, questionIndex) &&
+                settings.timerSeconds > 0 &&
+                settings.timerAutoDelay > 0
+              ) {
+                session.armTimer(settings.timerSeconds, settings.timerAutoDelay * 1000);
+              }
               bump();
             }}
             onUndo={() => {
@@ -653,6 +661,21 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
             setSession(savedSession);
             setSavedSession(null);
             bump();
+          }}
+          // Finish: results screen, scores kept (saved again by the session effect).
+          onFinish={() => {
+            if (!savedSession) return;
+            savedSession.finishEarly();
+            setSession(savedSession);
+            setSavedSession(null);
+            bump();
+          }}
+          // Delete: session.json only; quizzes, media and settings are never touched.
+          onDelete={() => {
+            setSavedSession(null);
+            writes.current = writes.current
+              .then(() => clearSession(storage))
+              .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
           }}
           onSettings={() => setSettingsOpen(true)}
           onFullscreen={() => {

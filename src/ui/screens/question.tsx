@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { GameSession } from "../../core/session";
 import {
   Button,
@@ -14,6 +14,13 @@ import { useServices } from "../services-context";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
+/** New user-visible copy of the timer controls, kept in one place for translation. */
+const TIMER_TEXT = {
+  waiting: (seconds: number) => `Старт через ${seconds} с`,
+  startNow: "Запустить сейчас",
+  cancelAuto: "Отменить автозапуск",
+};
+
 function clockLabel(remainingMs: number): string {
   const total = Math.ceil(Math.max(0, remainingMs) / 1000);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -26,6 +33,7 @@ function TimerControl({
   onPause,
   onResume,
   onReset,
+  onTick,
 }: {
   session: GameSession;
   timerSeconds: number;
@@ -33,23 +41,32 @@ function TimerControl({
   onPause: () => void;
   onResume: () => void;
   onReset: () => void;
+  onTick: () => void;
 }) {
   const [clock, setClock] = useState(() => Date.now());
+  const tickRef = useRef(onTick);
+  tickRef.current = onTick;
 
   const remaining = Math.max(
     0,
     Math.min(session.timerRemaining(clock), session.timerDuration * 1000),
   );
   const active = session.timerRunning && remaining > 0;
+  const waiting = session.timerWaiting;
+  const waitSeconds = Math.max(1, Math.ceil(((session.timerStartsAt ?? clock) - clock) / 1000));
 
   useEffect(() => {
-    if (!active) {
+    if (!active && !waiting) {
       setClock(Date.now());
       return undefined;
     }
-    const tick = globalThis.setInterval(() => setClock(Date.now()), 250);
+    const tick = globalThis.setInterval(() => {
+      setClock(Date.now());
+      // The read-delay ends here: the host window drives it, the projector only follows.
+      if (session.tickTimer()) tickRef.current();
+    }, 250);
     return () => globalThis.clearInterval(tick);
-  }, [active, session.timerDeadline]);
+  }, [active, waiting, session, session.timerDeadline]);
 
   if (session.timerDuration === 0 && timerSeconds <= 0) return null;
 
@@ -69,18 +86,25 @@ function TimerControl({
       >
         <Icon name="timer" size={16} />
         {clockLabel(remaining)}
+        {waiting ? (
+          <span data-testid="operator-timer-wait">{TIMER_TEXT.waiting(waitSeconds)}</span>
+        ) : null}
       </span>
       {active ? (
         <IconButton name="pause" label="Пауза таймера" onClick={onPause} />
       ) : (
         <IconButton
           name="play"
-          label="Продолжить таймер"
+          label={waiting ? TIMER_TEXT.startNow : "Продолжить таймер"}
           onClick={onResume}
           disabled={remaining <= 0}
         />
       )}
-      <IconButton name="refresh" label="Сбросить таймер" onClick={onReset} />
+      <IconButton
+        name="refresh"
+        label={waiting ? TIMER_TEXT.cancelAuto : "Сбросить таймер"}
+        onClick={onReset}
+      />
     </span>
   );
 }
@@ -106,6 +130,7 @@ export function Question({
   onTimerPause,
   onTimerResume,
   onTimerReset,
+  onTimerTick,
 }: {
   session: GameSession;
   onReveal: () => void;
@@ -121,6 +146,7 @@ export function Question({
   onTimerPause: () => void;
   onTimerResume: () => void;
   onTimerReset: () => void;
+  onTimerTick: () => void;
 }) {
   const { storage } = useServices();
   const { quiz } = session;
@@ -297,6 +323,7 @@ export function Question({
               onPause={onTimerPause}
               onResume={onTimerResume}
               onReset={onTimerReset}
+              onTick={onTimerTick}
             />
             <PresenterButton active onToggle={onPresenter} />
           </div>
@@ -336,6 +363,7 @@ export function Question({
               onPause={onTimerPause}
               onResume={onTimerResume}
               onReset={onTimerReset}
+              onTick={onTimerTick}
             />
             <IconButton
               name="monitor"

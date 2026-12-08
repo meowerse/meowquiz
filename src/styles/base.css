@@ -3672,3 +3672,140 @@ main.app[tabindex="-1"]:focus {
     grid-auto-rows: minmax(48px, 1fr);
   }
 }
+
+/* ------------------------------------------ gameplay UX: timer + saved game */
+
+.resume-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.resume-actions .button {
+  min-height: 44px;
+}
+
+@media (max-width: 640px) {
+  .resume-block {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .resume-actions {
+    justify-content: stretch;
+  }
+
+  .resume-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+.timer-chip.is-waiting {
+  border-style: dashed;
+}
+
+.viewer .viewer-timer.is-waiting {
+  border-style: dashed;
+}
+
+.viewer .viewer-timer.is-urgent {
+  border-width: 4px;
+  border-color: var(--danger);
+  font-size: calc(clamp(44px, 4.2vw, 72px) * var(--presenter-scale, 1));
+  animation: timer-urgent 1s ease-in-out infinite;
+}
+
+@keyframes timer-urgent {
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+/* ------------------------------------------------ verdict legibility pass */
+
+/* The headline word was a 12px muted eyebrow; it is the key status of the screen. */
+.verdict-screen .verdict-headline {
+  color: var(--success);
+  font-size: clamp(32px, min(7vh, 9vw), 96px);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.verdict-screen.is-wrong .verdict-headline {
+  color: var(--danger);
+}
+
+.verdict-mark {
+  width: clamp(110px, 20vh, 240px);
+  height: clamp(110px, 20vh, 240px);
+}
+
+.verdict-mark svg {
+  width: 56%;
+  height: 56%;
+}
+
+.verdict-screen .verdict-team {
+  color: var(--text);
+  font-size: clamp(20px, 3.6vh, 44px);
+}
+
+.option-verdict {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.3em;
+  margin-left: auto;
+  padding: 2px 12px;
+  border: 2px solid currentcolor;
+  border-radius: 999px;
+  font-size: calc(clamp(18px, 2.4vh, 30px) * min(var(--presenter-scale, 1), 1.5));
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.option-card.is-correct .option-verdict {
+  color: var(--success);
+}
+
+.option-card.is-wrong .option-verdict {
+  color: var(--danger);
+}
+
+.viewer .option-key {
+  width: 1.9em;
+  height: 1.9em;
+  font-size: calc(clamp(18px, 2vh, 28px) * min(var(--presenter-scale, 1), 1.5));
+}
+
+.option-host-tag {
+  font-size: 13px;
+}
+
+.host-card-state {
+  font-size: 13px;
+}
+
+.verdict-bar-copy strong {
+  font-size: 18px;
+}
+
+.verdict-bar-copy span {
+  font-size: 14px;
+}
+
+/* Auto-fit for long questions on the projector: --fit is set from the text length. */
+.viewer .question-text {
+  max-width: calc(28ch / var(--fit, 1));
+  font-size: calc(clamp(46px, 5.2vw, 96px) * var(--presenter-scale, 1) * var(--fit, 1));
+}
+
+.timer-chip > span {
+  margin-left: 6px;
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
 import { applyAppearance } from "../../services/appearance";
@@ -61,6 +61,11 @@ function ViewerBoard({ view }: { view: SessionView }) {
   );
 }
 
+/** Long prompts shrink the projector type (area ~ length), floored so it stays readable. */
+function fitFactor(text: string): number {
+  return text.length <= 90 ? 1 : Math.max(0.5, Math.sqrt(90 / text.length));
+}
+
 function ViewerQuestion({ view }: { view: SessionView }) {
   const { storage } = useServices();
   const theme = view.open ? view.quiz?.themes[view.open.themeIndex] : null;
@@ -72,7 +77,11 @@ function ViewerQuestion({ view }: { view: SessionView }) {
       <p className="eyebrow">
         {theme?.name} · {view.value}
       </p>
-      <h1 className="question-text">
+      <h1
+        className="question-text"
+        style={{ "--fit": fitFactor(question.text) } as CSSProperties}
+        data-testid="viewer-question-text"
+      >
         <RichText text={question.text} storage={storage} quizId={view.quizId} zoomable />
       </h1>
 
@@ -99,6 +108,13 @@ function ViewerQuestion({ view }: { view: SessionView }) {
                 <span className="option-text">
                   <RichText text={option} storage={storage} quizId={view.quizId} />
                 </span>
+                {state === "is-correct" || state === "is-wrong" ? (
+                  // Icon and word, so the verdict never rests on colour alone.
+                  <span className="option-verdict" data-testid={`viewer-option-verdict-${index}`}>
+                    <Icon name={state === "is-correct" ? "check" : "x"} size={24} />
+                    {state === "is-correct" ? VIEWER_TEXT.correct : VIEWER_TEXT.wrong}
+                  </span>
+                ) : null}
               </div>
             );
           })}
@@ -147,6 +163,13 @@ function ViewerResults({ view }: { view: SessionView }) {
  * The projector's only chrome: a fullscreen toggle that fades away unless the
  * mouse is over the window or the button has keyboard focus.
  */
+/** New user-visible projector copy, kept in one place for translation. */
+const VIEWER_TEXT = {
+  correct: "Верно",
+  wrong: "Неверно",
+  timerWaiting: (seconds: number) => `Ожидание · ${seconds} с`,
+};
+
 function FullscreenControl() {
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -186,15 +209,18 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
   const [, setTick] = useState(0);
-  const timerActive = Boolean(
-    view?.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now(),
+  const timerWaiting = Boolean(
+    view && !view.timerRunning && typeof view.timerStartsAt === "number" && view.timerDuration > 0,
   );
+  const timerActive =
+    timerWaiting ||
+    Boolean(view?.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now());
 
   useEffect(() => {
     if (!timerActive) return undefined;
     const timer = globalThis.setInterval(() => setTick((value) => value + 1), 250);
     return () => globalThis.clearInterval(timer);
-  }, [timerActive, view?.timerEndsAt]);
+  }, [timerActive, view?.timerEndsAt, view?.timerStartsAt]);
 
   const timerRemaining = view
     ? Math.max(
@@ -207,6 +233,10 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
         ),
       )
     : 0;
+
+  const waitSeconds = Math.max(1, Math.ceil(((view?.timerStartsAt ?? 0) - Date.now()) / 1000));
+  // Last seconds of a running countdown: size and a ring, never colour alone.
+  const timerUrgent = Boolean(view?.timerRunning) && timerRemaining > 0 && timerRemaining <= 5000;
 
   useEffect(() => {
     if (!view) return;
@@ -297,11 +327,23 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
                 <span
                   className={`timer-chip viewer-timer tabular ${
                     timerRemaining <= 0 ? "is-finished" : ""
-                  }`.trim()}
+                  } ${timerWaiting ? "is-waiting" : ""} ${timerUrgent ? "is-urgent" : ""}`
+                    .replace(/\s+/g, " ")
+                    .trim()}
                   data-testid="viewer-timer"
+                  data-timer-state={
+                    timerWaiting
+                      ? "waiting"
+                      : timerUrgent
+                        ? "urgent"
+                        : timerRemaining <= 0
+                          ? "done"
+                          : "idle"
+                  }
                 >
                   <Icon name="timer" size={16} />
                   {clockLabel(timerRemaining)}
+                  {timerWaiting ? <span>{VIEWER_TEXT.timerWaiting(waitSeconds)}</span> : null}
                 </span>
               ) : null}
               <div className="turn-chip">

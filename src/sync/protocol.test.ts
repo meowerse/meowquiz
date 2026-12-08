@@ -34,6 +34,32 @@ describe("audience view", () => {
     expect(isSessionView(view)).toBe(true);
   });
 
+  test("a waiting autostart timer reaches the projector as not running", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.armTimer(30, 5_000, 1_000);
+    const view = createSessionView(
+      session,
+      1,
+      "dark",
+      "",
+      0.6,
+      false,
+      "",
+      "",
+      "",
+      null,
+      1,
+      1,
+      2_000,
+    );
+    expect(view.timerRunning).toBe(false);
+    expect(view.timerStartsAt).toBe(6_000);
+    expect(view.timerRemaining).toBe(30_000);
+    expect(isSessionView(view)).toBe(true);
+    expect(isSessionView({ ...view, timerStartsAt: undefined })).toBe(true);
+  });
+
   test("expired timers are no longer running in the audience view", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
     session.openQuestion(0, 0);

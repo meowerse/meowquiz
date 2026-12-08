@@ -32,6 +32,8 @@ const shots = process.env["MQ_SHOTS"];
 
 async function seed(page: Page): Promise<void> {
   await page.goto("/");
+  // The app creates the stores on first load; seeding before the library renders races its upgrade.
+  await page.getByTestId("quiz-select").waitFor();
   await page.evaluate(async (quiz) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open("meowquiz");

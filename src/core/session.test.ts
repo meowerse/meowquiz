@@ -158,6 +158,56 @@ describe("undo, score adjust and finish", () => {
     expect(session.startTimer(999)).toBe(false);
   });
 
+  test("autostart waits through the read-delay, then runs without revealing or resolving", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    expect(session.armTimer(30, 5_000, 1_000)).toBe(true);
+    expect(session.timerWaiting).toBe(true);
+    expect(session.timerRunning).toBe(false);
+    expect(session.timerRemaining(3_000)).toBe(30_000);
+    expect(session.tickTimer(5_999)).toBe(false);
+    // a reload during the wait keeps the wait
+    const mid = GameSession.fromState(session.toState(4_000));
+    expect(mid?.timerWaiting).toBe(true);
+    expect(session.tickTimer(6_000)).toBe(true);
+    expect(session.timerWaiting).toBe(false);
+    expect(session.timerRunning).toBe(true);
+    expect(session.timerRemaining(16_000)).toBe(20_000);
+    expect(session.tickTimer(99_000)).toBe(false);
+    // expiry changes nothing about the question
+    expect(session.timerRemaining(99_000)).toBe(0);
+    expect(session.reveal).toBe(false);
+    expect(session.open).not.toBeNull();
+    expect(session.answeredCount).toBe(0);
+  });
+
+  test("the host can cancel or short-cut the read-delay", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.armTimer(30, 5_000, 0);
+    session.resetTimer();
+    expect(session.timerWaiting).toBe(false);
+    expect(session.tickTimer(10_000)).toBe(false);
+    expect(session.timerRunning).toBe(false);
+    session.armTimer(30, 5_000, 0);
+    expect(session.resumeTimer(1_000)).toBe(true);
+    expect(session.timerWaiting).toBe(false);
+    expect(session.timerRemaining(2_000)).toBe(29_000);
+    expect(session.armTimer(0, 5_000)).toBe(false);
+  });
+
+  test("a save from before autostart loads unchanged and never waits", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.startTimer(60, 1_000);
+    const old: Record<string, unknown> = { ...session.toState(2_000) };
+    delete old.timerStartsAt;
+    const restored = GameSession.fromState(old);
+    expect(restored?.timerWaiting).toBe(false);
+    expect(restored?.timerDeadline).toBe(61_000);
+    expect(restored?.open).toEqual({ themeIndex: 0, questionIndex: 0 });
+  });
+
   test("playing every question finishes the game and produces standings", () => {
     const quiz = createDemoQuiz();
     const session = GameSession.create(quiz, ["A", "B"]);
