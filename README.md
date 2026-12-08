@@ -104,7 +104,7 @@ bunx @tauri-apps/cli@2 build   # requires the Tauri CLI
 - [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — schema 2 (frozen Godot contract).
 - [docs/MEDIA.md](docs/MEDIA.md) — images, bundles and security rules.
 
-`assets/fonts/GolosText-Variable.ttf` is licensed under the SIL OFL 1.1.
+`assets/fonts/GolosText-Variable.woff2` (a Cyrillic + Latin subset of Golos Text) is licensed under the SIL OFL 1.1.
 
 ## Web hosting
 
