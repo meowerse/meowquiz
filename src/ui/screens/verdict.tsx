@@ -4,35 +4,53 @@ import { Button } from "../components";
 import { Icon } from "../icons";
 
 /**
- * Full-screen result for the projector only. The audience gets the celebration
- * edge-to-edge; the operator keeps a compact `VerdictBar` over the board.
+ * Full-screen result: the projector always, and the operator's own window when no
+ * projector is open. With a projector the operator keeps the compact `VerdictBar`.
  */
 export function Verdict({
   verdict,
   onContinue,
+  onUndo,
   readOnly = false,
 }: {
   verdict: VerdictInfo;
   onContinue?: () => void;
+  onUndo?: () => void;
   readOnly?: boolean;
 }) {
   const tone = verdict.correct ? "is-correct" : "is-wrong";
-  const Tag = readOnly ? "section" : "main";
 
   useEffect(() => {
     if (readOnly) return undefined;
+    // Modal behaviour for the operator's own window: nothing behind it can be reached
+    // while it is open, and focus returns to where it was.
+    const previous = document.activeElement as HTMLElement | null;
+    const behind = [...document.querySelectorAll<HTMLElement>(".app")];
+    for (const element of behind) element.inert = true;
     const onKey = (event: KeyboardEvent): void => {
+      // A held key must not dismiss a verdict that just appeared, and a focused
+      // button (Отменить, Дальше) keeps its own Enter/Space activation.
+      if (
+        event.repeat ||
+        (event.target as HTMLElement | null)?.closest("button, a, [role='button']")
+      )
+        return;
       if (event.key === " " || event.key === "Enter" || event.key === "Escape") {
         event.preventDefault();
         onContinue?.();
       }
     };
     globalThis.addEventListener("keydown", onKey);
-    return () => globalThis.removeEventListener("keydown", onKey);
+    return () => {
+      globalThis.removeEventListener("keydown", onKey);
+      for (const element of behind) element.inert = false;
+      if (previous?.isConnected) previous.focus();
+    };
   }, [onContinue, readOnly]);
 
   return (
-    <Tag
+    <section
+      {...(readOnly ? {} : { role: "dialog", "aria-modal": true })}
       className={`verdict-screen ${tone} ${readOnly ? "is-embedded" : ""}`.trim()}
       data-testid="verdict-screen"
       data-verdict={verdict.correct ? "correct" : "wrong"}
@@ -45,11 +63,18 @@ export function Verdict({
       <p className="verdict-award tabular">{verdict.correct ? `+${verdict.awarded}` : "0"}</p>
       <p className="verdict-team">{verdict.teamName}</p>
       {readOnly ? null : (
-        <Button variant="primary" onClick={onContinue} autoFocus>
-          Дальше
-        </Button>
+        <div className="verdict-actions">
+          {onUndo ? (
+            <Button variant="ghost" icon="undo" onClick={onUndo}>
+              Отменить
+            </Button>
+          ) : null}
+          <Button variant="primary" onClick={onContinue} autoFocus>
+            Дальше
+          </Button>
+        </div>
       )}
-    </Tag>
+    </section>
   );
 }
 
@@ -109,4 +134,17 @@ export function VerdictBar({
       </span>
     </aside>
   );
+}
+
+/** Docked bar next to a projector; full-screen result when this window is the audience's. */
+export function VerdictView({
+  docked,
+  ...props
+}: {
+  verdict: VerdictInfo;
+  docked: boolean;
+  onContinue: () => void;
+  onUndo?: () => void;
+}) {
+  return docked ? <VerdictBar {...props} /> : <Verdict {...props} />;
 }

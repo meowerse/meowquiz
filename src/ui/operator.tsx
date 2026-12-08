@@ -35,7 +35,7 @@ import { Menu, SettingsDialog } from "./screens/menu";
 import { Question } from "./screens/question";
 import { Results } from "./screens/results";
 import { TeamSetup } from "./screens/team-setup";
-import { VerdictBar } from "./screens/verdict";
+import { VerdictView } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
 import { ServicesProvider } from "./services-context";
 
@@ -623,8 +623,11 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
       )}
 
       {verdict && session ? (
-        <VerdictBar
+        // Without a projector this screen IS the audience's screen: show the
+        // full-screen result they would have seen, not the cockpit's docked bar.
+        <VerdictView
           verdict={verdict}
+          docked={viewerConnected}
           onContinue={() => setVerdict(null)}
           {...(session.canUndo()
             ? {
