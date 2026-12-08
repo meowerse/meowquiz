@@ -3561,8 +3561,8 @@ html[data-verdict-bar="true"] .app {
   }
 }
 
-/* Landscape phones: the board scrolls instead of crushing tiles; the verdict never clips. */
-@media (max-height: 560px) and (max-width: 940px) {
+/* Short phones (landscape, or small portrait): the board scrolls instead of crushing tiles. */
+@media ((max-height: 560px) and (max-width: 940px)) or ((max-height: 680px) and (max-width: 640px)) {
   .board-screen {
     height: auto;
     min-height: var(--app-vh);
@@ -3578,12 +3578,12 @@ html[data-verdict-bar="true"] .app {
   }
 }
 
-.verdict-screen:not(.is-embedded) {
-  overflow-y: auto;
-  justify-content: safe center;
-}
-
 @media (max-height: 560px) and (max-width: 940px) {
+  .verdict-screen:not(.is-embedded) {
+    overflow-y: auto;
+    justify-content: safe center;
+  }
+
   .verdict-screen:not(.is-embedded) .verdict-award {
     font-size: 56px;
   }
@@ -3605,6 +3605,6 @@ html[data-verdict-bar="true"] .app {
 }
 
 /* The board is a programmatic focus fallback (after a verdict), not a control. */
-.app[tabindex="-1"]:focus {
+main.app[tabindex="-1"]:focus {
   outline: none;
 }

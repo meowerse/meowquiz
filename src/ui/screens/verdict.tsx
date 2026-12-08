@@ -19,17 +19,22 @@ export function Verdict({
   readOnly?: boolean;
 }) {
   const screen = useRef<HTMLElement>(null);
+  // Read during the first render: the child's autoFocus has not run yet at that point.
+  const opener = useRef<HTMLElement | null | undefined>(undefined);
+  if (opener.current === undefined) opener.current = document.activeElement as HTMLElement | null;
+  // The latest callback without re-running the modal effect on every operator render.
+  const continueRef = useRef(onContinue);
+  continueRef.current = onContinue;
   const tone = verdict.correct ? "is-correct" : "is-wrong";
 
   useEffect(() => {
     if (readOnly) return undefined;
     // Modal behaviour for the operator's own window: nothing behind it can be reached
-    // while it is open, and focus returns to where it was.
-    const previous = document.activeElement as HTMLElement | null;
+    // while it is open, and focus returns to the opener if it still exists.
+    const previous = opener.current;
     const behind = [...document.querySelectorAll<HTMLElement>(".app")];
     for (const element of behind) element.inert = true;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.repeat) return; // a held key must not dismiss a verdict that just appeared
       if (event.key === "Tab") {
         // Focus trap: the page behind is inert, so cycle within the verdict's buttons.
         const buttons = [...(screen.current?.querySelectorAll<HTMLElement>("button") ?? [])];
@@ -49,18 +54,19 @@ export function Verdict({
         }
         return;
       }
+      if (event.repeat) return; // a held key must not dismiss a verdict that just appeared
       // Escape always continues; Space/Enter on a focused button keep that button's own action.
       const onButton = (event.target as HTMLElement | null)?.closest("button, a, [role='button']");
       if (event.key === "Escape" || (!onButton && (event.key === " " || event.key === "Enter"))) {
         event.preventDefault();
-        onContinue?.();
+        continueRef.current?.();
       }
     };
     globalThis.addEventListener("keydown", onKey);
     return () => {
       globalThis.removeEventListener("keydown", onKey);
       for (const element of behind) element.inert = false;
-      // The tile that opened the question if it is still there, else the board itself.
+      // The opener if it is still in the document, else the board itself.
       const target = previous?.isConnected
         ? previous
         : document.querySelector<HTMLElement>("main.app");
@@ -69,7 +75,7 @@ export function Verdict({
         target.focus({ preventScroll: true });
       }
     };
-  }, [onContinue, readOnly]);
+  }, [readOnly]);
 
   return (
     <section

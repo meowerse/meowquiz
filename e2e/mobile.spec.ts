@@ -1,9 +1,12 @@
 import { expect, openMenu, startGame, test, type Page } from "./fixtures";
 
 const PHONES = [
+  { width: 320, height: 640 },
   { width: 360, height: 740 },
   { width: 390, height: 844 },
 ];
+const LANDSCAPE = { width: 844, height: 390 };
+const LONG_TEAM = "Невероятно Длинное Название Команды Номер Один";
 
 /** No horizontal overflow and no visible control under 44x44 on the current screen. */
 async function expectTouchClean(page: Page): Promise<void> {
@@ -40,7 +43,7 @@ for (const viewport of PHONES) {
     await page.getByRole("button", { name: "Меню" }).click();
 
     await startGame(page, {
-      teams: ["Невероятно Длинное Название Команды Номер Один", "Бета"],
+      teams: [LONG_TEAM, "Бета"],
       tile: "tile-0-1",
     });
     await expectTouchClean(page);
@@ -65,3 +68,17 @@ for (const viewport of PHONES) {
     await expectTouchClean(page);
   });
 }
+
+test("landscape phone: board and verdict fit and stay touchable", async ({ page }) => {
+  await page.setViewportSize(LANDSCAPE);
+  await startGame(page, { teams: [LONG_TEAM, "Бета"], tile: "tile-0-1" });
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  await expect(page.getByTestId("verdict-screen")).toBeVisible();
+  await expectTouchClean(page);
+  await page.getByRole("button", { name: "Дальше" }).click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expectTouchClean(page);
+  const tile = await page.getByTestId("tile-0-0").boundingBox();
+  expect(tile?.height ?? 0).toBeGreaterThanOrEqual(44);
+});
