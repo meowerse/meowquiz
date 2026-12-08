@@ -140,3 +140,23 @@ for (const size of [
     ).toEqual([]);
   });
 }
+
+test("projector verdict: big word, icon+word tags, nothing before the reveal", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-0" });
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await viewer.setViewportSize({ width: 1280, height: 720 });
+  await expect(viewer.getByTestId("viewer-option-0")).toBeVisible();
+  await expect(viewer.locator(".option-verdict")).toHaveCount(0);
+
+  await page.getByTestId("option-0").click();
+  await expect(viewer.getByTestId("viewer-option-verdict-0")).toContainText("Верно");
+  await page.getByTestId("verdict-correct").click();
+  const headline = viewer.locator(".verdict-headline");
+  await expect(headline).toHaveText("Верно");
+  // Key status text must be >= ~4vh to read from the back of the room.
+  const size = await headline.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+  expect(size).toBeGreaterThanOrEqual(720 * 0.04);
+});
