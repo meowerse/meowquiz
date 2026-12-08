@@ -21,10 +21,7 @@
         "dragDropEnabled": false
       }
     ],
-    "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: asset: http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'",
-      "devCsp": null
-    }
+    "security": { "csp": null }
   },
   "bundle": {
     "active": true,

@@ -217,7 +217,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     const id = previousId;
     setConfirm({
       title: "Удалить набор?",
-      message: `«${draft?.title ?? id}» будет удалён вместе с изображениями. Это нельзя отменить.`,
+      message: `«${draft?.title ?? id}» будет удалён. Это нельзя отменить.`,
       run: () => {
         void library
           .remove(id)
