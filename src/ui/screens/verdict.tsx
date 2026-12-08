@@ -46,7 +46,7 @@ function VerdictCountdown({ verdict }: { verdict: VerdictInfo }) {
     ) : null;
   }
   return (
-    <div className="verdict-countdown" data-testid="verdict-countdown">
+    <div className="verdict-countdown" data-testid="verdict-countdown" role="timer" aria-live="off">
       <span className="verdict-countdown-label tabular">
         {t("verdict.returnIn", { seconds: Math.max(1, Math.ceil(remaining / 1000)) })}
       </span>

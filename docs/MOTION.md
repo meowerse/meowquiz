@@ -2,16 +2,17 @@
 
 Design note for the live game: what moves, how, and what must not. Skills consulted while
 shaping it: `emil-design-eng` (frequency rule, easing, durations), `animation-performance`
-(composite-only properties, off-main-thread), `vercel-react-view-transitions` (shared element).
+(composite-only properties, off-main-thread). The View Transitions design follows the platform
+API directly (no skill loaded for it).
 
 ## Principles
 
 1. **Motion explains where something came from.** The audience must see which tile opened: the tile
    becomes the question, and the verdict collapses back into the tile it answered.
 2. **Frequency decides.** The board is used every minute, so tile hover/press is a 1px lift and a
-   0.97 press, nothing more. Keyboard-driven actions (Space/Enter/Escape on a verdict) never wait
-   for an animation: the state changes at once, the transition is cosmetic and never blocks input
-   beyond its own duration.
+   0.97 press, nothing more. Keyboard-driven actions (Space/Enter/Escape on a verdict) still morph today: the state change runs
+   one frame later inside the transition callback. That is a known trade-off, listed as a follow-up
+   (skip the morph for keyboard-initiated changes).
 3. **Projector-safe.** One shared element at a time, no looping motion, no flashing, no full-screen
    colour pulses. The verdict colour is a static tint; only the icon pops once.
 4. **Quiet by default.** `ease-out` for entrances, no `ease-in`, nothing above `--motion-dur-hero`
@@ -53,7 +54,9 @@ stage gets one soft `stage-in` entrance (`@supports not (view-transition-name: n
 - The answer text. It is never part of a transition before the host reveals it: the audience's
   new-state snapshot only contains what the redacted view contains.
 - Anything on the timer ring except what already exists; the countdown is never a looping effect.
-- Keyboard handling: transitions never delay state, focus or key handlers.
+- Input: the `::view-transition` overlay has `pointer-events: none`, so clicks reach the page while a
+  morph plays; a state change started from a click or key lands one frame later (the update runs in
+  the transition callback).
 
 ## Reduced motion
 
@@ -61,7 +64,7 @@ Honoured from two sources: the OS `prefers-reduced-motion` and the in-app settin
 (`html[data-reduced-motion="true"]`, which the projector copies from the host).
 
 - `motionAllowed()` is false: no view transition is started, the state changes at once.
-- The global rule clamps every CSS animation/transition to 0.01 ms (opacity-only result).
+- The global rule clamps CSS animations to 0.01 ms and transitions to 0 s (an instant, opacity-only result).
 - The countdown bar is hidden (a drain would snap to empty); the label still counts the seconds.
 
 ## Performance rules

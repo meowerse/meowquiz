@@ -693,6 +693,17 @@ function Remote({
           <Button variant="ghost" disabled={off} onClick={act({ type: "finish_early" })}>
             {t("connect.r.finish")}
           </Button>
+          {/* The verdict may already be gone (auto-return): undo must still be reachable. */}
+          {snap.priv?.canUndo ? (
+            <Button
+              variant="ghost"
+              data-testid="remote-undo"
+              disabled={off}
+              onClick={act({ type: "undo" })}
+            >
+              {t("connect.r.undo")}
+            </Button>
+          ) : null}
         </>
       ) : view.stage === "question" && open ? (
         <>

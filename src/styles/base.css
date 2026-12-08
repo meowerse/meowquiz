@@ -2777,7 +2777,7 @@ input[type="range"] {
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }
@@ -2788,7 +2788,7 @@ input[type="range"] {
   animation-duration: 0.01ms !important;
   animation-delay: 0s !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition-duration: 0s !important;
   scroll-behavior: auto !important;
 }
 
@@ -4006,6 +4006,11 @@ main.app[tabindex="-1"]:focus {
 /* ------------------------------------------------------------ motion (docs/MOTION.md) */
 
 /* One shared element, `hero`, morphs between a tile and the question / verdict view. */
+/* The overlay never swallows a click: the host can act while a morph is still playing. */
+::view-transition {
+  pointer-events: none;
+}
+
 ::view-transition-group(root) {
   animation-duration: var(--motion-dur-base);
   animation-timing-function: var(--motion-ease-out);

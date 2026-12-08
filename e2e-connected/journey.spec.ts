@@ -269,6 +269,13 @@ test("the verdict returns to the board on its own on the room clock, and Stay he
   // Nobody pressed Next: the countdown (settings default, 5 s) ends it on the display and the phone.
   await expect(tv.getByTestId("viewer-board")).toBeVisible({ timeout: 15_000 });
   await expect(phone.getByTestId("remote")).toHaveAttribute("data-stage", "board");
+  // Undo outlives the verdict: the board keeps it.
+  await phone.getByTestId("remote-undo").click();
+  await expect(phone.getByTestId(TILE)).toBeEnabled();
+  await phone.getByTestId(TILE).click();
+  await phone.getByTestId("remote-correct").click();
+  await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
+  await expect(tv.getByTestId("viewer-board")).toBeVisible({ timeout: 15_000 });
 
   await phone.getByTestId("remote-tile-0-2").click();
   await phone.getByTestId("remote-correct").click();

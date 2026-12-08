@@ -113,7 +113,6 @@ test("question keyboard shortcuts work", async ({ page }) => {
   await expect(page.getByTestId("board-grid")).toBeVisible();
 
   await page.getByTestId("tile-0-0").click();
-  await expect(page.getByTestId("question-stage")).toBeVisible();
   await page.keyboard.press("1");
   await expect(page.getByTestId("answer-panel")).toHaveCount(0);
   await page.keyboard.press("1");

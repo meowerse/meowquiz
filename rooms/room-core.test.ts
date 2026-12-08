@@ -672,3 +672,23 @@ describe("verdict auto-return (server clock, no translated text)", () => {
     expect(drive(h, { type: "hold_verdict" }).t).toBe("nack");
   });
 });
+
+describe("rows written before the auto-return fields existed", () => {
+  test("a stored verdict without returnAt/returnMs loads as a manual verdict", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, AWARD);
+    h.db
+      .query("UPDATE game SET verdict_json=? WHERE id=1")
+      .run('{"correct":true,"awarded":100,"teamName":"A"}');
+    expect(view(h.core)["verdict"]).toEqual({
+      correct: true,
+      awarded: 100,
+      teamName: "A",
+      returnAt: null,
+      returnMs: 0,
+    });
+    // and the viewer frame still validates (strict schema)
+    expect(drive(h, { type: "continue" }).t).toBe("ack");
+  });
+});

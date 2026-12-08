@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { expect, expectTouchClean, openMenu, settled, startGame, test } from "./fixtures";
 
 const SHOTS = "/var/tmp/mq-shots";
@@ -133,6 +134,61 @@ test.describe("transitions on", () => {
     await freezeAt(page, 5000);
     await expect(page.getByTestId("board-grid")).toBeVisible();
     await expect(page.getByTestId("verdict-screen")).toHaveCount(0);
+  });
+
+  test("focus follows each stage, the countdown is not a live region, axe and 44px stay clean", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await setAutoReturn(page, 0);
+    await startGame(page, { tile: "tile-0-0" });
+    const active = (): Promise<string> =>
+      page.evaluate(() => document.activeElement?.closest("main")?.className ?? "none");
+    const quiet = (): Promise<unknown> =>
+      page.waitForFunction(() => !document.documentElement.dataset["vt"]);
+    const axeClean = async (label: string): Promise<void> => {
+      await quiet();
+      await settled(page);
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
+      expect(results.violations.map((v) => `${label}: ${v.id}`)).toEqual([]);
+      await expectTouchClean(page);
+    };
+    await expect.poll(active).toContain("question-screen");
+    await axeClean("question");
+    // The overlay lets a click through while the morph still plays: no waiting for it to end.
+    await page.getByTestId("reveal-answer").click();
+    await page.getByTestId("verdict-correct").click();
+    await expect(page.getByTestId("verdict-screen")).toBeVisible();
+    await axeClean("verdict");
+    await page.getByRole("button", { name: "Дальше" }).click();
+    await expect(page.getByTestId("board-grid")).toBeVisible();
+    await expect.poll(active).toContain("board-screen");
+    await expect(page.locator("[inert]")).toHaveCount(0);
+    await axeClean("board");
+
+    // With a countdown the seconds are never announced tick by tick.
+    await setAutoReturn(page, 10);
+    await page.getByTestId("tile-1-0").click();
+    await page.getByTestId("reveal-answer").click();
+    await page.getByTestId("verdict-correct").click();
+    const live = await page
+      .getByTestId("verdict-countdown")
+      .evaluate((el) => el.closest("[aria-live]")?.getAttribute("aria-live"));
+    expect(live).toBe("off");
+  });
+
+  test("the tile origin is legible early in the morph (audience window)", async ({ page }) => {
+    await startGame(page, { tile: "tile-0-0" });
+    await page.keyboard.press("Escape");
+    await setAutoReturn(page, 0);
+    const viewer = await openProjector(page);
+    await expect(viewer.getByTestId("viewer-board")).toBeVisible();
+    await watchTransitions(viewer);
+    await page.getByTestId("tile-3-2").click();
+    await viewer.waitForFunction(() => document.documentElement.dataset["vt"] === "hero");
+    await freezeAt(viewer, 50);
+    await viewer.screenshot({ path: `${SHOTS}/viewer-morph-50ms.png` });
+    await freezeAt(viewer, 5000);
   });
 
   test("grid to question morph frame, host window", async ({ page }) => {
