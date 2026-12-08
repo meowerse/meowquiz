@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "r
 import type { StorageAdapter, StorageInfo } from "../../contracts/storage";
 import { defaultBase } from "../../core/palette";
 import { DEFAULT_SETTINGS, type Settings, type ThemeMode } from "../../core/settings";
-import { exportBackup, restoreBackup } from "../../services/backup";
 import { importBackground, readBackgroundBlob } from "../../services/backgrounds";
 import type { QuizSummary } from "../../services/library";
 import {
@@ -234,7 +233,7 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
-      const backup = await exportBackup(storage);
+      const backup = await (await import("../../services/backup")).exportBackup(storage);
       if (native) {
         const path = await saveExportFile(backup.bytes, backup.filename);
         setLastExport(backup.filename);
@@ -261,7 +260,7 @@ export function SettingsDialog({
       const bytes = await storage.readBytes(`exports/${lastExport}`);
       if (!bytes) throw new Error("Копия не найдена");
       await onBeforeRestore();
-      const result = await restoreBackup(storage, bytes);
+      const result = await (await import("../../services/backup")).restoreBackup(storage, bytes);
       await onRestored();
       void loadStorageStats(storage).then(setStats);
       void storage.info().then(setInfo);
@@ -300,7 +299,7 @@ export function SettingsDialog({
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
-      const result = await restoreBackup(storage, bytes);
+      const result = await (await import("../../services/backup")).restoreBackup(storage, bytes);
       await onRestored();
       void loadStorageStats(storage).then(setStats);
       void storage.info().then(setInfo);

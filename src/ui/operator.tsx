@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { StorageAdapter } from "../contracts/storage";
 import type { Quiz } from "../contracts/quiz";
 import type { VerdictInfo } from "../contracts/session";
@@ -30,7 +30,6 @@ import { HostLink } from "../sync/host";
 import { Notice } from "./components";
 import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
-import { Editor } from "./screens/editor";
 import { Menu, SettingsDialog } from "./screens/menu";
 import { Question } from "./screens/question";
 import { Results } from "./screens/results";
@@ -38,6 +37,9 @@ import { TeamSetup } from "./screens/team-setup";
 import { VerdictBar } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
 import { ServicesProvider } from "./services-context";
+
+// The editor is only reached by explicit navigation (screen === "editor"), so it loads on demand.
+const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.Editor })));
 
 let sharedHost: HostLink | null = null;
 
@@ -95,8 +97,7 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
         // means the built-in demo is not created at all.
         const godot = await importGodotUserData();
         const migration = await migrateLegacyData(storage);
-        await library.ensureDemo();
-        const [list, workspace] = await Promise.all([library.list(), loadWorkspace(storage)]);
+        const [list, workspace] = await Promise.all([library.ensureDemo(), loadWorkspace(storage)]);
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);
@@ -467,12 +468,14 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
       ) : null}
 
       {screen === "editor" ? (
-        <Editor
-          onClose={() => {
-            setScreen("menu");
-            void refreshQuizzes();
-          }}
-        />
+        <Suspense fallback={null}>
+          <Editor
+            onClose={() => {
+              setScreen("menu");
+              void refreshQuizzes();
+            }}
+          />
+        </Suspense>
       ) : screen === "teams" && pendingQuiz ? (
         <TeamSetup
           quizTitle={pendingQuiz.title}

@@ -2,7 +2,7 @@
 
 @font-face {
   font-family: "Golos Text";
-  src: url("../../assets/fonts/GolosText-Variable.ttf") format("truetype");
+  src: url("../../assets/fonts/GolosText-Variable.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
