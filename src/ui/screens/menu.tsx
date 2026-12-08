@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import type { StorageAdapter, StorageInfo } from "../../contracts/storage";
 import { defaultBase } from "../../core/palette";
 import { DEFAULT_SETTINGS, type Settings, type ThemeMode } from "../../core/settings";
@@ -14,10 +21,45 @@ import {
   setWindowGeometry,
   type MonitorInfo,
 } from "../../services/shell";
+import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
 import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
 import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
+
+/** One calm line on whether the browser may evict this site's data (web only). */
+function PersistNotice() {
+  const [persisted, setPersisted] = useState<boolean | null>(null);
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setPersisted, () => undefined);
+  }, []);
+  if (persisted === null) return null;
+  return (
+    <p className="field-hint" data-testid="persist-notice">
+      {persisted
+        ? "Данные защищены от очистки браузером"
+        : "Браузер может очистить данные этого сайта — скачайте резервную копию"}
+    </p>
+  );
+}
+
+/** Menu only: a new web version is waiting; applying it reloads, so never mid-game. */
+function UpdateNotice() {
+  const state = useSyncExternalStore(subscribeUpdate, updateState);
+  if (state === "none") return null;
+  return (
+    <div className="resume-head" data-testid="update-notice">
+      <p className="field-hint">
+        {state === "busy"
+          ? "Закройте остальные окна MeowQuiz и нажмите «Обновить» снова"
+          : "Доступна новая версия"}
+      </p>
+      <Button variant="ghost" onClick={applyUpdate} data-testid="update-apply">
+        Обновить
+      </Button>
+    </div>
+  );
+}
 
 function Segmented<T extends string>({
   value,
@@ -656,6 +698,7 @@ export function SettingsDialog({
                 Резервная копия содержит все наборы, картинки, фон, настройки и сохранённую игру. Её
                 можно перенести на другой компьютер или флешку.
               </p>
+              {native ? null : <PersistNotice />}
               <div className="settings-data-actions">
                 <Button
                   variant="ghost"
@@ -867,6 +910,7 @@ export function Menu({
 
       <section className="menu-panel" id="main">
         <h1 className="title">Игра</h1>
+        <UpdateNotice />
 
         <Card className="launch-card">
           {resume ? (

@@ -11,3 +11,7 @@
 # HTML and unhashed files keep Cloudflare's default (revalidate on every load).
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The worker must always revalidate so a new deploy is found.
+/sw.js
+  Cache-Control: no-cache
