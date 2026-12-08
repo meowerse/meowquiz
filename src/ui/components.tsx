@@ -301,9 +301,7 @@ export function ConfirmDialog({
       aria-labelledby="confirm-title"
       onCancel={onCancel}
       onClose={() => {
-        // Cancel button / Esc: tell the parent, or `open` stays true and the dialog can't reopen.
         if (ref.current?.returnValue === "ok") onConfirm();
-        else onCancel();
       }}
     >
       <form method="dialog" className="dialog-panel">
@@ -312,7 +310,14 @@ export function ConfirmDialog({
         </h2>
         <p className="dialog-message">{message}</p>
         <div className="dialog-actions">
-          <button ref={cancelRef} type="submit" value="cancel" className="button button-ghost">
+          {/* onClick: the parent must learn of a cancel, or `open` stays true and can't reopen. */}
+          <button
+            ref={cancelRef}
+            type="submit"
+            value="cancel"
+            className="button button-ghost"
+            onClick={onCancel}
+          >
             {cancelLabel}
           </button>
           <button

@@ -175,7 +175,7 @@ test("Esc after a reveal asks, then closes the question as played", async ({ pag
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toContainText("засчитан");
   await page.getByRole("button", { name: "Отмена" }).click();
-  await expect(page.getByTestId("question-stage")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Закрыть без очков" }).click();
