@@ -2,13 +2,14 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import type { Quiz } from "../contracts/quiz";
 import { makeId, newSessionId, safeId } from "../core/ids";
 import { parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
+import { headerSizeAllowed } from "../core/image-size";
 import { refsFromQuiz } from "../core/rich-text";
 import type { StorageAdapter } from "../contracts/storage";
 import type { QuizLibrary } from "./library";
 
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_MEDIA = 16 * 1024 * 1024;
-const MAX_ARCHIVE = 64 * 1024 * 1024;
+export const MAX_ARCHIVE = 64 * 1024 * 1024;
 const MAX_ENTRIES = 400;
 const MEDIA_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
 
@@ -189,6 +190,8 @@ export async function importQuizBundle(
     const bytes = files[`media/${file}`];
     if (!bytes) throw new Error(`В архиве нет изображения «${file}»`);
     if (!magic(file, bytes)) throw new Error(`Изображение «${file}» повреждено`);
+    // Header before decode: a tiny file can declare a gigantic canvas.
+    if (!headerSizeAllowed(bytes)) throw new Error(`Изображение «${file}» не декодируется`);
   }
 
   // Decode-check images in the browser so corrupt payloads never reach disk.

@@ -10,7 +10,7 @@ import { clearMediaCache } from "./media";
  */
 const BACKUP_FORMAT = "meowquiz.backup";
 const BACKUP_VERSION = 1;
-const MAX_BACKUP = 512 * 1024 * 1024;
+export const MAX_BACKUP = 512 * 1024 * 1024;
 const MAX_ENTRIES = 6000;
 const ROOT_FILES = new Set<string>([DATA_LAYOUT.settings, DATA_LAYOUT.session]);
 

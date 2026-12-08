@@ -297,9 +297,14 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
+      // Loaded on demand: backup.ts pulls fflate, which must stay out of the main chunk.
+      const backup = await import("../../services/backup");
+      if (file.size === 0 || file.size > backup.MAX_BACKUP) {
+        throw new Error("Файл копии пустой или больше 512 МБ");
+      }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
-      const result = await (await import("../../services/backup")).restoreBackup(storage, bytes);
+      const result = await backup.restoreBackup(storage, bytes);
       await onRestored();
       void loadStorageStats(storage).then(setStats);
       void storage.info().then(setInfo);

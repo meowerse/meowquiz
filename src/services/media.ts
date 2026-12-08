@@ -1,8 +1,8 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { makeId } from "../core/ids";
+import { headerSizeAllowed, MAX_DECODE_EDGE } from "../core/image-size";
 
 export const MAX_MEDIA_EDGE = 2560;
-const MAX_DECODE_EDGE = 8192;
 const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/bmp"]);
 
@@ -53,6 +53,10 @@ export async function encodeImage(file: File): Promise<{ bytes: Uint8Array; ext:
   }
   if (!ALLOWED_TYPES.has(file.type)) {
     throw new Error("Поддерживаются PNG, JPEG, WebP и BMP");
+  }
+  // Header first: a tiny file can declare 50000x50000 and crash the tab on decode.
+  if (!headerSizeAllowed(new Uint8Array(await file.arrayBuffer()))) {
+    throw new Error("Недопустимый размер изображения");
   }
   let bitmap: ImageBitmap;
   try {

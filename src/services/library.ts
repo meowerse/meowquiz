@@ -11,6 +11,7 @@ import {
   validateQuiz,
 } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
+import { GameSession } from "../core/session";
 import { clearMediaCache } from "./media";
 
 export interface QuizSummary {
@@ -43,6 +44,35 @@ async function copyTree(storage: StorageAdapter, from: string, to: string): Prom
       await copyTree(storage, `${from}/${name}`, `${to}/${name}`);
     }
   }
+}
+
+interface HeldSession {
+  quizId: string;
+  refs: Set<string>;
+}
+
+/**
+ * The resumable session keeps its own quiz copy but loads images by quiz id, so
+ * its media must outlive pruning, renames and deletes of the library quiz.
+ */
+async function readHeldSession(storage: StorageAdapter): Promise<HeldSession | null> {
+  try {
+    const text = await storage.readText(DATA_LAYOUT.session);
+    const session = text === null ? null : GameSession.fromState(JSON.parse(text));
+    return session ? { quizId: session.quiz.id, refs: new Set(refsFromQuiz(session.quiz)) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Points a saved session at the renamed media folder; unparsable sessions are left untouched. */
+async function redirectSession(storage: StorageAdapter, from: string, to: string): Promise<void> {
+  const text = await storage.readText(DATA_LAYOUT.session);
+  if (text === null) return;
+  const state = JSON.parse(text) as { quizId?: unknown };
+  if (state.quizId !== from) return;
+  state.quizId = to;
+  await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(state));
 }
 
 export class QuizLibrary {
@@ -143,6 +173,8 @@ export class QuizLibrary {
 
     if (caseOnly) {
       await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
+      await redirectSession(this.storage, previous, id).catch(() => undefined);
+      clearMediaCache(this.storage);
       return { quiz: saved, id };
     }
 
@@ -170,13 +202,22 @@ export class QuizLibrary {
       throw error;
     }
 
+    const held = await readHeldSession(this.storage);
     try {
       const keep = new Set(refsFromQuiz(saved));
+      // Media a saved game still needs survives, even if the edited quiz dropped it.
+      if (held && (held.quizId === previous || held.quizId === id)) {
+        for (const name of held.refs) keep.add(name);
+      }
       for (const name of await this.storage.list(`${DATA_LAYOUT.media}/${id}`)) {
         if (!keep.has(name)) await this.storage.remove(`${DATA_LAYOUT.media}/${id}/${name}`);
       }
     } catch {
       // Pruning is best-effort; a failed orphan removal must not fail the save.
+    }
+    if (held && previous && previous !== id && held.quizId === previous) {
+      // Before the old media folder goes away, so a crash never strands the session.
+      await redirectSession(this.storage, previous, id);
     }
     if (copyMedia) {
       // Only delete a folder this save owns (the previous quiz, or an explicit
@@ -191,8 +232,18 @@ export class QuizLibrary {
   }
 
   async remove(id: string): Promise<void> {
+    const mediaId = makeId(id);
     await this.storage.remove(quizPath(id));
-    await this.storage.remove(`${DATA_LAYOUT.media}/${makeId(id)}`);
+    // A saved game of this quiz stays playable: keep only the images it uses.
+    const held = await readHeldSession(this.storage);
+    if (held?.quizId === mediaId) {
+      for (const name of await this.storage.list(`${DATA_LAYOUT.media}/${mediaId}`)) {
+        if (!held.refs.has(name))
+          await this.storage.remove(`${DATA_LAYOUT.media}/${mediaId}/${name}`);
+      }
+    } else {
+      await this.storage.remove(`${DATA_LAYOUT.media}/${mediaId}`);
+    }
     clearMediaCache(this.storage);
   }
 
