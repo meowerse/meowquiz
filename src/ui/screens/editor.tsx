@@ -527,29 +527,41 @@ export function Editor({ onClose }: { onClose: () => void }) {
             <Button variant="secondary" icon="plus" onClick={newQuiz} data-testid="editor-new">
               Новый
             </Button>
-            <IconButton
-              name="copy"
-              label="Дублировать набор"
+            <Button
+              variant="ghost"
+              icon="copy"
+              aria-label="Дублировать набор"
               onClick={duplicate}
               disabled={!previousId}
-            />
-            <IconButton
-              name="trash"
-              label="Удалить набор"
+            >
+              Дублировать
+            </Button>
+            <Button
+              variant="ghost"
+              icon="trash"
+              aria-label="Удалить набор"
               onClick={removeQuiz}
               disabled={!previousId}
-            />
-            <IconButton
-              name="upload"
-              label="Импортировать набор (.justquiz или старый .json)"
+            >
+              Удалить
+            </Button>
+            <Button
+              variant="ghost"
+              icon="upload"
+              aria-label="Импортировать набор (.justquiz или старый .json)"
               onClick={() => bundleInput.current?.click()}
-            />
-            <IconButton
-              name="download"
-              label="Экспортировать .justquiz"
+            >
+              Импортировать
+            </Button>
+            <Button
+              variant="ghost"
+              icon="download"
+              aria-label="Экспортировать .justquiz"
               onClick={() => void exportBundle()}
               disabled={!draft}
-            />
+            >
+              Экспортировать
+            </Button>
           </div>
         </aside>
 

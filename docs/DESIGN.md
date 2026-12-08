@@ -25,16 +25,22 @@ Two modes, chosen automatically:
 
 - Mint `#3DDC97` is the only action colour. The cat mark is brand identity, not
   a button.
-- Brand chrome appears **only** on the loading splash. Game screens, the board,
-  questions, results and the projector — including its waiting screen — carry no
-  logo.
+- Brand chrome (cat mark + «MeowQuiz» wordmark) appears **only** on the loading
+  splash and the main menu. Game screens, the board, questions, results, the
+  editor and the projector — including its waiting screen — carry no logo.
 - Dark is the default; light is a first-class theme. Both are WCAG AA against
   every derived layer, including custom canvases.
 
 ## 3. Layout
 
 - Base viewport 1280×720, minimum 960×540, target 1920×1080.
-- Content max width 1280 px; dialogs 520–680 px.
+- Content max width 1560 px, 1800 px from 1700 px viewport width (a dedicated
+  1920×1080 tier scales board values, headers, question text and the menu
+  card); dialogs 520–680 px.
+- Board: category headers are sunken, uppercase and muted; tiles are raised and
+  turn accent on hover/focus; answered tiles are dashed with a check. The team
+  on turn has a tinted, accent-edged scoreboard card. The docked verdict bar's
+  space is always reserved on the board (`--verdict-reserve`) so nothing shifts.
 - 44 px minimum targets, 2 px focus ring using `--focus`.
 - The projector is `100dvh`, full-bleed; the question stage takes the whole
   screen between the eyebrow and the bottom score strip.
@@ -116,7 +122,8 @@ Switches are real `role="switch"` buttons; theme choice is a segmented control.
 
 ## 9. Do not
 
-- Do not reintroduce the logo on game or projector stages.
+- Do not reintroduce the logo on game, editor or projector screens (the menu is
+  the only screen besides the splash that carries it).
 - Do not show a fullscreen verdict on the operator while the projector is open.
 - Do not make the audience window interactive beyond fullscreen.
 - Do not add a UI framework, icon pack or CSS-in-JS; plain CSS + tokens + inline

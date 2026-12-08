@@ -54,8 +54,8 @@ Type: **Golos Text** (bundled). One accent, no gradients, no glow, no glass.
 - No marketing lines on app screens, no “Викторина для своих”, no explanatory
   paragraphs under controls.
 - Empty states are one sentence: «Ожидание игры», «Набор не выбран».
-- The mark appears only on the loading splash; game chrome, the editor and the
-  projector do not repeat the logo.
+- The mark (with the «MeowQuiz» wordmark) appears only on the loading splash and
+  the main menu; game chrome, the editor and the projector do not repeat the logo.
 - The projector shows only the game: quiz title, question/board, score, and the
   host-controlled green/red verdict screen.
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GameSession } from "../../core/session";
-import { Button, ConfirmDialog, IconButton, RichText, Scoreboard } from "../components";
+import { Button, ConfirmDialog, IconButton, RichText, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 
@@ -296,7 +296,11 @@ export function Question({
         </div>
         <div className="toolbar-actions">
           {session.currentTeam ? (
-            <span className="turn-chip turn-chip-inline">{session.currentTeam.name}</span>
+            <span className="turn-chip turn-chip-inline">
+              <span className="turn-label">Отвечает</span>
+              <TeamDot colorIndex={session.currentTeam.colorIndex} />
+              <span className="turn-team">{session.currentTeam.name}</span>
+            </span>
           ) : null}
           <TimerControl
             session={session}

@@ -1,5 +1,6 @@
 import type { GameSession } from "../../core/session";
 import { Button, IconButton, Scoreboard, TeamDot } from "../components";
+import { Icon } from "../icons";
 
 export function Board({
   session,
@@ -51,6 +52,11 @@ export function Board({
             aria-label={`${theme.name}, вопрос за ${(questionIndex + 1) * 100}`}
           >
             <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
+            {answered ? (
+              <span className="board-done">
+                <Icon name="check" size={18} />
+              </span>
+            ) : null}
           </button>
         );
       }),
