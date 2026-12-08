@@ -1,0 +1,14 @@
+{
+  // Static hosting on Cloudflare Workers Assets (free tier: static asset requests are unlimited).
+  // Security headers come from public/_headers (copied into dist by the build).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "meowquiz",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./dist",
+    // /viewer.html redirects to /viewer (same file); / serves index.html.
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "none"
+  }
+}
