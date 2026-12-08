@@ -152,8 +152,8 @@ export function Verdict({
           {onHold && verdict.returnMs > 0 ? (
             <Button
               variant="ghost"
-              onClick={onHold}
-              disabled={verdict.returnAt === null}
+              onClick={verdict.returnAt === null ? undefined : onHold}
+              aria-disabled={verdict.returnAt === null}
               data-testid="verdict-hold"
             >
               {t("verdict.hold")}
@@ -224,8 +224,8 @@ export function VerdictBar({
         {onHold && verdict.returnMs > 0 ? (
           <Button
             variant="ghost"
-            onClick={onHold}
-            disabled={verdict.returnAt === null}
+            onClick={verdict.returnAt === null ? undefined : onHold}
+            aria-disabled={verdict.returnAt === null}
             data-testid="verdict-hold"
           >
             {t("verdict.hold")}

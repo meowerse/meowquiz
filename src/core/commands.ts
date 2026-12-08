@@ -1,6 +1,6 @@
 import type { VerdictInfo } from "../contracts/session";
 import type { GameSession } from "./session";
-import { holdVerdict, isArmingDelay, newVerdict } from "./verdict-timer";
+import { holdVerdict, isArmingDelay, newVerdict, verdictDue } from "./verdict-timer";
 
 /**
  * Pure command layer shared by the connected room. Mirrors the `operator.tsx`
@@ -139,7 +139,10 @@ export function applyCommand(game: RoomGame, cmd: GameCommand, now: number): boo
       return true;
     }
     case "hold_verdict":
-      if (!game.verdict || game.verdict.returnAt === null) return false;
+      // Already due on the room clock: the verdict is gone for every client, nothing to hold.
+      if (!game.verdict || game.verdict.returnAt === null || verdictDue(game.verdict, now)) {
+        return false;
+      }
       game.verdict = holdVerdict(game.verdict);
       return true;
     case "continue":

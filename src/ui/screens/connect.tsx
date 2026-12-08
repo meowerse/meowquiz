@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
 import { fmtDate, t, tn } from "../../i18n";
-import { isArmingDelay } from "../../core/verdict-timer";
+import { autoReturnArg } from "../../core/verdict-timer";
 import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
 import {
   ApiError,
@@ -644,7 +644,7 @@ function Remote({
   const view = useVerdictExpiry(snap.view);
   const { quiz } = snap;
   // Absent (not 0) when off: the schema only knows the real delays.
-  const arm = isArmingDelay(autoReturn) ? { autoReturn } : {};
+  const arm = autoReturnArg(autoReturn, snap.features);
   if (!view || !quiz) return <p className="hint">{t("connect.link.connecting")}</p>;
   const off = snap.pending || snap.link !== "live";
   const act = (command: GameCommand) => () => void send(command);

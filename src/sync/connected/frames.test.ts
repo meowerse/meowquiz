@@ -32,4 +32,17 @@ describe("verdict expiry on room clients", () => {
     // server says 10 s remain; the local clock reads 1_000, so 11_000 locally
     expect(view?.verdict?.returnAt).toBe(11_000);
   });
+
+  test("a verdict from an older server (no countdown fields) is accepted as manual", () => {
+    const raw: Record<string, unknown> = { ...verdictView(null), quiz: undefined, seq: undefined };
+    raw["verdict"] = { correct: true, awarded: 100, teamName: "A" };
+    const view = toSessionView(raw, 3, null, 50_000, 1_000);
+    expect(view?.verdict).toEqual({
+      correct: true,
+      awarded: 100,
+      teamName: "A",
+      returnAt: null,
+      returnMs: 0,
+    });
+  });
 });

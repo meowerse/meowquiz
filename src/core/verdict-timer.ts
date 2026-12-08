@@ -37,3 +37,19 @@ export function verdictRemainingMs(verdict: VerdictInfo, now: number): number | 
 export function verdictDue(verdict: VerdictInfo | null, now: number): boolean {
   return verdict !== null && verdict.returnAt !== null && now >= verdict.returnAt;
 }
+
+/** Capability a room server announces when it understands `award_points.autoReturn`. */
+export const VERDICT_RETURN_FEATURE = "verdict_return";
+
+/**
+ * The `autoReturn` key for `award_points`, or nothing: never sent when the delay is off or when
+ * the server did not announce the capability (an older strict server would refuse the key).
+ */
+export function autoReturnArg(
+  seconds: number,
+  features: readonly string[],
+): { autoReturn: 3 | 5 | 8 | 10 } | Record<string, never> {
+  return isArmingDelay(seconds) && features.includes(VERDICT_RETURN_FEATURE)
+    ? { autoReturn: seconds }
+    : {};
+}

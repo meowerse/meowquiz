@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { latestWins } from "./latest-wins";
 
 /**
  * Stage transitions (docs/MOTION.md). One shared element, named `hero`, morphs between a board tile
@@ -70,29 +71,30 @@ export function useStagedView<V extends Staged>(incoming: V | null): V | null {
   const [shown, setShown] = useState(incoming);
   const shownRef = useRef(shown);
   const lastTile = useRef<[number, number] | null>(null);
+  const staged = useRef(
+    latestWins<V | null>((view) => {
+      shownRef.current = view;
+      setShown(view);
+    }),
+  );
   useEffect(() => {
     if (incoming === shownRef.current) return;
     const previous = shownRef.current;
-    const adopt = (): void => {
-      shownRef.current = incoming;
-      setShown(incoming);
-    };
     if (incoming?.open) lastTile.current = [incoming.open.themeIndex, incoming.open.questionIndex];
-    if (!previous || !incoming || previous.stage === incoming.stage) {
-      adopt();
-      return;
-    }
     const tile = lastTile.current;
     const tileTo = (): HTMLElement | null => (tile ? tileElement(tile[0], tile[1]) : null);
-    if (previous.stage === "board" && incoming.stage === "question") {
-      transition(adopt, { from: tileTo(), to: stageElement });
-    } else if (previous.stage === "question" && incoming.stage === "board") {
-      transition(adopt, { from: stageElement(), to: tileTo });
-    } else if (previous.stage === "verdict" && incoming.stage === "board") {
-      transition(adopt, { from: verdictElement(), to: tileTo });
-    } else {
-      transition(adopt);
-    }
+    staged.current.request(incoming, (adopt) => {
+      if (!previous || !incoming || previous.stage === incoming.stage) adopt();
+      else if (previous.stage === "board" && incoming.stage === "question") {
+        transition(adopt, { from: tileTo(), to: stageElement });
+      } else if (previous.stage === "question" && incoming.stage === "board") {
+        transition(adopt, { from: stageElement(), to: tileTo });
+      } else if (previous.stage === "verdict" && incoming.stage === "board") {
+        transition(adopt, { from: verdictElement(), to: tileTo });
+      } else {
+        transition(adopt);
+      }
+    });
   }, [incoming]);
   return shown;
 }

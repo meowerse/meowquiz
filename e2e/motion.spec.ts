@@ -4,6 +4,9 @@ import { expect, expectTouchClean, openMenu, settled, startGame, test } from "./
 
 const SHOTS = "/var/tmp/mq-shots";
 
+// This spec exercises the real default (auto-return on, 5 s on a fresh install).
+test.use({ manualVerdict: false });
+
 /** Freezes every running animation (including the view-transition pseudo-elements) at `ms`. */
 async function freezeAt(page: Page, ms: number): Promise<number> {
   return page.evaluate((at) => {
@@ -177,6 +180,32 @@ test.describe("transitions on", () => {
     expect(live).toBe("off");
   });
 
+  test("core flow with real transitions: open, answer, verdict, grid, cancel, undo", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await setAutoReturn(page, 0);
+    await startGame(page, { tile: "tile-0-1" });
+    await page.keyboard.press("Space");
+    await expect(page.getByTestId("answer-panel")).toBeVisible();
+    await page.keyboard.press("1");
+    await expect(page.getByTestId("verdict-screen")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("board-grid")).toBeVisible();
+    await expect(page.getByTestId("tile-0-1")).toBeDisabled();
+
+    await page.getByTestId("tile-1-2").click();
+    await expect(page.getByTestId("question-stage")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("board-grid")).toBeVisible();
+    await expect(page.getByTestId("tile-1-2")).toBeEnabled();
+
+    await page.getByTestId("undo").click();
+    await expect(page.getByTestId("tile-0-1")).toBeEnabled();
+    await page.waitForFunction(() => !document.documentElement.dataset["vt"]);
+    await expect(page.locator("[style*='view-transition-name']")).toHaveCount(0);
+  });
+
   test("the tile origin is legible early in the morph (audience window)", async ({ page }) => {
     await startGame(page, { tile: "tile-0-0" });
     await page.keyboard.press("Escape");
@@ -236,7 +265,7 @@ test.describe("verdict auto-return", () => {
     await page.getByTestId("verdict-wrong").click();
     await page.getByTestId("verdict-hold").click();
     await expect(page.getByTestId("verdict-held")).toBeVisible();
-    await expect(page.getByTestId("verdict-hold")).toBeDisabled();
+    await expect(page.getByTestId("verdict-hold")).toHaveAttribute("aria-disabled", "true");
     await page.clock.fastForward(20_000);
     await expect(page.getByTestId("verdict-screen")).toBeVisible();
     await page.getByRole("button", { name: "Дальше" }).click();

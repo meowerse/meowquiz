@@ -667,6 +667,8 @@ describe("verdict auto-return (server clock, no translated text)", () => {
     const at = h.clock.now;
     expect(drive(h, { type: "award_points", correct: true, autoReturn: 5 }).t).toBe("ack");
     expect(view(h.core)["verdict"]).toMatchObject({ returnAt: at + 5000, returnMs: 5000 });
+    // snapshots announce the capability so clients can gate `autoReturn`
+    expect(JSON.parse(h.core.snapshot(h.owner.deviceId)).features).toContain("verdict_return");
     expect(drive(h, { type: "hold_verdict" }).t).toBe("ack");
     expect(view(h.core)["verdict"]).toMatchObject({ returnAt: null, returnMs: 5000 });
     expect(drive(h, { type: "hold_verdict" }).t).toBe("nack");
@@ -690,5 +692,15 @@ describe("rows written before the auto-return fields existed", () => {
     });
     // and the viewer frame still validates (strict schema)
     expect(drive(h, { type: "continue" }).t).toBe("ack");
+  });
+});
+
+describe("hold_verdict after the countdown ran out", () => {
+  test("is refused on the server clock", () => {
+    const h = createHarness();
+    drive(h, SELECT);
+    drive(h, { type: "award_points", correct: true, autoReturn: 3 });
+    h.clock.now += 3000;
+    expect(drive(h, { type: "hold_verdict" }).t).toBe("nack");
   });
 });

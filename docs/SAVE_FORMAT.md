@@ -8,7 +8,7 @@
 > archives the source under `_legacy_backup/`. MeowQuiz's own `settings.json` is
 > a separate schema (`themeMode`, `preset`, `teamCount`, `reducedMotion`,
 > `lastQuizId`, `presenterMonitor`, `panelOpacity`, `presenterScale`, `uiScale`,
-> `timerSeconds`, `verdictAutoReturn` (0, 3, 5, 8 or 10; default 5), window geometry, custom colours). `presenterFullscreenMigrated`
+> `timerSeconds`, `verdictAutoReturn` (0, 3, 5, 8 or 10; 5 on a fresh install, 0 when an existing file lacks the key), window geometry, custom colours). `presenterFullscreenMigrated`
 > records the one-time migration of old `presenterFullscreen: false` values to the
 > fullscreen-by-default behaviour. The 15-key settings sample below documents the
 > frozen Godot build. Quizzes may carry an optional host-only `notes` string;

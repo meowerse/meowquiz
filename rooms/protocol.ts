@@ -276,7 +276,14 @@ export type Priv = z.infer<typeof privSchema>;
 // ---------------------------------------------------------------------------------------------
 // Server -> client frames.
 
+/**
+ * Capabilities a server announces in every snapshot. A client only uses a command that needs one
+ * when it is listed, so an old server (strict schemas) is never sent a key it would refuse.
+ */
+export const FEATURES = ["verdict_return"] as const;
+
 const common = {
+  features: z.array(z.string()),
   rev,
   epoch: int,
   serverNow: z.number(),

@@ -272,6 +272,9 @@ describe("verdict auto-return (server clock)", () => {
     expect(JSON.stringify(game.session.toState(0))).toBe(before);
     expect(run(game, { type: "award_points", correct: false, autoReturn: 5 })).toEqual([true]);
     expect(game.verdict).toMatchObject({ correct: false, returnAt: 6000, returnMs: 5000 });
+    // due at 6000 on the server clock: too late to hold
+    expect(applyCommand(game, { type: "hold_verdict" }, 6000)).toBe(false);
+    expect(game.verdict?.returnAt).toBe(6000);
     expect(run(game, { type: "hold_verdict" }, { type: "hold_verdict" })).toEqual([true, false]);
     expect(game.verdict?.returnAt).toBeNull();
     expect(run(game, { type: "continue" })).toEqual([true]);

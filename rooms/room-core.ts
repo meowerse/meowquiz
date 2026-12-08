@@ -18,6 +18,7 @@ import {
   viewerFrameSchema,
   type AdminAction,
   type ClientFrame,
+  FEATURES,
   type ErrorCode,
   type Priv,
   type PrivFrame,
@@ -620,6 +621,7 @@ export class RoomCore {
     const dev = this.device(deviceId);
     if (!dev) throw new OutboundError("unknown device");
     const common = {
+      features: [...FEATURES],
       rev: row.revision,
       epoch: row.epoch,
       serverNow: now,

@@ -21,13 +21,19 @@ export function toSessionView(
   const starts = typeof view["timerStartsAt"] === "number" ? view["timerStartsAt"] : null;
   // The verdict countdown is a server instant too; the rest of the verdict is left to the schema.
   const verdict = view["verdict"];
+  // An older server sends no countdown fields: such a verdict is manual (null / 0), never rejected.
   const rebasedVerdict =
-    typeof verdict === "object" &&
-    verdict !== null &&
-    typeof (verdict as { returnAt?: unknown }).returnAt === "number"
+    typeof verdict === "object" && verdict !== null
       ? {
+          returnMs: 0,
           ...verdict,
-          returnAt: rebaseDeadline((verdict as { returnAt: number }).returnAt, serverNow, localNow),
+          returnAt: rebaseDeadline(
+            typeof (verdict as { returnAt?: unknown }).returnAt === "number"
+              ? (verdict as { returnAt: number }).returnAt
+              : null,
+            serverNow,
+            localNow,
+          ),
         }
       : verdict;
   const candidate = {

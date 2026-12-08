@@ -1,4 +1,5 @@
 import { test as base, expect, type Page } from "@playwright/test";
+import { MANUAL_SETTINGS } from "./manual-settings";
 
 /** Waits for finite CSS animations so axe never scans a half-faded frame. */
 export async function settled(page: Page): Promise<void> {
@@ -14,7 +15,40 @@ export async function settled(page: Page): Promise<void> {
  * Every E2E test fails on uncaught errors, console errors (including CSP
  * violations) and any request that leaves localhost. MeowQuiz is offline-only.
  */
-export const test = base.extend<{ offlineGuard: void }>({
+/**
+ * A fresh install turns the verdict auto-return on (5 s). Specs that were written for a manual
+ * "Next" run with it off: an existing settings file without the key loads as off, so a minimal
+ * one is seeded before the page boots (only when none exists, so a spec's own saves survive a
+ * reload). `e2e/motion.spec.ts` sets `manualVerdict: false` to test the real default.
+ */
+const SEED_MANUAL_VERDICT = `(() => {
+  const open = indexedDB.open("meowquiz", 1);
+  open.onupgradeneeded = () => {
+    if (!open.result.objectStoreNames.contains("files")) open.result.createObjectStore("files");
+  };
+  open.onsuccess = () => {
+    const db = open.result;
+    const tx = db.transaction("files", "readwrite");
+    const store = tx.objectStore("files");
+    const get = store.get("settings.json");
+    get.onsuccess = () => {
+      if (get.result === undefined) {
+        store.put({ kind: "text", text: ${JSON.stringify(MANUAL_SETTINGS)} }, "settings.json");
+      }
+    };
+    tx.oncomplete = () => db.close();
+  };
+})();`;
+
+export const test = base.extend<{ offlineGuard: void; manualVerdict: boolean; seed: void }>({
+  manualVerdict: [true, { option: true }],
+  seed: [
+    async ({ context, manualVerdict }, use) => {
+      if (manualVerdict) await context.addInitScript(SEED_MANUAL_VERDICT);
+      await use();
+    },
+    { auto: true },
+  ],
   offlineGuard: [
     async ({ page }, use) => {
       const problems: string[] = [];

@@ -218,7 +218,7 @@ export function normalizeSettings(raw: unknown): Settings {
       : 0,
     verdictAutoReturn: (AUTO_RETURN_CHOICES as readonly unknown[]).includes(input.verdictAutoReturn)
       ? Number(input.verdictAutoReturn)
-      : DEFAULT_SETTINGS.verdictAutoReturn,
+      : 0, // an existing file without the key predates the feature: upgrades keep the manual "Next"
     windowWidth: clamp(Math.round(windowSize[0]), 960, 7680),
     windowHeight: clamp(Math.round(windowSize[1]), 540, 4320),
     windowX: clamp(Math.round(windowPosition[0]), -16384, 16384),

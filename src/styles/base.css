@@ -4263,3 +4263,9 @@ main.app[tabindex="-1"]:focus {
 .standings-row:nth-child(n + 4) {
   animation-delay: calc(var(--motion-dur-fast) + 120ms);
 }
+
+/* "Stay here" after it has acted: stays focusable (focus must not vanish), looks inert. */
+.button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}

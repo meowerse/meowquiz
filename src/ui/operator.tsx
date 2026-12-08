@@ -444,7 +444,8 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
       if (event.type === "pointerdown" && target?.closest(".verdict-screen, .verdict-bar")) return;
       if (event.type === "keydown") {
         const key = (event as KeyboardEvent).key;
-        if (key === "Enter" || key === " " || key === "Escape") return;
+        // Only keys that mean "I am operating": not navigation, modifiers or F-keys.
+        if (/^(Enter| |Escape|Tab|Shift|Control|Alt|Meta|AltGraph|F\d+)$/.test(key)) return;
       }
       setVerdict((current) => (current ? holdVerdict(current) : null));
     };
