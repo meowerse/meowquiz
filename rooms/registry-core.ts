@@ -1,5 +1,5 @@
 import { LIMITS } from "./protocol";
-import type { Sql, SqlValue } from "./room-core";
+import { rowsOf, type Sql, type SqlValue } from "./room-core";
 import { ctEqual, newCode, newToken, sha256Hex } from "./util";
 
 /** Single Registry Durable Object core: code routes, display pairing, rate limits, owner index. */
@@ -49,7 +49,7 @@ export class RegistryCore {
   }
 
   private rows<T>(query: string, ...bindings: SqlValue[]): T[] {
-    return this.env.sql.exec<T>(query, ...bindings).toArray();
+    return rowsOf<T>(this.env.sql, query, ...bindings);
   }
 
   // ---- codes -------------------------------------------------------------------------------

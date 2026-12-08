@@ -4,8 +4,8 @@ import type { Presence, RoomEnv, Sql, SqlValue } from "./room-core";
 /** `bun:sqlite` behind the same seam as `SqlStorage`; tests share one file to model a rebuild. */
 export function bunSql(db: Database): Sql {
   return {
-    exec<T>(query: string, ...bindings: SqlValue[]) {
-      const rows = db.prepare(query).all(...bindings) as T[];
+    exec(query: string, ...bindings: SqlValue[]) {
+      const rows = db.prepare(query).all(...bindings) as Record<string, unknown>[];
       return { toArray: () => rows };
     },
   };

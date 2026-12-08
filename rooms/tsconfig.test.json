@@ -3,5 +3,5 @@
   "extends": "./tsconfig.json",
   "compilerOptions": { "lib": ["ES2024", "DOM"], "types": ["bun"] },
   "include": ["./**/*.ts"],
-  "exclude": ["./worker.ts", "./room-do.ts", "./registry-do.ts", "./globals.d.ts", "./verifier.ts"]
+  "exclude": ["./room-do.ts", "./registry-do.ts", "./entry.ts", "./globals.d.ts"]
 }

@@ -433,9 +433,9 @@ describe("expiry and probes (scenario 22)", () => {
     const statements: string[] = [];
     const inner = bunSql(db);
     const spy: Sql = {
-      exec: <T>(query: string, ...b: never[]) => {
+      exec: (query, ...b) => {
         statements.push(query);
-        return inner.exec<T>(query, ...b);
+        return inner.exec(query, ...b);
       },
     };
     const core = new RoomCore({ ...testEnv(db, { now: 1 }, new FakePresence()), sql: spy });
@@ -443,7 +443,7 @@ describe("expiry and probes (scenario 22)", () => {
     expect(core.redeemViewer("ABCDEFGH")).toEqual({ ok: false, code: "ROOM_CLOSED" });
     expect(core.redeemPrivileged("ABCDEFGH", "s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
     expect(core.createOwnerDevice("s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
-    expect(core.pairViewer("A".repeat(43))).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(core.pairViewer("A".repeat(43), "s")).toEqual({ ok: false, code: "ROOM_CLOSED" });
     expect(core.handleFrame("x", "{}").close?.code).toBe(4002);
     expect(core.onAlarm()).toEqual({ action: "none" });
     expect(core.isLive()).toBe(false);

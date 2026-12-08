@@ -35,7 +35,12 @@ export interface SqlCursor<T> {
   toArray(): T[];
 }
 export interface Sql {
-  exec<T = Record<string, SqlValue>>(query: string, ...bindings: SqlValue[]): SqlCursor<T>;
+  exec(query: string, ...bindings: SqlValue[]): SqlCursor<Record<string, unknown>>;
+}
+
+/** Typed read over the untyped seam (`SqlStorage` rows are `Record<string, SqlStorageValue>`). */
+export function rowsOf<T>(sql: Sql, query: string, ...bindings: SqlValue[]): T[] {
+  return sql.exec(query, ...bindings).toArray() as T[];
 }
 
 /** Socket-side facts the core cannot know. The lease lives here, never in a table. */
@@ -159,9 +164,10 @@ export class RoomCore {
   /** DDL runs only in `create`; every other entry point checks this first (no write). */
   static exists(sql: Sql): boolean {
     return (
-      sql
-        .exec<{ n: number }>("SELECT 1 AS n FROM sqlite_master WHERE type='table' AND name='room'")
-        .toArray().length > 0
+      rowsOf<{ n: number }>(
+        sql,
+        "SELECT 1 AS n FROM sqlite_master WHERE type='table' AND name='room'",
+      ).length > 0
     );
   }
 
@@ -170,7 +176,7 @@ export class RoomCore {
   }
 
   private one<T>(query: string, ...bindings: SqlValue[]): T | undefined {
-    return this.sql.exec<T>(query, ...bindings).toArray()[0];
+    return rowsOf<T>(this.sql, query, ...bindings)[0];
   }
 
   private room(): RoomRow {
@@ -372,12 +378,16 @@ export class RoomCore {
     return { ok: true, ...this.env.tx(() => this.newDevice("owner", sub)) };
   }
 
-  /** Flow A: an owner or the active operator mints the viewer device a display is waiting for. */
-  pairViewer(callerToken: string): Result<{ deviceId: string; token: string }> {
+  /**
+   * Flow A: an owner or the active operator mints the viewer device a display is waiting for.
+   * The device token alone is not enough: the signed-in principal must be the device's account.
+   */
+  pairViewer(callerToken: string, sub: string): Result<{ deviceId: string; token: string }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     if (this.room().status !== "active") return fail("ROOM_CLOSED");
     const caller = this.authenticate(callerToken);
     if (!caller || caller.role === "viewer") return fail("FORBIDDEN");
+    if (this.device(caller.deviceId)?.sub !== sub) return fail("FORBIDDEN");
     if (caller.role !== "owner" && this.gameRow().active_device !== caller.deviceId) {
       return fail("FORBIDDEN");
     }
@@ -385,8 +395,19 @@ export class RoomCore {
     return { ok: true, ...this.env.tx(() => this.newDevice("viewer", null)) };
   }
 
-  /** Deletes a device that was minted for a pairing that then lost its race. */
+  /** Revokes a code whose Registry route could not be written (it would be unusable anyway). */
+  revokeCode(code: string): void {
+    if (!RoomCore.exists(this.sql)) return;
+    this.sql.exec(
+      "UPDATE codes SET revoked_at=? WHERE code=? AND revoked_at IS NULL",
+      this.env.now(),
+      code,
+    );
+  }
+
+  /** Revokes a device minted for a pairing that then lost its race. */
   discardDevice(deviceId: string): void {
+    if (!RoomCore.exists(this.sql)) return;
     this.sql.exec(
       "UPDATE devices SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
       this.env.now(),
@@ -427,24 +448,21 @@ export class RoomCore {
   ): Priv {
     const { quiz: _quiz, ...session } = game.session.toState(now);
     const isActive = row.active_device === deviceId;
-    const devices = this.sql
-      .exec<DeviceRow>(
-        "SELECT * FROM devices WHERE revoked_at IS NULL ORDER BY created_at, device_id",
-      )
-      .toArray()
-      .map((d) => ({
-        deviceId: d.device_id,
-        label: d.label,
-        role: d.role,
-        connected: this.env.presence.connected(d.device_id),
-      }));
+    const devices = rowsOf<DeviceRow>(
+      this.sql,
+      "SELECT * FROM devices WHERE revoked_at IS NULL ORDER BY created_at, device_id",
+    ).map((d) => ({
+      deviceId: d.device_id,
+      label: d.label,
+      role: d.role,
+      connected: this.env.presence.connected(d.device_id),
+    }));
     const kinds = role === "owner" ? ["viewer", "privileged"] : isActive ? ["viewer"] : [];
-    const codes = this.sql
-      .exec<CodeRow>(
-        "SELECT * FROM codes WHERE revoked_at IS NULL AND expires_at>? AND uses<max_uses",
-        now,
-      )
-      .toArray()
+    const codes = rowsOf<CodeRow>(
+      this.sql,
+      "SELECT * FROM codes WHERE revoked_at IS NULL AND expires_at>? AND uses<max_uses",
+      now,
+    )
       .filter((c) => kinds.includes(c.kind))
       .map((c) => ({
         code: c.code,
@@ -778,16 +796,14 @@ export class RoomCore {
       }
       case "revoke_viewers": {
         if (!manage) return no("FORBIDDEN");
-        const viewers = this.sql
-          .exec<{ device_id: string }>(
-            "SELECT device_id FROM devices WHERE role='viewer' AND revoked_at IS NULL",
-          )
-          .toArray();
-        const codes = this.sql
-          .exec<{ code: string }>(
-            "SELECT code FROM codes WHERE kind='viewer' AND revoked_at IS NULL",
-          )
-          .toArray();
+        const viewers = rowsOf<{ device_id: string }>(
+          this.sql,
+          "SELECT device_id FROM devices WHERE role='viewer' AND revoked_at IS NULL",
+        );
+        const codes = rowsOf<{ code: string }>(
+          this.sql,
+          "SELECT code FROM codes WHERE kind='viewer' AND revoked_at IS NULL",
+        );
         this.env.tx(() => {
           this.sql.exec(
             "UPDATE devices SET revoked_at=? WHERE role='viewer' AND revoked_at IS NULL",
