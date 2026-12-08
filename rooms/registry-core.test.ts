@@ -1,0 +1,141 @@
+import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { LIMITS } from "./protocol";
+import { RegistryCore } from "./registry-core";
+import { bunSql } from "./test-sql";
+
+function registry(): { reg: RegistryCore; clock: { now: number } } {
+  const db = new Database(":memory:");
+  const clock = { now: 5_000_000 };
+  return {
+    clock,
+    reg: new RegistryCore({
+      sql: bunSql(db),
+      tx: (fn) => db.transaction(fn)(),
+      now: () => clock.now,
+    }),
+  };
+}
+
+const PAYLOAD = { roomId: "room-1", deviceId: "dev-1" };
+const HASH = "a".repeat(64);
+
+describe("codes (scenario 19)", () => {
+  test("a code routes only for its own kind, until it expires or is revoked", () => {
+    const { reg, clock } = registry();
+    expect(reg.register("ABCDEFGH", "viewer", "r1", clock.now + 1000)).toBe(true);
+    expect(reg.lookup("ABCDEFGH", "viewer")).toEqual({ roomId: "r1" });
+    expect(reg.lookup("ABCDEFGH", "privileged")).toBeNull();
+    expect(reg.lookup("ZZZZZZZZ", "viewer")).toBeNull();
+    clock.now += 1000;
+    expect(reg.lookup("ABCDEFGH", "viewer")).toBeNull();
+
+    reg.register("JKLMNPQR", "privileged", "r1", clock.now + 5000);
+    reg.revoke("JKLMNPQR");
+    expect(reg.lookup("JKLMNPQR", "privileged")).toBeNull();
+  });
+
+  test("closing a room revokes its routes and owner rows", () => {
+    const { reg, clock } = registry();
+    reg.register("ABCDEFGH", "viewer", "r1", clock.now + 1000);
+    reg.register("23456789", "viewer", "r2", clock.now + 1000);
+    reg.addOwner("sub", "r1");
+    reg.addOwner("sub", "r2");
+    reg.closeRoom("r1");
+    expect(reg.lookup("ABCDEFGH", "viewer")).toBeNull();
+    expect(reg.lookup("23456789", "viewer")).toEqual({ roomId: "r2" });
+    expect(reg.owned("sub")).toEqual(["r2"]);
+    expect(reg.owned("other")).toEqual([]);
+  });
+
+  test("flow A: single-use claim; the payload is delivered on one poll only", () => {
+    const { reg } = registry();
+    const pairing = reg.createPairing(HASH);
+    expect(pairing.code).toHaveLength(6);
+    expect(reg.pollPairing(pairing.code, pairing.secret)).toEqual({ status: "pending" });
+    expect(reg.pollPairing(pairing.code, "wrong".padEnd(43, "x"))).toBeNull();
+    expect(reg.pairingHash(pairing.code)).toBe(HASH);
+    expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(true);
+    expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(false);
+    expect(reg.pairingHash(pairing.code)).toBeNull();
+    expect(reg.pollPairing(pairing.code, pairing.secret)).toEqual({
+      status: "ready",
+      payload: PAYLOAD,
+    });
+    expect(reg.pollPairing(pairing.code, pairing.secret)).toBeNull();
+    expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(false);
+  });
+
+  test("an expired pairing cannot be claimed or polled", () => {
+    const { reg, clock } = registry();
+    const pairing = reg.createPairing(HASH);
+    clock.now += LIMITS.pairingTtlMs;
+    expect(reg.claimPairing(pairing.code, PAYLOAD)).toBe(false);
+    expect(reg.pollPairing(pairing.code, pairing.secret)).toBeNull();
+  });
+});
+
+describe("rate limits (scenario 23)", () => {
+  test("the 11th redeem in a minute is RATE_LIMITED with Retry-After; the window then resets", () => {
+    const { reg, clock } = registry();
+    for (let i = 0; i < 10; i += 1) expect(reg.redeemGate("203.0.113.9")).toEqual({ ok: true });
+    clock.now += 20_000;
+    expect(reg.redeemGate("203.0.113.9")).toEqual({ ok: false, retryAfter: 40 });
+    expect(reg.redeemGate("203.0.113.10")).toEqual({ ok: true });
+    clock.now += 40_000;
+    expect(reg.redeemGate("203.0.113.9")).toEqual({ ok: true });
+  });
+
+  test("20 failures in 10 minutes block the address even under the per-minute limit", () => {
+    const { reg, clock } = registry();
+    for (let i = 0; i < 20; i += 1) {
+      clock.now += 20_000;
+      expect(reg.redeemGate("198.51.100.1").ok).toBe(true);
+      reg.redeemFailed("198.51.100.1");
+    }
+    clock.now += 20_000;
+    expect(reg.redeemGate("198.51.100.1").ok).toBe(false);
+    clock.now += 600_000;
+    expect(reg.redeemGate("198.51.100.1").ok).toBe(true);
+  });
+
+  test("room creation is 10 per hour per account; pairing creation 10 per minute per address", () => {
+    const { reg } = registry();
+    for (let i = 0; i < 10; i += 1) expect(reg.createRoomGate("sub-1").ok).toBe(true);
+    expect(reg.createRoomGate("sub-1").ok).toBe(false);
+    expect(reg.createRoomGate("sub-2").ok).toBe(true);
+    for (let i = 0; i < 10; i += 1) expect(reg.pairingGate("1.1.1.1").ok).toBe(true);
+    expect(reg.pairingGate("1.1.1.1").ok).toBe(false);
+  });
+
+  test("keys never hold the raw address or account id", () => {
+    const db = new Database(":memory:");
+    const reg = new RegistryCore({
+      sql: bunSql(db),
+      tx: (fn) => db.transaction(fn)(),
+      now: () => 1,
+    });
+    reg.redeemGate("203.0.113.9");
+    reg.createRoomGate("secret-sub");
+    const keys = (db.query("SELECT key FROM hits").all() as { key: string }[])
+      .map((r) => r.key)
+      .join(" ");
+    expect(keys).not.toContain("203.0.113.9");
+    expect(keys).not.toContain("secret-sub");
+  });
+});
+
+describe("housekeeping", () => {
+  test("prune drops expired rows and reports whether anything remains", () => {
+    const { reg, clock } = registry();
+    reg.register("ABCDEFGH", "viewer", "r1", clock.now + 1000);
+    reg.hit("k", 5, 1000);
+    expect(reg.hasRows()).toBe(true);
+    clock.now += 3_600_001;
+    expect(reg.prune()).toBe(false);
+    expect(reg.hasRows()).toBe(false);
+    reg.addOwner("sub", "r1");
+    clock.now += LIMITS.hardMs + 3_600_001;
+    expect(reg.prune()).toBe(false);
+  });
+});

@@ -1,0 +1,358 @@
+import { z } from "zod";
+import type { GameCommand } from "../src/core/commands";
+import type { SessionView } from "../src/contracts/session";
+
+/** `meowquiz.room.v1`: the WebSocket subprotocol IS the version (mismatch -> 426). */
+export const SUBPROTOCOL = "meowquiz.room.v1";
+export const TOKEN_PREFIX = "tok.";
+
+export const LIMITS = {
+  viewers: 20,
+  privileged: 4,
+  liveCodes: 10,
+  frameBytes: 4096,
+  uploadBytes: 256 * 1024,
+  stateBytes: 16 * 1024,
+  snapshotBytes: 300 * 1024,
+  attachmentBytes: 512,
+  leaseMs: 45_000,
+  viewerCodeTtlMs: 15 * 60_000,
+  privilegedCodeTtlMs: 5 * 60_000,
+  pairingTtlMs: 5 * 60_000,
+  idleMs: 12 * 3_600_000,
+  hardMs: 24 * 3_600_000,
+  closeDeleteMs: 10 * 60_000,
+} as const;
+
+export const ERROR_CODES = [
+  "BAD_MESSAGE",
+  "FORBIDDEN",
+  "STALE_EPOCH",
+  "REVISION_CONFLICT",
+  "INVALID_TRANSITION",
+  "ID_REUSED",
+  "ROOM_CLOSED",
+  "ROOM_FULL",
+  "RATE_LIMITED",
+  "CODE_INVALID",
+  "QUIZ_INVALID",
+  "QUIZ_HAS_MEDIA",
+  "TOO_LARGE",
+  "INTERNAL",
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export const CLOSE = {
+  revoked: 4001,
+  closed: 4002,
+  roleChanged: 4003,
+  policy: 1008,
+  outbound: 1011,
+} as const;
+
+const int = z.number().int();
+const hex = z.string().regex(/^(#[0-9a-fA-F]{6})?$/);
+
+export const appearanceSchema = z.strictObject({
+  themeMode: z.enum(["dark", "light"]),
+  backgroundDim: z.number().min(0).max(1),
+  backgroundColor: hex,
+  accentColor: hex,
+  focusColor: hex,
+  panelOpacity: z.number().min(0.55).max(1),
+  presenterScale: z.number().min(0.8).max(2),
+  reducedMotion: z.boolean(),
+});
+
+export const gameCommandSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("select_question"),
+    theme: int.min(0),
+    question: int.min(0),
+    autostart: z
+      .strictObject({
+        seconds: int.min(1).max(300),
+        delay: z.union([z.literal(3), z.literal(5), z.literal(10)]),
+      })
+      .optional(),
+  }),
+  z.strictObject({ type: z.literal("reveal_answer") }),
+  z.strictObject({ type: z.literal("pick_option"), option: int.min(0) }),
+  z.strictObject({ type: z.literal("award_points"), correct: z.boolean() }),
+  z.strictObject({ type: z.literal("continue") }),
+  z.strictObject({ type: z.literal("cancel_question") }),
+  z.strictObject({ type: z.literal("undo") }),
+  z.strictObject({ type: z.literal("start_timer"), seconds: int.min(1).max(300) }),
+  z.strictObject({ type: z.literal("pause_timer") }),
+  z.strictObject({ type: z.literal("resume_timer") }),
+  z.strictObject({ type: z.literal("reset_timer") }),
+  z.strictObject({
+    type: z.literal("adjust_score"),
+    team: int.min(0),
+    delta: int.min(-10000).max(10000),
+  }),
+  z.strictObject({ type: z.literal("set_turn"), team: int.min(0) }),
+  z.strictObject({ type: z.literal("finish_early") }),
+  z.strictObject({ type: z.literal("restart") }),
+  z.strictObject({ type: z.literal("set_appearance"), appearance: appearanceSchema }),
+]);
+
+const id = z.uuid();
+const rev = int.min(0);
+
+export const adminSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("label"), deviceId: id, label: z.string().min(1).max(40) }),
+  z.strictObject({ type: z.literal("revoke"), deviceId: id }),
+  z.strictObject({ type: z.literal("mint"), kind: z.enum(["viewer", "privileged"]) }),
+  z.strictObject({ type: z.literal("revoke_viewers") }),
+  z.strictObject({ type: z.literal("close") }),
+]);
+
+/** Client -> server frames. */
+export const clientFrameSchema = z.discriminatedUnion("t", [
+  z.strictObject({ t: z.literal("resume"), rev, quizRev: z.string().max(64).optional() }),
+  z.strictObject({ t: z.literal("ping"), clientNow: z.number() }),
+  z.strictObject({ t: z.literal("cmd"), id, rev, epoch: int.min(0), c: gameCommandSchema }),
+  z.strictObject({ t: z.literal("takeover"), id, expectEpoch: int.min(0) }),
+  z.strictObject({ t: z.literal("release"), id, epoch: int.min(0) }),
+  z.strictObject({ t: z.literal("admin"), id, a: adminSchema }),
+]);
+export type ClientFrame = z.infer<typeof clientFrameSchema>;
+export type AdminAction = z.infer<typeof adminSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Public (viewer-safe) shapes. Every object is strict: an `answer`/`notes`/`correctIndex`/`priv`
+// key anywhere makes the frame fail validation, which is the runtime fail-closed gate.
+
+const team = z.strictObject({ name: z.string(), score: z.number().finite(), colorIndex: int });
+const verdict = z.strictObject({
+  correct: z.boolean(),
+  awarded: z.number().finite(),
+  teamName: z.string(),
+});
+
+export const audienceQuizSchema = z.strictObject({
+  title: z.string(),
+  themes: z.array(
+    z.strictObject({
+      name: z.string(),
+      questions: z.array(
+        z.strictObject({
+          type: z.enum(["text", "choice"]),
+          text: z.string(),
+          options: z.array(z.string()),
+        }),
+      ),
+    }),
+  ),
+});
+
+const publicBase = {
+  sessionId: z.string(),
+  stage: z.enum(["idle", "board", "question", "verdict", "results"]),
+  quizId: z.string(),
+  teams: z.array(team),
+  currentTeamIndex: int,
+  answered: z.array(z.string()),
+  open: z.strictObject({ themeIndex: int, questionIndex: int }).nullable(),
+  pickedOption: int.nullable(),
+  value: z.number(),
+  totalQuestions: int,
+  themeMode: z.enum(["dark", "light"]),
+  backgroundImage: z.literal(""),
+  backgroundDim: z.number(),
+  backgroundColor: z.string(),
+  accentColor: z.string(),
+  focusColor: z.string(),
+  panelOpacity: z.number().min(0.55).max(1),
+  presenterScale: z.number().min(0.8).max(2),
+  reducedMotion: z.boolean(),
+  timerDuration: z.number().min(0).max(300),
+  timerEndsAt: z.number().nullable(),
+  timerStartsAt: z.number().nullable(),
+  timerRemaining: z.number().min(0),
+  timerRunning: z.boolean(),
+  verdict: verdict.nullable(),
+};
+
+export const publicViewSchema = z.union([
+  z.strictObject({ ...publicBase, reveal: z.literal(false) }),
+  z.strictObject({
+    ...publicBase,
+    reveal: z.literal(true),
+    answerText: z.string(),
+    correctOption: int.nullable(),
+  }),
+]);
+
+/**
+ * `SessionView` without `quiz`/`seq` (local wallpapers are not shareable in v1, so
+ * `backgroundImage` is always ""). Kept as a union: a plain `Omit` would collapse it.
+ */
+export type PublicView = SessionView extends infer V
+  ? V extends unknown
+    ? Omit<V, "quiz" | "seq" | "backgroundImage"> & { backgroundImage: "" }
+    : never
+  : never;
+
+// ---------------------------------------------------------------------------------------------
+// Privileged payloads.
+
+const questionWire = z.union([
+  z.strictObject({
+    type: z.literal("text"),
+    text: z.string(),
+    answer: z.string(),
+    notes: z.string().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("choice"),
+    text: z.string(),
+    options: z.array(z.string()),
+    correct: int,
+    notes: z.string().optional(),
+  }),
+]);
+
+export const quizWireSchema = z.strictObject({
+  schema: z.literal(2),
+  title: z.string(),
+  version: z.string(),
+  themes: z.array(z.strictObject({ name: z.string(), questions: z.array(questionWire) })),
+});
+
+export const sessionStateSchema = z.strictObject({
+  schema: z.literal(1),
+  sessionId: z.string(),
+  quizId: z.string(),
+  teams: z.array(team),
+  answered: z.array(z.string()),
+  currentTeamIndex: int,
+  open: z.strictObject({ themeIndex: int, questionIndex: int }).nullable(),
+  reveal: z.boolean(),
+  pickedOption: int.nullable(),
+  timerDuration: z.number().optional(),
+  timerDeadline: z.number().nullable().optional(),
+  timerRemainingMs: z.number().optional(),
+  timerStartsAt: z.number().nullable().optional(),
+  lastUndo: z
+    .strictObject({ themeIndex: int, questionIndex: int, teamIndex: int, awarded: z.number() })
+    .optional(),
+  updatedAt: z.number(),
+});
+
+const role = z.enum(["owner", "co_host", "viewer"]);
+export type Role = z.infer<typeof role>;
+
+export const privSchema = z.strictObject({
+  session: sessionStateSchema,
+  verdict: verdict.nullable(),
+  canUndo: z.boolean(),
+  devices: z.array(
+    z.strictObject({ deviceId: z.string(), label: z.string(), role, connected: z.boolean() }),
+  ),
+  codes: z.array(
+    z.strictObject({
+      code: z.string(),
+      kind: z.enum(["viewer", "privileged"]),
+      expiresAt: z.number(),
+      uses: int,
+      maxUses: int,
+    }),
+  ),
+});
+export type Priv = z.infer<typeof privSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Server -> client frames.
+
+const common = {
+  rev,
+  epoch: int,
+  serverNow: z.number(),
+  self: z.strictObject({ deviceId: z.string(), role }),
+  operator: z.strictObject({ deviceId: z.string().nullable() }),
+  quizRev: z.string(),
+};
+const ack = z.strictObject({ t: z.literal("ack"), id: z.string(), rev, replay: z.boolean() });
+const nack = z.strictObject({
+  t: z.literal("nack"),
+  id: z.string(),
+  code: z.enum(ERROR_CODES),
+  rev,
+  epoch: int,
+});
+const pong = z.strictObject({ t: z.literal("pong"), clientNow: z.number(), serverNow: z.number() });
+const closed = z.strictObject({ t: z.literal("closed"), reason: z.string() });
+const operatorFrame = z.strictObject({
+  t: z.literal("operator"),
+  epoch: int,
+  deviceId: z.string().nullable(),
+});
+
+export const viewerFrameSchema = z.discriminatedUnion("t", [
+  z.strictObject({
+    t: z.literal("snapshot"),
+    ...common,
+    quiz: audienceQuizSchema.optional(),
+    view: publicViewSchema,
+  }),
+  z.strictObject({ t: z.literal("state"), rev, serverNow: z.number(), view: publicViewSchema }),
+  pong,
+  closed,
+]);
+
+export const privFrameSchema = z.discriminatedUnion("t", [
+  z.strictObject({
+    t: z.literal("snapshot"),
+    ...common,
+    quiz: quizWireSchema.optional(),
+    view: publicViewSchema,
+    priv: privSchema,
+  }),
+  z.strictObject({
+    t: z.literal("state"),
+    rev,
+    serverNow: z.number(),
+    view: publicViewSchema,
+    priv: privSchema,
+  }),
+  operatorFrame,
+  ack,
+  nack,
+  pong,
+  closed,
+]);
+
+export type ViewerFrame = z.infer<typeof viewerFrameSchema>;
+export type PrivFrame = z.infer<typeof privFrameSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// HTTP bodies (Worker boundary).
+
+export const createRoomSchema = z.strictObject({
+  quiz: z.unknown(),
+  teams: z.array(z.string().max(40)).max(5).default([]),
+  appearance: appearanceSchema.optional(),
+});
+export const codeBodySchema = z.strictObject({ code: z.string().regex(/^[2-9A-HJ-NP-Z]{8}$/) });
+/** The display generates its own device token and sends only the SHA-256 hex of it. */
+export const pairingBodySchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/) });
+export const claimBodySchema = z.strictObject({
+  code: z.string().regex(/^[2-9A-HJ-NP-Z]{6}$/),
+  roomId: z.string().min(1).max(128),
+});
+
+export type { GameCommand };
+
+/**
+ * Client clock adapter (used by E): rewrites a server deadline into local time so the unchanged
+ * `viewer.tsx` can keep computing `timerEndsAt - Date.now()`. Error is at most one-way latency.
+ */
+export function rebaseDeadline(
+  timerEndsAt: number | null,
+  serverNow: number,
+  localNow: number,
+): number | null {
+  return timerEndsAt === null ? null : localNow + (timerEndsAt - serverNow);
+}
