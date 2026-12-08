@@ -1010,7 +1010,9 @@ export function Menu({
                     {resume.answered} / {resume.total}
                   </span>
                 </div>
-                <p className="resume-title">{resume.title}</p>
+                <p className="resume-title" title={resume.title}>
+                  {resume.title}
+                </p>
                 <progress
                   className="resume-progress"
                   value={resume.answered}

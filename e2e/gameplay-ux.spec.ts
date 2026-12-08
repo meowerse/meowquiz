@@ -160,3 +160,51 @@ test("projector verdict: big word, icon+word tags, nothing before the reveal", a
   const size = await headline.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
   expect(size).toBeGreaterThanOrEqual(720 * 0.04);
 });
+
+function expectBox<T>(box: T | null): T {
+  if (!box) throw new Error("element has no box");
+  return box;
+}
+
+const RESUME_VIEWPORTS = [
+  { width: 360, height: 740 },
+  { width: 390, height: 844 },
+  { width: 700, height: 900 },
+  { width: 1280, height: 720 },
+];
+
+for (const locale of ["ru-RU", "en-US"]) {
+  test.describe(`resume card layout ${locale}`, () => {
+    test.use({ locale, extraHTTPHeaders: { "Accept-Language": locale } });
+    for (const size of RESUME_VIEWPORTS) {
+      test(`${size.width}px: stacked, touchable, no overflow`, async ({ page }, info) => {
+        await page.setViewportSize(size);
+        await startGame(page);
+        await page.goto("/");
+        const card = page.locator(".resume-block");
+        await expect(card).toBeVisible();
+        if (size.width < 640) await expectTouchClean(page);
+        const title = expectBox(await card.locator(".resume-title").boundingBox());
+        const lineHeight = await card
+          .locator(".resume-title")
+          .evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+        expect(title.height).toBeLessThan(lineHeight * 1.5); // single line
+        const box = expectBox(await card.boundingBox());
+        for (const id of ["resume-game", "finish-saved", "delete-saved"]) {
+          const b = expectBox(await card.getByTestId(id).boundingBox());
+          expect(b.height).toBeGreaterThanOrEqual(43.5);
+          expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1);
+        }
+        {
+          // Actions sit below the progress bar, not beside the title.
+          const bar = expectBox(await card.locator(".resume-progress").boundingBox());
+          const first = expectBox(await card.getByTestId("resume-game").boundingBox());
+          expect(first.y).toBeGreaterThanOrEqual(bar.y + bar.height);
+        }
+        await card.screenshot({
+          path: info.outputPath(`resume-${locale}-${size.width}.png`),
+        });
+      });
+    }
+  });
+}
