@@ -1,5 +1,5 @@
 import type { GameSession } from "../../core/session";
-import { Button, Eyebrow } from "../components";
+import { Button, Eyebrow, PresenterButton } from "../components";
 import { Icon } from "../icons";
 
 function standings(session: GameSession): { team: GameSession["teams"][number]; rank: number }[] {
@@ -19,12 +19,16 @@ export function Results({
   onMenu,
   onOpenViewer,
   onScores,
+  presenter = false,
+  onPresenter,
 }: {
   session: GameSession;
   onRestart: () => void;
   onMenu: () => void;
   onOpenViewer: () => void;
   onScores: () => void;
+  presenter?: boolean;
+  onPresenter: () => void;
 }) {
   const rows = standings(session);
   const topScore = rows[0]?.team.score ?? 0;
@@ -32,17 +36,26 @@ export function Results({
 
   return (
     <main className="app results-screen" data-testid="results">
-      <header className="toolbar">
-        <span className="toolbar-title">{session.quiz.title}</span>
-        <div className="toolbar-actions">
-          <Button variant="ghost" icon="users" onClick={onScores}>
-            Изменить счёт
-          </Button>
-          <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-            Проектор
-          </Button>
-        </div>
-      </header>
+      {presenter ? (
+        <header className="toolbar">
+          <div className="toolbar-actions">
+            <PresenterButton active onToggle={onPresenter} />
+          </div>
+        </header>
+      ) : (
+        <header className="toolbar">
+          <span className="toolbar-title">{session.quiz.title}</span>
+          <div className="toolbar-actions">
+            <Button variant="ghost" icon="users" onClick={onScores}>
+              Изменить счёт
+            </Button>
+            <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
+              Проектор
+            </Button>
+            <PresenterButton active={false} onToggle={onPresenter} />
+          </div>
+        </header>
+      )}
 
       <section className="winner-block">
         <div className="winner-icon" aria-hidden="true">

@@ -3608,3 +3608,11 @@ html[data-verdict-bar="true"] .app {
 main.app[tabindex="-1"]:focus {
   outline: none;
 }
+
+/* Offline recovery guidance: the summary is a touch target like every other control. */
+[data-testid="offline-recovery"] summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
