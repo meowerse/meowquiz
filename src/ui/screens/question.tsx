@@ -12,6 +12,7 @@ import {
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { t } from "../../i18n";
+import { useStageFocus } from "../motion";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -153,6 +154,7 @@ export function Question({
   onTimerReset: () => void;
   onTimerTick: () => void;
 }) {
+  useStageFocus();
   const { storage } = useServices();
   const { quiz } = session;
   const question = session.currentQuestion;

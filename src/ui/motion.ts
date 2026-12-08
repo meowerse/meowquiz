@@ -96,3 +96,17 @@ export function useStagedView<V extends Staged>(incoming: V | null): V | null {
   }, [incoming]);
   return shown;
 }
+
+/**
+ * After a stage change the element that had focus is gone: park focus on the new screen (never
+ * stealing it from something the user already focused), so keys and screen readers continue there.
+ */
+export function useStageFocus(): void {
+  useEffect(() => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const main = document.querySelector<HTMLElement>("main.app");
+    if (!main) return;
+    main.tabIndex = -1;
+    main.focus({ preventScroll: true });
+  }, []);
+}

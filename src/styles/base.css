@@ -126,8 +126,8 @@ a {
 }
 
 /* Game screens fill the window (board, question): forms and menus keep a readable measure. */
-.board-screen,
-.question-screen {
+.app.board-screen,
+.app.question-screen {
   max-width: none;
   margin: 0;
 }
@@ -1045,7 +1045,7 @@ button.option-card:hover:not(:disabled) {
   gap: clamp(14px, 2vw, 26px);
   flex: 1;
   width: 100%;
-  max-width: 1280px;
+  max-width: none;
   min-height: 0;
   margin: 0 auto;
   overflow: auto;
@@ -2775,6 +2775,7 @@ input[type="range"] {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
@@ -2785,6 +2786,7 @@ input[type="range"] {
 [data-reduced-motion="true"] *::before,
 [data-reduced-motion="true"] *::after {
   animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
@@ -4224,4 +4226,35 @@ main.app[tabindex="-1"]:focus {
 
 [data-reduced-motion="true"] .verdict-countdown-track {
   display: none;
+}
+
+/* Programmatic focus on a new screen is not a control: no ring around the whole window. */
+.app:focus,
+.app:focus-visible {
+  outline: none;
+}
+
+/* Results: the winner arrives first, then the table rows one after another (40 ms steps). */
+.winner-block {
+  animation: verdict-pop var(--motion-dur-enter) var(--motion-ease-out) both;
+}
+
+.standings-row {
+  animation: verdict-rise var(--motion-dur-enter) var(--motion-ease-out) both;
+}
+
+.standings-row:nth-child(1) {
+  animation-delay: var(--motion-dur-fast);
+}
+
+.standings-row:nth-child(2) {
+  animation-delay: calc(var(--motion-dur-fast) + 40ms);
+}
+
+.standings-row:nth-child(3) {
+  animation-delay: calc(var(--motion-dur-fast) + 80ms);
+}
+
+.standings-row:nth-child(n + 4) {
+  animation-delay: calc(var(--motion-dur-fast) + 120ms);
 }
