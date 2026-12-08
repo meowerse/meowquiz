@@ -227,7 +227,8 @@ export function downloadBytes(bytes: Uint8Array, filename: string): void {
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
-  URL.revokeObjectURL(url);
+  // Firefox/Safari can abort the download if the URL is revoked synchronously.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /**
