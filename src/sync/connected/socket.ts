@@ -7,10 +7,9 @@ export type EndReason = "revoked" | "closed" | "unsupported";
 export interface SocketLike {
   send(data: string): void;
   close(code?: number, reason?: string): void;
-  onopen: (() => void) | null;
-  onmessage: ((event: { data: unknown }) => void) | null;
-  onclose: ((event: { code: number }) => void) | null;
-  onerror: (() => void) | null;
+  addEventListener(type: "open" | "error", listener: () => void): void;
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+  addEventListener(type: "close", listener: (event: { code: number }) => void): void;
 }
 
 export interface Timers {
@@ -101,13 +100,15 @@ export class RoomLink {
     const socket = open(this.options.url, [SUBPROTOCOL, `tok.${this.options.token}`]);
     this.socket = socket;
     this.ready = false;
-    socket.onopen = () => {
+    socket.addEventListener("open", () => {
+      if (socket !== this.socket) return;
       this.ready = true;
       this.lastSeen = this.timers.now();
       socket.send(JSON.stringify(this.options.hello()));
       this.beat = this.timers.set(() => this.heartbeat(socket), this.period());
-    };
-    socket.onmessage = (event) => {
+    });
+    socket.addEventListener("message", (event) => {
+      if (socket !== this.socket) return;
       this.lastSeen = this.timers.now();
       if (event.data === "hb" || typeof event.data !== "string") return;
       let frame: unknown;
@@ -119,9 +120,8 @@ export class RoomLink {
       this.attempt = 0;
       this.options.onState("live");
       this.options.onFrame(frame);
-    };
-    socket.onclose = (event) => this.closed(socket, event.code);
-    socket.onerror = () => undefined;
+    });
+    socket.addEventListener("close", (event) => this.closed(socket, event.code));
   }
 
   private period(): number {

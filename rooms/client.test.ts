@@ -12,15 +12,18 @@ import { createHarness, drive, sendFrame, viewer } from "./test-fixtures";
 class FakeSocket implements SocketLike {
   sent: string[] = [];
   closed: number | null = null;
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: unknown }) => void) | null = null;
-  onclose: ((event: { code: number }) => void) | null = null;
-  onerror: (() => void) | null = null;
+  private readonly handlers: Record<string, ((event: never) => void)[]> = {};
   readonly url: string;
   readonly protocols: string[];
   constructor(url: string, protocols: string[]) {
     this.url = url;
     this.protocols = protocols;
+  }
+  addEventListener(type: string, listener: (event: never) => void): void {
+    (this.handlers[type] ??= []).push(listener);
+  }
+  private fire(type: string, event?: unknown): void {
+    for (const handler of this.handlers[type] ?? []) handler(event as never);
   }
   send(data: string): void {
     this.sent.push(data);
@@ -29,13 +32,13 @@ class FakeSocket implements SocketLike {
     this.closed = code;
   }
   open(): void {
-    this.onopen?.();
+    this.fire("open");
   }
   deliver(data: unknown): void {
-    this.onmessage?.({ data });
+    this.fire("message", { data });
   }
   drop(code: number): void {
-    this.onclose?.({ code });
+    this.fire("close", { code });
   }
   frames(): Record<string, unknown>[] {
     return this.sent.filter((s) => s !== "hb").map((s) => JSON.parse(s) as Record<string, unknown>);
@@ -85,30 +88,49 @@ function rig() {
 
 const ROOM_URL = "ws://x/api/rooms/r1/ws";
 
-describe("ViewerSession against real room frames", () => {
-  function setup() {
-    const h = createHarness();
-    const v = viewer(h);
-    const r = rig();
-    const session = new ViewerSession(
-      { roomId: "r1", token: v.token },
-      {
-        url: ROOM_URL,
-        open: r.open,
-        timers: r.timers,
-        random: () => 0.5,
-        localNow: () => r.clock.now,
-      },
-    );
-    session.start();
-    r.last().open();
-    return { h, v, r, session };
-  }
-  const snapshotFor = (h: ReturnType<typeof createHarness>, id: string): string =>
-    h.core.snapshot(id);
+function setupViewer() {
+  const h = createHarness();
+  const v = viewer(h);
+  const r = rig();
+  const session = new ViewerSession(
+    { roomId: "r1", token: v.token },
+    {
+      url: ROOM_URL,
+      open: r.open,
+      timers: r.timers,
+      random: () => 0.5,
+      localNow: () => r.clock.now,
+    },
+  );
+  session.start();
+  r.last().open();
+  return { h, v, r, session };
+}
 
+const snapshotFor = (h: ReturnType<typeof createHarness>, id: string): string =>
+  h.core.snapshot(id);
+
+function setupRemote() {
+  const h = createHarness();
+  const r = rig();
+  let n = 0;
+  const session = new RemoteSession(h.owner.token, {
+    url: ROOM_URL,
+    open: r.open,
+    timers: r.timers,
+    random: () => 0.5,
+    newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
+    localNow: () => r.clock.now,
+  });
+  session.start();
+  r.last().open();
+  r.last().deliver(h.core.snapshot(h.owner.deviceId));
+  return { h, r, session };
+}
+
+describe("ViewerSession against real room frames", () => {
   test("connects with the versioned subprotocol and token, sends only resume, renders only valid frames", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     const socket = r.last();
     expect(socket.protocols).toEqual([SUBPROTOCOL, `tok.${v.token}`]);
     expect(socket.frames()).toEqual([{ t: "resume", rev: 0 }]);
@@ -118,7 +140,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("before reveal the rendered view never holds an answer or a note; after reveal only that answer", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     const socket = r.last();
     socket.deliver(snapshotFor(h, v.deviceId));
     drive(h, { type: "select_question", theme: 0, question: 0 });
@@ -134,7 +156,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("a reconnect snapshot after the next question opens shows the current state, never the old answer", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     drive(h, { type: "select_question", theme: 0, question: 0 });
     drive(h, { type: "reveal_answer" });
     drive(h, { type: "award_points", correct: true });
@@ -151,7 +173,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("a frame that fails validation (leaked key) is dropped, the last good view stays", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     const socket = r.last();
     socket.deliver(snapshotFor(h, v.deviceId));
     const good = session.get().view;
@@ -165,7 +187,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("an older state frame never regresses the screen", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     const socket = r.last();
     const stale = h.core.viewerState();
     drive(h, { type: "select_question", theme: 1, question: 1 });
@@ -175,7 +197,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("server clock skew of 10 minutes does not move the countdown", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     drive(h, { type: "select_question", theme: 0, question: 0 });
     drive(h, { type: "start_timer", seconds: 30 });
     const frame = JSON.parse(snapshotFor(h, v.deviceId)) as {
@@ -196,7 +218,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("lost connection: stale (last view kept), reconnect with backoff, live again", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     r.last().deliver(snapshotFor(h, v.deviceId));
     expect(session.get().link).toBe("live");
     r.last().drop(1006);
@@ -217,7 +239,7 @@ describe("ViewerSession against real room frames", () => {
   });
 
   test("a half-open connection (no frames, no close) turns stale instead of pretending live", () => {
-    const { h, v, r, session } = setup();
+    const { h, v, r, session } = setupViewer();
     r.last().deliver(snapshotFor(h, v.deviceId));
     expect(session.get().link).toBe("live");
     r.advance(20_000);
@@ -234,7 +256,7 @@ describe("ViewerSession against real room frames", () => {
       [4001, "revoked"],
       [4002, "closed"],
     ] as const) {
-      const { r, session } = setup();
+      const { r, session } = setupViewer();
       r.last().drop(code);
       r.advance(60_000);
       expect([r.sockets.length, session.get().link, session.get().ended]).toEqual([
@@ -243,13 +265,13 @@ describe("ViewerSession against real room frames", () => {
         reason,
       ]);
     }
-    const { r } = setup();
+    const { r } = setupViewer();
     r.last().drop(4003);
     expect(r.sockets).toHaveLength(2);
   });
 
   test("a `closed` frame ends the session and stops the socket", () => {
-    const { r, session } = setup();
+    const { r, session } = setupViewer();
     r.last().deliver(JSON.stringify({ t: "closed", reason: "closed" }));
     expect([session.get().link, session.get().ended]).toEqual(["ended", "closed"]);
     expect(r.sockets[0]?.closed).toBe(1000);
@@ -257,26 +279,8 @@ describe("ViewerSession against real room frames", () => {
 });
 
 describe("RemoteSession (operator phone)", () => {
-  function setup() {
-    const h = createHarness();
-    const r = rig();
-    let n = 0;
-    const session = new RemoteSession(h.owner.token, {
-      url: ROOM_URL,
-      open: r.open,
-      timers: r.timers,
-      random: () => 0.5,
-      newId: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`,
-      localNow: () => r.clock.now,
-    });
-    session.start();
-    r.last().open();
-    r.last().deliver(h.core.snapshot(h.owner.deviceId));
-    return { h, r, session };
-  }
-
   test("gets the full quiz, sends one command at a time, ack frees the next", () => {
-    const { r, session } = setup();
+    const { r, session } = setupRemote();
     expect(session.get().quiz?.themes).toHaveLength(4);
     expect(session.command({ type: "select_question", theme: 0, question: 0 })).toBe(true);
     expect(session.command({ type: "reveal_answer" })).toBe(false);
@@ -288,7 +292,7 @@ describe("RemoteSession (operator phone)", () => {
   });
 
   test("after a reconnect the unacked frame is resent unchanged and the server replays it", () => {
-    const { h, r, session } = setup();
+    const { h, r, session } = setupRemote();
     session.command({ type: "select_question", theme: 0, question: 0 });
     const original = r.last().frames().at(-1);
     // the server applied it but the ack was lost
@@ -307,7 +311,7 @@ describe("RemoteSession (operator phone)", () => {
   });
 
   test("a nack shows its code, frees the controls and re-reads the room", () => {
-    const { h, r, session } = setup();
+    const { h, r, session } = setupRemote();
     session.command({ type: "reveal_answer" }); // nothing is open: invalid
     const sent = r.last().frames().at(-1) ?? {};
     const out = sendFrame(h.core, h.owner.deviceId, sent);
@@ -318,7 +322,7 @@ describe("RemoteSession (operator phone)", () => {
   });
 
   test("an old operator is rejected after a takeover (STALE_EPOCH) and sees who has control", () => {
-    const { h, r, session } = setup();
+    const { h, r, session } = setupRemote();
     const priv = h.core.redeemPrivileged(
       (() => {
         const out = sendFrame(h.core, h.owner.deviceId, {
