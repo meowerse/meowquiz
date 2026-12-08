@@ -1,4 +1,5 @@
 import { OIDC, SYNTHETIC } from "./config";
+import { TX_KEY } from "./return";
 
 /**
  * Meowerse sign-in for the HOST only (displays never sign in). Public PKCE client: the code is
@@ -14,7 +15,6 @@ export interface AuthSession {
   headers(fresh?: boolean): Record<string, string>;
 }
 
-const TX_KEY = "meowquiz:oidc-tx";
 let session: AuthSession | null = null;
 
 export function currentAuth(): AuthSession | null {
@@ -67,8 +67,10 @@ export function signInSynthetic(sub: string): AuthSession {
 
 export interface SignInIntent {
   /** What to do once the user is back (survives the redirect in sessionStorage). */
-  then: "connect" | "recover";
+  after: "connect" | "recover";
   roomId?: string;
+  /** The local quiz the host had selected, so the upload step survives the redirect. */
+  quizId?: string;
 }
 
 /** Redirects to Meowerse Auth. `fresh` forces a new password entry (`prompt=login`). */

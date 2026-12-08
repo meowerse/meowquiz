@@ -169,6 +169,11 @@ test("navigations map to the precached html; unknown paths and other methods pas
     expect(responds("https://x.test" + path)).toBe(true);
   expect(responds("https://x.test/assets/a.js", "no-cors")).toBe(true);
   expect(responds("https://x.test/nope")).toBe(false);
+  // Connected mode: the room API (HTTP and WebSocket upgrade) is never cached or answered by the worker.
+  for (const path of ["/api/rooms/mine", "/api/rooms/r1/ws", "/api/pairings/ABCDEF"])
+    expect(responds("https://x.test" + path, "cors")).toBe(false);
+  // The OAuth return is a navigation to "/": the cached shell serves it, the query is the app's.
+  expect(responds("https://x.test/?code=c&state=s&iss=https%3A%2F%2Fauth.test")).toBe(true);
   expect(responds("https://x.test/assets/a.js", "no-cors", "POST")).toBe(false);
   expect(responds("https://evil.test/assets/a.js", "no-cors")).toBe(false);
 });

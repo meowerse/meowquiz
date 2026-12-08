@@ -181,6 +181,14 @@ const VIEWER_TEXT = {
   timerWaiting: (seconds: number) => t("viewer.waitingSeconds", { seconds }),
 };
 
+function StaleBanner() {
+  return (
+    <p className="viewer-stale" role="status" data-testid="viewer-stale">
+      {t("display.reconnecting")}
+    </p>
+  );
+}
+
 function FullscreenControl() {
   const [fullscreen, setFullscreen] = useState(false);
 
@@ -215,9 +223,33 @@ function FullscreenControl() {
   );
 }
 
-export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
-  useLanguage();
+/** The local projector: a read-only replica of the host window in this browser. */
+export function Viewer({
+  fallbackTheme,
+  onConnect,
+}: {
+  fallbackTheme: "dark" | "light";
+  /** Offered on the idle screen: join a remote room instead (connected mode). */
+  onConnect?: () => void;
+}) {
   const view = useViewerSession(fallbackTheme);
+  return <ViewerStage view={view} {...(onConnect ? { onConnect } : {})} />;
+}
+
+/**
+ * Renders one `SessionView`, whatever transport produced it. `stale` keeps the last frame on
+ * screen but says so: a lost connection is never shown as live.
+ */
+export function ViewerStage({
+  view,
+  stale = false,
+  onConnect,
+}: {
+  view: SessionView | null;
+  stale?: boolean;
+  onConnect?: () => void;
+}) {
+  useLanguage();
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
   const [, setTick] = useState(0);
@@ -296,9 +328,20 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
     return (
       <main className="viewer viewer-idle" data-testid="viewer-root" aria-label={t("ui.projector")}>
         <FullscreenControl />
+        {stale ? <StaleBanner /> : null}
         <div className="viewer-idle-body" data-testid="viewer-waiting">
           <h1 className="viewer-display">{t("viewer.waitingTitle")}</h1>
           <p className="hint">{t("viewer.waitingBody")}</p>
+          {onConnect ? (
+            <button
+              type="button"
+              className="button button-ghost"
+              data-testid="viewer-connect-room"
+              onClick={onConnect}
+            >
+              {t("viewer.connectRoom")}
+            </button>
+          ) : null}
         </div>
       </main>
     );
@@ -314,6 +357,7 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
       aria-label={t("ui.projector")}
     >
       <FullscreenControl />
+      {stale ? <StaleBanner /> : null}
 
       {view.stage === "board" ? (
         <header className="viewer-topbar">

@@ -942,6 +942,7 @@ export function Menu({
   onStart,
   onEditor,
   onOpenViewer,
+  onConnect,
   viewerConnected,
   resume,
   onResume,
@@ -958,6 +959,7 @@ export function Menu({
   onStart: () => void;
   onEditor: () => void;
   onOpenViewer: () => void;
+  onConnect: () => void;
   viewerConnected: boolean;
   resume: { title: string; answered: number; total: number } | null;
   onResume: () => void;
@@ -990,6 +992,14 @@ export function Menu({
           ) : null}
           <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />
           <IconButton name="monitor" label={t("ui.projector")} onClick={onOpenViewer} />
+          <button
+            type="button"
+            className="button button-ghost"
+            data-testid="connect-open"
+            onClick={onConnect}
+          >
+            {t("connect.open")}
+          </button>
           <IconButton name="settings" label={t("ui.settings")} onClick={onSettings} />
         </div>
       </header>

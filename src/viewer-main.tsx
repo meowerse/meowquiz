@@ -1,9 +1,10 @@
-import { StrictMode } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { initLanguage } from "./i18n";
 import { createStorage } from "./services/storage";
 import { ServicesProvider } from "./ui/services-context";
 import { Viewer } from "./ui/screens/viewer";
+import { ConnectedViewer } from "./ui/screens/viewer-connected";
 import "./styles/base.css";
 
 initLanguage();
@@ -13,11 +14,48 @@ if (!container) throw new Error("root element missing");
 
 const fallback = document.documentElement.dataset.theme === "light" ? "light" : "dark";
 const storage = createStorage();
+const DISPLAY_KEY = "meowquiz:display";
+
+/**
+ * `/viewer` is two things: the local projector (BroadcastChannel from the host window, the
+ * default and the offline path) and the connected display (a room code or a previous pairing).
+ * The code in `#join=CODE` is read once and removed from the address bar.
+ */
+function route(): { connected: boolean; code: string | null } {
+  const match = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash);
+  if (match) history.replaceState(null, "", location.pathname + location.search);
+  let paired = false;
+  try {
+    paired = localStorage.getItem(DISPLAY_KEY) !== null;
+  } catch {
+    // storage blocked: only an explicit link or button can start connected mode
+  }
+  return {
+    connected: Boolean(match) || location.hash === "#connect" || paired,
+    code: match?.[1] ?? null,
+  };
+}
+
+function ViewerRoot() {
+  const [state, setState] = useState(route);
+  useEffect(() => {
+    const onHash = (): void => {
+      if (location.hash === "#connect") setState({ connected: true, code: null });
+    };
+    globalThis.addEventListener("hashchange", onHash);
+    return () => globalThis.removeEventListener("hashchange", onHash);
+  }, []);
+  return state.connected ? (
+    <ConnectedViewer initialCode={state.code} />
+  ) : (
+    <Viewer fallbackTheme={fallback} onConnect={() => setState({ connected: true, code: null })} />
+  );
+}
 
 createRoot(container).render(
   <StrictMode>
     <ServicesProvider storage={storage}>
-      <Viewer fallbackTheme={fallback} />
+      <ViewerRoot />
     </ServicesProvider>
   </StrictMode>,
 );

@@ -36,8 +36,14 @@ test("desktop CSP has no eval, no inline and no remote origin", () => {
       expect(value, `${name} ${value}`).not.toMatch(
         /unsafe-eval|unsafe-inline|wasm-unsafe-eval|\*/,
       );
-      // The only non-local origin is Tauri's own IPC endpoint on Windows.
-      if (/^https?:/.test(value)) expect(value).toBe("http://ipc.localhost");
+      // Non-local origins are exactly: Tauri's IPC endpoint on Windows and the connected-room host.
+      if (/^(https?|wss?):/.test(value)) {
+        expect([
+          "http://ipc.localhost",
+          "https://quiz.alxnko.dev",
+          "wss://quiz.alxnko.dev",
+        ]).toContain(value);
+      }
     }
   }
   expect(desktop.get("object-src")).toEqual(["'none'"]);
@@ -47,6 +53,22 @@ test("desktop CSP has no eval, no inline and no remote origin", () => {
 test("desktop CSP equals the web CSP, which e2e proves covers everything the app loads", () => {
   const expected = new Map(web);
   expected.delete("frame-ancestors"); // only meaningful as an HTTP header
-  expected.set("connect-src", ["'self'", "ipc:", "http://ipc.localhost"]);
+  // Desktop: no Meowerse Auth origin (host sign-in is browser-only), the room host is explicit
+  // because the app origin is tauri://localhost, not quiz.alxnko.dev.
+  expected.set("connect-src", [
+    "'self'",
+    "ipc:",
+    "http://ipc.localhost",
+    "https://quiz.alxnko.dev",
+    "wss://quiz.alxnko.dev",
+  ]);
   expect(Object.fromEntries(desktop)).toEqual(Object.fromEntries(expected));
+});
+
+test("web connect-src is exactly self + the room socket + Meowerse Auth (token endpoint)", () => {
+  expect(web.get("connect-src")).toEqual([
+    "'self'",
+    "wss://quiz.alxnko.dev",
+    "https://auth.alxnko.dev",
+  ]);
 });

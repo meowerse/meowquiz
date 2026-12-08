@@ -117,3 +117,10 @@ export async function claimPairing(
     body: { code, roomId: creds.roomId },
   });
 }
+
+/** A second phone becomes a co-host with a privileged code from the owner. Needs an account. */
+export async function joinPrivileged(auth: AuthSession, code: string): Promise<DeviceCreds> {
+  return (
+    await call<DeviceCreds>("/api/join/privileged", { headers: auth.headers(), body: { code } })
+  ).body;
+}
