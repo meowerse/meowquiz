@@ -5,6 +5,8 @@
   "name": "meowquiz",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
+  // Custom domain (alxnko.dev zone is on this account); Cloudflare creates the DNS record + certificate.
+  "routes": [{ "pattern": "quiz.alxnko.dev", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     // /viewer.html redirects to /viewer (same file); / serves index.html.
