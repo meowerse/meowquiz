@@ -59,8 +59,13 @@ export interface RoomGame {
   appearance: Appearance;
 }
 
+const HEX_OR_EMPTY = /^(#[0-9a-f]{6})?$/i;
+
 export function isAppearance(value: Appearance): boolean {
   return (
+    HEX_OR_EMPTY.test(value.backgroundColor) &&
+    HEX_OR_EMPTY.test(value.accentColor) &&
+    HEX_OR_EMPTY.test(value.focusColor) &&
     (value.themeMode === "dark" || value.themeMode === "light") &&
     Number.isFinite(value.backgroundDim) &&
     value.backgroundDim >= 0 &&

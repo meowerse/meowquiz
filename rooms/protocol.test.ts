@@ -1,0 +1,98 @@
+import { describe, expect, test } from "bun:test";
+import type { z } from "zod";
+import type { GameCommand } from "../src/core/commands";
+import type { AudienceQuiz, SessionView } from "../src/contracts/session";
+import { createDemoQuiz } from "../src/core/quiz";
+import { GameSession } from "../src/core/session";
+import { createSessionView } from "../src/sync/protocol";
+import {
+  audienceQuizSchema,
+  clientFrameSchema,
+  gameCommandSchema,
+  publicViewSchema,
+  viewerFrameSchema,
+  type PublicView,
+} from "./protocol";
+
+type Equal<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+// Compile-time: the Zod command schema and the TS command union describe the same type, and the
+// public view is the distributive Omit of SessionView. `tsc` fails here if either drifts.
+const commandsMatch: Equal<z.infer<typeof gameCommandSchema>, GameCommand> = true;
+const viewMatches: Equal<z.infer<typeof publicViewSchema>, PublicView> = true;
+const audienceMatches: Equal<z.infer<typeof audienceQuizSchema>, AudienceQuiz> = true;
+// A plain Omit collapses the reveal union and would let `answerText` vanish from the type.
+type Collapsed = Omit<SessionView, "quiz" | "seq">;
+const collapsed: Equal<Collapsed, PublicView> = false;
+
+function publicView(reveal: boolean): Record<string, unknown> {
+  const session = GameSession.create(createDemoQuiz(), ["A", "B"], "s");
+  session.openQuestion(0, 0);
+  if (reveal) session.revealAnswer();
+  const {
+    quiz: _quiz,
+    seq: _seq,
+    ...rest
+  } = createSessionView(session, 0, "dark") as unknown as Record<string, unknown>;
+  return rest;
+}
+
+describe("wire protocol", () => {
+  test("schema/type equivalence is checked at compile time", () => {
+    expect([commandsMatch, viewMatches, audienceMatches, collapsed]).toEqual([
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  test("the strict viewer schema accepts a real view and rejects every smuggled key", () => {
+    expect(publicViewSchema.safeParse(publicView(false)).success).toBe(true);
+    expect(publicViewSchema.safeParse(publicView(true)).success).toBe(true);
+    for (const key of ["answer", "notes", "correctIndex", "priv", "token"]) {
+      expect(publicViewSchema.safeParse({ ...publicView(false), [key]: "x" }).success).toBe(false);
+    }
+    // answerText only exists on the revealed variant
+    expect(publicViewSchema.safeParse({ ...publicView(false), answerText: "x" }).success).toBe(
+      false,
+    );
+    // a viewer frame never carries priv or operator
+    const frame = { t: "state", rev: 1, serverNow: 1, view: publicView(false) };
+    expect(viewerFrameSchema.safeParse(frame).success).toBe(true);
+    expect(viewerFrameSchema.safeParse({ ...frame, priv: {} }).success).toBe(false);
+    expect(viewerFrameSchema.safeParse({ t: "operator", epoch: 1, deviceId: null }).success).toBe(
+      false,
+    );
+  });
+
+  test("client frames are strict and validated", () => {
+    const id = crypto.randomUUID();
+    const ok = { t: "cmd", id, rev: 0, epoch: 1, c: { type: "reveal_answer" } };
+    expect(clientFrameSchema.safeParse(ok).success).toBe(true);
+    expect(clientFrameSchema.safeParse({ ...ok, extra: 1 }).success).toBe(false);
+    expect(clientFrameSchema.safeParse({ ...ok, id: "nope" }).success).toBe(false);
+    expect(
+      clientFrameSchema.safeParse({ ...ok, c: { type: "start_timer", seconds: 301 } }).success,
+    ).toBe(false);
+    expect(
+      clientFrameSchema.safeParse({ ...ok, c: { type: "adjust_score", team: 0, delta: 10001 } })
+        .success,
+    ).toBe(false);
+    expect(clientFrameSchema.safeParse({ t: "resume", rev: -1 }).success).toBe(false);
+    expect(clientFrameSchema.safeParse({ t: "nope" }).success).toBe(false);
+    const bad = {
+      type: "set_appearance",
+      appearance: {
+        themeMode: "dark",
+        backgroundDim: 0.5,
+        backgroundColor: "url(x)",
+        accentColor: "",
+        focusColor: "",
+        panelOpacity: 1,
+        presenterScale: 1,
+        reducedMotion: false,
+      },
+    };
+    expect(clientFrameSchema.safeParse({ ...ok, c: bad }).success).toBe(false);
+  });
+});
