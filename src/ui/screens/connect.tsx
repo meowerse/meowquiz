@@ -431,7 +431,10 @@ function Room({
         <p className="hint" data-testid="connect-expiry">
           {t("connect.expiry", {
             hours: 12,
-            when: fmtDate(stored.createdAt + DAY, { dateStyle: "short", timeStyle: "short" }),
+            when: fmtDate(priv?.roomExpiresAt ?? stored.createdAt + DAY, {
+              dateStyle: "short",
+              timeStyle: "short",
+            }),
           })}
         </p>
       </Card>

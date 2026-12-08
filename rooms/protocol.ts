@@ -250,6 +250,7 @@ export const privSchema = z.strictObject({
   session: sessionStateSchema,
   verdict: verdict.nullable(),
   canUndo: z.boolean(),
+  roomExpiresAt: z.number(),
   devices: z.array(
     z.strictObject({ deviceId: z.string(), label: z.string(), role, connected: z.boolean() }),
   ),

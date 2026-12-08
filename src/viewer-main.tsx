@@ -15,6 +15,8 @@ if (!container) throw new Error("root element missing");
 const fallback = document.documentElement.dataset.theme === "light" ? "light" : "dark";
 const storage = createStorage();
 const DISPLAY_KEY = "meowquiz:display";
+/** Must equal the window name `openViewer` (src/services/shell.ts) passes to `window.open`. */
+const PROJECTOR_WINDOW = "meowquiz-viewer";
 
 /**
  * `/viewer` is two things: the local projector (BroadcastChannel from the host window, the
@@ -24,11 +26,15 @@ const DISPLAY_KEY = "meowquiz:display";
 function route(): { connected: boolean; code: string | null } {
   const match = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash);
   if (match) history.replaceState(null, "", location.pathname + location.search);
+  // The host app opens the projector as a window named like this: it is ALWAYS the local one, a
+  // display paired earlier in the same browser must never replace it.
   let paired = false;
-  try {
-    paired = localStorage.getItem(DISPLAY_KEY) !== null;
-  } catch {
-    // storage blocked: only an explicit link or button can start connected mode
+  if (window.name !== PROJECTOR_WINDOW) {
+    try {
+      paired = localStorage.getItem(DISPLAY_KEY) !== null;
+    } catch {
+      // storage blocked: only an explicit link or button can start connected mode
+    }
   }
   return {
     connected: Boolean(match) || location.hash === "#connect" || paired,

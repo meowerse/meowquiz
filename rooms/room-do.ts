@@ -8,7 +8,7 @@ import {
   type RegistryOp,
   type Result,
 } from "./room-core";
-import { expireRoom, spend, tryClose, trySend, type Budget } from "./sockets";
+import { expireRoom, firstResume, spend, tryClose, trySend, type Budget } from "./sockets";
 import { metric } from "./metrics";
 import { TOKEN_PATTERN } from "./util";
 
@@ -19,17 +19,11 @@ interface Attachment {
   lastSeen: number;
   /** Viewer frame budget (fixed window). */
   b?: Budget;
+  /** This socket already announced itself with its first `resume` (presence pushed once). */
+  seen?: true;
 }
 
 const MAX_SOCKETS_PER_DEVICE = 3;
-
-function isResume(message: string): boolean {
-  try {
-    return (JSON.parse(message) as { t?: unknown }).t === "resume";
-  } catch {
-    return false;
-  }
-}
 
 /**
  * One Room Durable Object (`newUniqueId()`). No `setTimeout`/`setInterval` (they block
@@ -258,8 +252,11 @@ export class Room {
       }
     }
     this.apply(ws, outcome);
-    // A device (re)connecting changes who is online: tell the hosts, so their display list is live.
-    if (isResume(message)) this.pushPriv();
+    // Presence changes once per socket (its first resume): repeat resumes never rebuild host state.
+    if (firstResume(attachment, message)) {
+      ws.serializeAttachment({ ...(ws.deserializeAttachment() as Attachment), seen: true });
+      this.pushPriv();
+    }
     if (outcome.alarmAt !== undefined) await this.ctx.storage.setAlarm(outcome.alarmAt);
     if (outcome.registry?.some((op) => op.op === "closeRoom")) {
       await this.registry(outcome.registry.filter((op) => op.op === "closeRoom"));

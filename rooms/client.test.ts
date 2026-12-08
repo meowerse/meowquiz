@@ -186,6 +186,24 @@ describe("ViewerSession against real room frames", () => {
     expect(socket.frames().at(-1)).toEqual({ t: "resume", rev: 0 });
   });
 
+  test("schema drift cannot loop: resyncs stop after a few bad frames in a row", () => {
+    const { h, v, r, session } = setupViewer();
+    const socket = r.last();
+    socket.deliver(snapshotFor(h, v.deviceId));
+    const good = session.get().view;
+    const sent = socket.frames().length;
+    const tampered = JSON.parse(h.core.viewerState()) as {
+      rev: number;
+      view: Record<string, unknown>;
+    };
+    tampered.rev += 1;
+    tampered.view["answerText"] = "LEAK";
+    tampered.view["reveal"] = "yes";
+    for (let i = 0; i < 20; i += 1) socket.deliver(JSON.stringify(tampered));
+    expect(socket.frames().length - sent).toBe(3);
+    expect(session.get().view).toBe(good);
+  });
+
   test("an older state frame never regresses the screen", () => {
     const { h, v, r, session } = setupViewer();
     const socket = r.last();

@@ -222,3 +222,32 @@ test("offline standalone never touches the network and works without an account"
   await expect(page.getByTestId("board-grid")).toBeVisible();
   expect(calls).toEqual([]);
 });
+
+test("a display paired in this browser never replaces the local projector", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await signedInAs(ctx, "alice");
+  const phone = await ctx.newPage();
+  const tv = await ctx.newPage();
+  await createRoom(phone);
+  await joinDisplay(tv, await mintViewerCode(phone));
+  expect(await tv.evaluate(() => localStorage.getItem("meowquiz:display"))).not.toBeNull();
+  await tv.close();
+  await phone.close(); // only one tab may host
+
+  // Same browser, same storage: a plain local game and its Projector window.
+  const sockets: string[] = [];
+  ctx.on("websocket", (ws) => sockets.push(ws.url()));
+  const host = await ctx.newPage();
+  await startGame(host, { tile: "tile-0-1" });
+  const [projector] = await Promise.all([
+    host.waitForEvent("popup"),
+    host.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await projector.waitForLoadState();
+  await expect(projector.getByTestId("viewer-question")).toBeVisible();
+  await expect(projector.getByTestId("display-confirm")).toHaveCount(0);
+  expect(sockets).toEqual([]);
+  expect(await projector.evaluate(() => window.name)).toBe("meowquiz-viewer");
+
+  await ctx.close();
+});

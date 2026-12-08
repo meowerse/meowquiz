@@ -53,15 +53,8 @@ test("desktop CSP has no eval, no inline and no remote origin", () => {
 test("desktop CSP equals the web CSP, which e2e proves covers everything the app loads", () => {
   const expected = new Map(web);
   expected.delete("frame-ancestors"); // only meaningful as an HTTP header
-  // Desktop: no Meowerse Auth origin (host sign-in is browser-only), the room host is explicit
-  // because the app origin is tauri://localhost, not quiz.alxnko.dev.
-  expected.set("connect-src", [
-    "'self'",
-    "ipc:",
-    "http://ipc.localhost",
-    "https://quiz.alxnko.dev",
-    "wss://quiz.alxnko.dev",
-  ]);
+  // Desktop is offline-only: no room or Auth origins (connected mode is browser-only for now).
+  expected.set("connect-src", ["'self'", "ipc:", "http://ipc.localhost"]);
   expect(Object.fromEntries(desktop)).toEqual(Object.fromEntries(expected));
 });
 

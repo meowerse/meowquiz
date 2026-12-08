@@ -553,6 +553,8 @@ export class RoomCore {
       canUndo: game.session.canUndo(),
       devices,
       codes,
+      // The hard cap: idle expiry (12 h without a command) can only come earlier.
+      roomExpiresAt: this.room().created_at + LIMITS.hardMs,
     };
   }
 

@@ -14,6 +14,8 @@ export interface ViewerSnapshot {
   view: SessionView | null;
 }
 
+const MAX_RESYNC = 3;
+
 type Env = Pick<LinkOptions, "open" | "timers" | "random"> & {
   url: string;
   localNow?: () => number;
@@ -25,6 +27,7 @@ type Env = Pick<LinkOptions, "open" | "timers" | "random"> & {
  * only frames that validate. Errors never carry text from the server into the UI.
  */
 export class ViewerSession {
+  private badFrames = 0;
   private snapshot: ViewerSnapshot = { link: "connecting", ended: null, view: null };
   private quiz: AudienceQuiz | null = null;
   private quizRev: string | undefined;
@@ -110,11 +113,14 @@ export class ViewerSession {
     );
     // Invalid frame: keep what is on screen (never half-render), drop the link so it resyncs.
     if (!view) return this.resync();
+    this.badFrames = 0;
     this.rev = f["rev"];
     this.set({ view });
   }
 
   private resync(): void {
+    // Schema drift must not loop: after a few bad frames in a row keep the last good view and stop.
+    if ((this.badFrames += 1) > MAX_RESYNC) return;
     this.link.send({ t: "resume", rev: 0 });
   }
 }

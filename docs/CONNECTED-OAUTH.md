@@ -57,5 +57,17 @@ Without them "Connect displays" shows the offline-only notice.
 
 - Access tokens are stateless in the rooms Worker: a token revoked at Auth works for up to 15
   minutes. It only gates create, recover, co-host redeem and pairing claim.
-- Host sign-in is browser only; the Tauri app can run the display (viewer) side.
+- Connected mode (host and display) is browser only. The desktop app stays offline-only, so its
+  CSP has no room or Auth origins; running the display side in Tauri is a later change.
+- Cancelling the display-side confirm step does not remove the device the code created (a
+  viewer device cannot revoke itself: hash-only pairing leaves it no authenticated channel before
+  it attaches). It stays unattached and invisible to players; the host sees it in the displays list
+  and can revoke it, and it dies with the room.
 - Team names typed for a room are stored server-side (the quiz content is uploaded on purpose).
+
+## 5. Deviation from the contract (section 2.2)
+
+The command log is pruned by count AND age: rows beyond the newest 256 are deleted only when
+they are also older than one hour (`LIMITS.replayMs`). The contract said count only. The age
+floor keeps an idempotent retry of a command after a long outage replayable; the log stays small
+because the rate limits bound the commands per hour.
