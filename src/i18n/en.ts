@@ -92,7 +92,7 @@ export const en: Record<MsgKey, string> = {
   // --- unit
   "unit.zeroKb": "0 KB",
   "unit.kb": "{bytes} KB",
-  "unit.mb": "{toFixed} MB",
+  "unit.mb": "{value} MB",
   // --- ui
   "ui.presenterMode": "Presenter mode",
   "ui.decrease": "Decrease: {label}",
@@ -257,7 +257,7 @@ export const en: Record<MsgKey, string> = {
   "settings.themeLight": "Light",
   "settings.dropBackground": "Drop an image: PNG, JPEG or WebP",
   "settings.backgroundFailed": "Could not upload the background",
-  "settings.backupDone": "Backup: {files}, {toFixed} MB",
+  "settings.backupDone": "Backup: {files}, {value} MB",
   "settings.backupFailed": "Could not create the backup",
   "settings.backupMissing": "Backup not found",
   "settings.restoreFailed": "Could not restore the backup",

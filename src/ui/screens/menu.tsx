@@ -22,7 +22,12 @@ import {
   type MonitorInfo,
 } from "../../services/shell";
 import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
-import { formatBytes, loadStorageStats, type StorageStats } from "../../services/stats";
+import {
+  fmtMegabytes,
+  formatBytes,
+  loadStorageStats,
+  type StorageStats,
+} from "../../services/stats";
 import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
@@ -116,14 +121,16 @@ function Segmented<T extends string>({
   options,
   onChange,
   label,
+  testId = "theme-segmented",
 }: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (value: T) => void;
   label: string;
+  testId?: string;
 }) {
   return (
-    <div className="segmented" role="group" aria-label={label} data-testid="theme-segmented">
+    <div className="segmented" role="group" aria-label={label} data-testid={testId}>
       {options.map((option) => (
         <button
           type="button"
@@ -341,7 +348,7 @@ export function SettingsDialog({
         setMessage(
           t("settings.backupDone", {
             files: tn("plural.files", backup.files),
-            toFixed: (backup.size / 1024 / 1024).toFixed(1),
+            value: fmtMegabytes(backup.size / 1024 / 1024),
           }),
         );
       }
@@ -450,6 +457,7 @@ export function SettingsDialog({
                 options={languageOptions}
                 onChange={(value) => onChange({ ...settings, language: value })}
                 label={t("settings.language")}
+                testId="language-segmented"
               />
               <span className="field-hint">{t("settings.languageHint")}</span>
               <Switch

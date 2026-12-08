@@ -91,7 +91,7 @@ export const ru = {
   // --- unit
   "unit.zeroKb": "0 КБ",
   "unit.kb": "{bytes} КБ",
-  "unit.mb": "{toFixed} МБ",
+  "unit.mb": "{value} МБ",
   // --- ui
   "ui.presenterMode": "Режим показа",
   "ui.decrease": "Уменьшить: {label}",
@@ -256,7 +256,7 @@ export const ru = {
   "settings.themeLight": "Светлая",
   "settings.dropBackground": "Перетащите изображение: PNG, JPEG или WebP",
   "settings.backgroundFailed": "Не удалось загрузить фон",
-  "settings.backupDone": "Резервная копия: {files}, {toFixed} МБ",
+  "settings.backupDone": "Резервная копия: {files}, {value} МБ",
   "settings.backupFailed": "Не удалось создать копию",
   "settings.backupMissing": "Копия не найдена",
   "settings.restoreFailed": "Не удалось восстановить копию",

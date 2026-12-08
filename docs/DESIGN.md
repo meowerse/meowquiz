@@ -8,7 +8,7 @@ into `src/styles/tokens.gen.css`; components never invent colours.
 ## 1. Product shape
 
 - One host on a laptop, one audience screen (projector/TV).
-- Russian UI. Identifiers and docs in English.
+- Russian and English UI (`src/i18n`, autodetected, override in Settings). Identifiers and docs in English.
 - The audience screen is a **stage**: it never shows controls, answer hints or
   host-only state.
 - The host screen is a **cockpit**: dense, readable at arm's length, always one

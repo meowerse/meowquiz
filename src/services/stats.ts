@@ -1,5 +1,5 @@
 import { DATA_LAYOUT, type StorageAdapter, type StorageMeasure } from "../contracts/storage";
-import { t } from "../i18n";
+import { fmtNumber, t } from "../i18n";
 
 export interface StorageStats {
   quizzes: StorageMeasure;
@@ -25,10 +25,16 @@ export async function loadStorageStats(storage: StorageAdapter): Promise<Storage
   };
 }
 
-/** Compact Russian size label for the settings panel. */
+/** Megabytes with the locale decimal separator: whole above 10, one decimal below. */
+export function fmtMegabytes(megabytes: number): string {
+  const digits = megabytes >= 10 ? 0 : 1;
+  return fmtNumber(megabytes, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+/** Compact size label (KB / MB) in the current language. */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return t("unit.zeroKb");
   if (bytes < 1024 * 1024) return t("unit.kb", { bytes: Math.max(1, Math.round(bytes / 1024)) });
   const megabytes = bytes / (1024 * 1024);
-  return t("unit.mb", { toFixed: megabytes >= 10 ? Math.round(megabytes) : megabytes.toFixed(1) });
+  return t("unit.mb", { value: fmtMegabytes(megabytes) });
 }
