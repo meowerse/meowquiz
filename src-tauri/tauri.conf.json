@@ -30,7 +30,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "shortDescription": "Викторина для команд",
-    "longDescription": "MeowQuiz — викторина для 2–5 команд с отдельным экраном зрителей."
+    "shortDescription": "Team quiz / Викторина для команд",
+    "longDescription": "MeowQuiz: a team quiz for 2–5 teams with a separate audience screen. / MeowQuiz — викторина для 2–5 команд с отдельным экраном зрителей."
   }
 }

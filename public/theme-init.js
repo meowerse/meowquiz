@@ -4,6 +4,23 @@
   function isHex(value) {
     return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
   }
+  // Language before first paint: saved preference, else the first browser language.
+  try {
+    const pref = localStorage.getItem("meowquiz:language-pref");
+    const first = (
+      (navigator.languages && navigator.languages[0]) ||
+      navigator.language ||
+      ""
+    ).toLowerCase();
+    root.lang =
+      pref === "ru" || pref === "en"
+        ? pref
+        : first === "ru" || first.indexOf("ru-") === 0
+          ? "ru"
+          : "en";
+  } catch {
+    // keep the document default
+  }
   try {
     const stored = localStorage.getItem("meowquiz:theme");
     const mode =

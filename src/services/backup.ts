@@ -1,6 +1,10 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { clearMediaCache } from "./media";
+import { t } from "../i18n";
+
+/** Thrown by our own size guards inside the unzip filter; passed through, not re-wrapped. */
+class LimitError extends Error {}
 
 /**
  * Portable full-data backup: every quiz, every referenced image, the stage
@@ -116,7 +120,7 @@ export async function exportBackup(storage: StorageAdapter): Promise<BackupResul
     created_at: new Date().toISOString(),
     files: [...files.keys()].toSorted(),
   };
-  if (files.size > MAX_ENTRIES) throw new Error("Слишком много файлов для одной копии");
+  if (files.size > MAX_ENTRIES) throw new Error(t("err.backupTooManyFiles"));
   const entries: Zippable = {
     "backup.json": [strToU8(JSON.stringify(manifest, null, 2)), { level: 6 }],
   };
@@ -126,7 +130,7 @@ export async function exportBackup(storage: StorageAdapter): Promise<BackupResul
     // Images are already compressed; deflating them wastes CPU for no gain.
     entries[path] = [bytes, { level: /\.(png|jpe?g|webp)$/i.test(path) ? 0 : 6 }];
   }
-  if (size > MAX_BACKUP) throw new Error("Слишком много данных для одной копии");
+  if (size > MAX_BACKUP) throw new Error(t("err.backupTooMuchData"));
   const archive = zipSync(entries, { level: 6 });
   const stamp = new Date().toISOString().slice(0, 10);
   return {
@@ -142,15 +146,15 @@ function parseManifest(bytes: Uint8Array): BackupManifest {
   try {
     raw = JSON.parse(strFromU8(bytes));
   } catch {
-    throw new Error("backup.json повреждён");
+    throw new Error(t("err.backupCorrupt"));
   }
-  if (typeof raw !== "object" || raw === null) throw new Error("backup.json повреждён");
+  if (typeof raw !== "object" || raw === null) throw new Error(t("err.backupCorrupt"));
   const manifest = raw as Partial<BackupManifest>;
   if (manifest.format !== BACKUP_FORMAT || manifest.format_version !== BACKUP_VERSION) {
-    throw new Error("Это не совместимая резервная копия MeowQuiz");
+    throw new Error(t("err.backupIncompatible"));
   }
   if (!Array.isArray(manifest.files) || !manifest.files.every((file) => typeof file === "string")) {
-    throw new Error("В backup.json повреждён список файлов");
+    throw new Error(t("err.backupFileListCorrupt"));
   }
   return manifest as BackupManifest;
 }
@@ -172,7 +176,7 @@ export async function restoreBackup(
   archive: Uint8Array,
 ): Promise<RestoreResult> {
   if (archive.byteLength === 0 || archive.byteLength > MAX_BACKUP) {
-    throw new Error("Архив пустой или слишком большой");
+    throw new Error(t("err.archiveEmptyOrHuge"));
   }
   let files: Record<string, Uint8Array>;
   let seen = 0;
@@ -184,34 +188,34 @@ export async function restoreBackup(
       filter: (file) => {
         count += 1;
         seen += file.originalSize;
-        if (count > MAX_ENTRIES) throw new Error("В архиве слишком много файлов");
+        if (count > MAX_ENTRIES) throw new LimitError(t("err.archiveTooManyFiles"));
         if (file.originalSize > MAX_BACKUP || seen > MAX_BACKUP) {
-          throw new Error("Архив слишком большой после распаковки");
+          throw new LimitError(t("err.archiveHugeUnpacked"));
         }
         return true;
       },
     });
   } catch (error) {
-    if (error instanceof Error && /Архив|архиве/.test(error.message)) throw error;
-    throw new Error("Не удалось прочитать ZIP-архив", { cause: error });
+    if (error instanceof LimitError) throw error;
+    throw new Error(t("err.zipUnreadable"), { cause: error });
   }
   const names = Object.keys(files);
-  if (names.length > MAX_ENTRIES) throw new Error("В архиве слишком много файлов");
+  if (names.length > MAX_ENTRIES) throw new Error(t("err.archiveTooManyFiles"));
 
   const manifestBytes = files["backup.json"];
-  if (!manifestBytes) throw new Error("В архиве нет backup.json");
+  if (!manifestBytes) throw new Error(t("err.archiveNoBackupJson"));
   const manifest = parseManifest(manifestBytes);
   const declared = new Set(manifest.files);
-  if (manifest.files.length > MAX_ENTRIES) throw new Error("В копии слишком много файлов");
+  if (manifest.files.length > MAX_ENTRIES) throw new Error(t("err.backupTooManyEntries"));
   const exact = new Set<string>();
   const lowered = new Set<string>();
   for (const name of manifest.files) {
-    if (exact.has(name)) throw new Error(`Повторяющийся файл: ${name}`);
+    if (exact.has(name)) throw new Error(t("err.fileDuplicate", { name }));
     exact.add(name);
     const key = name.toLowerCase();
     // Cross-platform restore: two names differing only by case would silently
     // collapse into one file on Windows/macOS.
-    if (lowered.has(key)) throw new Error(`Пути различаются только регистром: ${name}`);
+    if (lowered.has(key)) throw new Error(t("err.pathsDifferByCase", { name }));
     lowered.add(key);
   }
 
@@ -219,21 +223,21 @@ export async function restoreBackup(
   // corrupt archive can never leave a partially restored library.
   for (const name of names) {
     if (name === "backup.json" || name.endsWith("/")) continue;
-    if (!declared.has(name)) throw new Error(`Лишний файл в архиве: ${name}`);
-    if (!isAllowedPath(name)) throw new Error(`Недопустимый путь в архиве: ${name}`);
+    if (!declared.has(name)) throw new Error(t("err.archiveExtraFile", { name }));
+    if (!isAllowedPath(name)) throw new Error(t("err.archiveBadPath", { name }));
     const bytes = files[name];
-    if (!bytes) throw new Error(`Файл не распакован: ${name}`);
+    if (!bytes) throw new Error(t("err.fileNotUnpacked", { name }));
   }
   for (const name of manifest.files) {
-    if (name === "backup.json") throw new Error("backup.json не может быть в списке файлов");
-    if (!isAllowedPath(name)) throw new Error(`Недопустимый путь в архиве: ${name}`);
-    if (!files[name]) throw new Error(`В архиве нет файла ${name}`);
+    if (name === "backup.json") throw new Error(t("err.backupJsonListed"));
+    if (!isAllowedPath(name)) throw new Error(t("err.archiveBadPath", { name }));
+    if (!files[name]) throw new Error(t("err.archiveMissingFile", { name }));
   }
 
   let quizzes = 0;
   for (const name of manifest.files) {
     const bytes = files[name];
-    if (!bytes) throw new Error(`В архиве нет файла ${name}`);
+    if (!bytes) throw new Error(t("err.archiveMissingFile", { name }));
     await storage.writeBytesAtomic(name, bytes);
     if (name.startsWith(`${DATA_LAYOUT.quizzes}/`) && name.endsWith(".json")) quizzes += 1;
   }

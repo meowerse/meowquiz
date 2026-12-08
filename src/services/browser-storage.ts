@@ -4,6 +4,7 @@ import {
   type StorageInfo,
   type StorageMeasure,
 } from "../contracts/storage";
+import { t } from "../i18n";
 
 /**
  * Browser persistence on IndexedDB. Same-origin, async, and large enough for
@@ -18,15 +19,15 @@ type Entry = { kind: "text"; text: string } | { kind: "bytes"; bytes: ArrayBuffe
 function request<T>(source: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     source.addEventListener("success", () => resolve(source.result));
-    source.addEventListener("error", () => reject(source.error ?? new Error("ошибка IndexedDB")));
+    source.addEventListener("error", () => reject(source.error ?? new Error(t("err.idbError"))));
   });
 }
 
 function completed(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.addEventListener("complete", () => resolve());
-    tx.addEventListener("error", () => reject(tx.error ?? new Error("ошибка IndexedDB")));
-    tx.addEventListener("abort", () => reject(tx.error ?? new Error("транзакция прервана")));
+    tx.addEventListener("error", () => reject(tx.error ?? new Error(t("err.idbError"))));
+    tx.addEventListener("abort", () => reject(tx.error ?? new Error(t("err.idbAborted"))));
   });
 }
 
@@ -41,7 +42,7 @@ export class BrowserStorage implements StorageAdapter {
       });
       source.addEventListener("success", () => resolve(source.result));
       source.addEventListener("error", () =>
-        reject(source.error ?? new Error("не удалось открыть IndexedDB")),
+        reject(source.error ?? new Error(t("err.idbOpenFailed"))),
       );
     });
     return this.db;
@@ -59,7 +60,7 @@ export class BrowserStorage implements StorageAdapter {
   }
 
   async info(): Promise<StorageInfo> {
-    return { root: "Браузерное хранилище (IndexedDB)", portable: false, fallback: true };
+    return { root: t("storage.browserRoot"), portable: false, fallback: true };
   }
 
   async readText(path: string): Promise<string | null> {

@@ -38,6 +38,8 @@ import { TeamSetup } from "./screens/team-setup";
 import { VerdictView } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
 import { ServicesProvider } from "./services-context";
+import { getLanguage, setLanguagePref, t } from "../i18n";
+import { useLanguage } from "../i18n/react";
 
 // The editor is only reached by explicit navigation (screen === "editor"), so it loads on demand.
 const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.Editor })));
@@ -69,21 +71,22 @@ function writePresenter(on: boolean): void {
 }
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "Не удалось выполнить действие";
+  return error instanceof Error ? error.message : t("op.actionFailed");
 }
 
 type NoticeState = { message: string; tone: "info" | "success" | "danger" } | null;
 
 /** Only the tab holding the host lock may host, publish or persist. */
 export function OperatorApp({ storage }: { storage: StorageAdapter }) {
+  useLanguage();
   const lock = useHostLock();
   if (lock === "held") return <HostApp storage={storage} />;
   if (lock === "pending") return null;
   return (
     <main className="app app-loading" data-testid="host-other-tab">
       <BrandMark size={34} />
-      <span className="brand-name">Уже открыто в другой вкладке</span>
-      <p>Закройте эту вкладку или другую: игру ведёт только одна.</p>
+      <span className="brand-name">{t("op.openElsewhere")}</span>
+      <p>{t("op.openElsewhereHint")}</p>
     </main>
   );
 }
@@ -97,6 +100,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     globalThis.addEventListener("pageshow", onShow);
     return () => globalThis.removeEventListener("pageshow", onShow);
   }, []);
+  const language = useLanguage();
   const [library] = useState(() => new QuizLibrary(storage));
   const [ready, setReady] = useState(false);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
@@ -149,7 +153,11 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
         // means the built-in demo is not created at all.
         const godot = await importGodotUserData();
         const migration = await migrateLegacyData(storage);
-        const [list, workspace] = await Promise.all([library.ensureDemo(), loadWorkspace(storage)]);
+        // Settings first: the saved language decides which demo set is seeded.
+        const workspace = await loadWorkspace(storage);
+        if (!active) return;
+        setLanguagePref(workspace.settings.language);
+        const list = await library.ensureDemo();
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);
@@ -157,11 +165,11 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
         const totalImported = migration.imported.length + (godot?.quizzes ?? 0);
         if (totalImported > 0) {
           setNotice({
-            message: `Импортировано из старой версии: ${totalImported}`,
+            message: t("op.legacyImported", { totalImported }),
             tone: "success",
           });
         } else if (migration.settings || godot?.settings) {
-          setNotice({ message: "Старые настройки обновлены", tone: "info" });
+          setNotice({ message: t("op.legacySettings"), tone: "info" });
         }
         setSelectedId((current) => {
           if (current) return current;
@@ -193,6 +201,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
         panelOpacity: settings.panelOpacity,
         presenterScale: settings.presenterScale,
         reducedMotion: settings.reducedMotion,
+        language: getLanguage(),
       },
       verdict,
     );
@@ -209,6 +218,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     settings.panelOpacity,
     settings.presenterScale,
     settings.reducedMotion,
+    language,
     ready,
   ]);
 
@@ -377,6 +387,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   }, [verdict]);
 
   const updateSettings = (next: Settings): void => {
+    if (next.language !== settingsRef.current.language) setLanguagePref(next.language);
     setSettings(next);
     void saveSettings(storage, next).catch((error: unknown) =>
       setNotice({ message: messageOf(error), tone: "danger" }),
@@ -408,6 +419,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   /** Re-reads everything after a backup restore (or a manual data change). */
   const reloadWorkspace = async (): Promise<void> => {
     const [workspace, list] = await Promise.all([loadWorkspace(storage), library.list()]);
+    setLanguagePref(workspace.settings.language);
     setSettings(workspace.settings);
     setSavedSession(workspace.session);
     setQuizzes(list);
@@ -416,19 +428,19 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     );
     // Do not bump here: a live session must not immediately overwrite the
     // restored session.json before the host restarts.
-    setNotice({ message: "Данные восстановлены", tone: "success" });
+    setNotice({ message: t("op.dataRestored"), tone: "success" });
   };
 
   const startGame = async (): Promise<void> => {
     const summary = quizzes.find((quiz) => quiz.id === selectedId);
     if (!summary?.playable) {
-      setNotice({ message: "Завершите набор в редакторе перед запуском", tone: "danger" });
+      setNotice({ message: t("op.finishQuizFirst"), tone: "danger" });
       return;
     }
     try {
       const quiz = await library.load(selectedId);
       if (!quiz) {
-        setNotice({ message: "Набор не найден", tone: "danger" });
+        setNotice({ message: t("err.quizNotFound"), tone: "danger" });
         return;
       }
       setPendingQuiz(quiz);

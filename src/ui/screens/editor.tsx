@@ -10,9 +10,10 @@ import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
 import { insertTokenAt, moveItem, replaceOption } from "../editor-helpers";
 import { useServices } from "../services-context";
+import { t } from "../../i18n";
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "Не удалось выполнить действие";
+  return error instanceof Error ? error.message : t("op.actionFailed");
 }
 
 function fieldKey(
@@ -168,7 +169,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       setPreviousId(saved.id);
       setMediaId(saved.id);
       setDirty(false);
-      setNotice({ message: "Набор сохранён", tone: "success" });
+      setNotice({ message: t("editor.saved"), tone: "success" });
       await refresh();
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
@@ -197,14 +198,14 @@ export function Editor({ onClose }: { onClose: () => void }) {
     setMediaId(`draft-${newSessionId()}`);
     setActiveTheme(0);
     setDirty(true);
-    setNotice({ message: "Новый черновик — заполните вопросы и сохраните", tone: "info" });
+    setNotice({ message: t("editor.newDraft"), tone: "info" });
   };
 
   const newQuiz = (): void => {
     if (dirty) {
       setConfirm({
-        title: "Создать новый набор?",
-        message: "Несохранённые изменения будут потеряны.",
+        title: t("editor.newConfirmTitle"),
+        message: t("editor.unsavedLost"),
         run: runNewQuiz,
       });
     } else {
@@ -216,8 +217,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!previousId) return;
     const id = previousId;
     setConfirm({
-      title: "Удалить набор?",
-      message: `«${draft?.title ?? id}» будет удалён. Это нельзя отменить.`,
+      title: t("editor.deleteTitle"),
+      message: t("editor.deleteBody", { id: draft?.title ?? id }),
       run: () => {
         void library
           .remove(id)
@@ -226,7 +227,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             setPreviousId("");
             setMediaId("");
             setDirty(false);
-            setNotice({ message: "Набор удалён", tone: "info" });
+            setNotice({ message: t("editor.deleted"), tone: "info" });
             const list = await refresh();
             const first = list[0];
             if (first) await openQuiz(first.id);
@@ -245,14 +246,14 @@ export function Editor({ onClose }: { onClose: () => void }) {
         .then(async (id) => {
           await refresh();
           await openQuiz(id);
-          setNotice({ message: "Копия создана", tone: "success" });
+          setNotice({ message: t("editor.copied"), tone: "success" });
         })
         .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
     };
     if (dirty) {
       setConfirm({
-        title: "Дублировать сохранённую версию?",
-        message: "Несохранённые изменения текущего набора будут потеряны.",
+        title: t("editor.duplicateTitle"),
+        message: t("editor.duplicateBody"),
         run,
       });
     } else {
@@ -266,10 +267,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
       const bundle = await exportQuizBundle(storage, draft, previousId || mediaId);
       if (isTauri()) {
         const path = await saveExportFile(bundle.bytes, bundle.filename);
-        setNotice({ message: `Набор сохранён: ${path ?? bundle.filename}`, tone: "success" });
+        setNotice({
+          message: t("editor.exportedFile", { filename: path ?? bundle.filename }),
+          tone: "success",
+        });
       } else {
         downloadBytes(bundle.bytes, bundle.filename);
-        setNotice({ message: "Набор экспортирован в .justquiz", tone: "success" });
+        setNotice({ message: t("editor.exported"), tone: "success" });
       }
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
@@ -284,30 +288,31 @@ export function Editor({ onClose }: { onClose: () => void }) {
       try {
         const isJson = file.name.toLowerCase().endsWith(".json");
         if (file.size === 0 || file.size > (isJson ? MAX_LEGACY_FILE : MAX_ARCHIVE)) {
-          throw new Error(
-            isJson ? "Файл набора пустой или больше 8 МБ" : "Файл набора пустой или больше 64 МБ",
-          );
+          throw new Error(isJson ? t("editor.fileEmpty8") : t("editor.fileEmpty64"));
         }
         if (isJson) {
           const imported = await importLegacyQuiz(library, await file.text(), file.name);
           await refresh();
           await openQuiz(imported.id);
-          setNotice({ message: `Импортирован «${imported.title}»`, tone: "success" });
+          setNotice({ message: t("editor.imported", { title: imported.title }), tone: "success" });
           return;
         }
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = await importQuizBundle(storage, library, bytes);
         await refresh();
         await openQuiz(imported.id);
-        setNotice({ message: `Импортирован «${imported.quiz.title}»`, tone: "success" });
+        setNotice({
+          message: t("editor.imported", { title: imported.quiz.title }),
+          tone: "success",
+        });
       } catch (error) {
         setNotice({ message: messageOf(error), tone: "danger" });
       }
     };
     if (dirty) {
       setConfirm({
-        title: "Импортировать набор?",
-        message: "Несохранённые изменения будут потеряны.",
+        title: t("editor.importTitle"),
+        message: t("editor.unsavedLost"),
         run: () => void run(),
       });
     } else {
@@ -364,7 +369,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
         }
         return question;
       });
-      setNotice({ message: "Изображение добавлено", tone: "success" });
+      setNotice({ message: t("editor.imageAdded"), tone: "success" });
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
@@ -385,13 +390,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
     const file = event.dataTransfer.files?.[0];
     if (!file || !draft) return;
     if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
-      setNotice({ message: "Перетащите изображение PNG, JPEG или WebP", tone: "info" });
+      setNotice({ message: t("editor.dropImage"), tone: "info" });
       return;
     }
     const remembered = lastTarget.current;
     if (!remembered) {
       setNotice({
-        message: "Сначала щёлкните в поле вопроса, ответа или варианта, затем перетащите картинку",
+        message: t("editor.clickFieldFirst"),
         tone: "info",
       });
       return;
@@ -409,7 +414,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       (remembered.field !== "answer" || targetQuestion.type === "text");
     if (!valid) {
       lastTarget.current = null;
-      setNotice({ message: "Поле изменилось — щёлкните в него ещё раз", tone: "info" });
+      setNotice({ message: t("editor.fieldChanged"), tone: "info" });
       return;
     }
     await insertImageFile(file, withCaret(remembered));
@@ -443,8 +448,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
           onClick={() => {
             if (dirty) {
               setConfirm({
-                title: "Выйти без сохранения?",
-                message: "Несохранённые изменения будут потеряны.",
+                title: t("editor.leaveTitle"),
+                message: t("editor.unsavedLost"),
                 run: onClose,
               });
             } else {
@@ -452,13 +457,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
             }
           }}
         >
-          Меню
+          {t("board.menu")}
         </Button>
         <div className="toolbar-title-group">
-          <span className="toolbar-title">Редактор</span>
+          <span className="toolbar-title">{t("editor.title")}</span>
           {draft ? (
             <span className={`badge ${isPlayable(draft) ? "badge-ok" : "badge-warn"}`}>
-              {isPlayable(draft) ? "Готов к игре" : "Черновик"}
+              {isPlayable(draft) ? t("editor.ready") : t("editor.draft")}
             </span>
           ) : null}
         </div>
@@ -470,7 +475,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             disabled={!draft || saving}
             data-testid="editor-save"
           >
-            Сохранить
+            {t("editor.save")}
           </Button>
         </div>
       </header>
@@ -485,15 +490,15 @@ export function Editor({ onClose }: { onClose: () => void }) {
       ) : null}
 
       <div className="editor-grid">
-        <aside className="editor-sidebar" aria-label="Наборы">
+        <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
           <div className="search-row">
             <input
               className="input"
               type="search"
-              placeholder="Поиск набора"
+              placeholder={t("editor.search")}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              aria-label="Поиск набора"
+              aria-label={t("editor.search")}
             />
           </div>
           <ul className="quiz-list" data-testid="editor-list">
@@ -505,8 +510,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   onClick={() => {
                     if (dirty && summary.id !== previousId) {
                       setConfirm({
-                        title: "Открыть другой набор?",
-                        message: "Несохранённые изменения будут потеряны.",
+                        title: t("editor.openOtherTitle"),
+                        message: t("editor.unsavedLost"),
                         run: () => void openQuiz(summary.id),
                       });
                     } else {
@@ -517,7 +522,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   <span className="quiz-list-title">{summary.title}</span>
                   <span className="quiz-list-meta">
                     {summary.summary}
-                    {summary.playable ? "" : " · черновик"}
+                    {summary.playable ? "" : t("editor.draftSuffix")}
                   </span>
                 </button>
               </li>
@@ -525,42 +530,42 @@ export function Editor({ onClose }: { onClose: () => void }) {
           </ul>
           <div className="editor-sidebar-actions">
             <Button variant="secondary" icon="plus" onClick={newQuiz} data-testid="editor-new">
-              Новый
+              {t("editor.new")}
             </Button>
             <Button
               variant="ghost"
               icon="copy"
-              aria-label="Дублировать набор"
+              aria-label={t("editor.duplicateQuiz")}
               onClick={duplicate}
               disabled={!previousId}
             >
-              Дублировать
+              {t("editor.duplicate")}
             </Button>
             <Button
               variant="ghost"
               icon="trash"
-              aria-label="Удалить набор"
+              aria-label={t("editor.deleteQuiz")}
               onClick={removeQuiz}
               disabled={!previousId}
             >
-              Удалить
+              {t("ui.delete")}
             </Button>
             <Button
               variant="ghost"
               icon="upload"
-              aria-label="Импортировать набор (.justquiz или старый .json)"
+              aria-label={t("editor.importLabel")}
               onClick={() => bundleInput.current?.click()}
             >
-              Импортировать
+              {t("editor.import")}
             </Button>
             <Button
               variant="ghost"
               icon="download"
-              aria-label="Экспортировать .justquiz"
+              aria-label={t("editor.exportLabel")}
               onClick={() => void exportBundle()}
               disabled={!draft}
             >
-              Экспортировать
+              {t("editor.export")}
             </Button>
           </div>
         </aside>
@@ -569,22 +574,24 @@ export function Editor({ onClose }: { onClose: () => void }) {
           {draft && theme ? (
             <>
               <Card className="editor-title-card">
-                <Eyebrow>Название набора</Eyebrow>
+                <Eyebrow>{t("editor.quizTitle")}</Eyebrow>
                 <input
                   className="input editor-title"
                   value={draft.title}
                   onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
-                  aria-label="Название набора"
+                  aria-label={t("editor.quizTitle")}
                   data-testid="editor-title"
                 />
                 <p className="hint">
                   {summaryText(draft)}
-                  {errors.length > 0 ? ` · ошибок: ${errors.length}` : ""}
+                  {errors.length > 0
+                    ? t("editor.errorsSuffix", { errorsLength: errors.length })
+                    : ""}
                 </p>
               </Card>
 
               <div className="theme-tabs">
-                <div className="theme-tablist" role="tablist" aria-label="Темы">
+                <div className="theme-tablist" role="tablist" aria-label={t("editor.themes")}>
                   {draft.themes.map((item, index) => (
                     <button
                       key={index}
@@ -594,19 +601,19 @@ export function Editor({ onClose }: { onClose: () => void }) {
                       className={`theme-tab ${index === activeTheme ? "is-active" : ""}`.trim()}
                       onClick={() => setActiveTheme(index)}
                     >
-                      {item.name || `Тема ${index + 1}`}
+                      {item.name || t("editor.themeTab", { index: index + 1 })}
                     </button>
                   ))}
                 </div>
                 <IconButton
                   name="plus"
-                  label="Добавить тему"
+                  label={t("editor.addTheme")}
                   disabled={draft.themes.length >= 10}
                   onClick={() => {
                     const themes = [
                       ...draft.themes,
                       {
-                        name: `Тема ${draft.themes.length + 1}`,
+                        name: t("editor.newThemeName", { themesLength: draft.themes.length + 1 }),
                         questions: Array.from({ length: 5 }, (): Question => ({
                           type: "text",
                           text: "",
@@ -632,7 +639,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                       ),
                     })
                   }
-                  aria-label="Название темы"
+                  aria-label={t("editor.themeName")}
                   data-testid="editor-theme-name"
                 />
                 <Button
@@ -646,7 +653,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                     setActiveTheme(Math.max(0, activeTheme - 1));
                   }}
                 >
-                  Влево
+                  {t("editor.moveLeft")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -659,7 +666,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                     setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
                   }}
                 >
-                  Вправо
+                  {t("editor.moveRight")}
                 </Button>
                 <Button
                   variant="danger"
@@ -667,8 +674,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   disabled={draft.themes.length <= 1}
                   onClick={() =>
                     setConfirm({
-                      title: "Удалить тему?",
-                      message: `Тема «${theme.name}» и все её вопросы будут удалены.`,
+                      title: t("editor.deleteThemeTitle"),
+                      message: t("editor.deleteThemeBody", { name: theme.name }),
                       run: () => {
                         updateDraft({
                           ...draft,
@@ -679,19 +686,28 @@ export function Editor({ onClose }: { onClose: () => void }) {
                     })
                   }
                 >
-                  Удалить тему
+                  {t("editor.deleteTheme")}
                 </Button>
               </Card>
 
               <div className="question-list">
                 {theme.questions.map((question, questionIndex) => {
-                  const label = `Тема ${activeTheme + 1}, вопрос ${questionIndex + 1}`;
+                  const label = t("editor.questionLabel", {
+                    activeTheme: activeTheme + 1,
+                    questionIndex: questionIndex + 1,
+                  });
                   return (
                     <Card key={questionIndex} className="editor-question">
                       <div className="editor-question-head">
                         <span className="question-number tabular">{questionIndex + 1}</span>
-                        <span className="value-chip tabular">{(questionIndex + 1) * 100} б.</span>
-                        <div className="type-toggle" role="group" aria-label={`Тип: ${label}`}>
+                        <span className="value-chip tabular">
+                          {t("ui.pointsShort", { value: (questionIndex + 1) * 100 })}
+                        </span>
+                        <div
+                          className="type-toggle"
+                          role="group"
+                          aria-label={t("editor.typeLabel", { label })}
+                        >
                           <button
                             type="button"
                             className={`type-option ${question.type === "text" ? "is-active" : ""}`.trim()}
@@ -704,7 +720,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               )
                             }
                           >
-                            Текст
+                            {t("editor.typeText")}
                           </button>
                           <button
                             type="button"
@@ -723,13 +739,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               )
                             }
                           >
-                            Выбор
+                            {t("editor.typeChoice")}
                           </button>
                         </div>
                         <div className="editor-question-tools">
                           <IconButton
                             name="chevronUp"
-                            label="Выше"
+                            label={t("editor.moveUp")}
                             disabled={questionIndex === 0}
                             onClick={() => {
                               lastTarget.current = null;
@@ -749,7 +765,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                           />
                           <IconButton
                             name="chevronDown"
-                            label="Ниже"
+                            label={t("editor.moveDown")}
                             disabled={questionIndex >= theme.questions.length - 1}
                             onClick={() => {
                               lastTarget.current = null;
@@ -769,12 +785,14 @@ export function Editor({ onClose }: { onClose: () => void }) {
                           />
                           <IconButton
                             name="trash"
-                            label={`Удалить вопрос ${questionIndex + 1}`}
+                            label={t("editor.deleteQuestionN", {
+                              questionIndex: questionIndex + 1,
+                            })}
                             disabled={theme.questions.length <= 1}
                             onClick={() =>
                               setConfirm({
-                                title: "Удалить вопрос?",
-                                message: `${label} будет удалён.`,
+                                title: t("editor.deleteQuestionTitle"),
+                                message: t("editor.deleteQuestionBody", { label }),
                                 run: () => {
                                   lastTarget.current = null;
                                   updateDraft({
@@ -798,7 +816,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                       </div>
 
                       <label className="field">
-                        <span className="field-label">Вопрос</span>
+                        <span className="field-label">{t("editor.question")}</span>
                         <textarea
                           className="input textarea"
                           rows={question.type === "text" ? 3 : 2}
@@ -817,7 +835,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         />
                       </label>
                       {question.text.includes("[[img:") ? (
-                        <div className="editor-preview" aria-label="Предпросмотр вопроса">
+                        <div className="editor-preview" aria-label={t("editor.questionPreview")}>
                           <RichText
                             text={question.text}
                             storage={storage}
@@ -841,9 +859,13 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             fileInput.current?.click();
                           }}
                         >
-                          Добавить изображение
+                          {t("editor.addImage")}
                         </Button>
-                        <div className="size-toggle" role="group" aria-label="Размер изображения">
+                        <div
+                          className="size-toggle"
+                          role="group"
+                          aria-label={t("editor.imageSize")}
+                        >
                           {(["s", "m", "l"] as const).map((size) => (
                             <button
                               key={size}
@@ -852,10 +874,10 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               aria-pressed={imageSize === size}
                               title={
                                 size === "s"
-                                  ? "Маленькое, по строке"
+                                  ? t("editor.sizeSmall")
                                   : size === "m"
-                                    ? "Среднее"
-                                    : "Большое"
+                                    ? t("editor.sizeMedium")
+                                    : t("editor.sizeLarge")
                               }
                               onClick={() => setImageSize(size)}
                             >
@@ -867,11 +889,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
                       {question.type === "text" ? (
                         <div className="field">
-                          <span className="field-label">Ответ</span>
+                          <span className="field-label">{t("editor.answer")}</span>
                           <div className="answer-row">
                             <input
                               className="input"
-                              aria-label={`Ответ ${questionIndex + 1}`}
+                              aria-label={t("editor.answerN", { questionIndex: questionIndex + 1 })}
                               value={question.answer}
                               onChange={(event) =>
                                 updateQuestion(activeTheme, questionIndex, (current) =>
@@ -888,7 +910,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             />
                             <IconButton
                               name="image"
-                              label={`Картинка в ответ ${questionIndex + 1}`}
+                              label={t("editor.answerImageN", { questionIndex: questionIndex + 1 })}
                               onClick={() => {
                                 setPendingImage(
                                   withCaret({
@@ -902,7 +924,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             />
                           </div>
                           {question.answer.includes("[[img:") ? (
-                            <div className="editor-preview" aria-label="Предпросмотр ответа">
+                            <div className="editor-preview" aria-label={t("editor.answerPreview")}>
                               <RichText
                                 text={question.answer}
                                 storage={storage}
@@ -914,7 +936,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         </div>
                       ) : (
                         <fieldset className="options-editor">
-                          <legend className="field-label">Варианты</legend>
+                          <legend className="field-label">{t("editor.options")}</legend>
                           {question.options.map((option, optionIndex) => (
                             <div className="option-editor" key={optionIndex}>
                               <div className="option-editor-row">
@@ -929,12 +951,16 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                         : current,
                                     )
                                   }
-                                  aria-label={`Верный вариант ${optionIndex + 1}`}
+                                  aria-label={t("editor.correctOptionN", {
+                                    optionIndex: optionIndex + 1,
+                                  })}
                                 />
                                 <input
                                   className="input"
                                   value={option}
-                                  placeholder={`Вариант ${optionIndex + 1}`}
+                                  placeholder={t("editor.optionN", {
+                                    optionIndex: optionIndex + 1,
+                                  })}
                                   onChange={(event) =>
                                     updateQuestion(activeTheme, questionIndex, (current) =>
                                       current.type === "choice"
@@ -964,7 +990,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                 />
                                 <IconButton
                                   name="image"
-                                  label={`Картинка в вариант ${optionIndex + 1}`}
+                                  label={t("editor.optionImageN", { optionIndex: optionIndex + 1 })}
                                   onClick={() => {
                                     setPendingImage(
                                       withCaret({
@@ -981,7 +1007,9 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               {option.includes("[[img:") ? (
                                 <div
                                   className="editor-preview"
-                                  aria-label={`Предпросмотр варианта ${optionIndex + 1}`}
+                                  aria-label={t("editor.optionPreviewN", {
+                                    optionIndex: optionIndex + 1,
+                                  })}
                                 >
                                   <RichText
                                     text={option}
@@ -996,12 +1024,12 @@ export function Editor({ onClose }: { onClose: () => void }) {
                         </fieldset>
                       )}
                       <label className="field">
-                        <span className="field-label">Заметка для ведущего</span>
+                        <span className="field-label">{t("editor.hostNote")}</span>
                         <textarea
                           className="input"
                           rows={2}
                           value={question.notes ?? ""}
-                          placeholder="Видна только на экране ведущего"
+                          placeholder={t("editor.hostNoteHint")}
                           onChange={(event) =>
                             updateQuestion(activeTheme, questionIndex, (current) => ({
                               ...current,
@@ -1034,26 +1062,28 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   })
                 }
               >
-                Добавить вопрос
+                {t("editor.addQuestion")}
               </Button>
 
               {errors.length > 0 ? (
                 <Card tone="soft" className="error-list">
-                  <Eyebrow>Ошибки</Eyebrow>
+                  <Eyebrow>{t("editor.errors")}</Eyebrow>
                   <ul>
                     {errors.slice(0, 6).map((error, index) => (
                       <li key={index}>{error}</li>
                     ))}
                   </ul>
-                  {errors.length > 6 ? <p className="hint">И ещё {errors.length - 6}…</p> : null}
+                  {errors.length > 6 ? (
+                    <p className="hint">{t("editor.moreErrors", { count: errors.length - 6 })}</p>
+                  ) : null}
                 </Card>
               ) : null}
             </>
           ) : (
             <Card className="editor-empty">
-              <p className="muted">Набор не выбран.</p>
+              <p className="muted">{t("editor.noQuiz")}</p>
               <Button variant="primary" icon="plus" onClick={newQuiz}>
-                Новый набор
+                {t("quiz.newTitle")}
               </Button>
             </Card>
           )}
@@ -1085,7 +1115,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
         open={confirm !== null}
         title={confirm?.title ?? ""}
         message={confirm?.message ?? ""}
-        confirmLabel="Подтвердить"
+        confirmLabel={t("ui.confirm")}
         onConfirm={() => {
           const action = confirm;
           setConfirm(null);

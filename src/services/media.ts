@@ -1,6 +1,7 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { makeId } from "../core/ids";
 import { headerSizeAllowed, MAX_DECODE_EDGE } from "../core/image-size";
+import { t } from "../i18n";
 
 export const MAX_MEDIA_EDGE = 2560;
 const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
@@ -23,7 +24,7 @@ async function canvasBlob(bitmap: ImageBitmap, width: number, height: number): P
   if (typeof OffscreenCanvas !== "undefined") {
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("canvas недоступен");
+    if (!context) throw new Error(t("err.canvasUnavailable"));
     context.drawImage(bitmap, 0, 0, width, height);
     return canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
   }
@@ -31,12 +32,12 @@ async function canvasBlob(bitmap: ImageBitmap, width: number, height: number): P
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("canvas недоступен");
+  if (!context) throw new Error(t("err.canvasUnavailable"));
   context.drawImage(bitmap, 0, 0, width, height);
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, "image/webp", 0.9),
   );
-  if (!blob) throw new Error("не удалось закодировать WebP");
+  if (!blob) throw new Error(t("err.webpEncodeLower"));
   return blob;
 }
 
@@ -49,32 +50,32 @@ function isWebp(bytes: Uint8Array): boolean {
 /** Validates, downscales to <=2560 px and encodes WebP. */
 export async function encodeImage(file: File): Promise<{ bytes: Uint8Array; ext: string }> {
   if (file.size < 1 || file.size > MAX_MEDIA_BYTES) {
-    throw new Error("Файл должен быть от 1 байта до 16 МБ");
+    throw new Error(t("err.imageFileSize"));
   }
   if (!ALLOWED_TYPES.has(file.type)) {
-    throw new Error("Поддерживаются PNG, JPEG, WebP и BMP");
+    throw new Error(t("err.imageFormats"));
   }
   // Header first: a tiny file can declare 50000x50000 and crash the tab on decode.
   if (!headerSizeAllowed(new Uint8Array(await file.arrayBuffer()))) {
-    throw new Error("Недопустимый размер изображения");
+    throw new Error(t("err.imageDimensions"));
   }
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file);
   } catch {
-    throw new Error("Не удалось прочитать изображение");
+    throw new Error(t("err.imageUnreadable"));
   }
   try {
     const maxEdge = Math.max(bitmap.width, bitmap.height);
     if (bitmap.width < 1 || bitmap.height < 1 || maxEdge > MAX_DECODE_EDGE) {
-      throw new Error("Недопустимый размер изображения");
+      throw new Error(t("err.imageDimensions"));
     }
     const scale = Math.min(1, MAX_MEDIA_EDGE / maxEdge);
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
     const blob = await canvasBlob(bitmap, width, height);
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    if (!isWebp(bytes)) throw new Error("Не удалось закодировать WebP");
+    if (!isWebp(bytes)) throw new Error(t("err.webpEncode"));
     return { bytes, ext: "webp" };
   } finally {
     bitmap.close();
@@ -88,7 +89,7 @@ export async function importImage(
   file: File,
   size: ImageSize = "m",
 ): Promise<ImportedImage> {
-  if (!file.type.startsWith("image/")) throw new Error("Выберите файл изображения");
+  if (!file.type.startsWith("image/")) throw new Error(t("err.pickImage"));
   const { bytes, ext } = await encodeImage(file);
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;

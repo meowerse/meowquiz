@@ -1,8 +1,7 @@
 {
-  "name": "MeowQuiz — викторина для команд",
+  "name": "MeowQuiz",
   "short_name": "MeowQuiz",
-  "description": "Викторина для 2–5 команд с отдельным экраном зрителей.",
-  "lang": "ru",
+  "description": "Team quiz for 2–5 teams with a separate audience screen. / Викторина для 2–5 команд с отдельным экраном зрителей.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

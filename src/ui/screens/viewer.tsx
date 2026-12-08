@@ -8,6 +8,8 @@ import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { isViewerFullscreen, toggleViewerFullscreen } from "../../services/shell";
 import { Verdict } from "./verdict";
+import { t } from "../../i18n";
+import { useLanguage } from "../../i18n/react";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -36,7 +38,10 @@ function ViewerBoard({ view }: { view: SessionView }) {
           <div
             className={`board-tile ${answered ? "is-answered" : ""}`.trim()}
             key={key}
-            aria-label={`${theme.name}, вопрос за ${(questionIndex + 1) * 100}`}
+            aria-label={t("board.tileLabel", {
+              name: theme.name,
+              questionIndex: (questionIndex + 1) * 100,
+            })}
           >
             <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
             {answered ? (
@@ -123,7 +128,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
 
       {view.reveal ? (
         <div className="answer-panel" data-testid="viewer-answer">
-          <p className="eyebrow">Ответ</p>
+          <p className="eyebrow">{t("editor.answer")}</p>
           <p className="answer-text">
             <RichText text={view.answerText} storage={storage} quizId={view.quizId} zoomable />
           </p>
@@ -140,9 +145,11 @@ function ViewerResults({ view }: { view: SessionView }) {
   return (
     <section className="results-screen viewer-results" data-testid="viewer-results">
       {view.quiz ? <p className="eyebrow viewer-results-quiz">{view.quiz.title}</p> : null}
-      <Eyebrow>{winners.length > 1 ? "Ничья" : "Победитель"}</Eyebrow>
+      <Eyebrow>{winners.length > 1 ? t("results.tie") : t("results.winner")}</Eyebrow>
       <h1 className="winner-name">
-        {winners.length > 1 ? winners.map((team) => team.name).join(" и ") : winners[0]?.name}
+        {winners.length > 1
+          ? winners.map((team) => team.name).join(t("results.and"))
+          : winners[0]?.name}
       </h1>
       <p className="winner-score tabular">{top}</p>
       <ol className="standings-list">
@@ -165,9 +172,13 @@ function ViewerResults({ view }: { view: SessionView }) {
  */
 /** New user-visible projector copy, kept in one place for translation. */
 const VIEWER_TEXT = {
-  correct: "Верно",
-  wrong: "Неверно",
-  timerWaiting: (seconds: number) => `Ожидание · ${seconds} с`,
+  get correct() {
+    return t("verdict.correct");
+  },
+  get wrong() {
+    return t("question.wrong");
+  },
+  timerWaiting: (seconds: number) => t("viewer.waitingSeconds", { seconds }),
 };
 
 function FullscreenControl() {
@@ -195,8 +206,8 @@ function FullscreenControl() {
       type="button"
       className={`viewer-fullscreen ${fullscreen ? "is-fullscreen" : ""}`.trim()}
       onClick={() => void toggleViewerFullscreen()}
-      aria-label={fullscreen ? "Выйти из полноэкранного режима" : "На весь экран"}
-      title={fullscreen ? "Выйти из полноэкранного режима" : "На весь экран"}
+      aria-label={fullscreen ? t("viewer.exitFullscreen") : t("viewer.fullscreen")}
+      title={fullscreen ? t("viewer.exitFullscreen") : t("viewer.fullscreen")}
       data-testid="viewer-fullscreen"
     >
       <Icon name={fullscreen ? "minimize" : "maximize"} size={20} />
@@ -205,6 +216,7 @@ function FullscreenControl() {
 }
 
 export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
+  useLanguage();
   const view = useViewerSession(fallbackTheme);
   const { storage } = useServices();
   const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
@@ -282,11 +294,11 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
 
   if (!view || view.stage === "idle" || !view.quiz) {
     return (
-      <main className="viewer viewer-idle" data-testid="viewer-root" aria-label="Проектор">
+      <main className="viewer viewer-idle" data-testid="viewer-root" aria-label={t("ui.projector")}>
         <FullscreenControl />
         <div className="viewer-idle-body" data-testid="viewer-waiting">
-          <h1 className="viewer-display">Ожидание игры</h1>
-          <p className="hint">Игра появится здесь, как только ведущий её начнёт</p>
+          <h1 className="viewer-display">{t("viewer.waitingTitle")}</h1>
+          <p className="hint">{t("viewer.waitingBody")}</p>
         </div>
       </main>
     );
@@ -299,7 +311,7 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
       className={`viewer ${isVerdict ? "viewer-verdict" : ""}`.trim()}
       data-testid="viewer-root"
       data-stage={view.stage}
-      aria-label="Проектор"
+      aria-label={t("ui.projector")}
     >
       <FullscreenControl />
 
@@ -347,7 +359,7 @@ export function Viewer({ fallbackTheme }: { fallbackTheme: "dark" | "light" }) {
                 </span>
               ) : null}
               <div className="turn-chip">
-                <span className="turn-label">Ход</span>
+                <span className="turn-label">{t("board.turn")}</span>
                 {currentTeam ? (
                   <>
                     <span

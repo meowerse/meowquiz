@@ -1,6 +1,7 @@
 import type { GameSession } from "../core/session";
 import type { SessionView, VerdictInfo } from "../contracts/session";
 import { toAudienceQuiz } from "../contracts/session";
+import type { Language } from "../i18n";
 
 /** Builds the audience snapshot. Answer fields exist only when revealed. */
 export function createSessionView(
@@ -17,6 +18,7 @@ export function createSessionView(
   panelOpacity = 0.96,
   presenterScale = 1,
   now = Date.now(),
+  language: Language = "ru",
 ): SessionView {
   const base = {
     sessionId: session.sessionId,
@@ -40,6 +42,7 @@ export function createSessionView(
     panelOpacity,
     presenterScale,
     reducedMotion,
+    language,
     timerDuration: session.timerDuration,
     timerEndsAt: session.timerDeadline,
     timerStartsAt: session.timerStartsAt,

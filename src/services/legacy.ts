@@ -5,6 +5,7 @@ import { cloneQuiz, parseQuiz, serializeQuizText, validateStructure } from "../c
 import { refsFromQuiz } from "../core/rich-text";
 import { normalizeSettings, serializeSettings } from "../core/settings";
 import type { QuizLibrary } from "./library";
+import { t } from "../i18n";
 
 /**
  * One-time, non-destructive import of the frozen Godot save tree.
@@ -59,14 +60,14 @@ async function copyMediaTree(storage: StorageAdapter, from: string, to: string):
 
 /** Parses a legacy JSON file and normalises it to the current schema. */
 export function parseLegacyQuiz(text: string, filename: string): Quiz {
-  const id = makeId(filename.replace(/\.json$/i, "")) || "набор";
+  const id = makeId(filename.replace(/\.json$/i, "")) || t("quiz.fallbackId");
   const raw = parseJson(text);
-  if (raw === null) throw new Error("Файл не является корректным JSON");
+  if (raw === null) throw new Error(t("err.notJson"));
   const parsed = parseQuiz(raw, id);
   if (!parsed.title.trim()) parsed.title = id;
   const quiz = { ...cloneQuiz(parsed), id };
   const errors = validateStructure(quiz);
-  if (errors.length > 0) throw new Error(`Набор не прошёл проверку: ${errors[0]}`);
+  if (errors.length > 0) throw new Error(t("err.legacyInvalid", { errors: errors[0] ?? "" }));
   return quiz;
 }
 
@@ -235,9 +236,7 @@ export async function importLegacyQuiz(
 ): Promise<{ id: string; title: string }> {
   const quiz = parseLegacyQuiz(text, filename);
   if (refsFromQuiz(quiz).length > 0) {
-    throw new Error(
-      "В наборе есть картинки. Скопируйте старую папку data рядом с приложением: наборы и изображения перенесутся автоматически.",
-    );
+    throw new Error(t("legacy.mediaNotice"));
   }
   const saved = await library.save(quiz);
   return { id: saved.id, title: saved.quiz.title };

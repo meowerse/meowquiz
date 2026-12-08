@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { initLanguage } from "./i18n";
 import { isTauri } from "./services/shell";
 import { watchUpdates } from "./services/sw-update";
 
@@ -14,6 +15,8 @@ window.addEventListener("vite:preloadError", () => {
   }
   location.reload();
 });
+
+initLanguage();
 
 const container = document.getElementById("root");
 if (!container) throw new Error("root element missing");

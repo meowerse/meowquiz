@@ -17,3 +17,7 @@ if (leaked.length > 0) {
   console.error(`TEST PRELOAD: refusing to run with ${leaked.join(", ")} set`);
   process.exit(2);
 }
+
+// Unit tests assert the Russian source copy; i18n tests switch language explicitly.
+import { setLanguagePref } from "../src/i18n";
+setLanguagePref("ru");

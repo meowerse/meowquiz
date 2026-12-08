@@ -10,6 +10,7 @@ import {
   totalQuestions,
   validateStructure,
 } from "./quiz";
+import { t } from "../i18n";
 
 export interface UndoRecord {
   themeIndex: number;
@@ -86,7 +87,7 @@ export class GameSession {
     );
     const teams: Team[] = [];
     for (let index = 0; index < count; index += 1) {
-      const candidate = cleanText(names[index] ?? "") || `Команда ${index + 1}`;
+      const candidate = cleanText(names[index] ?? "") || t("team.default", { index: index + 1 });
       teams.push({ name: uniqueName(candidate, used), score: 0, colorIndex: index });
     }
     return new GameSession(quiz, teams, sessionId, []);

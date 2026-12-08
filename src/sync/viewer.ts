@@ -7,6 +7,7 @@ import {
   SYNC_STORAGE_KEY,
   type SyncMessage,
 } from "../contracts/sync";
+import { followLanguage } from "../i18n";
 import { decideMessage, type HostLatch, leaseExpired } from "./latch";
 
 function readStoredMessage(): SyncMessage | null {
@@ -136,6 +137,7 @@ export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView |
     document.documentElement.dataset.preset = "quiet";
     document.documentElement.style.colorScheme = mode;
     document.documentElement.dataset.reducedMotion = view?.reducedMotion ? "true" : "false";
+    if (view?.language) followLanguage(view.language);
   }, [view, fallbackTheme]);
 
   return view;

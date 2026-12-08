@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 interface TauriInternals {
@@ -145,7 +146,7 @@ export async function openViewer(options: ViewerOptions = {}): Promise<void> {
   // Dev (Vite) has no html_handling; production serves /viewer (Cloudflare drops ".html").
   const url = new URL(import.meta.env.DEV ? "viewer.html" : "viewer", globalThis.location.href);
   const opened = globalThis.open(url.toString(), "meowquiz-viewer", "popup,width=1280,height=720");
-  if (!opened) throw new Error("Браузер заблокировал окно зрителей — разрешите всплывающие окна");
+  if (!opened) throw new Error(t("err.popupBlocked"));
   browserViewer = opened;
   // The host keeps operating the board; do not leave focus on the projector.
   globalThis.focus();

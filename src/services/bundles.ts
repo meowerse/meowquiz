@@ -6,6 +6,10 @@ import { headerSizeAllowed } from "../core/image-size";
 import { refsFromQuiz } from "../core/rich-text";
 import type { StorageAdapter } from "../contracts/storage";
 import type { QuizLibrary } from "./library";
+import { t } from "../i18n";
+
+/** Thrown by our own size guards inside the unzip filter; passed through, not re-wrapped. */
+class LimitError extends Error {}
 
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_MEDIA = 16 * 1024 * 1024;
@@ -50,22 +54,22 @@ function magic(file: string, bytes: Uint8Array): boolean {
 }
 
 function parseManifest(bytes: Uint8Array): Manifest {
-  if (bytes.byteLength > MAX_JSON) throw new Error("manifest.json слишком большой");
+  if (bytes.byteLength > MAX_JSON) throw new Error(t("err.manifestTooBig"));
   let raw: unknown;
   try {
     raw = JSON.parse(strFromU8(bytes));
   } catch {
-    throw new Error("manifest.json повреждён");
+    throw new Error(t("err.manifestCorrupt"));
   }
-  if (!isRecord(raw)) throw new Error("manifest.json повреждён");
+  if (!isRecord(raw)) throw new Error(t("err.manifestCorrupt"));
   if (raw.format !== "justgame.quiz" || raw.format_version !== 1 || raw.schema !== 2) {
-    throw new Error("Это не совместимый файл .justquiz");
+    throw new Error(t("err.bundleIncompatible"));
   }
   if (typeof raw.title !== "string" || typeof raw.id !== "string") {
-    throw new Error("В manifest.json нет названия набора");
+    throw new Error(t("err.manifestNoTitle"));
   }
   if (!Array.isArray(raw.media) || !raw.media.every((file) => typeof file === "string")) {
-    throw new Error("В manifest.json повреждён список изображений");
+    throw new Error(t("err.manifestImagesCorrupt"));
   }
   return raw as unknown as Manifest;
 }
@@ -100,7 +104,7 @@ export async function exportQuizBundle(
   const media = await Promise.all(
     refs.map(async (file) => {
       const bytes = await storage.readBytes(`media/${makeId(mediaId)}/${file}`);
-      if (!bytes) throw new Error(`Не найдено изображение «${file}»`);
+      if (!bytes) throw new Error(t("err.imageNotFound", { file }));
       return [file, bytes] as const;
     }),
   );
@@ -123,7 +127,7 @@ export async function importQuizBundle(
   archive: Uint8Array,
 ): Promise<{ quiz: Quiz; id: string }> {
   if (archive.byteLength === 0 || archive.byteLength > MAX_ARCHIVE) {
-    throw new Error("Архив пустой или слишком большой");
+    throw new Error(t("err.archiveEmptyOrHuge"));
   }
   let files: Record<string, Uint8Array>;
   let seen = 0;
@@ -135,63 +139,63 @@ export async function importQuizBundle(
       filter: (file) => {
         count += 1;
         seen += file.originalSize;
-        if (count > MAX_ENTRIES) throw new Error("В архиве слишком много файлов");
+        if (count > MAX_ENTRIES) throw new LimitError(t("err.archiveTooManyFiles"));
         if (file.originalSize > MAX_ARCHIVE || seen > MAX_ARCHIVE) {
-          throw new Error("Архив слишком большой после распаковки");
+          throw new LimitError(t("err.archiveHugeUnpacked"));
         }
         return true;
       },
     });
   } catch (error) {
-    if (error instanceof Error && /Архив|архиве/.test(error.message)) throw error;
-    throw new Error("Не удалось прочитать ZIP-архив", { cause: error });
+    if (error instanceof LimitError) throw error;
+    throw new Error(t("err.zipUnreadable"), { cause: error });
   }
 
   let total = 0;
   for (const [name, bytes] of Object.entries(files)) {
     if (name === "media/" && bytes.byteLength === 0) continue;
     if (name === "manifest.json" || name === "quiz.json") {
-      if (bytes.byteLength > MAX_JSON) throw new Error(`${name} слишком большой`);
+      if (bytes.byteLength > MAX_JSON) throw new Error(t("err.fileTooBig", { name }));
       total += bytes.byteLength;
       continue;
     }
-    if (!name.startsWith("media/")) throw new Error(`Недопустимый файл в архиве: ${name}`);
+    if (!name.startsWith("media/")) throw new Error(t("err.archiveBadFile", { name }));
     const file = name.slice("media/".length);
     if (!MEDIA_NAME.test(file) || file.includes("..")) {
-      throw new Error(`Недопустимое имя изображения: ${file}`);
+      throw new Error(t("err.imageBadName", { file }));
     }
     if (bytes.byteLength < 1 || bytes.byteLength > MAX_MEDIA) {
-      throw new Error(`Недопустимый размер изображения: ${file}`);
+      throw new Error(t("err.imageBadSize", { file }));
     }
     total += bytes.byteLength;
   }
-  if (total > MAX_ARCHIVE) throw new Error("Архив слишком большой после распаковки");
+  if (total > MAX_ARCHIVE) throw new Error(t("err.archiveHugeUnpacked"));
 
   const manifestBytes = files["manifest.json"];
   const quizBytes = files["quiz.json"];
-  if (!manifestBytes || !quizBytes) throw new Error("В архиве нет manifest.json или quiz.json");
+  if (!manifestBytes || !quizBytes) throw new Error(t("err.bundleMissingJson"));
   const manifest = parseManifest(manifestBytes);
 
   let quizRaw: unknown;
   try {
     quizRaw = JSON.parse(strFromU8(quizBytes));
   } catch {
-    throw new Error("quiz.json повреждён");
+    throw new Error(t("err.quizJsonCorrupt"));
   }
   const quiz = parseQuiz(quizRaw, safeId(manifest.id || manifest.title));
-  if (validateStructure(quiz).length > 0) throw new Error("Набор в архиве не прошёл проверку");
+  if (validateStructure(quiz).length > 0) throw new Error(t("err.bundleQuizInvalid"));
   const refs = refsFromQuiz(quiz);
   const declared = new Set(manifest.media);
   for (const file of refs) {
-    if (!declared.has(file)) throw new Error(`В manifest.json нет изображения «${file}»`);
+    if (!declared.has(file)) throw new Error(t("err.manifestMissingImage", { file }));
   }
   for (const file of declared) {
-    if (!refs.includes(file)) throw new Error(`manifest.json ссылается на лишнее «${file}»`);
+    if (!refs.includes(file)) throw new Error(t("err.manifestExtraImage", { file }));
     const bytes = files[`media/${file}`];
-    if (!bytes) throw new Error(`В архиве нет изображения «${file}»`);
-    if (!magic(file, bytes)) throw new Error(`Изображение «${file}» повреждено`);
+    if (!bytes) throw new Error(t("err.archiveMissingImage", { file }));
+    if (!magic(file, bytes)) throw new Error(t("err.imageCorrupt", { file }));
     // Header before decode: a tiny file can declare a gigantic canvas.
-    if (!headerSizeAllowed(bytes)) throw new Error(`Изображение «${file}» не декодируется`);
+    if (!headerSizeAllowed(bytes)) throw new Error(t("err.imageUndecodable", { file }));
   }
 
   // Decode-check images in the browser so corrupt payloads never reach disk.
@@ -204,7 +208,7 @@ export async function importQuizBundle(
         bitmap.close();
         if (maxEdge < 1 || maxEdge > 8192) throw new Error("bad dimensions");
       } catch {
-        throw new Error(`Изображение «${file}» не декодируется`);
+        throw new Error(t("err.imageUndecodable", { file }));
       }
     }
   }

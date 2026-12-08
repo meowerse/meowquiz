@@ -2,9 +2,14 @@ import { useEffect, useRef } from "react";
 import type { VerdictInfo } from "../../contracts/session";
 import { Button } from "../components";
 import { Icon } from "../icons";
+import { t } from "../../i18n";
 
 /** New user-visible copy, kept in one place for translation. */
-const VERDICT_TEXT = { undo: "Отменить ответ" };
+const VERDICT_TEXT = {
+  get undo() {
+    return t("board.undoAnswer");
+  },
+};
 
 /**
  * Full-screen result: the projector always, and the operator's own window when no
@@ -81,12 +86,14 @@ export function Verdict({
       className={`verdict-screen ${tone} ${readOnly ? "is-embedded" : ""}`.trim()}
       data-testid="verdict-screen"
       data-verdict={verdict.correct ? "correct" : "wrong"}
-      aria-label={verdict.correct ? "Верно" : "Неверно"}
+      aria-label={verdict.correct ? t("verdict.correct") : t("question.wrong")}
     >
       <div className="verdict-mark" aria-hidden="true">
         <Icon name={verdict.correct ? "thumbUp" : "thumbDown"} size={72} />
       </div>
-      <h1 className="eyebrow verdict-headline">{verdict.correct ? "Верно" : "Неверно"}</h1>
+      <h1 className="eyebrow verdict-headline">
+        {verdict.correct ? t("verdict.correct") : t("question.wrong")}
+      </h1>
       <p className="verdict-award tabular">{verdict.correct ? `+${verdict.awarded}` : "0"}</p>
       <p className="verdict-team">{verdict.teamName}</p>
       {readOnly ? null : (
@@ -97,7 +104,7 @@ export function Verdict({
             </Button>
           ) : null}
           <Button variant="primary" onClick={onContinue} autoFocus>
-            Дальше
+            {t("verdict.next")}
           </Button>
         </div>
       )}
@@ -143,7 +150,7 @@ export function VerdictBar({
         <Icon name={verdict.correct ? "thumbUp" : "thumbDown"} size={26} />
       </span>
       <span className="verdict-bar-copy">
-        <strong>{verdict.correct ? "Верно" : "Неверно"}</strong>
+        <strong>{verdict.correct ? t("verdict.correct") : t("question.wrong")}</strong>
         <span>{verdict.teamName}</span>
       </span>
       <span className="verdict-bar-award tabular">
@@ -156,7 +163,7 @@ export function VerdictBar({
           </Button>
         ) : null}
         <Button variant="primary" onClick={onContinue} autoFocus>
-          Дальше
+          {t("verdict.next")}
         </Button>
       </span>
     </aside>
