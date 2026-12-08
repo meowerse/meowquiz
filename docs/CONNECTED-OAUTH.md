@@ -40,8 +40,25 @@ Behaviour the Auth worker must support (already does, verify at registration):
 | `AUTH_CLIENT_ID`    | the client id from section 1 (empty = every request answers 503)       |
 | `ALLOWED_ORIGINS`   | exact browser origins, comma separated, e.g. `https://quiz.alxnko.dev` |
 
-Browser build (Vite env at build time): `VITE_MQ_OIDC_ISSUER`, `VITE_MQ_OIDC_CLIENT_ID`.
-Without them "Connect displays" shows the offline-only notice.
+Browser build (Vite env at build time):
+
+| Env                      | Meaning                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `VITE_MQ_CONNECTED=1`    | **Master switch, default OFF.** Exactly the string `1` turns connected mode on       |
+| `VITE_MQ_OIDC_CLIENT_ID` | the client id from section 1 (empty: "Connect displays" shows the offline-only note) |
+| `VITE_MQ_OIDC_ISSUER`    | optional, default `https://auth.alxnko.dev`                                          |
+
+Without `VITE_MQ_CONNECTED=1` the build has no "Connect displays" button, `/viewer` ignores
+`#join`, `#connect` and a stored pairing (it is always the local projector), and the connected
+code is compiled out: no `/api/rooms` or `auth.alxnko.dev` call is possible (`bun run build`
+fails via `tools/check-no-synthetic.ts` if either string leaks into `dist/`). To build a staging
+bundle:
+
+```sh
+VITE_MQ_CONNECTED=1 VITE_MQ_OIDC_CLIENT_ID=<client id> bun run build
+```
+
+`bun run e2e:connected` builds with `VITE_MQ_CONNECTED=1` and `VITE_MQ_SYNTHETIC=1` itself.
 
 ## 3. Deploy checklist (owner)
 

@@ -10,7 +10,7 @@ const root = join(import.meta.dir, "..");
 const out = join(root, "dist-connected");
 const build = Bun.spawnSync(["bunx", "vp", "build", "--outDir", out, "--emptyOutDir"], {
   cwd: root,
-  env: { ...process.env, VITE_MQ_SYNTHETIC: "1" },
+  env: { ...process.env, VITE_MQ_SYNTHETIC: "1", VITE_MQ_CONNECTED: "1" },
   stdout: "inherit",
   stderr: "inherit",
 });

@@ -24,6 +24,7 @@ const PROJECTOR_WINDOW = "meowquiz-viewer";
  * The code in `#join=CODE` is read once and removed from the address bar.
  */
 function route(): { connected: boolean; code: string | null } {
+  if (!__MQ_CONNECTED__) return { connected: false, code: null };
   const match = /^#join=([A-Za-z0-9]{8})$/.exec(location.hash);
   if (match) history.replaceState(null, "", location.pathname + location.search);
   // The host app opens the projector as a window named like this: it is ALWAYS the local one, a
@@ -46,15 +47,19 @@ function ViewerRoot() {
   const [state, setState] = useState(route);
   useEffect(() => {
     const onHash = (): void => {
-      if (location.hash === "#connect") setState({ connected: true, code: null });
+      if (__MQ_CONNECTED__ && location.hash === "#connect")
+        setState({ connected: true, code: null });
     };
     globalThis.addEventListener("hashchange", onHash);
     return () => globalThis.removeEventListener("hashchange", onHash);
   }, []);
-  return state.connected ? (
+  return __MQ_CONNECTED__ && state.connected ? (
     <ConnectedViewer initialCode={state.code} />
   ) : (
-    <Viewer fallbackTheme={fallback} onConnect={() => setState({ connected: true, code: null })} />
+    <Viewer
+      fallbackTheme={fallback}
+      {...(__MQ_CONNECTED__ ? { onConnect: () => setState({ connected: true, code: null }) } : {})}
+    />
   );
 }
 
