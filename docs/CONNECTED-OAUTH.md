@@ -5,15 +5,15 @@ lives in `rooms/verifier.ts` (server) and `src/sync/connected/auth.ts` (browser)
 
 ## 1. OAuth client for the host app (Meowerse Auth)
 
-| Field              | Value                                                                    |
-| ------------------ | ------------------------------------------------------------------------ |
-| Client type        | public (no secret), PKCE S256 only                                       |
-| client_id          | owner's choice, e.g. `meowquiz`; the SAME value goes into `AUTH_CLIENT_ID` |
-| Redirect URI       | `https://quiz.alxnko.dev/` (exact, with the trailing slash)              |
-| Scopes             | `openid` (no `profile`, no `email`: the room needs only `sub`)           |
-| Grant types        | `authorization_code`                                                     |
-| Token auth method  | `none`                                                                   |
-| Extra              | the Auth `CORS_ORIGINS` must include `https://quiz.alxnko.dev` (the browser calls `/token` directly) |
+| Field             | Value                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------- |
+| Client type       | public (no secret), PKCE S256 only                                                                   |
+| client_id         | owner's choice, e.g. `meowquiz`; the SAME value goes into `AUTH_CLIENT_ID`                           |
+| Redirect URI      | `https://quiz.alxnko.dev/` (exact, with the trailing slash)                                          |
+| Scopes            | `openid` (no `profile`, no `email`: the room needs only `sub`)                                       |
+| Grant types       | `authorization_code`                                                                                 |
+| Token auth method | `none`                                                                                               |
+| Extra             | the Auth `CORS_ORIGINS` must include `https://quiz.alxnko.dev` (the browser calls `/token` directly) |
 
 Staging: add the staging origin as a second redirect URI and CORS origin, or register a
 separate staging client and put its id into `rooms/wrangler.staging.jsonc`.
@@ -32,12 +32,12 @@ Behaviour the Auth worker must support (already does, verify at registration):
 
 ## 2. Rooms Worker configuration
 
-| Var                 | Staging / production value                                          |
-| ------------------- | ------------------------------------------------------------------- |
-| `ROOM_AUTH`         | `oidc` (synthetic is refused outside `dev`/`test`)                  |
-| `AUTH_ISSUER`       | `https://auth.alxnko.dev`                                           |
-| `AUTH_RESOURCE_AUD` | `https://api.meow.alxnko.dev`                                       |
-| `AUTH_CLIENT_ID`    | the client id from section 1 (empty = every request answers 503)    |
+| Var                 | Staging / production value                                             |
+| ------------------- | ---------------------------------------------------------------------- |
+| `ROOM_AUTH`         | `oidc` (synthetic is refused outside `dev`/`test`)                     |
+| `AUTH_ISSUER`       | `https://auth.alxnko.dev`                                              |
+| `AUTH_RESOURCE_AUD` | `https://api.meow.alxnko.dev`                                          |
+| `AUTH_CLIENT_ID`    | the client id from section 1 (empty = every request answers 503)       |
 | `ALLOWED_ORIGINS`   | exact browser origins, comma separated, e.g. `https://quiz.alxnko.dev` |
 
 Browser build (Vite env at build time): `VITE_MQ_OIDC_ISSUER`, `VITE_MQ_OIDC_CLIENT_ID`.
