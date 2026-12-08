@@ -119,7 +119,7 @@ A change is done only with command output:
   overflow, no control smaller than 44x44, axe clean.
 - Rust storage tests: `cargo test --manifest-path src-tauri/Cargo.toml`.
 - Benchmarks: `bun run bench` prints list, palette, migration, backup and stats timings.
-- Cross-platform CI (`web-cross`, `rust-cross`) runs check/tests/build on Ubuntu and macOS.
+- Cross-platform CI (`web-cross`, `rust-cross`) runs on macOS (web) and Ubuntu/macOS/Windows (rust); Linux web is the `web` job.
 - Portable build: `./data` is created beside the executable and survives a copy
   to another folder.
 
