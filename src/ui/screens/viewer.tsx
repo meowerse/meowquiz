@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
 import { applyAppearance } from "../../services/appearance";
@@ -61,6 +61,11 @@ function ViewerBoard({ view }: { view: SessionView }) {
   );
 }
 
+/** Long prompts shrink the projector type (area ~ length), floored so it stays readable. */
+function fitFactor(text: string): number {
+  return text.length <= 90 ? 1 : Math.max(0.5, Math.sqrt(90 / text.length));
+}
+
 function ViewerQuestion({ view }: { view: SessionView }) {
   const { storage } = useServices();
   const theme = view.open ? view.quiz?.themes[view.open.themeIndex] : null;
@@ -72,7 +77,11 @@ function ViewerQuestion({ view }: { view: SessionView }) {
       <p className="eyebrow">
         {theme?.name} · {view.value}
       </p>
-      <h1 className="question-text">
+      <h1
+        className="question-text"
+        style={{ "--fit": fitFactor(question.text) } as CSSProperties}
+        data-testid="viewer-question-text"
+      >
         <RichText text={question.text} storage={storage} quizId={view.quizId} zoomable />
       </h1>
 
@@ -99,6 +108,13 @@ function ViewerQuestion({ view }: { view: SessionView }) {
                 <span className="option-text">
                   <RichText text={option} storage={storage} quizId={view.quizId} />
                 </span>
+                {state === "is-correct" || state === "is-wrong" ? (
+                  // Icon and word, so the verdict never rests on colour alone.
+                  <span className="option-verdict" data-testid={`viewer-option-verdict-${index}`}>
+                    <Icon name={state === "is-correct" ? "check" : "x"} size={24} />
+                    {state === "is-correct" ? VIEWER_TEXT.correct : VIEWER_TEXT.wrong}
+                  </span>
+                ) : null}
               </div>
             );
           })}
@@ -149,6 +165,8 @@ function ViewerResults({ view }: { view: SessionView }) {
  */
 /** New user-visible projector copy, kept in one place for translation. */
 const VIEWER_TEXT = {
+  correct: "Верно",
+  wrong: "Неверно",
   timerWaiting: (seconds: number) => `Ожидание · ${seconds} с`,
 };
 

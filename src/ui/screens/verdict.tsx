@@ -3,6 +3,9 @@ import type { VerdictInfo } from "../../contracts/session";
 import { Button } from "../components";
 import { Icon } from "../icons";
 
+/** New user-visible copy, kept in one place for translation. */
+const VERDICT_TEXT = { undo: "Отменить ответ" };
+
 /**
  * Full-screen result: the projector always, and the operator's own window when no
  * projector is open. With a projector the operator keeps the compact `VerdictBar`.
@@ -90,7 +93,7 @@ export function Verdict({
         <div className="verdict-actions">
           {onUndo ? (
             <Button variant="ghost" icon="undo" onClick={onUndo}>
-              Отменить
+              {VERDICT_TEXT.undo}
             </Button>
           ) : null}
           <Button variant="primary" onClick={onContinue} autoFocus>
@@ -149,7 +152,7 @@ export function VerdictBar({
       <span className="verdict-bar-actions">
         {onUndo ? (
           <Button variant="ghost" icon="undo" onClick={onUndo}>
-            Отменить
+            {VERDICT_TEXT.undo}
           </Button>
         ) : null}
         <Button variant="primary" onClick={onContinue} autoFocus>
