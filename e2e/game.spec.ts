@@ -114,6 +114,8 @@ test("question keyboard shortcuts work", async ({ page }) => {
 
   await page.getByTestId("tile-0-0").click();
   await page.keyboard.press("1");
+  await expect(page.getByTestId("answer-panel")).toHaveCount(0);
+  await page.keyboard.press("1");
   await expect(page.getByTestId("verdict-correct")).toBeVisible();
   await page.keyboard.press("1");
   await expect(page.getByTestId("verdict-bar")).toBeVisible();
@@ -133,4 +135,63 @@ test("team names are rendered as text, never as HTML", async ({ page }) => {
   );
   expect(injected).toBeNull();
   await expect(page.getByText('<img src=x onerror="window.__xss=1">').first()).toBeVisible();
+});
+
+test("choice hint matches the keys and a stray key never reveals", async ({ page, context }) => {
+  await startGame(page, { tile: "tile-0-0" });
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer.html");
+  const hint = page.locator(".host-card-hint");
+  await expect(hint).toContainText("выбрать вариант");
+  await expect(hint).not.toContainText("верно");
+
+  await page.keyboard.press("2");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("host-answer-state")).toHaveText("Открыто зрителям");
+  await expect(hint).toContainText("1 — верно");
+});
+
+test("a lone digit or Space does not reveal a choice question", async ({ page, context }) => {
+  await startGame(page, { tile: "tile-0-0" });
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer.html");
+  await expect(page.getByTestId("host-cockpit")).toBeVisible();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("1");
+  await expect(page.getByTestId("host-answer-state")).toHaveText("Не видно зрителям");
+  await expect(page.getByTestId("verdict-bar")).toHaveCount(0);
+});
+
+test("text question hint names Space", async ({ page, context }) => {
+  await startGame(page);
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer.html");
+  await expect(page.locator(".host-card-hint")).toContainText("Пробел — показать ответ");
+});
+
+test("Esc after a reveal asks, then closes the question as played", async ({ page }) => {
+  await startGame(page);
+  await page.getByTestId("reveal-answer").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toContainText("засчитан");
+  await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(page.getByTestId("question-stage")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Закрыть без очков" }).click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expect(page.getByTestId("tile-0-1")).toBeDisabled();
+});
+
+test("a new game asks before replacing an unfinished saved game", async ({ page }) => {
+  await startGame(page);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();
+  await page.getByTestId("start-game").click();
+  await expect(page.getByRole("dialog")).toContainText("заменена");
+  await page.getByRole("button", { name: "Отмена" }).click();
+  await expect(page.getByTestId("team-name-0")).toHaveCount(0);
+  await page.getByTestId("start-game").click();
+  await page.getByRole("button", { name: "Новая игра" }).last().click();
+  await expect(page.getByTestId("team-name-0")).toBeVisible();
 });

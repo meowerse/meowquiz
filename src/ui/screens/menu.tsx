@@ -833,6 +833,8 @@ export function Menu({
   onFullscreen: () => void;
 }) {
   const selected = quizzes.find((quiz) => quiz.id === selectedId) ?? null;
+  // A saved unfinished game is overwritten by a new one: ask first.
+  const [confirmNew, setConfirmNew] = useState(false);
 
   return (
     <main className="app app-menu">
@@ -917,7 +919,7 @@ export function Menu({
               <Button
                 variant={resume ? "secondary" : "primary"}
                 icon="play"
-                onClick={onStart}
+                onClick={() => (resume ? setConfirmNew(true) : onStart())}
                 disabled={!selected?.playable}
                 data-testid="start-game"
               >
@@ -933,6 +935,18 @@ export function Menu({
           </section>
         </Card>
       </section>
+      <ConfirmDialog
+        open={confirmNew}
+        title="Начать новую игру?"
+        message="Сохранённая незавершённая игра будет заменена."
+        confirmLabel="Новая игра"
+        tone="primary"
+        onConfirm={() => {
+          setConfirmNew(false);
+          onStart();
+        }}
+        onCancel={() => setConfirmNew(false)}
+      />
     </main>
   );
 }

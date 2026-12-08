@@ -301,7 +301,9 @@ export function ConfirmDialog({
       aria-labelledby="confirm-title"
       onCancel={onCancel}
       onClose={() => {
+        // Cancel button / Esc: tell the parent, or `open` stays true and the dialog can't reopen.
         if (ref.current?.returnValue === "ok") onConfirm();
+        else onCancel();
       }}
     >
       <form method="dialog" className="dialog-panel">
