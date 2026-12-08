@@ -119,6 +119,9 @@ export function isSessionView(value: unknown): value is SessionView {
     return false;
   }
   if (value.timerEndsAt !== null && !Number.isFinite(value.timerEndsAt)) return false;
+  // Absent from an older host build: treat as not waiting.
+  if (typeof value.timerStartsAt === "number" && !Number.isFinite(value.timerStartsAt))
+    return false;
   if (
     typeof value.timerRemaining !== "number" ||
     !Number.isFinite(value.timerRemaining) ||

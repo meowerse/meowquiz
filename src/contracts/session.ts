@@ -65,6 +65,8 @@ interface SessionViewBase {
   /** Host-controlled countdown for the open question. */
   timerDuration: number;
   timerEndsAt: number | null;
+  /** Autostart read-delay end: the timer shows as waiting until this instant. */
+  timerStartsAt: number | null;
   timerRemaining: number;
   timerRunning: boolean;
   /** Present only while the host keeps the resolved verdict on screen. */
@@ -126,6 +128,7 @@ export function idleView(
     reducedMotion: false,
     timerDuration: 0,
     timerEndsAt: null,
+    timerStartsAt: null,
     timerRemaining: 0,
     timerRunning: false,
     verdict: null,

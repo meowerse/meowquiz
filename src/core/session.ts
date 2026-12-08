@@ -36,6 +36,8 @@ export interface SessionState {
   timerRemainingMs?: number;
   /** Last resolution, so undo survives a reload and a Durable Object rebuild. */
   lastUndo?: UndoRecord;
+  /** Autostart read-delay end; absent in older saves. */
+  timerStartsAt?: number | null;
   updatedAt: number;
 }
 
@@ -66,6 +68,8 @@ export class GameSession {
   timerDuration = 0;
   timerDeadline: number | null = null;
   timerRemainingMs = 0;
+  /** Autostart: end of the visible read-delay; null when manual or already running. */
+  timerStartsAt: number | null = null;
   private lastUndo: UndoRecord | null = null;
 
   private constructor(quiz: Quiz, teams: Team[], sessionId: string, answered: string[]) {
@@ -167,22 +171,46 @@ export class GameSession {
     this.timerDuration = Math.round(seconds);
     this.timerRemainingMs = this.timerDuration * 1000;
     this.timerDeadline = now + this.timerRemainingMs;
+    this.timerStartsAt = null;
     return true;
   }
 
+  /** Autostart: show the full duration, wait `delayMs` for the host to read, then run. */
+  armTimer(seconds: number, delayMs: number, now = Date.now()): boolean {
+    if (!this.startTimer(seconds, now)) return false;
+    this.timerDeadline = null;
+    this.timerStartsAt = now + Math.max(0, delayMs);
+    return true;
+  }
+
+  /** Moves a finished read-delay into a running countdown; true when state changed. */
+  tickTimer(now = Date.now()): boolean {
+    if (this.timerStartsAt === null || now < this.timerStartsAt) return false;
+    this.timerDeadline = this.timerStartsAt + this.timerRemainingMs;
+    this.timerStartsAt = null;
+    return true;
+  }
+
+  get timerWaiting(): boolean {
+    return this.timerStartsAt !== null;
+  }
+
   pauseTimer(now = Date.now()): void {
+    this.timerStartsAt = null;
     if (this.timerDeadline === null) return;
     this.timerRemainingMs = Math.max(0, this.timerDeadline - now);
     this.timerDeadline = null;
   }
 
   resumeTimer(now = Date.now()): boolean {
+    this.timerStartsAt = null;
     if (this.timerDeadline !== null || this.timerRemainingMs <= 0) return false;
     this.timerDeadline = now + this.timerRemainingMs;
     return true;
   }
 
   resetTimer(): void {
+    this.timerStartsAt = null;
     this.timerDeadline = null;
     this.timerRemainingMs = this.timerDuration * 1000;
   }
@@ -191,6 +219,7 @@ export class GameSession {
     this.timerDuration = 0;
     this.timerDeadline = null;
     this.timerRemainingMs = 0;
+    this.timerStartsAt = null;
   }
 
   get timerRunning(): boolean {
@@ -307,6 +336,7 @@ export class GameSession {
       timerDeadline: this.timerDeadline,
       timerRemainingMs: this.timerRemainingMs,
       ...(this.lastUndo ? { lastUndo: { ...this.lastUndo } } : {}),
+      timerStartsAt: this.timerStartsAt,
       updatedAt: now,
     };
   }
@@ -392,6 +422,10 @@ export class GameSession {
           const deadline = state.timerDeadline;
           if (typeof deadline === "number" && Number.isFinite(deadline) && deadline > 0) {
             session.timerDeadline = deadline;
+          }
+          const startsAt = state.timerStartsAt;
+          if (session.timerDeadline === null && typeof startsAt === "number" && startsAt > 0) {
+            session.timerStartsAt = Number.isFinite(startsAt) ? startsAt : null;
           }
         }
       }

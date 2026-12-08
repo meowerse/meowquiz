@@ -29,6 +29,9 @@ describe("settings", () => {
     ).toBe(false);
     // Old false values predate the fullscreen default and are migrated once.
     expect(normalizeSettings({ presenterFullscreen: false }).presenterFullscreen).toBe(true);
+    expect(normalizeSettings({}).timerAutoDelay).toBe(0);
+    expect(normalizeSettings({ timerAutoDelay: 5 }).timerAutoDelay).toBe(5);
+    expect(normalizeSettings({ timerAutoDelay: 7 }).timerAutoDelay).toBe(0);
     expect(normalizeSettings({ presenterMonitor: 2 }).presenterMonitor).toBe(2);
     expect(normalizeSettings({ presenterMonitor: -5 }).presenterMonitor).toBe(-1);
     expect(normalizeSettings({ presenterMonitor: 99 }).presenterMonitor).toBe(15);

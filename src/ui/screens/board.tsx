@@ -2,6 +2,9 @@ import type { GameSession } from "../../core/session";
 import { Button, IconButton, PresenterButton, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 
+/** New user-visible copy, kept in one place for translation. */
+const BOARD_TEXT = { undo: "Отменить ответ" };
+
 export function Board({
   session,
   onOpen,
@@ -95,7 +98,7 @@ export function Board({
           <div className="toolbar-actions">
             {session.canUndo() ? (
               <Button variant="ghost" icon="undo" onClick={onUndo} data-testid="undo">
-                Отменить
+                {BOARD_TEXT.undo}
               </Button>
             ) : null}
             <IconButton name="users" label="Изменить счёт" onClick={onScores} />

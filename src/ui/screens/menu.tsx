@@ -43,6 +43,29 @@ function PersistNotice() {
   );
 }
 
+/** New user-visible copy of the timer start mode and the unfinished-game actions. */
+const TIMER_MODE_TEXT = {
+  label: "Запуск таймера",
+  manual: "Вручную",
+  auto: (seconds: number) => `Автозапуск через ${seconds} с`,
+  hint: "Автозапуск даёт время прочитать вопрос вслух: сначала виден отсчёт ожидания. Таймер не открывает ответ и не ставит вердикт.",
+};
+
+const SAVED_GAME_TEXT = {
+  finish: "Завершить",
+  remove: "Удалить",
+  finishTitle: "Завершить игру?",
+  finishMessage: (title: string) =>
+    `«${title}» перейдёт к итогам. Очки сохранятся, неигранные вопросы будут закрыты без очков.`,
+  finishConfirm: "Завершить игру",
+  removeTitle: "Удалить игру?",
+  removeMessage: (title: string) =>
+    `Незавершённая игра «${title}» будет удалена безвозвратно. Наборы вопросов не пострадают.`,
+  removeConfirm: "Удалить игру",
+  finishLabel: (title: string) => `Завершить игру «${title}»`,
+  removeLabel: (title: string) => `Удалить игру «${title}»`,
+};
+
 const READINESS: Record<string, string> = {
   installing: "Загрузка для работы офлайн…",
   ready: "Доступно офлайн",
@@ -541,6 +564,26 @@ export function SettingsDialog({
                   Запускается ведущим вручную на экране вопроса; очки не меняет.
                 </span>
               </label>
+              <label className="field">
+                <span className="field-label">{TIMER_MODE_TEXT.label}</span>
+                <select
+                  className="input"
+                  value={settings.timerAutoDelay}
+                  disabled={settings.timerSeconds <= 0}
+                  onChange={(event) =>
+                    onChange({ ...settings, timerAutoDelay: Number(event.target.value) })
+                  }
+                  data-testid="timer-autostart"
+                >
+                  <option value={0}>{TIMER_MODE_TEXT.manual}</option>
+                  {[3, 5, 10].map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {TIMER_MODE_TEXT.auto(seconds)}
+                    </option>
+                  ))}
+                </select>
+                <span className="field-hint">{TIMER_MODE_TEXT.hint}</span>
+              </label>
             </section>
 
             <section className="settings-section" aria-labelledby="settings-projector">
@@ -899,6 +942,8 @@ export function Menu({
   viewerConnected,
   resume,
   onResume,
+  onFinish,
+  onDelete,
   onSettings,
   onFullscreen,
 }: {
@@ -913,12 +958,15 @@ export function Menu({
   viewerConnected: boolean;
   resume: { title: string; answered: number; total: number } | null;
   onResume: () => void;
+  onFinish: () => void;
+  onDelete: () => void;
   onSettings: () => void;
   onFullscreen: () => void;
 }) {
   const selected = quizzes.find((quiz) => quiz.id === selectedId) ?? null;
   // A saved unfinished game is overwritten by a new one: ask first.
   const [confirmNew, setConfirmNew] = useState(false);
+  const [confirmSaved, setConfirmSaved] = useState<"finish" | "delete" | null>(null);
 
   return (
     <main className="app app-menu">
@@ -967,9 +1015,28 @@ export function Menu({
                   aria-label={`Пройдено ${resume.answered} из ${resume.total}`}
                 />
               </div>
-              <Button variant="primary" icon="play" onClick={onResume}>
-                Продолжить
-              </Button>
+              <div className="resume-actions">
+                <Button variant="primary" icon="play" onClick={onResume} data-testid="resume-game">
+                  Продолжить
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => setConfirmSaved("finish")}
+                  aria-label={SAVED_GAME_TEXT.finishLabel(resume.title)}
+                  data-testid="finish-saved"
+                >
+                  {SAVED_GAME_TEXT.finish}
+                </Button>
+                <Button
+                  variant="danger"
+                  icon="trash"
+                  onClick={() => setConfirmSaved("delete")}
+                  aria-label={SAVED_GAME_TEXT.removeLabel(resume.title)}
+                  data-testid="delete-saved"
+                >
+                  {SAVED_GAME_TEXT.remove}
+                </Button>
+              </div>
             </section>
           ) : null}
 
@@ -1029,6 +1096,29 @@ export function Menu({
           </section>
         </Card>
       </section>
+      <ConfirmDialog
+        open={confirmSaved === "finish"}
+        title={SAVED_GAME_TEXT.finishTitle}
+        message={SAVED_GAME_TEXT.finishMessage(resume?.title ?? "")}
+        confirmLabel={SAVED_GAME_TEXT.finishConfirm}
+        tone="primary"
+        onConfirm={() => {
+          setConfirmSaved(null);
+          onFinish();
+        }}
+        onCancel={() => setConfirmSaved(null)}
+      />
+      <ConfirmDialog
+        open={confirmSaved === "delete"}
+        title={SAVED_GAME_TEXT.removeTitle}
+        message={SAVED_GAME_TEXT.removeMessage(resume?.title ?? "")}
+        confirmLabel={SAVED_GAME_TEXT.removeConfirm}
+        onConfirm={() => {
+          setConfirmSaved(null);
+          onDelete();
+        }}
+        onCancel={() => setConfirmSaved(null)}
+      />
       <ConfirmDialog
         open={confirmNew}
         title="Начать новую игру?"
