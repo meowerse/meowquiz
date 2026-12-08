@@ -10,7 +10,7 @@
 
 ## Delivered
 
-- Cross-platform CI: existing Windows `rust` job plus Ubuntu/macOS `web-cross`
+- Cross-platform CI: existing Windows `rust` job plus macOS `web-cross` (Linux is covered by `web`)
   (check, unit, build) and `rust-cross` (fmt, tests) jobs with Linux WebKit
   dependencies.
 - `bun run bench`: 200-quiz listing, palette resolution, legacy migration,
