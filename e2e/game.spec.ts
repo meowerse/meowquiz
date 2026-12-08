@@ -162,6 +162,25 @@ test("a lone digit or Space does not reveal a choice question", async ({ page, c
   await expect(page.getByTestId("verdict-bar")).toHaveCount(0);
 });
 
+test("held keys and browser chords never confirm a choice pick", async ({ page, context }) => {
+  await startGame(page, { tile: "tile-0-0" });
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer.html");
+  await expect(page.getByTestId("host-cockpit")).toBeVisible();
+  await page.keyboard.press("1"); // arms option A
+  await page.evaluate(() => {
+    for (const init of [
+      { key: "1", repeat: true },
+      { key: "Enter", repeat: true },
+      { key: "1", ctrlKey: true },
+    ]) {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true }));
+    }
+  });
+  await expect(page.getByTestId("host-answer-state")).toHaveText("Не видно зрителям");
+  await expect(page.getByTestId("verdict-bar")).toHaveCount(0);
+});
+
 test("text question hint names Space", async ({ page, context }) => {
   await startGame(page);
   const viewer = await context.newPage();

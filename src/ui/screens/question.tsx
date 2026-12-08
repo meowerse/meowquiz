@@ -127,6 +127,8 @@ export function Question({
     const onKey = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("dialog")) return;
+      // Auto-repeat and browser chords must never arm or confirm a pick (a held key would reveal the answer).
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
         if (session.reveal) setConfirmLeave(true);
