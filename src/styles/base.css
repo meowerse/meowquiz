@@ -3496,3 +3496,110 @@ html[data-verdict-bar="true"] .app {
     padding: 36px;
   }
 }
+
+/* ------------------------------------------------ mobile polish (last: wins ties) */
+
+@media (pointer: coarse), (max-width: 980px) {
+  .stepper .icon-button,
+  .editor-question-tools .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .size-option {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .option-editor-row input[type="radio"] {
+    width: 44px;
+    height: 44px;
+  }
+
+  input[type="range"] {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Theme names wrap on syllables, not mid-word, in 5-10 narrow columns. */
+  .board-header {
+    padding: 2px;
+    font-size: 9px;
+    letter-spacing: 0;
+    overflow-wrap: break-word;
+    hyphens: auto;
+  }
+
+  .viewer-results .standings-row {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .viewer-results .standings-name,
+  .viewer-results .rank,
+  .viewer-results .standings-score {
+    font-size: 18px;
+  }
+
+  .viewer-results .rank {
+    width: auto;
+    min-width: 28px;
+  }
+
+  .viewer .scoreboard-item {
+    min-width: 0;
+    max-width: 100%;
+    padding: 8px 12px;
+  }
+
+  .viewer .scoreboard-name,
+  .viewer .scoreboard-score,
+  .viewer .turn-chip {
+    min-width: 0;
+    font-size: 16px;
+  }
+}
+
+/* Landscape phones: the board scrolls instead of crushing tiles; the verdict never clips. */
+@media (max-height: 560px) and (max-width: 940px) {
+  .board-screen {
+    height: auto;
+    min-height: var(--app-vh);
+  }
+
+  .board-grid {
+    flex: none;
+    grid-auto-rows: minmax(48px, auto);
+  }
+
+  .board-header {
+    max-height: none;
+  }
+}
+
+.verdict-screen:not(.is-embedded) {
+  overflow-y: auto;
+  justify-content: safe center;
+}
+
+@media (max-height: 560px) and (max-width: 940px) {
+  .verdict-screen:not(.is-embedded) .verdict-award {
+    font-size: 56px;
+  }
+
+  .verdict-screen:not(.is-embedded) {
+    gap: 8px;
+    padding-block: 12px;
+  }
+
+  .verdict-screen:not(.is-embedded) .verdict-mark {
+    width: 64px;
+    height: 64px;
+  }
+
+  .verdict-screen:not(.is-embedded) .verdict-mark svg {
+    width: 36px;
+    height: 36px;
+  }
+}
