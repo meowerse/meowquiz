@@ -69,7 +69,10 @@ const server = Bun.serve({
     if (!file.startsWith(root)) return new Response("forbidden", { status: 403 });
     if (!extname(file)) file += ".html";
     try {
-      const body = await Bun.file(file).arrayBuffer();
+      let body: ArrayBuffer | string = await Bun.file(file).arrayBuffer();
+      // Test hook (update e2e): a cookie makes /sw.js look like the next deploy's worker.
+      if (requested === "/sw.js" && request.headers.get("cookie")?.includes("mq-next-sw=1"))
+        body = new TextDecoder().decode(body).replace(/meowquiz-([0-9a-f]+)/, "meowquiz-$1next");
       return new Response(body, {
         headers: { ...headers, "Content-Type": MIME[extname(file)] ?? "application/octet-stream" },
       });

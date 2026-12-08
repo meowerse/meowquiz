@@ -19,11 +19,13 @@ test("after one visit the app, projector, editor and saved data work offline", a
     .poll(async () =>
       page.evaluate(async () => {
         await navigator.serviceWorker.ready;
-        const listed = (await (await fetch("/sw.js")).text()).match(/const FILES = (\[.*\]);/)?.[1];
+        const listed = (await (await fetch("/sw.js")).text()).match(
+          /const HASHES = (\{.*\});/,
+        )?.[1];
         const [name] = (await caches.keys()).filter((key) => key.startsWith("meowquiz-"));
         if (!listed || !name) return false;
         const cached = await (await caches.open(name)).keys();
-        return cached.length === (JSON.parse(listed) as string[]).length;
+        return cached.length === Object.keys(JSON.parse(listed) as object).length;
       }),
     )
     .toBe(true);
@@ -64,4 +66,45 @@ test("after one visit the app, projector, editor and saved data work offline", a
   await context.setOffline(false);
   await page.reload();
   await expect(page.getByTestId("start-game")).toBeEnabled();
+});
+
+test("a new worker version waits, shows a menu notice and applies only on request", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await expect(page.getByTestId("start-game")).toBeEnabled();
+  const swReady = () =>
+    page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready;
+      return registration.active?.state;
+    });
+  await expect.poll(swReady).toBe("activated");
+  // Reload so this tab is controlled: only an update of a controlled page is offered.
+  await page.reload();
+  await expect
+    .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+    .toBe(true);
+  await expect(page.getByTestId("update-notice")).toHaveCount(0);
+
+  // The test server now serves the "next version" worker: same files, new cache name.
+  await context.addCookies([{ name: "mq-next-sw", value: "1", url: page.url() }]);
+  await page.evaluate(async () => {
+    await (await navigator.serviceWorker.ready).update();
+  });
+  await expect(page.getByTestId("update-notice")).toContainText("Доступна новая версия");
+  // Waiting, not active: the running tab still has the old cache.
+  const names = async (): Promise<string[]> => {
+    // The page reloads once the update applies, so an evaluate can be cut off.
+    const [result] = await Promise.allSettled([
+      page.evaluate(async () => (await caches.keys()).toSorted()),
+    ]);
+    return result.status === "fulfilled" ? result.value : [];
+  };
+  await expect.poll(async () => (await names()).length).toBe(2);
+
+  await page.getByTestId("update-apply").click();
+  await expect.poll(async () => (await names()).join()).toMatch(/^meowquiz-[0-9a-f]+next$/);
+  await expect(page.getByTestId("start-game")).toBeEnabled();
+  await expect(page.getByTestId("update-notice")).toHaveCount(0);
 });
