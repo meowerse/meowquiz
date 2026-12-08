@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import type { StorageAdapter } from "../contracts/storage";
 import type { Team } from "../contracts/session";
@@ -277,6 +284,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -298,14 +306,14 @@ export function ConfirmDialog({
     <dialog
       ref={ref}
       className="dialog"
-      aria-labelledby="confirm-title"
+      aria-labelledby={titleId}
       onCancel={onCancel}
       onClose={() => {
         if (ref.current?.returnValue === "ok") onConfirm();
       }}
     >
       <form method="dialog" className="dialog-panel">
-        <h2 id="confirm-title" className="dialog-title">
+        <h2 id={titleId} className="dialog-title">
           {title}
         </h2>
         <p className="dialog-message">{message}</p>
