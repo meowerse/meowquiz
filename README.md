@@ -108,4 +108,4 @@ bunx @tauri-apps/cli@2 build   # requires the Tauri CLI
 
 ## Web hosting
 
-The web build is a static site on Cloudflare (Workers static assets, free tier; config in `wrangler.jsonc`, security headers from `public/_headers`). Deploy from a clean, up-to-date `main`: `CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… bun run deploy`. `/viewer.html` redirects to `/viewer` (same file), which is fine for the projector window.
+The web build (https://quiz.alxnko.dev, also meowquiz.alxnko.workers.dev) is a static site on Cloudflare (Workers static assets, free tier; config in `wrangler.jsonc`, security headers from `public/_headers`). Deploy from a clean, up-to-date `main`: `CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… bun run deploy`. `/viewer.html` redirects to `/viewer` (same file), which is fine for the projector window.
