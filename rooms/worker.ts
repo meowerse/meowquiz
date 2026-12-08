@@ -8,11 +8,13 @@ import {
   claimBodySchema,
   codeBodySchema,
   pairingBodySchema,
+  recoverBodySchema,
 } from "./protocol";
 import type { ErrorCode } from "./protocol";
 import type { Gate } from "./registry-core";
 import { TOKEN_PATTERN } from "./util";
-import { resolveAuth, type AuthMode } from "./verifier";
+import { AuthUnavailableError, resolveAuth, type AuthMode } from "./verifier";
+import { metric } from "./metrics";
 
 type Ctx = { Bindings: Env; Variables: { auth: Extract<AuthMode, { ok: true }> } };
 
@@ -90,6 +92,50 @@ function roomCall(
 
 export const app = new Hono<Ctx>();
 
+/** A JWKS outage is "try later" (503), never a 401 that would sign the user out. */
+app.onError((error, c) => {
+  if (error instanceof AuthUnavailableError) {
+    metric("auth_unavailable");
+    return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
+  }
+  // Class only: error text could echo request content.
+  // oxlint-disable-next-line no-console -- unexpected Worker failures must be visible in logs
+  console.error("rooms: unhandled error");
+  return c.json({ error: "INTERNAL" }, 500);
+});
+
+/**
+ * Origin check. Auth is a bearer token or a device token (never a cookie), so this is defence
+ * in depth: a browser always sends `Origin` on a WebSocket upgrade and on cross-origin POSTs,
+ * and a page on any other origin must not be able to drive this API. Non-browser clients send
+ * no `Origin` and are unaffected. `dev`/`test` also accept loopback origins.
+ */
+export function originAllowed(origin: string | undefined, env: Env): boolean {
+  if (!origin) return true;
+  const allowed = (env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (allowed.includes(origin)) return true;
+  if (env.ENVIRONMENT === "dev" || env.ENVIRONMENT === "test") {
+    try {
+      const { hostname } = new URL(origin);
+      return hostname === "127.0.0.1" || hostname === "localhost";
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+app.use("/api/*", async (c, next) => {
+  if (!originAllowed(c.req.header("origin"), c.env)) {
+    metric("origin_denied");
+    return c.json({ error: "FORBIDDEN" }, 403);
+  }
+  return next();
+});
+
 // R-AUTH gate: runs before every route, including the WebSocket upgrade.
 app.use("*", async (c, next) => {
   const auth = resolveAuth(c.env);
@@ -119,6 +165,7 @@ async function relay(
 
 function retryAfter(c: Context<Ctx>, gate: Gate): Response | null {
   if (gate.ok) return null;
+  metric("rate_limited");
   c.header("Retry-After", String(gate.retryAfter));
   return c.json({ error: "RATE_LIMITED" }, 429);
 }
@@ -126,7 +173,7 @@ function retryAfter(c: Context<Ctx>, gate: Gate): Response | null {
 // ---- rooms ---------------------------------------------------------------------------------
 
 app.post("/api/rooms", async (c) => {
-  const sub = c.var.auth.principal(c.req.raw);
+  const sub = await c.var.auth.principal(c.req.raw);
   if (!sub) return c.json(UNAUTHENTICATED, 401);
   const blocked = retryAfter(c, await reg<Gate>(c.env, "createRoomGate", sub));
   if (blocked) return blocked;
@@ -137,21 +184,36 @@ app.post("/api/rooms", async (c) => {
     "x-room-sub": sub,
   });
   const created = (await response.clone().json()) as { error?: ErrorCode };
-  if (!created.error) await reg(c.env, "addOwner", sub, id.toString());
+  if (!created.error) {
+    metric("room_created");
+    await reg(c.env, "addOwner", sub, id.toString());
+  }
   return relay(c, response);
 });
 
 app.get("/api/rooms/mine", async (c) => {
-  const sub = c.var.auth.principal(c.req.raw);
+  const sub = await c.var.auth.principal(c.req.raw);
   if (!sub) return c.json(UNAUTHENTICATED, 401);
   return c.json({ rooms: await reg<string[]>(c.env, "owned", sub) });
 });
 
+// Owner recovery REVOKES the owner's other devices, so it needs (1) the account, (2) proof it
+// signed in again just now, (3) an explicit confirmation and (4) a per-account rate limit.
+// A normal reconnect is a WebSocket with a device token and never reaches this route.
 app.post("/api/rooms/:id/devices", async (c) => {
-  const sub = c.var.auth.principal(c.req.raw);
+  const sub = await c.var.auth.principal(c.req.raw);
   if (!sub) return c.json(UNAUTHENTICATED, 401);
   const stub = roomStub(c.env, c.req.param("id"));
   if (!stub) return c.json(NOT_FOUND, 404);
+  const raw = await readLimited(c.req.raw, 256);
+  const confirmed = recoverBodySchema.safeParse(raw === null ? null : safeJson(raw));
+  if (!confirmed.success) return c.json({ error: "BAD_MESSAGE" }, 400);
+  if ((await c.var.auth.fresh(c.req.raw)) !== sub) {
+    return c.json({ error: "FRESH_AUTH_REQUIRED" }, 401);
+  }
+  const blocked = retryAfter(c, await reg<Gate>(c.env, "recoveryGate", sub));
+  if (blocked) return blocked;
+  metric("owner_recovery");
   return relay(c, await roomCall(stub, "/devices", "", { "x-room-sub": sub }));
 });
 
@@ -193,7 +255,7 @@ async function join(
 app.post("/api/join", (c) => join(c, "viewer", null));
 
 app.post("/api/join/privileged", async (c) => {
-  const sub = c.var.auth.principal(c.req.raw);
+  const sub = await c.var.auth.principal(c.req.raw);
   if (!sub) return c.json(UNAUTHENTICATED, 401);
   return join(c, "privileged", sub);
 });
@@ -233,7 +295,7 @@ app.get("/api/pairings/:code", async (c) => {
 });
 
 app.post("/api/pairings/claim", async (c) => {
-  const sub = c.var.auth.principal(c.req.raw);
+  const sub = await c.var.auth.principal(c.req.raw);
   if (!sub) return c.json(UNAUTHENTICATED, 401);
   const address = addressOf(c);
   const blocked = retryAfter(c, await reg<Gate>(c.env, "redeemGate", address));
@@ -256,12 +318,19 @@ app.post("/api/pairings/claim", async (c) => {
     "x-room-sub": sub,
     "x-device-token": deviceToken,
   });
-  const device = (await minted.json()) as { error?: ErrorCode; deviceId?: string };
+  const device = (await minted.json()) as {
+    error?: ErrorCode;
+    deviceId?: string;
+    title?: string;
+    hostLabel?: string;
+  };
   if (device.error === "INTERNAL") return c.json({ error: "INTERNAL" }, 500);
   if (device.error || !device.deviceId) return fail();
   const won = await reg<boolean>(c.env, "claimPairing", code, {
     roomId,
     deviceId: device.deviceId,
+    title: device.title ?? "",
+    hostLabel: device.hostLabel ?? "",
   });
   if (!won) {
     await roomCall(stub, "/discard", JSON.stringify({ deviceId: device.deviceId }));

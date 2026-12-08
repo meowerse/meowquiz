@@ -8,7 +8,8 @@ import {
   type RegistryOp,
   type Result,
 } from "./room-core";
-import { expireRoom, spend, tryClose, trySend, type Budget } from "./sockets";
+import { expireRoom, firstResume, spend, tryClose, trySend, type Budget } from "./sockets";
+import { metric } from "./metrics";
 import { TOKEN_PATTERN } from "./util";
 
 /** Socket attachment: small (well under 512 B) and re-validated on every frame. */
@@ -18,6 +19,8 @@ interface Attachment {
   lastSeen: number;
   /** Viewer frame budget (fixed window). */
   b?: Budget;
+  /** This socket already announced itself with its first `resume` (presence pushed once). */
+  seen?: true;
 }
 
 const MAX_SOCKETS_PER_DEVICE = 3;
@@ -77,6 +80,7 @@ export class Room {
   }
 
   private result<T extends object>(result: Result<T>, status = 200): Response {
+    if (!result.ok && result.code === "ROOM_FULL") metric("room_full");
     if (result.ok) {
       const {
         ok: _ok,
@@ -248,6 +252,11 @@ export class Room {
       }
     }
     this.apply(ws, outcome);
+    // Presence changes once per socket (its first resume): repeat resumes never rebuild host state.
+    if (firstResume(attachment, message)) {
+      ws.serializeAttachment({ ...(ws.deserializeAttachment() as Attachment), seen: true });
+      this.pushPriv();
+    }
     if (outcome.alarmAt !== undefined) await this.ctx.storage.setAlarm(outcome.alarmAt);
     if (outcome.registry?.some((op) => op.op === "closeRoom")) {
       await this.registry(outcome.registry.filter((op) => op.op === "closeRoom"));
@@ -257,6 +266,21 @@ export class Room {
   webSocketClose(ws: WebSocket, code: number): void {
     // Echo the close so the runtime releases the socket (1005/1006 are not valid to send).
     ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
+    if (ws.deserializeAttachment() !== null) this.pushPriv();
+  }
+
+  /** Fresh privileged state (device presence) to every host socket; per-socket guarded. */
+  private pushPriv(): void {
+    if (!this.core.isLive()) return;
+    for (const ws of this.sockets("role:priv")) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (!att) continue;
+      try {
+        trySend(ws, this.core.privState(att.deviceId));
+      } catch (error) {
+        this.fail(ws, error);
+      }
+    }
   }
 
   webSocketError(ws: WebSocket): void {
@@ -302,6 +326,7 @@ export class Room {
         }
       }
       if (outcome.closeAll) {
+        metric("room_closed");
         const frame = this.core.closedFrame("closed");
         for (const ws of this.ctx.getWebSockets()) {
           trySend(ws, frame);
@@ -351,6 +376,7 @@ export class Room {
       return;
     }
     if (decision.action === "none") return;
+    metric("room_expired", { sockets: this.ctx.getWebSockets().length });
     await expireRoom({
       markClosed: () => this.core.markClosed(),
       closedFrame: (reason) => this.core.closedFrame(reason),

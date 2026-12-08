@@ -24,7 +24,7 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; icon?: IconName }) {
   return (
-    <button {...rest} type="button" className={`button button-${variant} ${className}`.trim()}>
+    <button type="button" {...rest} className={`button button-${variant} ${className}`.trim()}>
       {icon ? <Icon name={icon} size={18} /> : null}
       <span>{children}</span>
     </button>

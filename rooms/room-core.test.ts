@@ -605,17 +605,26 @@ describe("limits (scenario 23)", () => {
 });
 
 describe("command log", () => {
-  test("only accepted commands are logged and the log is pruned to the newest 256", () => {
+  test("only accepted commands are logged; pruning keeps the newest 256 and everything inside the replay window", () => {
     const h = createHarness();
     drive(h, SELECT);
     drive(h, { type: "undo" });
     sendFrame(h.core, h.owner.deviceId, cmdFrame(2, 1, { type: "continue" }));
     expect(h.db.query("SELECT COUNT(*) AS n FROM commands").get()).toEqual({ n: 1 });
-    for (let i = 0; i < 400; i += 1)
-      drive(h, { type: "adjust_score", team: 0, delta: i % 2 === 0 ? 1 : -1 });
-    const n = (h.db.query("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n;
-    expect(n).toBeLessThanOrEqual(256 + 64);
-    expect(n).toBeGreaterThan(200);
+    const count = (): number =>
+      (h.db.query("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n;
+    const burst = (n = 400): void => {
+      for (let i = 0; i < n; i += 1)
+        drive(h, { type: "adjust_score", team: 0, delta: i % 2 === 0 ? 1 : -1 });
+    };
+    // M6: a burst inside the replay window is never pruned, however long the log gets.
+    burst();
+    expect(count()).toBeGreaterThanOrEqual(400);
+    // Past the window the next prune drops the old rows beyond the newest 256.
+    h.clock.now += LIMITS.replayMs + 1;
+    burst(128);
+    expect(count()).toBeLessThanOrEqual(256 + 64);
+    expect(count()).toBeGreaterThan(128);
   });
 
   test("a state frame stays well under 16 KB", () => {
@@ -623,5 +632,29 @@ describe("command log", () => {
     drive(h, SELECT);
     drive(h, REVEAL);
     expect(new TextEncoder().encode(h.core.viewerState()).length).toBeLessThan(LIMITS.stateBytes);
+  });
+});
+
+describe("display-side confirm payload and server-state language", () => {
+  test("a pairing and a redeem tell the display the quiz title and host label, nothing else", () => {
+    const h = createHarness();
+    const paired = h.core.pairViewer(h.owner.token, "owner-sub", sha256Hex(newToken()));
+    expect(paired).toEqual({
+      ok: true,
+      deviceId: expect.any(String),
+      title: "Leak quiz",
+      hostLabel: "",
+    });
+    const code = mint(h, "viewer");
+    const redeemed = h.core.redeemViewer(code);
+    expect(redeemed).toMatchObject({ ok: true, title: "Leak quiz", hostLabel: "" });
+    expect(JSON.stringify([paired, redeemed])).not.toMatch(/ANS_|NOTE_/);
+  });
+
+  test("default device labels are empty: server state holds no translated text", () => {
+    const h = createHarness();
+    const labels = h.db.query("SELECT label FROM devices").all() as { label: string }[];
+    expect(labels.length).toBeGreaterThan(0);
+    for (const row of labels) expect(row.label).toBe("");
   });
 });

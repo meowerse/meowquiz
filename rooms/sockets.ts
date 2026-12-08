@@ -63,3 +63,13 @@ export function spend(prev: Budget | undefined, now: number): { budget: Budget; 
   const n = prev.n + 1;
   return { budget: { start: prev.start, n }, over: n > VIEWER_BUDGET.frames };
 }
+
+/** True only for the socket's first `resume` frame: the one that changes who is online. */
+export function firstResume(attachment: { seen?: true }, message: string): boolean {
+  if (attachment.seen) return false;
+  try {
+    return (JSON.parse(message) as { t?: unknown }).t === "resume";
+  } catch {
+    return false;
+  }
+}

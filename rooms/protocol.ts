@@ -22,6 +22,8 @@ export const LIMITS = {
   idleMs: 12 * 3_600_000,
   hardMs: 24 * 3_600_000,
   closeDeleteMs: 10 * 60_000,
+  /** Command-log entries younger than this are never pruned (M6). */
+  replayMs: 3_600_000,
 } as const;
 
 export const ERROR_CODES = [
@@ -248,6 +250,7 @@ export const privSchema = z.strictObject({
   session: sessionStateSchema,
   verdict: verdict.nullable(),
   canUndo: z.boolean(),
+  roomExpiresAt: z.number(),
   devices: z.array(
     z.strictObject({ deviceId: z.string(), label: z.string(), role, connected: z.boolean() }),
   ),
@@ -335,6 +338,8 @@ export const createRoomSchema = z.strictObject({
   teams: z.array(z.string().max(40)).max(5).default([]),
   appearance: appearanceSchema.optional(),
 });
+/** Owner recovery disconnects the owner's other devices: it must be asked for explicitly. */
+export const recoverBodySchema = z.strictObject({ confirmDisconnectOthers: z.literal(true) });
 export const codeBodySchema = z.strictObject({ code: z.string().regex(/^[2-9A-HJ-NP-Z]{8}$/) });
 /** The display generates its own device token and sends only the SHA-256 hex of it. */
 export const pairingBodySchema = z.strictObject({ tokenHash: z.string().regex(/^[0-9a-f]{64}$/) });
@@ -345,14 +350,4 @@ export const claimBodySchema = z.strictObject({
 
 export type { GameCommand };
 
-/**
- * Client clock adapter (used by E): rewrites a server deadline into local time so the unchanged
- * `viewer.tsx` can keep computing `timerEndsAt - Date.now()`. Error is at most one-way latency.
- */
-export function rebaseDeadline(
-  timerEndsAt: number | null,
-  serverNow: number,
-  localNow: number,
-): number | null {
-  return timerEndsAt === null ? null : localNow + (timerEndsAt - serverNow);
-}
+export { rebaseDeadline } from "../src/sync/connected/clock";

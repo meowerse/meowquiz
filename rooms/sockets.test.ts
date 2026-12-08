@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { expireRoom, spend, tryClose, trySend, VIEWER_BUDGET, type SocketLike } from "./sockets";
+import {
+  expireRoom,
+  firstResume,
+  spend,
+  tryClose,
+  trySend,
+  VIEWER_BUDGET,
+  type SocketLike,
+} from "./sockets";
 import { cmdFrame, createHarness, first, sendFrame, viewer } from "./test-fixtures";
 
 /** A socket that was already closed: both send and close throw, like a real closed WebSocket. */
@@ -93,5 +101,19 @@ describe("M7: viewer frame budget", () => {
     }
     expect(spend(budget, 5000).over).toBe(true);
     expect(spend(budget, 1001 + VIEWER_BUDGET.windowMs).over).toBe(false);
+  });
+});
+
+describe("host presence pushes", () => {
+  test("only the first resume of a socket counts; repeats cost nothing", () => {
+    const attachment: { seen?: true } = {};
+    const resume = JSON.stringify({ t: "resume", rev: 0 });
+    expect(firstResume(attachment, "not json")).toBe(false);
+    expect(firstResume(attachment, JSON.stringify({ t: "ping" }))).toBe(false);
+    expect(firstResume(attachment, resume)).toBe(true);
+    attachment.seen = true;
+    let extra = 0;
+    for (let i = 0; i < 50; i += 1) if (firstResume(attachment, resume)) extra += 1;
+    expect(extra).toBe(0);
   });
 });

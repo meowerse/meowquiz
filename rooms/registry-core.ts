@@ -23,6 +23,14 @@ interface RouteRow {
   device_hash: string | null;
 }
 
+/** Delivered once to the display, which confirms before it attaches. */
+export interface PairingPayload {
+  roomId: string;
+  deviceId: string;
+  title: string;
+  hostLabel: string;
+}
+
 export type Gate = { ok: true } | { ok: false; retryAfter: number };
 
 /** Rate-limit keys never store a raw address or account id. */
@@ -139,7 +147,7 @@ export class RegistryCore {
   }
 
   /** Single use: the first claim wins, a second returns `false`. */
-  claimPairing(code: string, payload: { roomId: string; deviceId: string }): boolean {
+  claimPairing(code: string, payload: PairingPayload): boolean {
     const won = this.rows<{ code: string }>(
       "UPDATE routes SET payload_json=? WHERE code=? AND kind='display' AND payload_json IS NULL AND revoked_at IS NULL AND expires_at>? RETURNING code",
       JSON.stringify(payload),
@@ -153,10 +161,7 @@ export class RegistryCore {
   pollPairing(
     code: string,
     secret: string,
-  ):
-    | { status: "pending" }
-    | { status: "ready"; payload: { roomId: string; deviceId: string } }
-    | null {
+  ): { status: "pending" } | { status: "ready"; payload: PairingPayload } | null {
     const row = this.rows<RouteRow>("SELECT * FROM routes WHERE code=?", code)[0];
     if (
       !row ||
@@ -168,7 +173,7 @@ export class RegistryCore {
     }
     if (row.secret_hash === null || !ctEqual(row.secret_hash, sha256Hex(secret))) return null;
     if (row.payload_json === null) return { status: "pending" };
-    const payload = JSON.parse(row.payload_json) as { roomId: string; deviceId: string };
+    const payload = JSON.parse(row.payload_json) as PairingPayload;
     this.env.sql.exec(
       "UPDATE routes SET payload_json=NULL, revoked_at=? WHERE code=?",
       this.env.now(),
@@ -227,6 +232,11 @@ export class RegistryCore {
 
   createRoomGate(sub: string): Gate {
     return this.hit(`create:${limitKey(sub)}`, 10, 3_600_000);
+  }
+
+  /** Owner recovery revokes devices: 5 per hour per account. */
+  recoveryGate(sub: string): Gate {
+    return this.hit(`recover:${limitKey(sub)}`, 5, 3_600_000);
   }
 
   pairingGate(ip: string): Gate {

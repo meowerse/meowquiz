@@ -30,7 +30,8 @@ function stripComments(text: string): string {
 }
 
 const findings: string[] = [];
-for (const file of walk(join(ROOT, "src"))) {
+// rooms/ is server state: it must never hold translated text (clients render labels per language).
+for (const file of [...walk(join(ROOT, "src")), ...walk(join(ROOT, "rooms"))]) {
   const rel = relative(ROOT, file).replaceAll("\\", "/");
   if (rel in ALLOW) continue;
   stripComments(readFileSync(file, "utf8"))

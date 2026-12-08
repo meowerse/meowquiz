@@ -3804,3 +3804,206 @@ main.app[tabindex="-1"]:focus {
 .timer-chip > span {
   margin-left: 6px;
 }
+
+/* ---- connected mode: host screen, phone remote, display pairing ---- */
+.app-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.connect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.connect-teams,
+.connect-code-form {
+  display: grid;
+  gap: 12px;
+}
+
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.connect-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connect-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.connect-link {
+  font-weight: 700;
+}
+
+.connect-link.is-live::before,
+.connect-link.is-stale::before,
+.connect-link.is-connecting::before {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  content: "";
+}
+
+.connect-link.is-stale::before,
+.connect-link.is-connecting::before {
+  background: var(--muted);
+}
+
+.display-code {
+  font-size: clamp(32px, 8vw, 64px);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.qr {
+  /* A QR code must be dark on light in every theme: Canvas/CanvasText of a light scheme. */
+  color-scheme: light;
+  width: min(240px, 60vw);
+  height: auto;
+  border-radius: var(--radius-md);
+}
+
+.qr-bg {
+  fill: Canvas;
+}
+
+.qr-fg {
+  fill: CanvasText;
+}
+
+.remote {
+  display: grid;
+  gap: 12px;
+}
+
+.remote-scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.remote-board {
+  display: grid;
+  gap: 8px;
+}
+
+.remote-theme {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-theme-name {
+  flex: 1 0 100%;
+  font-weight: 700;
+}
+
+.remote-question {
+  font-size: 1.25rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.remote-private {
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.display-pane {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 16px;
+  padding: 24px;
+}
+
+.display-card {
+  display: grid;
+  gap: 16px;
+  width: min(560px, 100%);
+  text-align: center;
+}
+
+.display-fact {
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.display-actions,
+.display-form {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.display-input {
+  text-align: center;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.display-language {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 30;
+  display: flex;
+  gap: 4px;
+}
+
+.display-language [aria-pressed="true"] {
+  background: var(--accent-soft, var(--raised));
+  font-weight: 800;
+}
+
+.viewer-stale {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  padding: 10px 16px;
+  background: var(--raised);
+  border-top: 1px solid var(--line);
+  color: var(--text);
+  font-weight: 700;
+  text-align: center;
+}
+
+.display-escape {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  z-index: 40;
+  transform: translateX(-50%);
+}

@@ -142,5 +142,6 @@ export function writeWorker(dist: string, kill = false): string {
 }
 
 if (import.meta.main) {
-  console.log(writeWorker(join(import.meta.dir, "../dist"), process.argv.includes("--kill")));
+  const dist = process.env["DIST_DIR"] ?? join(import.meta.dir, "../dist");
+  console.log(writeWorker(dist, process.argv.includes("--kill")));
 }

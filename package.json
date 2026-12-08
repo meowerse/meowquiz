@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vp dev",
-    "build": "vp build && bun tools/gen-sw.ts",
+    "build": "vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts",
     "preview": "vp preview",
     "tokens": "bun scripts/gen-tokens.mjs",
     "typecheck": "tsc --noEmit && tsc -p rooms/tsconfig.json && tsc -p rooms/tsconfig.test.json",
@@ -17,7 +17,9 @@
     "gate": "bun run check && bun run test && bun run build && playwright test",
     "e2e": "playwright test",
     "deploy": "bash scripts/deploy.sh",
-    "e2e:webkit": "bash scripts/e2e-webkit.sh"
+    "e2e:webkit": "bash scripts/e2e-webkit.sh",
+    "build:connected": "bun tools/build-connected.ts",
+    "e2e:connected": "bun run build:connected && playwright test -c playwright.connected.config.ts"
   },
   "dependencies": {
     "fflate": "0.8.3",

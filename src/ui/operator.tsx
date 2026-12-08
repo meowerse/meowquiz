@@ -27,6 +27,8 @@ import {
   toggleViewer,
 } from "../services/shell";
 import { HostLink } from "../sync/host";
+import { isSignInReturn } from "../sync/connected/return";
+import type { SignInIntent } from "../sync/connected/auth";
 import { useHostLock } from "../sync/lock";
 import { Notice } from "./components";
 import { BrandMark } from "./icons";
@@ -43,6 +45,10 @@ import { useLanguage } from "../i18n/react";
 
 // The editor is only reached by explicit navigation (screen === "editor"), so it loads on demand.
 const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.Editor })));
+
+// Connected mode (rooms, sign-in, QR) is its own chunk: the offline app never loads it unless the
+// host opens "Connect displays".
+const ConnectScreen = lazy(() => import("./screens/connect"));
 
 let sharedHost: HostLink | null = null;
 
@@ -106,7 +112,11 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [selectedId, setSelectedId] = useState("");
-  const [screen, setScreen] = useState<"menu" | "teams" | "editor">("menu");
+  const [screen, setScreen] = useState<"menu" | "teams" | "editor" | "connect">("menu");
+  const [connect, setConnect] = useState<{
+    quiz: Quiz | null;
+    intent: SignInIntent | "failed" | null;
+  }>({ quiz: null, intent: null });
   const [pendingQuiz, setPendingQuiz] = useState<Quiz | null>(null);
   const [session, setSession] = useState<GameSession | null>(null);
   const [savedSession, setSavedSession] = useState<GameSession | null>(null);
@@ -522,6 +532,22 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
   };
   openProjectorRef.current = openProjector;
 
+  const openConnect = async (intent: SignInIntent | "failed" | null = null): Promise<void> => {
+    const id = intent && intent !== "failed" ? (intent.quizId ?? selectedId) : selectedId;
+    setConnect({ quiz: id ? await library.load(id) : null, intent });
+    setScreen("connect");
+  };
+
+  // Back from Meowerse sign-in: finish it (the only network use at startup, and only when we
+  // started a sign-in ourselves) and reopen the connect screen.
+  useEffect(() => {
+    if (!isSignInReturn()) return;
+    void import("../sync/connected/auth").then(async ({ completeSignIn }) => {
+      const outcome = await completeSignIn();
+      if (outcome) await openConnect(outcome);
+    });
+  }, []);
+
   if (!ready) {
     return (
       <main className="app app-loading">
@@ -552,6 +578,15 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
               setScreen("menu");
               void refreshQuizzes();
             }}
+          />
+        </Suspense>
+      ) : screen === "connect" ? (
+        <Suspense fallback={null}>
+          <ConnectScreen
+            quiz={connect.quiz}
+            teamCount={settings.teamCount}
+            intent={connect.intent}
+            onBack={() => setScreen("menu")}
           />
         </Suspense>
       ) : screen === "teams" && pendingQuiz ? (
@@ -666,6 +701,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
           onStart={() => void startGame()}
           onEditor={() => setScreen("editor")}
           onOpenViewer={openProjector}
+          onConnect={() => void openConnect()}
           viewerConnected={viewerConnected}
           resume={
             savedSession && !savedSession.isFinished()

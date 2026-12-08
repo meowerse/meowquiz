@@ -17,7 +17,7 @@ function registry(): { reg: RegistryCore; clock: { now: number } } {
   };
 }
 
-const PAYLOAD = { roomId: "room-1", deviceId: "dev-1" };
+const PAYLOAD = { roomId: "room-1", deviceId: "dev-1", title: "Quiz", hostLabel: "" };
 const HASH = "a".repeat(64);
 
 describe("codes (scenario 19)", () => {
@@ -137,5 +137,17 @@ describe("housekeeping", () => {
     reg.addOwner("sub", "r1");
     clock.now += LIMITS.hardMs + 3_600_001;
     expect(reg.prune()).toBe(false);
+  });
+});
+
+describe("owner recovery gate", () => {
+  test("5 recoveries per hour per account, others unaffected", () => {
+    const { reg, clock } = registry();
+    for (let i = 0; i < 5; i += 1) expect(reg.recoveryGate("alice").ok).toBe(true);
+    const blocked = reg.recoveryGate("alice");
+    expect(blocked.ok).toBe(false);
+    expect(reg.recoveryGate("bob").ok).toBe(true);
+    clock.now += 3_600_001;
+    expect(reg.recoveryGate("alice").ok).toBe(true);
   });
 });
