@@ -19,7 +19,7 @@ test("the primary action is at least 44px tall", async ({ page }) => {
 });
 
 test("the viewer route shows the waiting screen", async ({ page }) => {
-  await page.goto("/viewer.html");
+  await page.goto("/viewer");
   await expect(page.getByTestId("viewer-root")).toBeVisible();
   await expect(page.getByTestId("viewer-waiting")).toBeVisible();
 });

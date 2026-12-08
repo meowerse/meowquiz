@@ -17,7 +17,7 @@ test("an operator reload resumes the question and the projector recovers", async
       });
     };
   });
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
   const epochOf = (): Promise<string | undefined> =>
     viewer.evaluate(

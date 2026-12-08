@@ -100,7 +100,7 @@ Rules that make it robust:
 
 Browsers cannot move a window to another display on their own. The honest flow:
 
-1. Operator clicks **«Экран зрителей»** → `window.open('viewer.html', ...)`, a dedicated viewer entry.
+1. Operator clicks **«Экран зрителей»** → `window.open('viewer', ...)`, a dedicated viewer entry.
    This must be inside the click handler, or the popup is blocked.
 2. The viewer window calls `document.documentElement.requestFullscreen()` after
    its own user gesture (a big "На весь экран" button) — fullscreen without a

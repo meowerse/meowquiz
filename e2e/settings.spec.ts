@@ -100,7 +100,7 @@ test("custom colours apply with guardrails, persist and mirror to the projector"
   await page.getByRole("button", { name: "Готово" }).click();
 
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect
     .poll(() =>
       viewer.evaluate(() =>
@@ -139,7 +139,7 @@ test("settings fit the minimum viewport and hide native-only controls on web", a
 
 test("the projector stays brand-free on every stage", async ({ page, context }) => {
   const idle = await context.newPage();
-  await idle.goto("/viewer.html");
+  await idle.goto("/viewer");
   await expect(idle.getByTestId("viewer-root")).toBeVisible();
   await expect(idle.getByText("Экран зрителей")).toHaveCount(0);
   await expect(idle.getByText("MeowQuiz")).toHaveCount(0);

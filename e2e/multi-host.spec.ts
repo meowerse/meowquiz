@@ -7,7 +7,7 @@ test("a second operator tab is refused and cannot touch the live projector", asy
 }) => {
   await startGame(page);
   const viewer = await context.newPage();
-  await viewer.goto("/viewer.html");
+  await viewer.goto("/viewer");
   await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
   const snapshotOf = (): Promise<{ epoch: string; seq: number }> =>
     viewer.evaluate(() => JSON.parse(localStorage.getItem("meowquiz:session-snapshot") ?? "{}"));
