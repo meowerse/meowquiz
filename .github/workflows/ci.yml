@@ -51,7 +51,7 @@ jobs:
             exit 0
           fi
 
-          if ! files=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename'); then
+          if ! files=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
             echo "warning: failed to list PR files; running full CI"
             emit true true true true true
             exit 0
@@ -81,7 +81,7 @@ jobs:
               src-tauri/*|Cargo.toml|Cargo.lock)
                 rust=true
                 ;;
-              docs/*|design/*|.opencode/*|README.md|AGENTS.md|CLAUDE.md|LICENSE*)
+              docs/*|.opencode/*|README.md|AGENTS.md|CLAUDE.md|LICENSE*)
                 # Docs/notes are never bundled or compiled; keep vp check so formatting stays enforced.
                 check=true
                 ;;
