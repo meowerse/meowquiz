@@ -1,0 +1,192 @@
+import { describe, expect, test } from "bun:test";
+import { applyCommand, DEFAULT_APPEARANCE, type GameCommand, type RoomGame } from "./commands";
+import { createDemoQuiz } from "./quiz";
+import { GameSession } from "./session";
+
+function newGame(): RoomGame {
+  return {
+    session: GameSession.create(createDemoQuiz(), ["A", "B"], "sess"),
+    verdict: null,
+    appearance: { ...DEFAULT_APPEARANCE },
+  };
+}
+
+function run(game: RoomGame, ...cmds: GameCommand[]): boolean[] {
+  return cmds.map((cmd) => applyCommand(game, cmd, 1000));
+}
+
+describe("applyCommand guards (false means no mutation)", () => {
+  test("invalid transitions return false and leave state untouched", () => {
+    const game = newGame();
+    const before = JSON.stringify(game.session.toState(0));
+    const invalid: GameCommand[] = [
+      { type: "reveal_answer" },
+      { type: "pick_option", option: 0 },
+      { type: "award_points", correct: true },
+      { type: "continue" },
+      { type: "cancel_question" },
+      { type: "undo" },
+      { type: "start_timer", seconds: 10 },
+      { type: "pause_timer" },
+      { type: "resume_timer" },
+      { type: "reset_timer" },
+      { type: "select_question", theme: 99, question: 0 },
+      { type: "adjust_score", team: 9, delta: 10 },
+      { type: "adjust_score", team: 0, delta: 10001 },
+      { type: "adjust_score", team: 0, delta: 1.5 },
+      { type: "set_turn", team: 7 },
+    ];
+    for (const cmd of invalid) expect(applyCommand(game, cmd, 1)).toBe(false);
+    expect(JSON.stringify(game.session.toState(0))).toBe(before);
+    expect(game.verdict).toBeNull();
+  });
+
+  test("select needs no open question; reveal needs open and not revealed", () => {
+    const game = newGame();
+    expect(run(game, { type: "select_question", theme: 0, question: 0 })).toEqual([true]);
+    expect(run(game, { type: "select_question", theme: 0, question: 1 })).toEqual([false]);
+    expect(run(game, { type: "reveal_answer" }, { type: "reveal_answer" })).toEqual([true, false]);
+  });
+
+  test("award before reveal is allowed and sets the verdict; continue clears it", () => {
+    const game = newGame();
+    run(game, { type: "select_question", theme: 0, question: 0 });
+    expect(run(game, { type: "award_points", correct: true })).toEqual([true]);
+    expect(game.verdict).toEqual({ correct: true, awarded: 100, teamName: "A" });
+    expect(game.session.teams[0]?.score).toBe(100);
+    expect(run(game, { type: "continue" }, { type: "continue" })).toEqual([true, false]);
+    expect(game.verdict).toBeNull();
+  });
+
+  test("select, undo, restart and finish clear the verdict", () => {
+    const game = newGame();
+    run(game, { type: "select_question", theme: 0, question: 0 });
+    run(game, { type: "award_points", correct: false });
+    run(game, { type: "select_question", theme: 0, question: 1 });
+    expect(game.verdict).toBeNull();
+    run(game, { type: "award_points", correct: true });
+    expect(run(game, { type: "undo" })).toEqual([true]);
+    expect(game.verdict).toBeNull();
+    run(game, { type: "select_question", theme: 0, question: 1 });
+    run(game, { type: "award_points", correct: true });
+    run(game, { type: "restart" });
+    expect(game.verdict).toBeNull();
+    run(game, { type: "select_question", theme: 0, question: 0 });
+    run(game, { type: "award_points", correct: true });
+    expect(run(game, { type: "finish_early" })).toEqual([true]);
+    expect(game.verdict).toBeNull();
+    expect(game.session.stage).toBe("results");
+    expect(run(game, { type: "finish_early" })).toEqual([false]);
+  });
+
+  test("score adjustment on a finished game drops the verdict (score-dialog parity)", () => {
+    const game = newGame();
+    game.verdict = { correct: true, awarded: 100, teamName: "A" };
+    expect(run(game, { type: "adjust_score", team: 0, delta: 10 })).toEqual([true]);
+    expect(game.verdict).not.toBeNull();
+    game.session.finishEarly();
+    expect(run(game, { type: "adjust_score", team: 0, delta: 10 })).toEqual([true]);
+    expect(game.verdict).toBeNull();
+  });
+
+  test("timer commands use the engine's own return values", () => {
+    const game = newGame();
+    run(game, { type: "select_question", theme: 0, question: 0 });
+    expect(run(game, { type: "start_timer", seconds: 0 })).toEqual([false]);
+    expect(run(game, { type: "start_timer", seconds: 301 })).toEqual([false]);
+    expect(run(game, { type: "start_timer", seconds: 30 })).toEqual([true]);
+    expect(game.session.timerDeadline).toBe(31000);
+    expect(run(game, { type: "pause_timer" }, { type: "pause_timer" })).toEqual([true, false]);
+    expect(run(game, { type: "resume_timer" }, { type: "resume_timer" })).toEqual([true, false]);
+    expect(run(game, { type: "reset_timer" })).toEqual([true]);
+  });
+
+  test("appearance is range-checked", () => {
+    const game = newGame();
+    const bad = { ...DEFAULT_APPEARANCE, presenterScale: 5 };
+    expect(run(game, { type: "set_appearance", appearance: bad })).toEqual([false]);
+    const ok = { ...DEFAULT_APPEARANCE, themeMode: "light" as const, accentColor: "#ff0000" };
+    expect(run(game, { type: "set_appearance", appearance: ok })).toEqual([true]);
+    expect(game.appearance.themeMode).toBe("light");
+  });
+});
+
+describe("parity with direct GameSession calls (scenario 24)", () => {
+  test("a scripted game ends in the same state through both paths", () => {
+    const game = newGame();
+    const direct = GameSession.create(createDemoQuiz(), ["A", "B"], "sess");
+    run(
+      game,
+      { type: "select_question", theme: 0, question: 0 },
+      { type: "reveal_answer" },
+      { type: "award_points", correct: true },
+      { type: "continue" },
+      { type: "select_question", theme: 1, question: 1 },
+      { type: "award_points", correct: false },
+      { type: "undo" },
+      { type: "set_turn", team: 1 },
+      { type: "adjust_score", team: 0, delta: -50 },
+    );
+    direct.openQuestion(0, 0);
+    direct.revealAnswer();
+    direct.resolve(true);
+    direct.openQuestion(1, 1);
+    direct.resolve(false);
+    direct.undoLastResolution();
+    direct.setCurrentTeam(1);
+    direct.adjustTeamScore(0, -50);
+    expect(game.session.toState(0)).toEqual(direct.toState(0));
+  });
+});
+
+function resolved(): GameSession {
+  const session = GameSession.create(createDemoQuiz(), ["A", "B"], "sess");
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  return session;
+}
+
+describe("lastUndo persistence (blast radius of the only GameSession change)", () => {
+  test("undo survives a toState/fromState round trip", () => {
+    const restored = GameSession.fromState(JSON.parse(JSON.stringify(resolved().toState(0))));
+    expect(restored?.canUndo()).toBe(true);
+    expect(restored?.undoLastResolution()).toBe(true);
+    expect(restored?.teams[0]?.score).toBe(0);
+    expect(restored?.answeredCount).toBe(0);
+  });
+
+  test("an old session without lastUndo loads with undo off", () => {
+    const state = resolved().toState(0) as unknown as Record<string, unknown>;
+    delete state["lastUndo"];
+    const restored = GameSession.fromState(state);
+    expect(restored).not.toBeNull();
+    expect(restored?.canUndo()).toBe(false);
+  });
+
+  test("the only difference in the saved shape is the optional lastUndo key", () => {
+    const fresh = GameSession.create(createDemoQuiz(), ["A", "B"], "sess").toState(0);
+    expect("lastUndo" in fresh).toBe(false);
+    const state = resolved().toState(0);
+    const { lastUndo, ...rest } = state;
+    expect(lastUndo).toEqual({ themeIndex: 0, questionIndex: 0, teamIndex: 0, awarded: 100 });
+    expect(Object.keys(rest).toSorted()).toEqual(Object.keys(fresh).toSorted());
+  });
+
+  test("an invalid or unanswered lastUndo is ignored", () => {
+    const base = resolved().toState(0) as unknown as Record<string, unknown>;
+    const bad: unknown[] = [
+      { themeIndex: 0, questionIndex: 3, teamIndex: 0, awarded: 100 },
+      { themeIndex: 0, questionIndex: 0, teamIndex: 9, awarded: 100 },
+      { themeIndex: 0, questionIndex: 0, teamIndex: 0, awarded: -5 },
+      { themeIndex: 0, questionIndex: 0, teamIndex: 0, awarded: 1.5 },
+      { themeIndex: "0", questionIndex: 0, teamIndex: 0, awarded: 1 },
+      "x",
+      7,
+      null,
+    ];
+    for (const lastUndo of bad) {
+      const restored = GameSession.fromState({ ...base, lastUndo });
+      expect(restored?.canUndo()).toBe(false);
+    }
+  });
+});
