@@ -1,0 +1,23 @@
+{
+  // Worker build: Workers runtime types, no DOM. Core files are shared with the test config.
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["@cloudflare/workers-types/index"]
+  },
+  "include": ["./**/*.ts"],
+  "exclude": ["./**/*.test.ts", "./test-*.ts", "./e2e-*.ts"]
+}

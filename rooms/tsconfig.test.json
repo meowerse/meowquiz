@@ -1,0 +1,7 @@
+{
+  // Core + tests under Bun (bun:sqlite, bun:test). Workers-only files are covered by tsconfig.json.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "lib": ["ES2024", "DOM"], "types": ["bun"] },
+  "include": ["./**/*.ts"],
+  "exclude": ["./room-do.ts", "./registry-do.ts", "./entry.ts", "./globals.d.ts"]
+}

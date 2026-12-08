@@ -34,6 +34,8 @@ export interface SessionState {
   timerDuration?: number;
   timerDeadline?: number | null;
   timerRemainingMs?: number;
+  /** Last resolution, so undo survives a reload and a Durable Object rebuild. */
+  lastUndo?: UndoRecord;
   /** Autostart read-delay end; absent in older saves. */
   timerStartsAt?: number | null;
   updatedAt: number;
@@ -333,6 +335,7 @@ export class GameSession {
       timerDuration: this.timerDuration,
       timerDeadline: this.timerDeadline,
       timerRemainingMs: this.timerRemainingMs,
+      ...(this.lastUndo ? { lastUndo: { ...this.lastUndo } } : {}),
       timerStartsAt: this.timerStartsAt,
       updatedAt: now,
     };
@@ -426,6 +429,26 @@ export class GameSession {
           }
         }
       }
+    }
+    const undo: Partial<UndoRecord> = state.lastUndo ?? {};
+    if (
+      Number.isInteger(undo.teamIndex) &&
+      Number.isInteger(undo.awarded) &&
+      typeof undo.themeIndex === "number" &&
+      typeof undo.questionIndex === "number" &&
+      typeof undo.teamIndex === "number" &&
+      typeof undo.awarded === "number" &&
+      undo.teamIndex >= 0 &&
+      undo.teamIndex < teams.length &&
+      undo.awarded >= 0 &&
+      session.answered.has(questionKey(undo.themeIndex, undo.questionIndex))
+    ) {
+      session.lastUndo = {
+        themeIndex: undo.themeIndex,
+        questionIndex: undo.questionIndex,
+        teamIndex: undo.teamIndex,
+        awarded: undo.awarded,
+      };
     }
     return session;
   }
