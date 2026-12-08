@@ -3603,3 +3603,8 @@ html[data-verdict-bar="true"] .app {
     height: 36px;
   }
 }
+
+/* The board is a programmatic focus fallback (after a verdict), not a control. */
+.app[tabindex="-1"]:focus {
+  outline: none;
+}
