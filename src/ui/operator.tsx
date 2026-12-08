@@ -145,6 +145,14 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     }
   }, [library]);
 
+  // Summaries and validation messages are built as text at list time.
+  const listedLanguage = useRef(language);
+  useEffect(() => {
+    if (!ready || listedLanguage.current === language) return;
+    listedLanguage.current = language;
+    void refreshQuizzes();
+  }, [language, ready, refreshQuizzes]);
+
   useEffect(() => {
     let active = true;
     void (async () => {

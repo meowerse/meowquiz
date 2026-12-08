@@ -272,6 +272,10 @@ test.describe("language switch at runtime", () => {
     await expectEnglishOnly(page);
     await expect(page.locator(".scoreboard-score").first()).toHaveText(score);
     await expect(page.getByTestId("tile-0-1")).toBeDisabled();
+    // The quiz summary is built as text when the library is listed; it must follow the switch.
+    await page.getByRole("button", { name: "Menu" }).click();
+    await expect(page.getByText("5 categories · 25 questions")).toBeVisible();
+    await expectEnglishOnly(page);
   });
 });
 
