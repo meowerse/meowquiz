@@ -4,16 +4,18 @@ import { Button } from "../components";
 import { Icon } from "../icons";
 
 /**
- * Full-screen result for the projector only. The audience gets the celebration
- * edge-to-edge; the operator keeps a compact `VerdictBar` over the board.
+ * Full-screen result: the projector always, and the operator's own window when no
+ * projector is open. With a projector the operator keeps the compact `VerdictBar`.
  */
 export function Verdict({
   verdict,
   onContinue,
+  onUndo,
   readOnly = false,
 }: {
   verdict: VerdictInfo;
   onContinue?: () => void;
+  onUndo?: () => void;
   readOnly?: boolean;
 }) {
   const tone = verdict.correct ? "is-correct" : "is-wrong";
@@ -45,9 +47,16 @@ export function Verdict({
       <p className="verdict-award tabular">{verdict.correct ? `+${verdict.awarded}` : "0"}</p>
       <p className="verdict-team">{verdict.teamName}</p>
       {readOnly ? null : (
-        <Button variant="primary" onClick={onContinue} autoFocus>
-          Дальше
-        </Button>
+        <div className="verdict-actions">
+          {onUndo ? (
+            <Button variant="ghost" icon="undo" onClick={onUndo}>
+              Отменить
+            </Button>
+          ) : null}
+          <Button variant="primary" onClick={onContinue} autoFocus>
+            Дальше
+          </Button>
+        </div>
       )}
     </Tag>
   );
@@ -109,4 +118,17 @@ export function VerdictBar({
       </span>
     </aside>
   );
+}
+
+/** Docked bar next to a projector; full-screen result when this window is the audience's. */
+export function VerdictView({
+  docked,
+  ...props
+}: {
+  verdict: VerdictInfo;
+  docked: boolean;
+  onContinue: () => void;
+  onUndo?: () => void;
+}) {
+  return docked ? <VerdictBar {...props} /> : <Verdict {...props} />;
 }

@@ -103,7 +103,7 @@ test("question keyboard shortcuts work", async ({ page }) => {
   await page.keyboard.press("Space");
   await expect(page.getByTestId("answer-panel")).toBeVisible();
   await page.keyboard.press("1");
-  await expect(page.getByTestId("verdict-bar")).toBeVisible();
+  await expect(page.getByTestId("verdict-screen")).toBeVisible();
   await page.keyboard.press(" ");
   await expect(page.getByTestId("board-grid")).toBeVisible();
 
@@ -118,7 +118,7 @@ test("question keyboard shortcuts work", async ({ page }) => {
   await page.keyboard.press("1");
   await expect(page.getByTestId("verdict-correct")).toBeVisible();
   await page.keyboard.press("1");
-  await expect(page.getByTestId("verdict-bar")).toBeVisible();
+  await expect(page.getByTestId("verdict-screen")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("board-grid")).toBeVisible();
 });
@@ -213,4 +213,21 @@ test("a new game asks before replacing an unfinished saved game", async ({ page 
   await page.getByTestId("start-game").click();
   await page.getByRole("button", { name: "Новая игра" }).last().click();
   await expect(page.getByTestId("team-name-0")).toBeVisible();
+});
+
+test("without a projector the verdict fills this window and can be undone", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-1" });
+  await page.getByTestId("reveal-answer").click();
+  await page.getByTestId("verdict-correct").click();
+  const screen = page.getByTestId("verdict-screen");
+  await expect(screen).toHaveAttribute("data-verdict", "correct");
+  await expect(page.getByTestId("verdict-bar")).toHaveCount(0);
+  const box = await screen.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual((viewport?.width ?? 1) - 1);
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual((viewport?.height ?? 1) - 1);
+  await screen.getByRole("button", { name: "Отменить" }).click();
+  await expect(screen).toHaveCount(0);
+  await page.getByTestId("tile-0-1").click();
+  await expect(page.getByTestId("question-stage")).toBeVisible();
 });
