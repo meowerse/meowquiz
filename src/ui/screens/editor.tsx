@@ -583,19 +583,21 @@ export function Editor({ onClose }: { onClose: () => void }) {
                 </p>
               </Card>
 
-              <div className="theme-tabs" role="tablist" aria-label="Темы">
-                {draft.themes.map((item, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    role="tab"
-                    aria-selected={index === activeTheme}
-                    className={`theme-tab ${index === activeTheme ? "is-active" : ""}`.trim()}
-                    onClick={() => setActiveTheme(index)}
-                  >
-                    {item.name || `Тема ${index + 1}`}
-                  </button>
-                ))}
+              <div className="theme-tabs">
+                <div className="theme-tablist" role="tablist" aria-label="Темы">
+                  {draft.themes.map((item, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      role="tab"
+                      aria-selected={index === activeTheme}
+                      className={`theme-tab ${index === activeTheme ? "is-active" : ""}`.trim()}
+                      onClick={() => setActiveTheme(index)}
+                    >
+                      {item.name || `Тема ${index + 1}`}
+                    </button>
+                  ))}
+                </div>
                 <IconButton
                   name="plus"
                   label="Добавить тему"
@@ -869,6 +871,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                           <div className="answer-row">
                             <input
                               className="input"
+                              aria-label={`Ответ ${questionIndex + 1}`}
                               value={question.answer}
                               onChange={(event) =>
                                 updateQuestion(activeTheme, questionIndex, (current) =>

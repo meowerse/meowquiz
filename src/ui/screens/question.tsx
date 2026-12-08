@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import type { GameSession } from "../../core/session";
-import { Button, ConfirmDialog, IconButton, RichText, Scoreboard, TeamDot } from "../components";
+import {
+  Button,
+  ConfirmDialog,
+  IconButton,
+  PresenterButton,
+  RichText,
+  Scoreboard,
+  TeamDot,
+} from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 
@@ -91,6 +99,8 @@ export function Question({
   onCancel,
   onOpenViewer,
   viewerConnected,
+  presenter = false,
+  onPresenter,
   timerSeconds,
   onTimerStart,
   onTimerPause,
@@ -104,6 +114,8 @@ export function Question({
   onCancel: () => void;
   onOpenViewer: () => void;
   viewerConnected: boolean;
+  presenter?: boolean;
+  onPresenter: () => void;
   timerSeconds: number;
   onTimerStart: () => void;
   onTimerPause: () => void;
@@ -275,51 +287,68 @@ export function Question({
 
   return (
     <main className={`app question-screen ${viewerConnected ? "is-cockpit" : ""}`.trim()}>
-      <header className="toolbar">
-        <Button
-          variant="ghost"
-          icon="back"
-          onClick={() => (session.reveal ? setConfirmLeave(true) : onCancel())}
-        >
-          К полю
-        </Button>
-        <div className="toolbar-title-group">
-          <span className="hint">
-            {session.currentThemeName} · <span className="tabular">{value} б.</span>
-          </span>
-          {viewerConnected ? (
-            <span className="viewer-status is-live" data-testid="viewer-status">
-              <span className="live-dot" aria-hidden="true" />
-              Проектор подключён
+      {presenter ? (
+        <header className="toolbar">
+          <div className="toolbar-actions">
+            <TimerControl
+              session={session}
+              timerSeconds={timerSeconds}
+              onStart={onTimerStart}
+              onPause={onTimerPause}
+              onResume={onTimerResume}
+              onReset={onTimerReset}
+            />
+            <PresenterButton active onToggle={onPresenter} />
+          </div>
+        </header>
+      ) : (
+        <header className="toolbar">
+          <Button
+            variant="ghost"
+            icon="back"
+            onClick={() => (session.reveal ? setConfirmLeave(true) : onCancel())}
+          >
+            К полю
+          </Button>
+          <div className="toolbar-title-group">
+            <span className="hint">
+              {session.currentThemeName} · <span className="tabular">{value} б.</span>
             </span>
-          ) : null}
-        </div>
-        <div className="toolbar-actions">
-          {session.currentTeam ? (
-            <span className="turn-chip turn-chip-inline">
-              <span className="turn-label">Отвечает</span>
-              <TeamDot colorIndex={session.currentTeam.colorIndex} />
-              <span className="turn-team">{session.currentTeam.name}</span>
-            </span>
-          ) : null}
-          <TimerControl
-            session={session}
-            timerSeconds={timerSeconds}
-            onStart={onTimerStart}
-            onPause={onTimerPause}
-            onResume={onTimerResume}
-            onReset={onTimerReset}
-          />
-          <IconButton
-            name="monitor"
-            label="Проектор"
-            onClick={(event) => {
-              event.currentTarget.blur();
-              onOpenViewer();
-            }}
-          />
-        </div>
-      </header>
+            {viewerConnected ? (
+              <span className="viewer-status is-live" data-testid="viewer-status">
+                <span className="live-dot" aria-hidden="true" />
+                Проектор подключён
+              </span>
+            ) : null}
+          </div>
+          <div className="toolbar-actions">
+            {session.currentTeam ? (
+              <span className="turn-chip turn-chip-inline">
+                <span className="turn-label">Отвечает</span>
+                <TeamDot colorIndex={session.currentTeam.colorIndex} />
+                <span className="turn-team">{session.currentTeam.name}</span>
+              </span>
+            ) : null}
+            <TimerControl
+              session={session}
+              timerSeconds={timerSeconds}
+              onStart={onTimerStart}
+              onPause={onTimerPause}
+              onResume={onTimerResume}
+              onReset={onTimerReset}
+            />
+            <IconButton
+              name="monitor"
+              label="Проектор"
+              onClick={(event) => {
+                event.currentTarget.blur();
+                onOpenViewer();
+              }}
+            />
+            {viewerConnected ? null : <PresenterButton active={false} onToggle={onPresenter} />}
+          </div>
+        </header>
+      )}
 
       {viewerConnected ? (
         <section className="cockpit" data-testid="host-cockpit">
@@ -377,7 +406,7 @@ export function Question({
               <p className="answer-text">
                 <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
               </p>
-              {question.notes ? (
+              {question.notes && !presenter ? (
                 <p className="host-notes" data-testid="host-notes">
                   <span>Заметка ведущего</span>
                   {question.notes}

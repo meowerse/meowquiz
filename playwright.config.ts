@@ -11,10 +11,13 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  webServer: {
-    command: "bun tools/serve-dist.ts",
-    url: "http://127.0.0.1:4173",
-    reuseExistingServer: false,
-    timeout: 30_000,
-  },
+  // PW_EXTERNAL_SERVER: the server runs elsewhere (scripts/e2e-webkit.sh serves dist from the host).
+  webServer: process.env["PW_EXTERNAL_SERVER"]
+    ? undefined
+    : {
+        command: "bun tools/serve-dist.ts",
+        url: "http://127.0.0.1:4173",
+        reuseExistingServer: false,
+        timeout: 30_000,
+      },
 });

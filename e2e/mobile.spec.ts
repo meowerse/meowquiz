@@ -1,4 +1,4 @@
-import { expect, openMenu, startGame, test, type Page } from "./fixtures";
+import { expect, expectTouchClean, openMenu, startGame, test, TOUCH_MIN } from "./fixtures";
 
 const PHONES = [
   { width: 320, height: 640 },
@@ -7,27 +7,6 @@ const PHONES = [
 ];
 const LANDSCAPE = { width: 844, height: 390 };
 const LONG_TEAM = "Невероятно Длинное Название Команды Номер Один";
-
-/** No horizontal overflow and no visible control under 44x44 on the current screen. */
-async function expectTouchClean(page: Page): Promise<void> {
-  const result = await page.evaluate(() => ({
-    overflow: document.documentElement.scrollWidth - window.innerWidth,
-    small: [...document.querySelectorAll<HTMLElement>("button, a, select, input, textarea")]
-      .filter((element) => {
-        const box = element.getBoundingClientRect();
-        // Visually hidden file inputs are 1x1 on purpose.
-        return (
-          element.getAttribute("type") !== "file" &&
-          box.width > 0 &&
-          !element.closest("[inert]") &&
-          (box.width < 44 || box.height < 44)
-        );
-      })
-      .map((element) => element.dataset.testid ?? element.textContent?.trim() ?? element.tagName),
-  }));
-  expect(result.overflow).toBeLessThanOrEqual(1);
-  expect(result.small).toEqual([]);
-}
 
 for (const viewport of PHONES) {
   test(`phone ${viewport.width}x${viewport.height}: screens fit and controls are touchable`, async ({
@@ -80,5 +59,5 @@ test("landscape phone: board and verdict fit and stay touchable", async ({ page 
   await expect(page.getByTestId("board-grid")).toBeVisible();
   await expectTouchClean(page);
   const tile = await page.getByTestId("tile-0-0").boundingBox();
-  expect(tile?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(tile?.height ?? 0).toBeGreaterThanOrEqual(TOUCH_MIN);
 });

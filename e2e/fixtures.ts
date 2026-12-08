@@ -57,3 +57,33 @@ export async function startGame(
   await page.getByTestId(options.tile ?? "tile-0-1").click();
   await expect(page.getByTestId("question-stage")).toBeVisible();
 }
+
+/**
+ * 44px touch target with a 0.5px tolerance: Firefox lays out 44px boxes as 43.99997px
+ * (sub-pixel rounding of rem/scale math). A real shortfall is always whole pixels.
+ */
+export const TOUCH_MIN = 43.5;
+
+/** No horizontal overflow and no visible control under 44x44 on the current screen. */
+export async function expectTouchClean(page: Page): Promise<void> {
+  const result = await page.evaluate(
+    (min) => ({
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      small: [...document.querySelectorAll<HTMLElement>("button, a, select, input, textarea")]
+        .filter((element) => {
+          const box = element.getBoundingClientRect();
+          // Visually hidden file inputs are 1x1 on purpose.
+          return (
+            element.getAttribute("type") !== "file" &&
+            box.width > 0 &&
+            !element.closest("[inert]") &&
+            (box.width < min || box.height < min)
+          );
+        })
+        .map((element) => element.dataset.testid ?? element.textContent?.trim() ?? element.tagName),
+    }),
+    TOUCH_MIN,
+  );
+  expect(result.overflow).toBeLessThanOrEqual(1);
+  expect(result.small).toEqual([]);
+}

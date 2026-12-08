@@ -1,5 +1,5 @@
 import type { GameSession } from "../../core/session";
-import { Button, IconButton, Scoreboard, TeamDot } from "../components";
+import { Button, IconButton, PresenterButton, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 
 export function Board({
@@ -12,6 +12,8 @@ export function Board({
   onScores,
   onFullscreen,
   viewerConnected = false,
+  presenter = false,
+  onPresenter,
   onSetTurn,
   onAdjustScore,
 }: {
@@ -24,6 +26,8 @@ export function Board({
   onScores: () => void;
   onFullscreen: () => void;
   viewerConnected?: boolean;
+  presenter?: boolean;
+  onPresenter: () => void;
   onSetTurn?: (teamIndex: number) => void;
   onAdjustScore?: (teamIndex: number, delta: number) => void;
 }) {
@@ -65,34 +69,43 @@ export function Board({
 
   return (
     <main className="app board-screen">
-      <header className="toolbar">
-        <Button variant="ghost" icon="back" onClick={onMenu}>
-          Меню
-        </Button>
-        <div className="toolbar-title-group">
-          <span className="toolbar-title">{session.quiz.title}</span>
-          <span className="hint tabular">
-            {session.answeredCount} / {session.totalQuestions}
-          </span>
-          {viewerConnected ? (
-            <span className="viewer-status is-live" data-testid="viewer-status">
-              <span className="live-dot" aria-hidden="true" />
-              Проектор подключён
+      {presenter ? (
+        <header className="toolbar">
+          <div className="toolbar-actions">
+            <PresenterButton active onToggle={onPresenter} />
+          </div>
+        </header>
+      ) : (
+        <header className="toolbar">
+          <Button variant="ghost" icon="back" onClick={onMenu}>
+            Меню
+          </Button>
+          <div className="toolbar-title-group">
+            <span className="toolbar-title">{session.quiz.title}</span>
+            <span className="hint tabular">
+              {session.answeredCount} / {session.totalQuestions}
             </span>
-          ) : null}
-        </div>
-        <div className="toolbar-actions">
-          {session.canUndo() ? (
-            <Button variant="ghost" icon="undo" onClick={onUndo} data-testid="undo">
-              Отменить
-            </Button>
-          ) : null}
-          <IconButton name="users" label="Изменить счёт" onClick={onScores} />
-          <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
-          <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
-          <IconButton name="settings" label="Настройки" onClick={onSettings} />
-        </div>
-      </header>
+            {viewerConnected ? (
+              <span className="viewer-status is-live" data-testid="viewer-status">
+                <span className="live-dot" aria-hidden="true" />
+                Проектор подключён
+              </span>
+            ) : null}
+          </div>
+          <div className="toolbar-actions">
+            {session.canUndo() ? (
+              <Button variant="ghost" icon="undo" onClick={onUndo} data-testid="undo">
+                Отменить
+              </Button>
+            ) : null}
+            <IconButton name="users" label="Изменить счёт" onClick={onScores} />
+            <IconButton name="monitor" label="Проектор" onClick={onOpenViewer} />
+            <IconButton name="maximize" label="Во весь экран" onClick={onFullscreen} />
+            <IconButton name="settings" label="Настройки" onClick={onSettings} />
+            <PresenterButton active={false} onToggle={onPresenter} />
+          </div>
+        </header>
+      )}
 
       <div
         className="board-grid"
