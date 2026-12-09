@@ -223,7 +223,7 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await page.getByTestId("reveal-answer").click();
   await page.getByTestId("verdict-correct").click();
   await page.getByRole("button", { name: "Дальше" }).click();
-  await page.getByTestId("tile-0-1").click();
+  await page.getByTestId("tile-0-0").click();
   await expect(page.getByTestId("question-stage")).toBeVisible();
 
   await openDevices(page);
