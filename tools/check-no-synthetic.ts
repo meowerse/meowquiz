@@ -1,17 +1,25 @@
 /*
-  Build guard: the normal production bundle must not contain the synthetic sign-in
-  (dev/test identities). Run after `vp build`; dist-connected (the e2e build) is not scanned.
+  Build guard, run after `vp build`. `--target production` (default) scans dist/: no synthetic
+  sign-in and no connected-mode strings. `--target staging` scans dist-staging/ (connected mode is
+  legitimately on): synthetic sign-in is still forbidden. dist-connected (the e2e build) is not scanned.
+  The target is an explicit argument, never read from the environment, so it cannot be weakened by a stray env var.
 */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const dist = join(import.meta.dir, "../dist");
+const flag = process.argv.indexOf("--target");
+const target = flag === -1 ? "production" : process.argv[flag + 1];
+if (target !== "production" && target !== "staging") {
+  console.error(`no-synthetic guard: unknown --target ${String(target)}`);
+  process.exit(2);
+}
+const folder = target === "staging" ? "dist-staging" : "dist";
+const dist = join(import.meta.dir, "..", folder);
 if (!existsSync(dist)) {
-  console.log("no-synthetic guard: no dist/ to scan");
+  console.log(`no-synthetic guard: no ${folder}/ to scan`);
   process.exit(0);
 }
-// Connected mode is compiled out unless VITE_MQ_CONNECTED=1 (staging builds legitimately carry it).
-const connectedOff = process.env["VITE_MQ_CONNECTED"] !== "1";
+const connectedOff = target === "production";
 const hits: string[] = [];
 const walk = (dir: string): void => {
   for (const entry of readdirSync(dir)) {
@@ -33,4 +41,4 @@ if (hits.length > 0) {
   console.error(`SYNTHETIC identity or connected-mode code shipped in: ${hits.join(", ")}`);
   process.exit(1);
 }
-console.log("no-synthetic guard: dist/ contains no synthetic sign-in");
+console.log(`no-synthetic guard (${target}): ${folder}/ is clean`);

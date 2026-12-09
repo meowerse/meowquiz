@@ -21,3 +21,4 @@ tsconfig.tsbuildinfo
 # wrangler/miniflare local state and the connected e2e build
 .wrangler/
 dist-connected/
+dist-staging/
