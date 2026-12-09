@@ -1,0 +1,43 @@
+import {
+  assertSafePath,
+  DATA_LAYOUT,
+  type StorageAdapter,
+  type StorageInfo,
+  type StorageMeasure,
+} from "../contracts/storage";
+
+/**
+ * A second data root inside the first: every path is prefixed, `listRoot()` lists the prefix.
+ * `QuizLibrary`, media, backup and session code reuse it unchanged (spec 2.8). This is UI
+ * isolation, not protection: anyone with the browser profile can read it.
+ */
+export function scoped(base: StorageAdapter, prefix: string): StorageAdapter {
+  const root = assertSafePath(prefix);
+  const at = (path: string): string => `${root}/${assertSafePath(path)}`;
+  return {
+    info: async (): Promise<StorageInfo> => ({
+      ...(await base.info()),
+      root: `${(await base.info()).root}/${root}`,
+    }),
+    readText: (path) => base.readText(at(path)),
+    writeTextAtomic: (path, contents) => base.writeTextAtomic(at(path), contents),
+    readBytes: (path) => base.readBytes(at(path)),
+    writeBytesAtomic: (path, bytes) => base.writeBytesAtomic(at(path), bytes),
+    remove: (path) => base.remove(at(path)),
+    rename: (from, to) => base.rename(at(from), at(to)),
+    list: (path) => base.list(at(path)),
+    listRoot: () => base.list(root),
+    measure: (path): Promise<StorageMeasure> => base.measure(at(path)),
+    openFolder: () => base.openFolder(),
+  };
+}
+
+/** `k = sha256Hex(sub)[0:32]`: path-safe, and no raw account id on disk. */
+export async function accountKey(sub: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sub));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 32);
+}
+
+export const accountRoot = (k: string): string => `${DATA_LAYOUT.accounts}/${k}`;

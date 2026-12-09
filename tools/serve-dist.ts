@@ -51,10 +51,19 @@ function headersFor(pathname: string): Record<string, string> {
   return headers;
 }
 
+// Test hook (library e2e): a module answering /api/* and /__e2e/* in-process; null = not handled.
+const api = process.env.MQ_API_MODULE
+  ? ((await import(process.env.MQ_API_MODULE)) as {
+      handle(request: Request): Promise<Response | null>;
+    })
+  : null;
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port,
   async fetch(request) {
+    const handled = await api?.handle(request);
+    if (handled) return handled;
     const url = new URL(request.url);
     const requested = decodeURIComponent(url.pathname);
     const headers = headersFor(requested);

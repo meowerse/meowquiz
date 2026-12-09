@@ -34,6 +34,8 @@ export const DATA_LAYOUT = {
   media: "media",
   backgrounds: "backgrounds",
   session: "session.json",
+  /** Per-account cloud caches (`accounts/<k>/...`); never part of backup, legacy import or stats. */
+  accounts: "accounts",
 } as const;
 
 /** Reject traversal, absolute paths and empty segments before any adapter call. */

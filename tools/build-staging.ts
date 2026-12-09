@@ -28,6 +28,8 @@ if (import.meta.main) {
   const env: Record<string, string | undefined> = {
     ...process.env,
     VITE_MQ_CONNECTED: "1",
+    // Cloud library UI: staging only until the activation gate (docs/LIBRARY-DEPLOY.md).
+    VITE_MQ_LIBRARY: "1",
     VITE_MQ_OIDC_CLIENT_ID: clientId,
   };
   delete env["VITE_MQ_SYNTHETIC"];

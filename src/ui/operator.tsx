@@ -45,9 +45,14 @@ import { DevicesSheet } from "./devices-sheet";
 import { ServicesProvider } from "./services-context";
 import { getLanguage, setLanguagePref, t } from "../i18n";
 import { useLanguage } from "../i18n/react";
+import type { HostProps } from "./library/cloud";
 
 // The editor is only reached by explicit navigation (screen === "editor"), so it loads on demand.
 const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.Editor })));
+
+// Cloud library (flag VITE_MQ_LIBRARY, default OFF): its own chunk, compiled out when off. The shell
+// owns sign-in state and the sync engine and renders HostApp over the right storage root.
+const LibraryShell = __MQ_LIBRARY__ ? lazy(() => import("./library/library-shell")) : () => null;
 
 // Connected mode (rooms, sign-in, QR) is its own chunk: the offline app never loads it unless the
 // host opens "Connect displays".
@@ -99,7 +104,18 @@ export function OperatorApp({
 }) {
   useLanguage();
   const lock = useHostLock();
-  if (lock === "held") return <HostApp storage={storage} onRemote={onRemote} startAt={startAt} />;
+  if (lock === "held") {
+    return __MQ_LIBRARY__ ? (
+      <Suspense fallback={null}>
+        <LibraryShell
+          storage={storage}
+          renderHost={(props) => <HostApp {...props} onRemote={onRemote} startAt={startAt} />}
+        />
+      </Suspense>
+    ) : (
+      <HostApp storage={storage} onRemote={onRemote} startAt={startAt} />
+    );
+  }
   if (lock === "pending") return null;
   return (
     <main className="app app-loading" data-testid="host-other-tab">
@@ -112,13 +128,11 @@ export function OperatorApp({
 
 function HostApp({
   storage,
+  cloud,
+  bar,
   onRemote,
   startAt,
-}: {
-  storage: StorageAdapter;
-  onRemote: () => void;
-  startAt: "connect" | undefined;
-}) {
+}: HostProps & { onRemote: () => void; startAt: "connect" | undefined }) {
   // A bfcache-restored page keeps the lock but its HostLink is dead.
   useEffect(() => {
     const onShow = (event: PageTransitionEvent): void => {
@@ -128,7 +142,8 @@ function HostApp({
     return () => globalThis.removeEventListener("pageshow", onShow);
   }, []);
   const language = useLanguage();
-  const [library] = useState(() => new QuizLibrary(storage));
+  // Cloud space: stable uid file names, and a save schedules a sync push (spec 2.8).
+  const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
   const [ready, setReady] = useState(false);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -192,6 +207,12 @@ function HostApp({
     void refreshQuizzes();
   }, [language, ready, refreshQuizzes]);
 
+  // A finished background sync may have pulled, removed or conflict-copied quizzes: re-list.
+  const syncedAt = cloud ? `${cloud.status}:${cloud.pending}` : "";
+  useEffect(() => {
+    if (ready && syncedAt.startsWith("idle")) void refreshQuizzes();
+  }, [ready, syncedAt, refreshQuizzes]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -204,7 +225,8 @@ function HostApp({
         const workspace = await loadWorkspace(storage);
         if (!active) return;
         setLanguagePref(workspace.settings.language);
-        const list = await library.ensureDemo();
+        // A cloud space is never seeded: every device would mint its own demo uid and sync a duplicate.
+        const list = cloud ? await library.list() : await library.ensureDemo();
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);
@@ -668,7 +690,7 @@ function HostApp({
   };
 
   return (
-    <ServicesProvider storage={storage}>
+    <ServicesProvider storage={storage} cloud={cloud}>
       {notice ? (
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
@@ -807,53 +829,58 @@ function HostApp({
           />
         )
       ) : (
-        <Menu
-          quizzes={quizzes}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
-          teamCount={settings.teamCount}
-          onTeamCount={(count) => updateSettings({ ...settings, teamCount: count })}
-          onStart={() => void startGame()}
-          onEditor={() => setScreen("editor")}
-          onOpenViewer={devicesEntry}
-          viewerConnected={viewerConnected}
-          resume={
-            savedSession && !savedSession.isFinished()
-              ? {
-                  title: savedSession.quiz.title,
-                  answered: savedSession.answeredCount,
-                  total: savedSession.totalQuestions,
-                }
-              : null
-          }
-          onResume={() => {
-            if (!savedSession) return;
-            setSession(savedSession);
-            setSavedSession(null);
-            bump();
-          }}
-          // Finish: results screen, scores kept (saved again by the session effect).
-          onFinish={() => {
-            if (!savedSession) return;
-            savedSession.finishEarly();
-            setSession(savedSession);
-            setSavedSession(null);
-            bump();
-          }}
-          // Delete: session.json only; quizzes, media and settings are never touched.
-          onDelete={() => {
-            setSavedSession(null);
-            writes.current = writes.current
-              .then(() => clearSession(storage))
-              .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
-          }}
-          onSettings={() => setSettingsOpen(true)}
-          onFullscreen={() => {
-            void toggleFullscreen().catch((error: unknown) =>
-              setNotice({ message: messageOf(error), tone: "danger" }),
-            );
-          }}
-        />
+        <>
+          {bar}
+          <Menu
+            quizzes={quizzes}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            teamCount={settings.teamCount}
+            onTeamCount={(count) => updateSettings({ ...settings, teamCount: count })}
+            onStart={() => void startGame()}
+            onEditor={() => setScreen("editor")}
+            onOpenViewer={devicesEntry}
+            viewerConnected={viewerConnected}
+            resume={
+              savedSession && !savedSession.isFinished()
+                ? {
+                    title: savedSession.quiz.title,
+                    answered: savedSession.answeredCount,
+                    total: savedSession.totalQuestions,
+                  }
+                : null
+            }
+            onResume={() => {
+              if (!savedSession) return;
+              setSession(savedSession);
+              setSavedSession(null);
+              bump();
+            }}
+            // Finish: results screen, scores kept (saved again by the session effect).
+            onFinish={() => {
+              if (!savedSession) return;
+              savedSession.finishEarly();
+              setSession(savedSession);
+              setSavedSession(null);
+              bump();
+            }}
+            // Delete: session.json only; quizzes, media and settings are never touched.
+            onDelete={() => {
+              setSavedSession(null);
+              writes.current = writes.current
+                .then(() => clearSession(storage))
+                .catch((error: unknown) =>
+                  setNotice({ message: messageOf(error), tone: "danger" }),
+                );
+            }}
+            onSettings={() => setSettingsOpen(true)}
+            onFullscreen={() => {
+              void toggleFullscreen().catch((error: unknown) =>
+                setNotice({ message: messageOf(error), tone: "danger" }),
+              );
+            }}
+          />
+        </>
       )}
 
       {verdict && session ? (

@@ -29,7 +29,7 @@ const walk = (dir: string): void => {
       const text = readFileSync(full, "utf8");
       if (
         /synthetic/i.test(text) ||
-        (connectedOff && /\/api\/rooms|auth\.alxnko\.dev/.test(text))
+        (connectedOff && /\/api\/rooms|auth\.alxnko\.dev|\/api\/library|\/api\/auth/.test(text))
       ) {
         hits.push(full);
       }

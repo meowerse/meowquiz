@@ -1,0 +1,21 @@
+import type { R2Like } from "./blob";
+import type { D1Like } from "./d1";
+
+/** Structural bindings so worker.ts loads (and is tested) under Bun without Workers types. */
+export interface Env {
+  DB: D1Like;
+  BLOB: R2Like;
+  /** `dev`/`test` only via `wrangler dev --var`; never in wrangler.jsonc. */
+  ENVIRONMENT?: string;
+  /** The ONE browser origin: CSRF Origin check and redirect base. Never taken from the request. */
+  APP_ORIGIN?: string;
+  AUTH_ISSUER?: string;
+  OIDC_CLIENT_ID?: string;
+  /** Worker secrets. */
+  OIDC_CLIENT_SECRET?: string;
+  BFF_TOKEN_KEY?: string;
+  /** `1`: mutations answer READ_ONLY (restore runbook, rollback). */
+  LIBRARY_READONLY?: string;
+  /** ms epoch after which every session must have refreshed at Auth (post-restore gate). */
+  BFF_FORCE_REFRESH_BEFORE?: string;
+}
