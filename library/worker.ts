@@ -1,0 +1,303 @@
+import { Hono, type Context } from "hono";
+import { r2Blob } from "./blob";
+import { createKeyring, type Keyring } from "./bff/crypto";
+import { createJwksSource, type JwksSource } from "./bff/oidc";
+import { authRoutes } from "./bff/routes";
+import { csrfOk, resolveSession, retryRevocations, type BffDeps } from "./bff/session";
+import { SessionStore } from "./bff/session-store";
+import { Library, type Failure, type Outcome } from "./core";
+import type { Env } from "./env";
+import { STATUS, Uid } from "./protocol";
+import { LibraryStore } from "./store-d1";
+
+export interface Ctx {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+const NO_STORE = { "cache-control": "private, no-store" } as const;
+const keyrings = new Map<string, Promise<Keyring | null>>();
+const jwksSources = new Map<string, JwksSource>();
+
+/** Everything a request needs, or null when the Worker is not configured (fail closed, 503). */
+export async function buildBff(env: Env, ctx: Ctx): Promise<BffDeps | null> {
+  const issuer = (env.AUTH_ISSUER ?? "").replace(/\/$/, "");
+  if (
+    !issuer.startsWith("https://") ||
+    !env.OIDC_CLIENT_ID ||
+    !env.OIDC_CLIENT_SECRET ||
+    !env.BFF_TOKEN_KEY
+  )
+    return null;
+  if (!env.APP_ORIGIN?.startsWith("https://") && !(env.ENVIRONMENT === "test" && env.APP_ORIGIN))
+    return null;
+  const spec = env.BFF_TOKEN_KEY;
+  if (!keyrings.has(spec)) keyrings.set(spec, createKeyring(spec));
+  const keyring = await keyrings.get(spec);
+  if (!keyring) return null;
+  let jwks = jwksSources.get(issuer);
+  if (!jwks) {
+    jwks = createJwksSource(issuer);
+    jwksSources.set(issuer, jwks);
+  }
+  return {
+    store: new SessionStore(env.DB),
+    cfg: {
+      issuer,
+      clientId: env.OIDC_CLIENT_ID,
+      clientSecret: env.OIDC_CLIENT_SECRET,
+      redirectUri: `${env.APP_ORIGIN}/api/auth/callback`,
+    },
+    oidc: {
+      fetch: (input, init) => fetch(input, init),
+      jwks,
+      nowSeconds: () => Math.floor(Date.now() / 1000),
+    },
+    keyring,
+    appOrigin: env.APP_ORIGIN,
+    now: () => Date.now(),
+    waitUntil: (p) => ctx.waitUntil(p),
+    forceRefreshBefore: Number(env.BFF_FORCE_REFRESH_BEFORE ?? "0") || 0,
+  };
+}
+
+export function buildLibrary(env: Env): Library {
+  return new Library({
+    store: new LibraryStore(env.DB),
+    blob: r2Blob(env.BLOB),
+    now: () => Date.now(),
+    randomHex: (n) =>
+      Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join(""),
+    readOnly: env.LIBRARY_READONLY === "1",
+  });
+}
+
+function failure(f: Failure): Response {
+  const { code, head, recent, missing } = f;
+  const headers: Record<string, string> = { ...NO_STORE };
+  if (code === "RETRY_LATER" || code === "RATE_LIMITED") headers["retry-after"] = "5";
+  return Response.json(
+    {
+      code,
+      ...(head ? { head } : {}),
+      ...(recent ? { recent } : {}),
+      ...(missing ? { missing } : {}),
+    },
+    { status: STATUS[code], headers },
+  );
+}
+
+const reply = <T>(o: Outcome<T>, status: 200 | 201 = 200): Response =>
+  o.ok ? Response.json(o.value, { status, headers: NO_STORE }) : failure(o);
+
+/** Reads at most `max` bytes; a chunked body has no trustworthy Content-Length, so count as it streams. */
+async function readLimited(request: Request, max: number): Promise<Uint8Array | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
+}
+
+const bad = (): Response => failure({ ok: false, code: "BAD_REQUEST" });
+const num = (v: string | undefined): number | null =>
+  v !== undefined && /^\d{1,15}$/.test(v) ? Number(v) : null;
+
+const uidOf = (c: Context): string | null => {
+  const parsed = Uid.safeParse(c.req.param("uid"));
+  return parsed.success ? parsed.data : null;
+};
+
+type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } };
+type App = Hono<Vars>;
+
+export function createApp(ctxOf: (c: Context) => Ctx): App {
+  const app: App = new Hono();
+
+  app.onError(() => {
+    // Class only: error text could echo quiz content.
+    // oxlint-disable-next-line no-console -- unexpected Worker failures must be visible in logs
+    console.error("library: unhandled error");
+    return failure({ ok: false, code: "INTERNAL" });
+  });
+
+  const configured = (c: Context<Vars>): Promise<BffDeps | null> => buildBff(c.env, ctxOf(c));
+
+  app.all("/api/auth/*", async (c) => {
+    const deps = await configured(c);
+    if (!deps) return failure({ ok: false, code: "INTERNAL" });
+    return authRoutes(deps).fetch(c.req.raw);
+  });
+
+  app.use("/api/library/v1/*", async (c, next) => {
+    const deps = await configured(c);
+    if (!deps) return failure({ ok: false, code: "INTERNAL" });
+    const mutating = c.req.method !== "GET" && c.req.method !== "HEAD";
+    if (mutating && !csrfOk(c.req.raw, deps.appOrigin))
+      return failure({ ok: false, code: "FORBIDDEN" });
+    const session = await resolveSession(deps, c.req.header("cookie") ?? null);
+    if (!session.ok) return failure(session);
+    const lib = buildLibrary(c.env);
+    const gate = await lib.gate(session.sub, mutating);
+    if (gate) return failure(gate);
+    c.set("sub", session.sub);
+    c.set("lib", lib);
+    await next();
+    for (const [k, v] of Object.entries(NO_STORE)) c.res.headers.set(k, v);
+    return undefined;
+  });
+
+  const v1 = "/api/library/v1";
+  app.get(`${v1}/changes`, async (c) => {
+    const full = c.req.query("full") === "1";
+    const since = num(c.req.query("since"));
+    if (!full && since === null && c.req.query("since") !== undefined) return bad();
+    return reply(
+      await c.var.lib.changes(c.var.sub, {
+        since,
+        full,
+        after: c.req.query("after") ?? "",
+        gen: c.req.query("gen") ?? "",
+      }),
+    );
+  });
+
+  app.get(`${v1}/quizzes/:uid`, async (c) => {
+    const uid = uidOf(c);
+    const rev = c.req.query("rev");
+    if (!uid || (rev !== undefined && num(rev) === null)) return bad();
+    return reply(await c.var.lib.getQuiz(c.var.sub, uid, rev === undefined ? null : num(rev)));
+  });
+
+  app.get(`${v1}/quizzes/:uid/revisions`, async (c) => {
+    const uid = uidOf(c);
+    return uid ? reply(await c.var.lib.revisions(c.var.sub, uid)) : bad();
+  });
+
+  app.put(`${v1}/quizzes/:uid`, async (c) => {
+    const uid = uidOf(c);
+    const gen = c.req.query("gen");
+    if (!uid || !gen) return bad();
+    const bytes = await readLimited(c.req.raw, 512 * 1024);
+    if (!bytes) return failure({ ok: false, code: "TOO_LARGE" });
+    return reply(await c.var.lib.put(c.var.sub, uid, gen, new TextDecoder().decode(bytes)));
+  });
+
+  app.delete(`${v1}/quizzes/:uid`, async (c) => {
+    const uid = uidOf(c);
+    const baseRev = num(c.req.query("baseRev"));
+    const gen = c.req.query("gen");
+    if (!uid || baseRev === null || !gen) return bad();
+    return reply(await c.var.lib.remove(c.var.sub, uid, baseRev, gen));
+  });
+
+  app.post(`${v1}/quizzes/:uid/restore`, async (c) => {
+    const uid = uidOf(c);
+    const gen = c.req.query("gen");
+    if (!uid || !gen) return bad();
+    const bytes = await readLimited(c.req.raw, 4096);
+    if (!bytes) return failure({ ok: false, code: "TOO_LARGE" });
+    try {
+      return reply(
+        await c.var.lib.restore(c.var.sub, uid, gen, JSON.parse(new TextDecoder().decode(bytes))),
+      );
+    } catch {
+      return bad();
+    }
+  });
+
+  app.post(`${v1}/media/missing`, async (c) => {
+    const bytes = await readLimited(c.req.raw, 8192);
+    if (!bytes) return failure({ ok: false, code: "TOO_LARGE" });
+    try {
+      const body = JSON.parse(new TextDecoder().decode(bytes)) as { names?: unknown };
+      return reply(await c.var.lib.mediaMissing(c.var.sub, body.names));
+    } catch {
+      return bad();
+    }
+  });
+
+  app.put(`${v1}/media/:name`, async (c) => {
+    const length = num(c.req.header("content-length"));
+    if (length === null) return bad();
+    if (length > 4 * 1024 * 1024) return failure({ ok: false, code: "TOO_LARGE" });
+    const bytes = await readLimited(c.req.raw, 4 * 1024 * 1024);
+    if (!bytes) return failure({ ok: false, code: "TOO_LARGE" });
+    const r = await c.var.lib.putMedia(
+      c.var.sub,
+      c.req.param("name"),
+      bytes,
+      c.req.header("x-content-sha256") ?? "",
+    );
+    return r.ok
+      ? Response.json(
+          { created: r.value.created },
+          { status: r.value.created ? 201 : 200, headers: NO_STORE },
+        )
+      : failure(r);
+  });
+
+  app.get(`${v1}/media/:name`, async (c) => {
+    const r = await c.var.lib.getMedia(c.var.sub, c.req.param("name"));
+    if (!r.ok) return failure(r);
+    return new Response(r.value.bytes as Uint8Array<ArrayBuffer>, {
+      headers: {
+        "content-type": `image/${r.value.type === "jpg" ? "jpeg" : r.value.type}`,
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'",
+        "cross-origin-resource-policy": "same-origin",
+        ...NO_STORE,
+      },
+    });
+  });
+
+  app.get(`${v1}/usage`, async (c) => reply(await c.var.lib.usage(c.var.sub)));
+
+  app.all("*", () => new Response("Not found", { status: 404, headers: NO_STORE }));
+  return app;
+}
+
+/** `SESSION.resolve(cookieHeader, origin)` for the rooms Worker (R11): identity only, no tokens. */
+export async function resolvePrincipal(
+  env: Env,
+  ctx: Ctx,
+  cookieHeader: string,
+  origin: string | null,
+): Promise<{ sub: string; authTime: number; createdAt: number } | null> {
+  const deps = await buildBff(env, ctx);
+  if (!deps || (origin !== null && origin !== deps.appOrigin)) return null;
+  const r = await resolveSession(deps, cookieHeader);
+  return r.ok ? { sub: r.sub, authTime: r.authTime, createdAt: r.createdAt } : null;
+}
+
+/** Hourly cron: media GC, tombstone prune (maintains `tomb_floor_seq`), expired sessions, revocation retries. */
+export async function runCron(env: Env, ctx: Ctx): Promise<void> {
+  const store = new LibraryStore(env.DB);
+  const lib = buildLibrary(env);
+  await lib.gc(20);
+  await store.pruneTombstones(Date.now());
+  const deps = await buildBff(env, ctx);
+  if (deps) {
+    await deps.store.deleteExpired(Date.now());
+    await retryRevocations(deps);
+  }
+}
+
+export const app = createApp((c) => c.executionCtx);

@@ -11,8 +11,9 @@ export interface OidcCfg {
   clientSecret: string;
   redirectUri: string;
 }
+export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 export interface OidcDeps {
-  fetch: typeof fetch;
+  fetch: Fetch;
   jwks: JwksSource;
   /** Seconds. */
   nowSeconds(): number;
