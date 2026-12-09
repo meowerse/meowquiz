@@ -117,6 +117,29 @@ test.describe("transitions on", () => {
     await expect(viewer.locator("[style*='view-transition-name']")).toHaveCount(0);
   });
 
+  test("the audience morph plays on every open and close, however fast the host goes", async ({
+    page,
+  }) => {
+    await startGame(page, { tile: "tile-0-0" });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("board-grid")).toBeVisible();
+    const viewer = await openProjector(page);
+    await expect(viewer.getByTestId("viewer-board")).toBeVisible();
+    await watchTransitions(viewer);
+    const tiles = ["tile-1-1", "tile-2-0", "tile-0-2", "tile-3-1", "tile-1-3", "tile-2-2"];
+    for (const tile of tiles) {
+      await page.getByTestId(tile).click();
+      await expect(viewer.getByTestId("viewer-question")).toBeVisible();
+      // Straight away: the timer starts while the morph is still pending.
+      await page.keyboard.press("Escape");
+      await expect(viewer.getByTestId("viewer-board")).toBeVisible();
+    }
+    const seen = await seenTransitions(viewer);
+    expect(seen.filter((value) => value === "hero")).toHaveLength(tiles.length * 2);
+    expect(seen).not.toContain("fade");
+    await expect(viewer.locator("[style*='view-transition-name']")).toHaveCount(0);
+  });
+
   test("the countdown bar drains and the verdict collapses back to the grid", async ({ page }) => {
     // The longest delay: the countdown must not fire while screenshots are taken.
     await openMenu(page);
