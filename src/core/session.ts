@@ -406,7 +406,8 @@ export class GameSession {
           Number.isInteger(rawPick) &&
           typeof rawPick === "number" &&
           rawPick >= 0 &&
-          rawPick < question.options.length
+          rawPick < question.options.length &&
+          session.reveal
         ) {
           session.pickedOption = rawPick;
         }

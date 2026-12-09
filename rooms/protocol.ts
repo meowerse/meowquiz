@@ -22,6 +22,8 @@ export const LIMITS = {
   idleMs: 12 * 3_600_000,
   hardMs: 24 * 3_600_000,
   closeDeleteMs: 10 * 60_000,
+  /** After an owner recovery, `operators/self` is refused for this long so a thief cannot re-mint. */
+  selfOperatorCooldownMs: 15 * 60_000,
   /** Command-log entries younger than this are never pruned (M6). */
   replayMs: 3_600_000,
 } as const;
@@ -40,6 +42,7 @@ export const ERROR_CODES = [
   "QUIZ_INVALID",
   "QUIZ_HAS_MEDIA",
   "TOO_LARGE",
+  "ROOM_TOO_OLD",
   "INTERNAL",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -250,7 +253,7 @@ export const sessionStateSchema = z.strictObject({
   updatedAt: z.number(),
 });
 
-const role = z.enum(["owner", "co_host", "viewer"]);
+const role = z.enum(["owner", "operator", "co_host", "viewer"]);
 export type Role = z.infer<typeof role>;
 
 export const privSchema = z.strictObject({
@@ -347,10 +350,26 @@ export type PrivFrame = z.infer<typeof privFrameSchema>;
 // ---------------------------------------------------------------------------------------------
 // HTTP bodies (Worker boundary).
 
+/**
+ * "Go online" with a game already in progress. Only what the host can already do from the board
+ * is accepted; the room rebuilds and re-validates the session (`GameSession.fromState`), so a bad
+ * seed degrades to "ignored" fields or a BAD_MESSAGE, never to a state the engine cannot reach.
+ * Timers and undo history are deliberately not seeded (they live on a different clock).
+ */
+export const seedSchema = z.strictObject({
+  scores: z.array(z.number().finite().min(-1_000_000_000).max(1_000_000_000)).max(5),
+  answered: z.array(z.string().max(16)).max(500),
+  currentTeamIndex: int.min(0).max(4),
+  open: z.strictObject({ themeIndex: int.min(0), questionIndex: int.min(0) }).nullable(),
+  reveal: z.boolean(),
+  pickedOption: int.min(0).nullable(),
+});
+
 export const createRoomSchema = z.strictObject({
   quiz: z.unknown(),
   teams: z.array(z.string().max(40)).max(5).default([]),
   appearance: appearanceSchema.optional(),
+  seed: seedSchema.optional(),
 });
 /** Owner recovery disconnects the owner's other devices: it must be asked for explicitly. */
 export const recoverBodySchema = z.strictObject({ confirmDisconnectOthers: z.literal(true) });

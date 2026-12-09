@@ -16,6 +16,7 @@ export type IconName =
   | "maximize"
   | "minimize"
   | "minus"
+  | "more"
   | "monitor"
   | "pause"
   | "play"
@@ -35,6 +36,13 @@ export type IconName =
 
 const PATHS: Record<IconName, ReactNode> = {
   back: <path d="M15 18l-6-6 6-6" />,
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.6" />
+      <circle cx="12" cy="12" r="1.6" />
+      <circle cx="19" cy="12" r="1.6" />
+    </>
+  ),
   check: <path d="M4 12l5 5L20 6" />,
   chevronLeft: <path d="M15 18l-6-6 6-6" />,
   chevronRight: <path d="M9 6l6 6-6 6" />,

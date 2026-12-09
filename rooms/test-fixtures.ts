@@ -44,12 +44,16 @@ export interface Harness {
   rebuild(): RoomCore;
 }
 
-export function createHarness(quiz: unknown = markedQuiz(), sub = "owner-sub"): Harness {
+export function createHarness(
+  quiz: unknown = markedQuiz(),
+  sub = "owner-sub",
+  extra: Record<string, unknown> = {},
+): Harness {
   const db = new Database(":memory:");
   const clock: Clock = { now: 1_000_000 };
   const presence = new FakePresence();
   const core = new RoomCore(testEnv(db, clock, presence));
-  const created = core.createRoom(JSON.stringify({ quiz, teams: ["Red", "Blue"] }), sub);
+  const created = core.createRoom(JSON.stringify({ quiz, teams: ["Red", "Blue"], ...extra }), sub);
   if (!created.ok) throw new Error(`create failed: ${created.code}`);
   return {
     db,

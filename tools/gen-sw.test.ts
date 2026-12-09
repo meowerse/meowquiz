@@ -155,7 +155,10 @@ test("a new version never skips waiting by itself, only on the menu message when
 
 test("navigations map to the precached html; unknown paths and other methods pass through", () => {
   const w = load(
-    renderWorker({ "/index.html": "h", "/viewer.html": "h", "/assets/a.js": "h" }, "v"),
+    renderWorker(
+      { "/index.html": "h", "/viewer.html": "h", "/remote.html": "h", "/assets/a.js": "h" },
+      "v",
+    ),
   );
   const responds = (url: string, mode = "navigate", method = "GET"): boolean => {
     let handled = false;
@@ -165,7 +168,16 @@ test("navigations map to the precached html; unknown paths and other methods pas
     });
     return handled;
   };
-  for (const path of ["/", "/index", "/index.html", "/viewer", "/viewer/", "/viewer.html?x=1#h"])
+  for (const path of [
+    "/",
+    "/index",
+    "/index.html",
+    "/viewer",
+    "/viewer/",
+    "/viewer.html?x=1#h",
+    "/remote",
+    "/remote/",
+  ])
     expect(responds("https://x.test" + path)).toBe(true);
   expect(responds("https://x.test/assets/a.js", "no-cors")).toBe(true);
   expect(responds("https://x.test/nope")).toBe(false);

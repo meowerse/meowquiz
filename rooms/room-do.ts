@@ -15,7 +15,7 @@ import { TOKEN_PATTERN } from "./util";
 /** Socket attachment: small (well under 512 B) and re-validated on every frame. */
 interface Attachment {
   deviceId: string;
-  role: "owner" | "co_host" | "viewer";
+  role: "owner" | "operator" | "co_host" | "viewer";
   lastSeen: number;
   /** Viewer frame budget (fixed window). */
   b?: Budget;
@@ -86,6 +86,7 @@ export class Room {
         ok: _ok,
         revoked: _revoked,
         operatorChanged: _changed,
+        revokedCodes: _revokedCodes,
         ...rest
       } = result as Record<string, unknown>;
       return this.json({ ...rest, roomId: this.ctx.id.toString() }, status);
@@ -118,6 +119,10 @@ export class Room {
         const { code } = (await request.json()) as { code: string };
         return this.result(this.core.redeemPrivileged(code, sub));
       }
+      case "/operators": {
+        // Same account, nothing revoked: no sockets to close, no seat change.
+        return this.result(this.core.addOperatorDevice(sub));
+      }
       case "/devices": {
         const recovered = this.core.createOwnerDevice(sub);
         if (recovered.ok) {
@@ -126,6 +131,9 @@ export class Room {
             for (const ws of this.sockets(`dev:${deviceId}`))
               tryClose(ws, CLOSE.revoked, "revoked");
           }
+          await this.registry(
+            recovered.revokedCodes.map((code) => ({ op: "revoke" as const, code })),
+          );
           if (recovered.operatorChanged) {
             const frame = this.core.operatorFrame();
             for (const ws of this.sockets("role:priv")) trySend(ws, frame);

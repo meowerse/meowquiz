@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
-import { fmtDate, t, tn } from "../../i18n";
-import { autoReturnArg } from "../../core/verdict-timer";
-import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
+import type { GameSession } from "../../core/session";
+import { t, tn } from "../../i18n";
 import {
-  ApiError,
-  claimPairing,
   createRoom,
+  joinOwnRoom,
   joinPrivileged,
   ownedRooms,
   recoverOwner,
   type DeviceCreds,
+  type RoomSeed,
 } from "../../sync/connected/api";
 import {
   beginSignIn,
@@ -21,94 +20,53 @@ import {
   type AuthSession,
   type SignInIntent,
 } from "../../sync/connected/auth";
-import { hostAvailable, wsUrl } from "../../sync/connected/config";
-import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
-import type { GameCommand } from "../../core/commands";
-import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
+import { hostAvailable } from "../../sync/connected/config";
+import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
-import { QrCode } from "../qr-code";
+import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
 
-const STORE_KEY = "meowquiz:room";
-const DAY = 24 * 3_600_000;
+const TEAM_NAME_MAX = 40;
 
-interface Stored extends DeviceCreds {
-  createdAt: number;
+/** What a running local game carries into a new room (timers and undo stay behind on purpose). */
+export function seedOf(game: GameSession): RoomSeed {
+  return {
+    scores: game.teams.map((team) => team.score),
+    answered: [...game.answered],
+    currentTeamIndex: game.currentTeamIndex,
+    open: game.open ? { ...game.open } : null,
+    reveal: game.reveal,
+    pickedOption: game.pickedOption,
+  };
 }
 
-function readStored(): Stored | null {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORE_KEY) ?? "null");
-    if (typeof raw !== "object" || raw === null) return null;
-    const r = raw as Record<string, unknown>;
-    return typeof r["roomId"] === "string" &&
-      typeof r["deviceId"] === "string" &&
-      typeof r["token"] === "string" &&
-      typeof r["createdAt"] === "number"
-      ? (r as unknown as Stored)
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStored(value: Stored | null): void {
-  try {
-    if (value) localStorage.setItem(STORE_KEY, JSON.stringify(value));
-    else localStorage.removeItem(STORE_KEY);
-  } catch {
-    // storage blocked: the room still works until this tab closes
-  }
-}
-
-function errorText(error: unknown): string {
-  if (!(error instanceof ApiError)) return t("connect.err.generic");
-  if (error.status === 0) return t("connect.err.network");
-  if (error.status === 401 || error.code === "FRESH_AUTH_REQUIRED") return t("connect.err.auth");
-  if (error.status === 429) return t("connect.err.rate");
-  if (error.code === "ROOM_FULL") return t("connect.err.full");
-  if (error.code === "CODE_INVALID") return t("connect.err.code");
-  if (error.code === "QUIZ_INVALID" || error.code === "QUIZ_HAS_MEDIA") {
-    return t("connect.err.quiz");
-  }
-  return t("connect.err.generic");
-}
-
-const REMOTE_ERRORS = new Set([
-  "STALE_EPOCH",
-  "REVISION_CONFLICT",
-  "INVALID_TRANSITION",
-  "FORBIDDEN",
-]);
-
-function remoteError(code: string): string {
-  return REMOTE_ERRORS.has(code)
-    ? t(`connect.r.err.${code}` as "connect.r.err.STALE_EPOCH")
-    : t("connect.r.err.other");
-}
-
-export default function ConnectScreen({
+/**
+ * Going online: sign in, then either carry the game in progress into a new room, start a fresh
+ * one from the selected quiz, or open a game this account already runs. Used by the page below
+ * and by the in-game Devices sheet; `onOnline` navigates to /remote once a credential is stored.
+ */
+export function OnlinePanel({
   quiz,
+  game,
   teamCount,
-  verdictAutoReturn,
   intent,
-  onBack,
+  onOnline,
 }: {
   quiz: Quiz | null;
+  /** The game being played (or saved), when there is one. */
+  game: GameSession | null;
   teamCount: number;
-  /** Settings: seconds the verdict stays before the room returns to the board; 0 is off. */
-  verdictAutoReturn: number;
   /** Set when this page load is the return from Meowerse sign-in. */
   intent: SignInIntent | "failed" | null;
-  onBack: () => void;
+  onOnline: () => void;
 }) {
   const [auth, setAuth] = useState<AuthSession | null>(currentAuth);
-  const [stored, setStored] = useState<Stored | null>(readStored);
   const [error, setError] = useState<string>(intent === "failed" ? t("connect.signInFailed") : "");
   const [busy, setBusy] = useState(false);
   const [recoverRoom, setRecoverRoom] = useState<string | null>(
     intent && intent !== "failed" && intent.after === "recover" ? (intent.roomId ?? null) : null,
   );
   const [owned, setOwned] = useState<string[]>([]);
+  const stored = readStored();
 
   const guard = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -122,13 +80,12 @@ export default function ConnectScreen({
     }
   };
 
-  const adopt = (creds: DeviceCreds, createdAt = Date.now()): void => {
-    const next = { ...creds, createdAt };
-    writeStored(next);
-    setStored(next);
+  const adopt = (creds: DeviceCreds): void => {
+    writeStored({ ...creds, createdAt: Date.now() });
+    onOnline();
   };
 
-  // A signed-in owner without a room on this device may have one elsewhere (lost phone).
+  // The account's other games (a second phone, a lost device) are one tap away.
   useEffect(() => {
     if (!auth || stored) return;
     let live = true;
@@ -156,21 +113,19 @@ export default function ConnectScreen({
   else if (!hostAvailable()) body = <Notice inline message={t("connect.unavailable")} />;
   else if (stored) {
     body = (
-      <Room
-        verdictAutoReturn={verdictAutoReturn}
-        stored={stored}
-        auth={auth}
-        onGone={() => {
-          writeStored(null);
-          setStored(null);
-        }}
-        onSignIn={() => signIn(false, { after: "connect" })}
-      />
+      <Card>
+        <h3 className="section-title">{t("dev.online.have")}</h3>
+        <p className="hint">{t("dev.online.haveBody")}</p>
+        <Button variant="primary" data-testid="connect-open-remote" onClick={onOnline}>
+          {t("dev.online.open")}
+        </Button>
+      </Card>
     );
   } else if (!auth) {
     body = (
       <Card>
-        <p>{t("connect.signInWhy")}</p>
+        <h3 className="section-title">{t("dev.online.title")}</h3>
+        <p>{t("dev.online.why")}</p>
         <Button
           variant="primary"
           data-testid="connect-signin"
@@ -183,34 +138,56 @@ export default function ConnectScreen({
   } else {
     body = (
       <>
-        <Upload
+        <GoOnline
           quiz={quiz}
+          game={game}
           teamCount={teamCount}
           busy={busy}
-          onUpload={(names) =>
+          onCreate={(names, seed) =>
             guard(async () => {
-              if (!quiz) return;
-              adopt(await createRoom(auth, serializeQuiz(quiz), names));
+              const source = game?.quiz ?? quiz;
+              if (!source) return;
+              adopt(await createRoom(auth, serializeQuiz(source), names, seed));
             })
           }
         />
+        {owned.length > 0 ? (
+          <Card>
+            <h3 className="section-title">{t("dev.mine.title")}</h3>
+            <p className="hint">{t("dev.mine.body")}</p>
+            <ul className="rp-list" data-testid="connect-mine">
+              {/* newest first, and only a handful: the list has no titles to tell old games apart */}
+              {owned
+                .toReversed()
+                .slice(0, 5)
+                .map((roomId, index) => (
+                  <li key={roomId}>
+                    <span className="rp-name">{t("dev.mine.item", { n: index + 1 })}</span>
+                    <Button
+                      variant="secondary"
+                      data-testid="connect-mine-join"
+                      disabled={busy}
+                      onClick={() => void guard(async () => adopt(await joinOwnRoom(auth, roomId)))}
+                    >
+                      {t("dev.mine.join")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      data-testid="connect-recover"
+                      disabled={busy}
+                      onClick={() => signIn(true, { after: "recover", roomId })}
+                    >
+                      {t("dev.mine.recover")}
+                    </Button>
+                  </li>
+                ))}
+            </ul>
+          </Card>
+        ) : null}
         <JoinCoHost
           busy={busy}
           onJoin={(code) => guard(async () => adopt(await joinPrivileged(auth, code)))}
         />
-        {owned.map((roomId) => (
-          <Card key={roomId}>
-            <h2 className="section-title">{t("connect.recover.title")}</h2>
-            <p>{t("connect.recover.found")}</p>
-            <p className="hint">{t("connect.recover.message")}</p>
-            <Button
-              data-testid="connect-recover"
-              onClick={() => signIn(true, { after: "recover", roomId })}
-            >
-              {t("connect.recover.start")}
-            </Button>
-          </Card>
-        ))}
         <Button variant="ghost" onClick={() => (signOut(), setAuth(null))}>
           {t("connect.signOut")}
         </Button>
@@ -219,18 +196,9 @@ export default function ConnectScreen({
   }
 
   return (
-    <main className="app app-connect" data-testid="connect-screen">
-      <header className="toolbar">
-        <Button variant="ghost" icon="back" onClick={onBack} data-testid="connect-back">
-          {t("team.back")}
-        </Button>
-        <span className="toolbar-title">{t("connect.title")}</span>
-      </header>
-      <section className="connect-body">
-        <p className="hint">{t("connect.offlineNote")}</p>
-        {error ? <Notice inline tone="danger" message={error} /> : null}
-        {body}
-      </section>
+    <div className="online-panel" data-testid="online-panel">
+      {error ? <Notice inline tone="danger" message={error} /> : null}
+      {body}
       <ConfirmDialog
         open={recoverRoom !== null}
         tone="danger"
@@ -245,33 +213,108 @@ export default function ConnectScreen({
           void guard(async () => adopt(await recoverOwner(auth, room)));
         }}
       />
+    </div>
+  );
+}
+
+/** The setup page: where a sign-in return lands, and the target of "Set up a game" from /remote. */
+export default function ConnectScreen({
+  quiz,
+  game,
+  teamCount,
+  intent,
+  onBack,
+  onOnline,
+}: {
+  quiz: Quiz | null;
+  game: GameSession | null;
+  teamCount: number;
+  intent: SignInIntent | "failed" | null;
+  onBack: () => void;
+  onOnline: () => void;
+}) {
+  return (
+    <main className="app app-connect" data-testid="connect-screen">
+      <header className="toolbar">
+        <Button variant="ghost" icon="back" onClick={onBack} data-testid="connect-back">
+          {t("team.back")}
+        </Button>
+        <span className="toolbar-title">{t("dev.online.title")}</span>
+      </header>
+      <section className="connect-body">
+        <p className="hint">{t("connect.offlineNote")}</p>
+        <OnlinePanel
+          quiz={quiz}
+          game={game}
+          teamCount={teamCount}
+          intent={intent}
+          onOnline={onOnline}
+        />
+      </section>
     </main>
   );
 }
 
-function Upload({
+function GoOnline({
   quiz,
+  game,
   teamCount,
   busy,
-  onUpload,
+  onCreate,
 }: {
   quiz: Quiz | null;
+  game: GameSession | null;
   teamCount: number;
   busy: boolean;
-  onUpload: (names: string[]) => Promise<void>;
+  onCreate: (names: string[], seed?: RoomSeed) => Promise<void>;
 }) {
   const [names, setNames] = useState(() =>
     Array.from({ length: Math.max(2, teamCount) }, (_, i) => t("team.default", { index: i + 1 })),
   );
-  const wire = useMemo(() => (quiz ? serializeQuiz(quiz) : null), [quiz]);
-  if (!quiz || !wire) return <Notice inline message={t("connect.noQuiz")} />;
-  const count = quiz.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
+  const source = game?.quiz ?? quiz;
+  const wire = useMemo(() => (source ? serializeQuiz(source) : null), [source]);
+  if (!source || !wire) return <Notice inline message={t("connect.noQuiz")} />;
   const hasMedia = JSON.stringify(wire).includes("[[img:");
+  const count = source.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
+  if (game) {
+    // The room keeps team names up to 40 characters; refuse instead of silently cutting them.
+    const longName = game.teams.some((team) => team.name.length > TEAM_NAME_MAX);
+    return (
+      <Card>
+        <h3 className="section-title">{t("dev.online.title")}</h3>
+        <p data-testid="connect-upload-body">
+          {t("dev.online.game", {
+            title: source.title,
+            answered: game.answeredCount,
+            total: game.totalQuestions,
+          })}
+        </p>
+        <p className="hint">{t("dev.online.gameHint")}</p>
+        {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
+        {longName ? (
+          <Notice inline tone="danger" message={t("dev.online.longName", { max: TEAM_NAME_MAX })} />
+        ) : null}
+        <Button
+          variant="primary"
+          data-testid="connect-upload"
+          disabled={busy || hasMedia || longName}
+          onClick={() =>
+            void onCreate(
+              game.teams.map((team) => team.name),
+              seedOf(game),
+            )
+          }
+        >
+          {busy ? t("connect.uploading") : t("dev.online.go")}
+        </Button>
+      </Card>
+    );
+  }
   return (
     <Card>
-      <h2 className="section-title">{t("connect.uploadTitle")}</h2>
+      <h3 className="section-title">{t("dev.online.fresh")}</h3>
       <p data-testid="connect-upload-body">
-        {t("connect.uploadBody", { title: quiz.title, count: tn("plural.questions", count) })}
+        {t("connect.uploadBody", { title: source.title, count: tn("plural.questions", count) })}
       </p>
       {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
       <div className="connect-teams">
@@ -281,7 +324,7 @@ function Upload({
               className="input"
               data-testid={`connect-team-${index}`}
               value={name}
-              maxLength={40}
+              maxLength={TEAM_NAME_MAX}
               onChange={(event) =>
                 setNames((current) => current.map((n, i) => (i === index ? event.target.value : n)))
               }
@@ -293,508 +336,47 @@ function Upload({
         variant="primary"
         data-testid="connect-upload"
         disabled={busy || hasMedia || names.some((n) => !n.trim())}
-        onClick={() => void onUpload(names.map((n) => n.trim()))}
+        onClick={() => void onCreate(names.map((n) => n.trim()))}
       >
-        {busy ? t("connect.uploading") : t("connect.upload")}
+        {busy ? t("connect.uploading") : t("dev.online.goFresh")}
       </Button>
     </Card>
-  );
-}
-
-function CodeInput({
-  label,
-  action,
-  busy,
-  testid,
-  length,
-  onSubmit,
-}: {
-  label: string;
-  action: string;
-  busy: boolean;
-  testid: string;
-  length: number;
-  onSubmit: (code: string) => void;
-}) {
-  const [code, setCode] = useState("");
-  return (
-    <form
-      className="connect-code-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (code.trim()) onSubmit(code.trim().toUpperCase());
-      }}
-    >
-      <Field label={label}>
-        <input
-          className="input"
-          data-testid={`${testid}-input`}
-          value={code}
-          maxLength={length}
-          autoCapitalize="characters"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => setCode(event.target.value)}
-        />
-      </Field>
-      <Button
-        variant="secondary"
-        type="submit"
-        data-testid={`${testid}-go`}
-        disabled={busy || !code.trim()}
-      >
-        {action}
-      </Button>
-    </form>
   );
 }
 
 function JoinCoHost({ busy, onJoin }: { busy: boolean; onJoin: (code: string) => void }) {
+  const [code, setCode] = useState("");
   return (
     <Card>
-      <h2 className="section-title">{t("connect.join.title")}</h2>
-      <CodeInput
-        label={t("connect.join.input")}
-        action={t("connect.join.go")}
-        busy={busy}
-        testid="connect-join"
-        length={8}
-        onSubmit={onJoin}
-      />
-    </Card>
-  );
-}
-
-// ---- the live room -------------------------------------------------------------------------
-
-function Room({
-  stored,
-  auth,
-  verdictAutoReturn,
-  onGone,
-  onSignIn,
-}: {
-  verdictAutoReturn: number;
-  stored: Stored;
-  auth: AuthSession | null;
-  onGone: () => void;
-  onSignIn: () => void;
-}) {
-  const [session] = useState(() => new RemoteSession(stored.token, { url: wsUrl(stored.roomId) }));
-  const snap = useSyncExternalStore(
-    (listener) => session.subscribe(listener),
-    () => session.get(),
-  );
-  const [confirm, setConfirm] = useState<"end" | "revokeAll" | null>(null);
-  const [pairError, setPairError] = useState("");
-  const [pairDone, setPairDone] = useState(false);
-
-  useEffect(() => {
-    session.start();
-    const nudge = (): void => session.nudge();
-    globalThis.addEventListener("online", nudge);
-    document.addEventListener("visibilitychange", nudge);
-    return () => {
-      globalThis.removeEventListener("online", nudge);
-      document.removeEventListener("visibilitychange", nudge);
-      session.stop();
-    };
-  }, [session]);
-
-  const isOwner = snap.self?.role === "owner";
-  const isOperator = snap.self !== null && snap.operatorId === snap.self.deviceId;
-  const priv = snap.priv;
-  const viewerCode = priv?.codes.find((c) => c.kind === "viewer" && c.expiresAt > snap.serverNow);
-  const inviteCode = priv?.codes.find(
-    (c) => c.kind === "privileged" && c.expiresAt > snap.serverNow,
-  );
-  const displays = priv?.devices.filter((d) => d.role === "viewer") ?? [];
-  const controllers = priv?.devices.filter((d) => d.role !== "viewer") ?? [];
-  const link = viewerCode ? `${location.origin}/viewer#join=${viewerCode.code}` : "";
-
-  if (snap.link === "ended") {
-    return (
-      <Card>
-        <p data-testid="connect-ended">
-          {snap.ended === "revoked" ? t("connect.ended.revoked") : t("connect.ended.closed")}
-        </p>
-        <Button variant="primary" data-testid="connect-forget" onClick={onGone}>
-          {t("connect.forget")}
-        </Button>
-      </Card>
-    );
-  }
-
-  return (
-    <>
-      <Card>
-        <p
-          className={`connect-link is-${snap.link}`}
-          role="status"
-          data-testid="connect-link"
-          data-state={snap.link}
-        >
-          {t(`connect.link.${snap.link}` as "connect.link.live")}
-        </p>
-        <p className="hint" data-testid="connect-expiry">
-          {t("connect.expiry", {
-            hours: 12,
-            when: fmtDate(priv?.roomExpiresAt ?? stored.createdAt + DAY, {
-              dateStyle: "short",
-              timeStyle: "short",
-            }),
-          })}
-        </p>
-      </Card>
-
-      <Card>
-        <h2 className="section-title">{t("connect.remote")}</h2>
-        {snap.lastError ? (
-          <Notice inline tone="danger" message={remoteError(snap.lastError)} />
-        ) : null}
-        <Remote
-          snap={snap}
-          isOperator={isOperator}
-          autoReturn={verdictAutoReturn}
-          send={(c) => session.command(c)}
-        />
-      </Card>
-
-      <Card>
-        <h2 className="section-title">{t("connect.displays")}</h2>
-        {displays.length === 0 ? <p className="hint">{t("connect.displays.none")}</p> : null}
-        <ul className="connect-list" data-testid="connect-displays">
-          {displays.map((d, i) => (
-            <li key={d.deviceId} data-testid="connect-display">
-              <span>{d.label || t("connect.display.default", { n: i + 1 })}</span>
-              <span className="hint">
-                {d.connected ? t("connect.display.live") : t("connect.display.idle")}
-              </span>
-              <Button
-                variant="ghost"
-                data-testid="connect-display-revoke"
-                disabled={snap.pending}
-                onClick={() => session.admin({ type: "revoke", deviceId: d.deviceId })}
-              >
-                {t("connect.display.revoke")}
-              </Button>
-            </li>
-          ))}
-        </ul>
-        {viewerCode ? (
-          <div className="connect-code" data-testid="connect-viewer-code">
-            <p className="hint">{t("connect.code.hint", { url: `${location.host}/viewer` })}</p>
-            <p
-              className="display-code"
-              aria-label={t("connect.code.label")}
-              data-testid="connect-code"
-            >
-              {viewerCode.code}
-            </p>
-            <QrCode text={link} label={t("connect.code.qr")} />
-          </div>
-        ) : null}
-        <div className="connect-actions">
-          <Button
-            variant="primary"
-            data-testid="connect-mint-viewer"
-            disabled={snap.pending || snap.link !== "live"}
-            onClick={() => session.admin({ type: "mint", kind: "viewer" })}
-          >
-            {t("connect.code.show")}
-          </Button>
-          {displays.length > 0 ? (
-            <Button variant="ghost" onClick={() => setConfirm("revokeAll")}>
-              {t("connect.display.revokeAll")}
-            </Button>
-          ) : null}
-        </div>
-        <h3 className="section-title">{t("connect.pair.title")}</h3>
-        <CodeInput
-          label={t("connect.pair.input")}
-          action={t("connect.pair.go")}
-          busy={!auth}
-          testid="connect-pair"
-          length={6}
-          onSubmit={(code) => {
-            setPairError("");
-            setPairDone(false);
-            if (!auth) return onSignIn();
-            claimPairing(auth, code, stored).then(
-              () => setPairDone(true),
-              (failure) => setPairError(errorText(failure)),
-            );
-          }}
-        />
-        {pairDone ? <Notice inline tone="success" message={t("connect.pair.done")} /> : null}
-        {pairError ? <Notice inline tone="danger" message={pairError} /> : null}
-        {!auth ? (
-          <Button variant="ghost" data-testid="connect-pair-signin" onClick={onSignIn}>
-            {t("connect.signIn")}
-          </Button>
-        ) : null}
-      </Card>
-
-      <Card>
-        <h2 className="section-title">{t("connect.control")}</h2>
-        <p data-testid="connect-operator">
-          {isOperator
-            ? t("connect.control.operator")
-            : snap.operatorId
-              ? t("connect.control.other")
-              : t("connect.control.none")}
-        </p>
-        <div className="connect-actions">
-          {isOperator ? (
-            <Button
-              data-testid="connect-release"
-              disabled={snap.pending}
-              onClick={() => session.release()}
-            >
-              {t("connect.control.release")}
-            </Button>
-          ) : (
-            <Button
-              variant="primary"
-              data-testid="connect-takeover"
-              disabled={snap.pending || snap.link !== "live"}
-              onClick={() => session.takeover()}
-            >
-              {t("connect.control.take")}
-            </Button>
-          )}
-          {isOwner ? (
-            <Button
-              data-testid="connect-mint-privileged"
-              disabled={snap.pending}
-              onClick={() => session.admin({ type: "mint", kind: "privileged" })}
-            >
-              {t("connect.control.invite")}
-            </Button>
-          ) : null}
-        </div>
-        {inviteCode ? (
-          <div data-testid="connect-invite">
-            <p className="display-code">{inviteCode.code}</p>
-            <p className="hint">{t("connect.control.inviteHint")}</p>
-          </div>
-        ) : null}
-        <ul className="connect-list">
-          {controllers.map((d) => (
-            <li key={d.deviceId}>
-              <span>
-                {d.label ||
-                  (d.role === "owner" ? t("connect.device.owner") : t("connect.device.coHost"))}
-                {d.deviceId === snap.self?.deviceId ? ` (${t("connect.device.this")})` : ""}
-              </span>
-              <span className="hint">
-                {d.connected ? t("connect.display.live") : t("connect.display.idle")}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Card>
-
-      <Card>
-        <h2 className="section-title">{t("connect.session")}</h2>
-        <div className="connect-actions">
-          {isOwner ? (
-            <Button variant="danger" data-testid="connect-end" onClick={() => setConfirm("end")}>
-              {t("connect.session.end")}
-            </Button>
-          ) : null}
-          <Button variant="ghost" data-testid="connect-forget" onClick={onGone}>
-            {t("connect.forget")}
-          </Button>
-        </div>
-      </Card>
-
-      <ConfirmDialog
-        open={confirm !== null}
-        title={confirm === "end" ? t("connect.session.end") : t("connect.display.revokeAll")}
-        message={
-          confirm === "end"
-            ? t("connect.session.endMessage")
-            : t("connect.display.revokeAllMessage")
-        }
-        confirmLabel={confirm === "end" ? t("connect.session.end") : t("connect.display.revokeAll")}
-        onCancel={() => setConfirm(null)}
-        onConfirm={() => {
-          session.admin(confirm === "end" ? { type: "close" } : { type: "revoke_viewers" });
-          setConfirm(null);
+      <h3 className="section-title">{t("connect.join.title")}</h3>
+      <form
+        className="connect-code-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (code.trim()) onJoin(code.trim().toUpperCase());
         }}
-      />
-    </>
-  );
-}
-
-// ---- the phone remote ----------------------------------------------------------------------
-
-function Remote({
-  snap,
-  isOperator,
-  autoReturn,
-  send,
-}: {
-  snap: RemoteSnapshot;
-  isOperator: boolean;
-  autoReturn: number;
-  send: (command: GameCommand) => boolean;
-}) {
-  const view = useVerdictExpiry(snap.view);
-  const { quiz } = snap;
-  // Absent (not 0) when off: the schema only knows the real delays.
-  const arm = autoReturnArg(autoReturn, snap.features);
-  if (!view || !quiz) return <p className="hint">{t("connect.link.connecting")}</p>;
-  const off = snap.pending || snap.link !== "live";
-  const act = (command: GameCommand) => () => void send(command);
-  const open = view.open
-    ? quiz.themes[view.open.themeIndex]?.questions[view.open.questionIndex]
-    : null;
-  const answer = open
-    ? open.type === "text"
-      ? open.answer
-      : (open.options[open.correct] ?? "")
-    : "";
-  return (
-    <div className="remote" data-testid="remote" data-stage={view.stage}>
-      <ol className="remote-scores" aria-label={t("connect.r.score")}>
-        {view.teams.map((team) => (
-          <li key={team.name}>
-            <span>{team.name}</span> <span className="tabular">{team.score}</span>
-          </li>
-        ))}
-      </ol>
-      {snap.pending ? <p className="hint">{t("connect.r.pending")}</p> : null}
-      {!isOperator ? (
-        <p className="hint">{t("connect.control.other")}</p>
-      ) : view.stage === "board" ? (
-        <>
-          <p className="hint">{t("connect.r.pick")}</p>
-          <div className="remote-board">
-            {quiz.themes.map((theme, ti) => (
-              <div key={ti} className="remote-theme">
-                <span className="remote-theme-name">{theme.name}</span>
-                {theme.questions.map((_q, qi) => (
-                  <button
-                    key={qi}
-                    type="button"
-                    className="button button-secondary"
-                    data-testid={`remote-tile-${ti}-${qi}`}
-                    disabled={off || view.answered.includes(`${ti}:${qi}`)}
-                    onClick={act({ type: "select_question", theme: ti, question: qi })}
-                  >
-                    {(qi + 1) * 100}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-          <Button variant="ghost" disabled={off} onClick={act({ type: "finish_early" })}>
-            {t("connect.r.finish")}
-          </Button>
-          {/* The verdict may already be gone (auto-return): undo must still be reachable. */}
-          {snap.priv?.canUndo ? (
-            <Button
-              variant="ghost"
-              data-testid="remote-undo"
-              disabled={off}
-              onClick={act({ type: "undo" })}
-            >
-              {t("connect.r.undo")}
-            </Button>
-          ) : null}
-        </>
-      ) : view.stage === "question" && open ? (
-        <>
-          <p className="remote-question" data-testid="remote-question">
-            {open.text}
-          </p>
-          <p className="remote-private">
-            <strong>{t("connect.r.answer")}: </strong>
-            <span data-testid="remote-answer">{answer}</span>
-          </p>
-          {open.notes ? (
-            <p className="remote-private">
-              <strong>{t("connect.r.notes")}: </strong>
-              {open.notes}
-            </p>
-          ) : null}
-          <div className="connect-actions">
-            {!view.reveal ? (
-              <Button
-                data-testid="remote-reveal"
-                disabled={off}
-                onClick={act({ type: "reveal_answer" })}
-              >
-                {t("connect.r.reveal")}
-              </Button>
-            ) : null}
-            <Button
-              variant="success"
-              data-testid="remote-correct"
-              disabled={off}
-              onClick={act({ type: "award_points", correct: true, ...arm })}
-            >
-              {t("connect.r.correct")}
-            </Button>
-            <Button
-              variant="danger"
-              data-testid="remote-wrong"
-              disabled={off}
-              onClick={act({ type: "award_points", correct: false, ...arm })}
-            >
-              {t("connect.r.wrong")}
-            </Button>
-          </div>
-          <div className="connect-actions">
-            <Button
-              variant="ghost"
-              disabled={off}
-              onClick={act({ type: "start_timer", seconds: 30 })}
-            >
-              {t("connect.r.timer")}
-            </Button>
-            <Button variant="ghost" disabled={off} onClick={act({ type: "pause_timer" })}>
-              {t("connect.r.pause")}
-            </Button>
-            <Button variant="ghost" disabled={off} onClick={act({ type: "cancel_question" })}>
-              {t("connect.r.cancel")}
-            </Button>
-          </div>
-        </>
-      ) : view.stage === "verdict" ? (
-        <div className="connect-actions">
-          <Button
-            variant="primary"
-            data-testid="remote-continue"
-            disabled={off}
-            onClick={act({ type: "continue" })}
-          >
-            {t("connect.r.continue")}
-          </Button>
-          {typeof view.verdict?.returnAt === "number" ? (
-            <Button
-              variant="ghost"
-              data-testid="remote-hold"
-              disabled={off}
-              onClick={act({ type: "hold_verdict" })}
-            >
-              {t("verdict.hold")}
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            data-testid="remote-undo"
-            disabled={off || !snap.priv?.canUndo}
-            onClick={act({ type: "undo" })}
-          >
-            {t("connect.r.undo")}
-          </Button>
-        </div>
-      ) : (
-        <p className="hint">{t("connect.r.resultsHint")}</p>
-      )}
-    </div>
+      >
+        <Field label={t("connect.join.input")}>
+          <input
+            className="input"
+            data-testid="connect-join-input"
+            value={code}
+            maxLength={8}
+            autoCapitalize="characters"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setCode(event.target.value)}
+          />
+        </Field>
+        <Button
+          variant="secondary"
+          type="submit"
+          data-testid="connect-join-go"
+          disabled={busy || !code.trim()}
+        >
+          {t("connect.join.go")}
+        </Button>
+      </form>
+    </Card>
   );
 }

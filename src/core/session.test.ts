@@ -120,6 +120,22 @@ describe("undo, score adjust and finish", () => {
     expect(session.adjustTeamScore(9, 100)).toBe(false);
   });
 
+  test("a restored pick needs a reveal: an unrevealed pick is dropped", () => {
+    const quiz = createDemoQuiz();
+    let at: [number, number] | null = null;
+    quiz.themes.forEach((theme, ti) =>
+      theme.questions.forEach((q, qi) => {
+        if (!at && q.type === "choice") at = [ti, qi];
+      }),
+    );
+    if (!at) throw new Error("no choice question");
+    const session = GameSession.create(quiz, ["A", "B"]);
+    session.openQuestion(at[0], at[1]);
+    const state = { ...session.toState(), pickedOption: 1 };
+    expect(GameSession.fromState({ ...state, reveal: false })?.pickedOption).toBeNull();
+    expect(GameSession.fromState({ ...state, reveal: true })?.pickedOption).toBe(1);
+  });
+
   test("the host can hand the turn to another team", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
     expect(session.setCurrentTeam(1)).toBe(true);

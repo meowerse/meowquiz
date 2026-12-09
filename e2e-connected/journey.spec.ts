@@ -2,9 +2,12 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, startGame, test } from "../e2e/fixtures";
 import {
   createRoom,
+  inRoomPanel,
   joinDisplay,
   mintViewerCode,
   openConnect,
+  openDevices,
+  openRoomPanel,
   signedInAs,
   watchSockets,
 } from "./helpers";
@@ -57,7 +60,7 @@ test("phone operator + TV viewer: pairing needs a display-side confirm, answers 
   await tv.getByTestId("display-confirm-join").click();
   await expect(tv.getByTestId("viewer-root")).toHaveAttribute("data-stage", "board");
   expect(tvNet.opened()).toBe(1);
-  await expect(phone.getByTestId("connect-display")).toHaveCount(1);
+  await inRoomPanel(phone, () => expect(phone.getByTestId("connect-display")).toHaveCount(1));
 
   // Open a question on the phone: the TV shows the question, never the answer.
   await phone.getByTestId(TILE).click();
@@ -99,7 +102,7 @@ test("a second display joins midway and never sees an unrevealed answer", async 
   await expect(tv2.getByTestId("viewer-question")).toBeVisible();
   await expect(tv2.getByTestId("viewer-answer")).toHaveCount(0);
   expect(net2.frames.join("\n")).not.toContain(ANSWER);
-  await expect(phone.getByTestId("connect-display")).toHaveCount(2);
+  await inRoomPanel(phone, () => expect(phone.getByTestId("connect-display")).toHaveCount(2));
 
   await phone.getByTestId("remote-reveal").click();
   await expect(tv1.getByTestId("viewer-answer")).toContainText(ANSWER);
@@ -156,9 +159,10 @@ test("transfer of control: the old operator is rejected, the new one drives the 
 
   await createRoom(alice);
   await joinDisplay(tv, await mintViewerCode(alice));
-  await alice.getByTestId("connect-mint-privileged").click();
-  const invite =
-    (await alice.getByTestId("connect-invite").locator(".display-code").textContent()) ?? "";
+  const invite = await inRoomPanel(alice, async () => {
+    await alice.getByTestId("connect-mint-privileged").click();
+    return (await alice.getByTestId("connect-invite").locator(".display-code").textContent()) ?? "";
+  });
 
   await openConnect(bob);
   const mine = bob.waitForResponse("**/api/rooms/mine");
@@ -166,17 +170,20 @@ test("transfer of control: the old operator is rejected, the new one drives the 
   await mine;
   await bob.getByTestId("connect-join-input").fill(invite);
   await bob.getByTestId("connect-join-go").click();
+  await bob.waitForURL("**/remote");
   await expect(bob.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
 
-  await expect(alice.getByTestId("connect-release")).toBeVisible();
   // A co-host may only take over once the operator lets go (the owner could take it any time).
-  await alice.getByTestId("connect-release").click();
+  await inRoomPanel(alice, async () => {
+    await expect(alice.getByTestId("connect-release")).toBeVisible();
+    await alice.getByTestId("connect-release").click();
+  });
   await expect(alice.getByTestId("connect-takeover")).toBeVisible();
   await bob.getByTestId("connect-takeover").click();
-  await expect(bob.getByTestId("connect-release")).toBeVisible();
+  await inRoomPanel(bob, () => expect(bob.getByTestId("connect-release")).toBeVisible());
   await expect(alice.getByTestId("connect-takeover")).toBeVisible();
   // Alice's remote is read-only now: she cannot open a question.
-  await expect(alice.getByTestId(TILE)).toHaveCount(0);
+  await expect(alice.getByTestId(TILE)).toBeDisabled();
 
   await bob.getByTestId(TILE).click();
   await expect(tv.getByTestId("viewer-question")).toBeVisible();
@@ -196,8 +203,10 @@ test("closing the room invalidates the display's credentials", async ({ browser 
 
   await createRoom(phone);
   await joinDisplay(tv, await mintViewerCode(phone));
+  await openRoomPanel(phone);
   await phone.getByTestId("connect-end").click();
-  await phone.getByRole("dialog").locator("button").last().click();
+  // the confirm dialog, not the Room sheet underneath it
+  await phone.locator("dialog.dialog[open]").locator("button").last().click();
   await expect(tv.getByTestId("display-ended")).toBeVisible();
   await expect(phone.getByTestId("connect-ended")).toBeVisible();
 
@@ -239,9 +248,10 @@ test("a display paired in this browser never replaces the local projector", asyn
   ctx.on("websocket", (ws) => sockets.push(ws.url()));
   const host = await ctx.newPage();
   await startGame(host, { tile: "tile-0-1" });
+  await openDevices(host);
   const [projector] = await Promise.all([
     host.waitForEvent("popup"),
-    host.getByRole("button", { name: "Проектор" }).click(),
+    host.getByTestId("devices-projector").click(),
   ]);
   await projector.waitForLoadState();
   await expect(projector.getByTestId("viewer-question")).toBeVisible();
@@ -264,20 +274,24 @@ test("the verdict returns to the board on its own on the room clock, and Stay he
   await createRoom(phone);
   await joinDisplay(tv, await mintViewerCode(phone));
   await phone.getByTestId(TILE).click();
+  await phone.getByTestId("remote-reveal").click();
   await phone.getByTestId("remote-correct").click();
   await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
   // Nobody pressed Next: the countdown (settings default, 5 s) ends it on the display and the phone.
   await expect(tv.getByTestId("viewer-board")).toBeVisible({ timeout: 15_000 });
   await expect(phone.getByTestId("remote")).toHaveAttribute("data-stage", "board");
   // Undo outlives the verdict: the board keeps it.
-  await phone.getByTestId("remote-undo").click();
+  await inRoomPanel(phone, () => phone.getByTestId("remote-undo").click());
   await expect(phone.getByTestId(TILE)).toBeEnabled();
   await phone.getByTestId(TILE).click();
+  await phone.getByTestId("remote-reveal").click();
   await phone.getByTestId("remote-correct").click();
   await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
   await expect(tv.getByTestId("viewer-board")).toBeVisible({ timeout: 15_000 });
 
   await phone.getByTestId("remote-tile-0-2").click();
+  await phone.getByTestId("remote-option-0").click();
+  await phone.getByTestId("remote-lock").click();
   await phone.getByTestId("remote-correct").click();
   await expect(tv.getByTestId("verdict-countdown")).toBeVisible();
   await phone.getByTestId("remote-hold").click();

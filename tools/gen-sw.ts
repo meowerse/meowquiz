@@ -51,7 +51,7 @@ const FILES = Object.keys(HASHES);
 const KNOWN = new Set(FILES);
 // Cloudflare redirects /x.html to /x; fetch the canonical URL so the stored response is a plain 200.
 const urlOf = (path) => (path === "/index.html" ? "/" : path.endsWith(".html") ? path.slice(0, -5) : path);
-const NAV = { "/": "/index.html", "/index": "/index.html", "/index.html": "/index.html", "/viewer": "/viewer.html", "/viewer/": "/viewer.html", "/viewer.html": "/viewer.html" };
+const NAV = { "/": "/index.html", "/index": "/index.html", "/index.html": "/index.html", "/viewer": "/viewer.html", "/viewer/": "/viewer.html", "/viewer.html": "/viewer.html", "/remote": "/remote.html", "/remote/": "/remote.html", "/remote.html": "/remote.html" };
 const hex = (buffer) => Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, "0")).join("");
 
 // Install fails (old version keeps working) if any file is missing, redirected, or not

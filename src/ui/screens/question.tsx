@@ -13,6 +13,7 @@ import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { t } from "../../i18n";
 import { useStageFocus } from "../motion";
+import { deviceEntryLabel } from "../device-entry";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -375,8 +376,10 @@ export function Question({
             />
             <IconButton
               name="monitor"
-              label={t("ui.projector")}
+              label={deviceEntryLabel()}
               onClick={(event) => {
+                // Blur so Enter/Space (reveal, confirm) cannot re-activate this button, and the
+                // Devices sheet, which restores focus on close, hands it back to the page.
                 event.currentTarget.blur();
                 onOpenViewer();
               }}

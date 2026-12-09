@@ -10,7 +10,7 @@ export type { Priv };
 export interface RemoteSnapshot {
   link: LinkState;
   ended: EndReason | null;
-  self: { deviceId: string; role: "owner" | "co_host" | "viewer" } | null;
+  self: { deviceId: string; role: "owner" | "operator" | "co_host" | "viewer" } | null;
   epoch: number;
   rev: number;
   operatorId: string | null;

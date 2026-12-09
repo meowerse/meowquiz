@@ -32,6 +32,7 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   QUIZ_INVALID: 422,
   QUIZ_HAS_MEDIA: 422,
   TOO_LARGE: 413,
+  ROOM_TOO_OLD: 409,
   INTERNAL: 500,
 };
 
@@ -215,6 +216,19 @@ app.post("/api/rooms/:id/devices", async (c) => {
   if (blocked) return blocked;
   metric("owner_recovery");
   return relay(c, await roomCall(stub, "/devices", "", { "x-room-sub": sub }));
+});
+
+// Same-account second operator: the account that owns the room adds another operator device with
+// just its access token (no code, no fresh sign-in). Nothing is revoked; a different account is 403.
+app.post("/api/rooms/:id/operators/self", async (c) => {
+  const sub = await c.var.auth.principal(c.req.raw);
+  if (!sub) return c.json(UNAUTHENTICATED, 401);
+  const stub = roomStub(c.env, c.req.param("id"));
+  if (!stub) return c.json(NOT_FOUND, 404);
+  const blocked = retryAfter(c, await reg<Gate>(c.env, "selfOperatorGate", sub));
+  if (blocked) return blocked;
+  metric("operator_self");
+  return relay(c, await roomCall(stub, "/operators", "", { "x-room-sub": sub }));
 });
 
 // ---- flow B: viewer / privileged codes -----------------------------------------------------
