@@ -1,4 +1,4 @@
-import type { Env } from "./env";
+import type { Env, SessionResolver } from "./env";
 
 /**
  * R-AUTH. Two honoured modes, everything else fails closed (the Worker answers 503 on every
@@ -263,6 +263,63 @@ export function createOidcVerifier(
   };
 }
 
+// ---- BFF cookie principal (ROOM_AUTH=oidc+bff | bff) -----------------------------------------
+
+const SESSION_COOKIE = /(?:^|;\s*)__Host-mq_sid=/;
+
+/**
+ * Cookie principal behind the same `AuthMode` seam: HTTP bodies, the WS subprotocol, device tokens
+ * and pairing are unchanged; the client just stops sending `Authorization`. `bearer` is the OIDC
+ * verifier when `oidc+bff` (bearer stays accepted until `ROOM_AUTH=bff` retires it).
+ * A request that carries `Authorization` is never read as a cookie request.
+ * TODO(PR-C, lifecycle design section 8): apply the rooms `erased` and `revoked_before[sub]` checks to
+ * `createdAt` here; until PR-C lands the registry tables do not exist, and the library itself
+ * answers 410 / deletes sessions on purge and BCL.
+ */
+export function createCookieAuth(
+  session: SessionResolver,
+  oidc: Extract<AuthMode, { ok: true }> | null,
+  allowedOrigins: string[],
+  nowSeconds: () => number = () => Math.floor(Date.now() / 1000),
+): Extract<AuthMode, { ok: true }> {
+  async function viaCookie(request: Request): Promise<{ sub: string; authTime: number } | null> {
+    if (request.headers.get("authorization")) return null;
+    const cookie = request.headers.get("cookie") ?? "";
+    if (!SESSION_COOKIE.test(cookie)) return null;
+    const origin = request.headers.get("origin");
+    const safe = request.method === "GET" || request.method === "HEAD";
+    // SameSite=Lax is not enough: every *.alxnko.dev host is same-site. A cookie request must come
+    // from an allowed origin; a non-GET also needs the custom header (forces a CORS preflight).
+    if (origin !== null && !allowedOrigins.includes(origin)) return null;
+    if (!safe && (origin === null || request.headers.get("x-mq-csrf") !== "1")) return null;
+    try {
+      const r = await session.resolve(cookie, origin);
+      return r ? { sub: r.sub, authTime: r.authTime } : null;
+    } catch {
+      throw new AuthUnavailableError("session");
+    }
+  }
+  return {
+    ok: true,
+    async principal(request) {
+      const c = await viaCookie(request);
+      if (c) return c.sub;
+      return oidc ? oidc.principal(request) : null;
+    },
+    async fresh(request) {
+      const c = await viaCookie(request);
+      if (c) {
+        // authTime is in seconds; `/api/auth/login?fresh=1` (prompt=login) just refreshed it.
+        return nowSeconds() - c.authTime <= FRESH_AUTH_SECONDS &&
+          c.authTime <= nowSeconds() + SKEW_SECONDS
+          ? c.sub
+          : null;
+      }
+      return oidc ? oidc.fresh(request) : null;
+    },
+  };
+}
+
 // ---- mode selection ------------------------------------------------------------------------
 
 const shared = new Map<string, JwksSource>();
@@ -281,7 +338,13 @@ const ENVIRONMENTS = new Set(["dev", "test", "staging", "production"]);
 export function resolveAuth(
   env: Pick<
     Env,
-    "ENVIRONMENT" | "ROOM_AUTH" | "AUTH_ISSUER" | "AUTH_CLIENT_ID" | "AUTH_RESOURCE_AUD"
+    | "ENVIRONMENT"
+    | "ROOM_AUTH"
+    | "AUTH_ISSUER"
+    | "AUTH_CLIENT_ID"
+    | "AUTH_RESOURCE_AUD"
+    | "SESSION"
+    | "ALLOWED_ORIGINS"
   >,
   deps?: OidcDeps,
 ): AuthMode {
@@ -301,6 +364,21 @@ export function resolveAuth(
       fresh: async (request) =>
         request.headers.get("x-synthetic-fresh") === "1" ? principal(request) : null,
     };
+  }
+  if ((env.ROOM_AUTH === "oidc+bff" || env.ROOM_AUTH === "bff") && ENVIRONMENTS.has(environment)) {
+    if (!env.SESSION) return { ok: false, reason: "bff auth needs the SESSION binding" };
+    const origins = (env.ALLOWED_ORIGINS ?? "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean);
+    if (origins.length === 0) return { ok: false, reason: "bff auth needs ALLOWED_ORIGINS" };
+    let oidc: Extract<AuthMode, { ok: true }> | null = null;
+    if (env.ROOM_AUTH === "oidc+bff") {
+      const inner = resolveAuth({ ...env, ROOM_AUTH: "oidc" }, deps);
+      if (!inner.ok) return inner;
+      oidc = inner;
+    }
+    return createCookieAuth(env.SESSION, oidc, origins);
   }
   if (env.ROOM_AUTH === "oidc" && ENVIRONMENTS.has(environment)) {
     const issuer = (env.AUTH_ISSUER ?? "").replace(/\/$/, "");

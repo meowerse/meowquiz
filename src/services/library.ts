@@ -76,12 +76,23 @@ async function redirectSession(storage: StorageAdapter, from: string, to: string
   await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(state));
 }
 
+export interface LibraryOptions {
+  /** Cloud space: the file name is a stable uid, so a save never derives or changes the id from the title. */
+  stableIds?: boolean;
+  /** Id for a save with no previous id (stable mode only). */
+  mintId?: () => string;
+  /** Fires after a successful `save` or `remove`; the cloud sync only uses it to schedule a push. */
+  onChange?: (id: string) => void;
+}
+
 export class QuizLibrary {
   private demo: Promise<QuizSummary[]> | null = null;
   private readonly storage: StorageAdapter;
+  private readonly options: LibraryOptions;
 
-  constructor(storage: StorageAdapter) {
+  constructor(storage: StorageAdapter, options: LibraryOptions = {}) {
     this.storage = storage;
+    this.options = options;
   }
 
   async list(): Promise<QuizSummary[]> {
@@ -140,8 +151,17 @@ export class QuizLibrary {
     const previous = previousId ? makeId(previousId) : "";
     let title = baseTitle;
     let id = makeId(title);
+    if (this.options.stableIds) {
+      const minted = previous || (this.options.mintId ? makeId(this.options.mintId()) : "");
+      if (!minted) throw new Error(t("err.nameExhausted"));
+      id = minted;
+    }
     let suffix = 2;
-    while (id.toLowerCase() !== previous.toLowerCase() && (await this.exists(id))) {
+    while (
+      !this.options.stableIds &&
+      id.toLowerCase() !== previous.toLowerCase() &&
+      (await this.exists(id))
+    ) {
       // A plain `title (n)` can truncate back to the same 80-char id forever;
       // reserve room for the suffix so every attempt is a new filename.
       const tail = ` (${suffix})`;
@@ -176,6 +196,7 @@ export class QuizLibrary {
       await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
       await redirectSession(this.storage, previous, id).catch(() => undefined);
       clearMediaCache(this.storage);
+      this.options.onChange?.(id);
       return { quiz: saved, id };
     }
 
@@ -229,6 +250,7 @@ export class QuizLibrary {
       await this.storage.remove(quizPath(previous));
     }
     clearMediaCache(this.storage);
+    this.options.onChange?.(id);
     return { quiz: saved, id };
   }
 
@@ -246,6 +268,7 @@ export class QuizLibrary {
       await this.storage.remove(`${DATA_LAYOUT.media}/${mediaId}`);
     }
     clearMediaCache(this.storage);
+    this.options.onChange?.(mediaId);
   }
 
   async duplicate(id: string): Promise<string> {

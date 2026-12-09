@@ -8,6 +8,14 @@ export interface Namespace {
   newUniqueId(): { toString(): string };
   get(id: never): Stub;
 }
+/** Service binding to the library Worker (`SESSION.resolve`, spec 2.3 R11). Identity only, no tokens. */
+export interface SessionResolver {
+  resolve(
+    cookieHeader: string,
+    origin: string | null,
+  ): Promise<{ sub: string; authTime: number; createdAt: number } | null>;
+}
+
 export interface Env {
   ROOM: Namespace;
   REGISTRY: Namespace;
@@ -18,6 +26,8 @@ export interface Env {
   AUTH_ISSUER?: string;
   AUTH_CLIENT_ID?: string;
   AUTH_RESOURCE_AUD?: string;
+  /** `ROOM_AUTH=oidc+bff|bff`: library BFF session cookie principal (flag-gated; absent = today's behaviour). */
+  SESSION?: SessionResolver;
   /** Comma-separated browser origins allowed to call the API (exact match). */
   ALLOWED_ORIGINS?: string;
 }
