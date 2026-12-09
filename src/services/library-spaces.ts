@@ -43,6 +43,10 @@ async function update(
 export const activateSpace = (root: StorageAdapter, k: string): Promise<DeviceState> =>
   update(root, (s) => ({ ...s, active: k, locked: s.locked.filter((x) => x !== k) }));
 
+/** Back to *This device* as the working space (the account stays signed in and its cache stays unlocked). */
+export const viewDevice = (root: StorageAdapter): Promise<DeviceState> =>
+  update(root, (s) => ({ ...s, active: null }));
+
 /** Sign-out with unsynced data kept, or ACCOUNT_GONE: hidden, not listed, not playable. UI isolation only. */
 export const lockSpace = (root: StorageAdapter, k: string): Promise<DeviceState> =>
   update(root, (s) => ({

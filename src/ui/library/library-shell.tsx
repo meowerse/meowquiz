@@ -1,0 +1,223 @@
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { DeviceState } from "../../contracts/library";
+import type { StorageAdapter } from "../../contracts/storage";
+import {
+  fetchSession,
+  createHttpApi,
+  postLogout,
+  type SessionInfo,
+} from "../../services/library-api";
+import { SyncEngine, type SyncEvent, type SyncStatus } from "../../services/library-sync";
+import {
+  activateSpace,
+  lockSpace,
+  readDevice,
+  setPendingLogout,
+  viewDevice,
+} from "../../services/library-spaces";
+import { accountKey, accountRoot, scoped } from "../../services/scoped-storage";
+import { t } from "../../i18n";
+import { Notice } from "../components";
+import type { CloudHandle, HostProps } from "./cloud";
+import { LibraryBar, LibraryPanel, SignOutDialog } from "./library-panel";
+import "../../styles/library.css";
+
+type Identity = { sub: string; k: string; signedIn: boolean } | null;
+type Tone = "info" | "success" | "danger";
+
+const SYNC_INTERVAL_MS = 5 * 60_000;
+
+function noticeFor(event: SyncEvent): { message: string; tone: Tone } | null {
+  switch (event.kind) {
+    case "conflict-copy":
+      return { message: t("library.conflictNotice"), tone: "info" };
+    case "edit-kept":
+      return { message: t("library.editKept"), tone: "info" };
+    case "unlinked":
+      return { message: t("library.unlinked"), tone: "info" };
+    case "not-synced":
+      return { message: t("library.notSynced", { reason: event.code }), tone: "danger" };
+    default:
+      return null;
+  }
+}
+
+/** The cached `sub` of a space (offline start has no session round trip). */
+async function cachedSub(root: StorageAdapter, k: string): Promise<string | null> {
+  try {
+    const raw = JSON.parse((await root.readText(`${accountRoot(k)}/sync.json`)) ?? "null") as {
+      sub?: string;
+    } | null;
+    return typeof raw?.sub === "string" ? raw.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Cloud library shell (flag VITE_MQ_LIBRARY): resolves the identity from the BFF session (never a
+ * token in JS), owns the sync engine for the account space, and renders the host over the right
+ * storage root. Only the `meowquiz-host` lock holder mounts this.
+ */
+export default function LibraryShell({
+  storage,
+  renderHost,
+}: {
+  storage: StorageAdapter;
+  renderHost: (props: HostProps) => ReactNode;
+}) {
+  const [device, setDevice] = useState<DeviceState | null>(null);
+  const [identity, setIdentity] = useState<Identity>(null);
+  const [engine, setEngine] = useState<SyncEngine | null>(null);
+  const [status, setStatus] = useState<{ status: SyncStatus; pending: number }>({
+    status: "idle",
+    pending: 0,
+  });
+  const [notice, setNotice] = useState<{ message: string; tone: Tone } | null>(null);
+  const [panel, setPanel] = useState(false);
+  const [signOut, setSignOut] = useState(false);
+  const [booted, setBooted] = useState(false);
+
+  // Boot: finish a queued logout first, then resolve who we are.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      let dev = await readDevice(storage);
+      if (dev.pendingLogout && (await postLogout())) dev = await setPendingLogout(storage, false);
+      const session: SessionInfo = await fetchSession();
+      let next: Identity = null;
+      if (session.state === "in") {
+        const k = await accountKey(session.sub);
+        if (dev.active && dev.active !== k) dev = await lockSpace(storage, dev.active); // another account's data never shows
+        if (dev.locked.includes(k)) dev = await activateSpace(storage, k); // the same sub is back: the locked data returns
+        next = { sub: session.sub, k, signedIn: true };
+      } else if (session.state === "gone") {
+        if (dev.active) dev = await lockSpace(storage, dev.active);
+        setNotice({ message: t("library.gone"), tone: "danger" });
+      } else if (dev.active) {
+        const sub = await cachedSub(storage, dev.active);
+        if (sub) next = { sub, k: dev.active, signedIn: false };
+      }
+      if (!alive) return;
+      setDevice(dev);
+      setIdentity(next);
+      setBooted(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [storage]);
+
+  const space = useMemo(
+    () => (identity ? scoped(storage, accountRoot(identity.k)) : null),
+    [storage, identity],
+  );
+
+  // The engine lives as long as the identity does, whichever space is shown.
+  useEffect(() => {
+    if (!identity || !space) return undefined;
+    const e = new SyncEngine({
+      storage: space,
+      api: createHttpApi(),
+      sub: identity.sub,
+      deviceStorage: storage,
+      onStatus: (s, pending) => setStatus({ status: s, pending }),
+      onEvent: (event) => {
+        if (event.kind === "gone") {
+          void lockSpace(storage, identity.k).then(setDevice);
+          setIdentity(null);
+          setNotice({ message: t("library.gone"), tone: "danger" });
+        }
+        const n = noticeFor(event);
+        if (n) setNotice(n);
+      },
+    });
+    setEngine(e);
+    void e.start();
+    const trigger = (): void => void e.syncNow();
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible" || document.visibilityState === "hidden")
+        trigger();
+    };
+    globalThis.addEventListener("focus", trigger);
+    globalThis.addEventListener("online", trigger);
+    document.addEventListener("visibilitychange", onVisible);
+    const interval = globalThis.setInterval(() => {
+      if (document.visibilityState === "visible") trigger();
+    }, SYNC_INTERVAL_MS);
+    return () => {
+      e.stop();
+      globalThis.removeEventListener("focus", trigger);
+      globalThis.removeEventListener("online", trigger);
+      document.removeEventListener("visibilitychange", onVisible);
+      globalThis.clearInterval(interval);
+      setEngine(null);
+    };
+  }, [identity, space, storage]);
+
+  const viewCloud = Boolean(identity && device?.active === identity.k);
+  const switchTo = useCallback(
+    async (next: "device" | "cloud") => {
+      if (next === "cloud" && identity) setDevice(await activateSpace(storage, identity.k));
+      if (next === "device") setDevice(await viewDevice(storage));
+    },
+    [identity, storage],
+  );
+
+  if (!booted) return null;
+
+  const cloud: CloudHandle | undefined =
+    viewCloud && engine && identity ? { engine, sub: identity.sub, ...status } : undefined;
+  const hostStorage = cloud && space ? space : storage;
+  const bar = (
+    <LibraryBar
+      signedIn={identity?.signedIn ?? false}
+      hasSpace={identity !== null}
+      view={cloud ? "cloud" : "device"}
+      status={status.status}
+      pending={status.pending}
+      onView={(v) => void switchTo(v)}
+      onOpen={() => setPanel(true)}
+    />
+  );
+
+  return (
+    <>
+      {notice ? (
+        <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
+      ) : null}
+      <Fragment key={cloud ? `cloud:${identity?.k}` : "device"}>
+        {renderHost({ storage: hostStorage, cloud, bar })}
+      </Fragment>
+      <LibraryPanel
+        open={panel}
+        onClose={() => setPanel(false)}
+        root={storage}
+        space={space}
+        engine={engine}
+        signedIn={identity?.signedIn ?? false}
+        onSignOut={() => {
+          setPanel(false);
+          setSignOut(true);
+        }}
+        onChanged={() => setDevice((d) => (d ? { ...d } : d))}
+        notify={setNotice}
+      />
+      {identity && engine && space ? (
+        <SignOutDialog
+          open={signOut}
+          root={storage}
+          space={space}
+          engine={engine}
+          k={identity.k}
+          onCancel={() => setSignOut(false)}
+          onDone={() => {
+            setSignOut(false);
+            setIdentity(null);
+            void readDevice(storage).then(setDevice);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}

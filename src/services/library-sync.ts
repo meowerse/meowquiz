@@ -335,6 +335,7 @@ export class SyncEngine {
     handle: EditorHandle | null,
     draft: Parameters<QuizLibrary["save"]>[0],
     previousId: string,
+    draftMediaId = "",
   ): Promise<{
     id: string;
     quiz: Awaited<ReturnType<QuizLibrary["save"]>>["quiz"];
@@ -358,7 +359,7 @@ export class SyncEngine {
           return { id: saved.id, quiz: saved.quiz, conflicted: true };
         }
       }
-      const saved = await lib.save(draft, previousId);
+      const saved = await lib.save(draft, previousId, previousId ? "" : draftMediaId);
       if (handle && handle.uid === saved.id)
         handle.openHash = (await this.fileHash(saved.id))?.hash ?? null;
       return { id: saved.id, quiz: saved.quiz, conflicted: false };
@@ -738,6 +739,28 @@ export class SyncEngine {
     const canonical = serializeQuizText(quiz);
     await this.o.storage.writeTextAtomic(quizPath(uid), canonical);
     return { hash: await contentHash(JSON.parse(canonical)), text: canonical };
+  }
+
+  /** Revision list of a cloud quiz (newest first). */
+  history(
+    uid: string,
+  ): Promise<Res<{ rev: number; hash: string; bytes: number; createdAt: number }[]>> {
+    return this.o.api.revisions(uid);
+  }
+
+  /** Forward commit of an old revision; the local file follows. Only for a clean, closed quiz. */
+  restoreRevision(uid: string, rev: number): Promise<"ok" | "dirty" | "open" | "failed"> {
+    return this.run(async () => {
+      const entry = this.state.entries[uid];
+      const f = await this.fileHash(uid);
+      if (!entry || !f) return "failed";
+      if (this.open.has(uid)) return "open";
+      if (f.hash !== entry.baseHash) return "dirty";
+      const r = await this.o.api.restore(uid, this.state.gen, { rev, baseRev: entry.baseRev });
+      if (!r.ok) return "failed";
+      await this.download(uid);
+      return "ok";
+    });
   }
 
   /** Records that `localId` (device space) moves into cloud quiz `uid` after the first push (import). */

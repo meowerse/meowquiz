@@ -552,6 +552,63 @@ export const ru = {
   "display.language": "Язык этого экрана",
   "display.err.network": "Нет связи с сервером. Повторите попытку.",
   "viewer.connectRoom": "Подключиться к комнате",
+  // --- library (cloud library, F1)
+  "library.title": "Облачная библиотека",
+  "library.spaceDevice": "Это устройство",
+  "library.spaceCloud": "Облако",
+  "library.spaceLabel": "Где работать",
+  "library.signIn": "Войти, чтобы синхронизировать",
+  "library.signOut": "Выйти из аккаунта",
+  "library.syncing": "Синхронизация…",
+  "library.synced": "Всё синхронизировано",
+  "library.pending": "Не синхронизировано: {n}",
+  "library.offline": "Нет связи: изменения хранятся на устройстве",
+  "library.signinNeeded": "Войдите, чтобы продолжить синхронизацию",
+  "library.gone": "Аккаунт удалён. Облачные наборы на этом устройстве заблокированы.",
+  "library.syncNow": "Синхронизировать",
+  "library.open": "Библиотека",
+  "library.close": "Закрыть",
+  "library.importTitle": "Добавить в облако",
+  "library.importHint":
+    "Выбранные наборы переедут в облачную библиотеку этого аккаунта. Остальные останутся только на этом устройстве.",
+  "library.importKeep": "Оставить копию на этом устройстве",
+  "library.importAction": "Добавить в облако",
+  "library.importNone": "На этом устройстве нет наборов для добавления.",
+  "library.importDone": "Добавлено в облако: {n}",
+  "library.history": "История версий",
+  "library.historyPick": "Выберите набор",
+  "library.historyEmpty": "Версий пока нет.",
+  "library.rev": "Версия {rev}, {size}",
+  "library.restore": "Вернуть эту версию",
+  "library.restored": "Версия восстановлена как новая.",
+  "library.export": "Экспортировать облачную библиотеку",
+  "library.exportDone": "Резервная копия сохранена: {name}",
+  "library.lockedData":
+    "На этом устройстве заблокированы данные другого аккаунта: {quizzes}, {size}.",
+  "library.lockedRemove": "Удалить с устройства",
+  "library.honesty":
+    "Блокировка скрывает данные в приложении, но не шифрует их: кто имеет доступ к профилю браузера, сможет их прочитать. Чтобы убрать данные по-настоящему, удалите их с устройства.",
+  "library.signOutTitle": "Выход из аккаунта",
+  "library.signOutSynced":
+    "Всё синхронизировано. Облачные наборы будут удалены с этого устройства; локальные наборы останутся.",
+  "library.signOutUnsynced": "Есть несинхронизированные изменения: {n}. Что сделать с ними?",
+  "library.signOutKeepLocked": "Оставить заблокированными",
+  "library.signOutKeepCopy": "Сохранить независимую копию",
+  "library.signOutDiscard": "Отбросить и удалить",
+  "library.signOutDiscardConfirm":
+    "Несинхронизированные изменения будут потеряны без возможности восстановления.",
+  "library.signOutExport": "Экспортировать",
+  "library.signOutConfirm": "Выйти",
+  "library.conflictNotice":
+    "Набор изменили на двух устройствах. Версия с другого устройства стала основной, ваша сохранена копией.",
+  "library.editKept": "Правка сохранена: набор удалили на другом устройстве.",
+  "library.unlinked": "Набор отвязан от облака и не будет загружаться автоматически.",
+  "library.notSynced": "Набор не синхронизирован: {reason}",
+  "library.editorRemote": "Изменено на другом устройстве. Сохранение создаст копию-конфликт.",
+  "library.editorConflictSaved":
+    "Набор изменили параллельно: ваш черновик сохранён отдельной копией.",
+  "library.cloudBadge": "Облако",
+  "library.cancel": "Отмена",
 };
 
 /** Plural forms: Russian needs one/few/many. Use `tn()`; `{n}` is the count. */

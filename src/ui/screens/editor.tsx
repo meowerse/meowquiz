@@ -10,6 +10,7 @@ import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
 import { insertTokenAt, moveItem, replaceOption } from "../editor-helpers";
 import { useServices } from "../services-context";
+import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
 
 function messageOf(error: unknown): string {
@@ -26,8 +27,23 @@ function fieldKey(
 }
 
 export function Editor({ onClose }: { onClose: () => void }) {
-  const { storage } = useServices();
-  const [library] = useState(() => new QuizLibrary(storage));
+  const { storage, cloud } = useServices();
+  // Cloud space: stable uid file names; every save schedules a sync push (spec 2.8).
+  const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
+  // R1: while a cloud quiz is open here the sync engine never writes its file; remote heads wait.
+  const handle = useRef<EditorHandle | null>(null);
+  const attach = useCallback(
+    async (uid: string): Promise<void> => {
+      await handle.current?.release();
+      handle.current = cloud ? await cloud.engine.openInEditor(uid) : null;
+    },
+    [cloud],
+  );
+  const detach = useCallback(async (): Promise<void> => {
+    await handle.current?.release();
+    handle.current = null;
+  }, []);
+  useEffect(() => () => void handle.current?.release(), []);
   const [summaries, setSummaries] = useState<QuizSummary[]>([]);
   const [draft, setDraft] = useState<Quiz | null>(null);
   const [previousId, setPreviousId] = useState("");
@@ -80,6 +96,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     async (id: string): Promise<void> => {
       const quiz = await library.load(id);
       if (!quiz) return;
+      await attach(id);
       lastTarget.current = null;
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
@@ -87,7 +104,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       setActiveTheme(0);
       setDirty(false);
     },
-    [library],
+    [library, attach],
   );
 
   useEffect(() => {
@@ -164,12 +181,26 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!draft || saving) return;
     setSaving(true);
     try {
-      const saved = await library.save(draft, previousId, previousId ? "" : mediaId);
+      let saved: { quiz: Quiz; id: string };
+      let conflicted = false;
+      if (cloud) {
+        // R2: re-reads the file hash first; if another writer changed it, the draft becomes a new cloud quiz.
+        const result = await cloud.engine.editorSave(handle.current, draft, previousId, mediaId);
+        saved = result;
+        conflicted = result.conflicted;
+        if (conflicted || !previousId) await attach(saved.id);
+      } else {
+        saved = await library.save(draft, previousId, previousId ? "" : mediaId);
+      }
       setDraft(saved.quiz);
       setPreviousId(saved.id);
       setMediaId(saved.id);
       setDirty(false);
-      setNotice({ message: t("editor.saved"), tone: "success" });
+      setNotice(
+        conflicted
+          ? { message: t("library.editorConflictSaved"), tone: "info" }
+          : { message: t("editor.saved"), tone: "success" },
+      );
       await refresh();
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
@@ -193,6 +224,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
   const runNewQuiz = (): void => {
     lastTarget.current = null;
+    void detach();
     setDraft(createBlankQuiz());
     setPreviousId("");
     setMediaId(`draft-${newSessionId()}`);
@@ -223,6 +255,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
         void library
           .remove(id)
           .then(async () => {
+            await detach();
             setDraft(null);
             setPreviousId("");
             setMediaId("");
@@ -555,6 +588,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
               icon="upload"
               aria-label={t("editor.importLabel")}
               onClick={() => bundleInput.current?.click()}
+              // Bundle/legacy import always lands in This device (spec 2.6): switch space to import.
+              disabled={Boolean(cloud)}
             >
               {t("editor.import")}
             </Button>
@@ -571,6 +606,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
         </aside>
 
         <section className="editor-main">
+          {cloud && previousId && cloud.engine.remoteChanged(previousId) ? (
+            <p className="field-hint" role="status" data-testid="editor-remote">
+              {t("library.editorRemote")}
+            </p>
+          ) : null}
           {draft && theme ? (
             <>
               <Card className="editor-title-card">
