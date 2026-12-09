@@ -1,0 +1,6 @@
+{
+  // Worker build: Workers runtime types, no DOM. Core files are shared with the test config.
+  "extends": "../rooms/tsconfig.json",
+  "include": ["./**/*.ts"],
+  "exclude": ["./**/*.test.ts", "./test-*.ts"]
+}
