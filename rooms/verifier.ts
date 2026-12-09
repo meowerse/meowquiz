@@ -278,7 +278,7 @@ const SESSION_COOKIE = /(?:^|;\s*)__Host-mq_sid=/;
  */
 export function createCookieAuth(
   session: SessionResolver,
-  bearer: Extract<AuthMode, { ok: true }> | null,
+  oidc: Extract<AuthMode, { ok: true }> | null,
   allowedOrigins: string[],
   nowSeconds: () => number = () => Math.floor(Date.now() / 1000),
 ): Extract<AuthMode, { ok: true }> {
@@ -304,7 +304,7 @@ export function createCookieAuth(
     async principal(request) {
       const c = await viaCookie(request);
       if (c) return c.sub;
-      return bearer ? bearer.principal(request) : null;
+      return oidc ? oidc.principal(request) : null;
     },
     async fresh(request) {
       const c = await viaCookie(request);
@@ -315,7 +315,7 @@ export function createCookieAuth(
           ? c.sub
           : null;
       }
-      return bearer ? bearer.fresh(request) : null;
+      return oidc ? oidc.fresh(request) : null;
     },
   };
 }
@@ -372,13 +372,13 @@ export function resolveAuth(
       .map((o) => o.trim())
       .filter(Boolean);
     if (origins.length === 0) return { ok: false, reason: "bff auth needs ALLOWED_ORIGINS" };
-    let bearer: Extract<AuthMode, { ok: true }> | null = null;
+    let oidc: Extract<AuthMode, { ok: true }> | null = null;
     if (env.ROOM_AUTH === "oidc+bff") {
       const inner = resolveAuth({ ...env, ROOM_AUTH: "oidc" }, deps);
       if (!inner.ok) return inner;
-      bearer = inner;
+      oidc = inner;
     }
-    return createCookieAuth(env.SESSION, bearer, origins);
+    return createCookieAuth(env.SESSION, oidc, origins);
   }
   if (env.ROOM_AUTH === "oidc" && ENVIRONMENTS.has(environment)) {
     const issuer = (env.AUTH_ISSUER ?? "").replace(/\/$/, "");

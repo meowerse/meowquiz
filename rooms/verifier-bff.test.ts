@@ -22,10 +22,10 @@ const req = (init: { method?: string; headers?: Record<string, string> } = {}): 
   });
 const cookie = { cookie: "__Host-mq_sid=abc" };
 
-describe("cookie principal (C23)", () => {
-  const auth = (session: SessionResolver, bearer = null as ReturnType<typeof stubBearer> | null) =>
-    createCookieAuth(session, bearer, [ORIGIN], () => NOW);
+const auth = (session: SessionResolver, bearer = null as ReturnType<typeof stubBearer> | null) =>
+  createCookieAuth(session, bearer, [ORIGIN], () => NOW);
 
+describe("cookie principal (C23)", () => {
   test("a GET with the session cookie resolves the sub; no cookie is null", async () => {
     const s = resolver();
     expect(await auth(s).principal(req({ headers: cookie }))).toBe("acct_a");
