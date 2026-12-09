@@ -816,7 +816,6 @@ function HostApp({
           onStart={() => void startGame()}
           onEditor={() => setScreen("editor")}
           onOpenViewer={devicesEntry}
-          {...(__MQ_CONNECTED__ ? { onConnect: () => void openConnect() } : {})}
           viewerConnected={viewerConnected}
           resume={
             savedSession && !savedSession.isFinished()

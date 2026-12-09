@@ -6,7 +6,7 @@ import {
   type RoomGame,
 } from "../src/core/commands";
 import { parseQuiz, serializeQuizText, validateQuiz } from "../src/core/quiz";
-import { GameSession } from "../src/core/session";
+import { GameSession, questionKey } from "../src/core/session";
 import { createSessionView } from "../src/sync/protocol";
 import {
   CLOSE,
@@ -135,7 +135,7 @@ const DDL = [
   `CREATE TABLE game(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, epoch INTEGER NOT NULL,
     active_device TEXT, session_json TEXT NOT NULL, verdict_json TEXT, appearance_json TEXT NOT NULL,
     last_cmd_at INTEGER NOT NULL)`,
-  `CREATE TABLE devices(device_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN('owner','co_host','viewer')),
+  `CREATE TABLE devices(device_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN('owner','operator','co_host','viewer')),
     sub TEXT, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, revoked_at INTEGER,
     CHECK((role='viewer' AND sub IS NULL) OR (role!='viewer' AND sub IS NOT NULL)))`,
   `CREATE TABLE codes(code TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN('viewer','privileged')),
@@ -265,6 +265,14 @@ export class RoomCore {
     const seed = parsed.data.seed;
     if (seed) {
       if (seed.scores.length !== session.teams.length) return fail("BAD_MESSAGE");
+      // Canonical, unique `t:q` keys only: anything else would be silently dropped by fromState.
+      const canonical = seed.answered.every((key) => {
+        const [t, q] = key.split(":").map(Number);
+        return t !== undefined && q !== undefined && key === questionKey(t, q);
+      });
+      if (!canonical || new Set(seed.answered).size !== seed.answered.length) {
+        return fail("BAD_MESSAGE");
+      }
       const state = session.toState(now);
       const seeded = GameSession.fromState({
         ...state,
@@ -275,7 +283,9 @@ export class RoomCore {
         reveal: seed.reveal,
         pickedOption: seed.pickedOption,
       });
-      if (!seeded) return fail("BAD_MESSAGE");
+      if (!seeded || seeded.toState(now).answered.length !== seed.answered.length) {
+        return fail("BAD_MESSAGE");
+      }
       session = seeded;
     }
     const quizText = serializeQuizText(quiz);
@@ -398,40 +408,32 @@ export class RoomCore {
   }
 
   /**
-   * Owner recovery: the same `sub` as the creator gets a new owner device and every OTHER owner
-   * device is revoked (a lost or stolen owner phone must not keep its power). That also frees
-   * the slot, so the privileged cap cannot lock the owner out. If the revoked device was the
-   * active operator the seat becomes empty (epoch + 1) and the new device takes over.
+   * Owner recovery: the same `sub` as the creator gets a new owner device and EVERY other owner
+   * and self-minted operator device is revoked (a lost or stolen phone must not keep its power).
+   * That also frees their slots, so the privileged cap cannot lock the owner out. If a revoked
+   * device was the active operator the seat becomes empty (epoch + 1) and the new device takes it.
+   * Exactly one live owner device exists afterwards.
    */
   createOwnerDevice(
     sub: string,
-    revokeOthers = true,
   ): Result<{ deviceId: string; token: string; revoked: string[]; operatorChanged: boolean }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     const room = this.room();
     if (room.status !== "active") return fail("ROOM_CLOSED");
     if (!ctEqual(sha256Hex(room.owner_sub), sha256Hex(sub))) return fail("FORBIDDEN");
-    const owners = rowsOf<{ device_id: string }>(
+    const revoked = rowsOf<{ device_id: string }>(
       this.sql,
-      "SELECT device_id FROM devices WHERE role='owner' AND revoked_at IS NULL",
+      "SELECT device_id FROM devices WHERE role IN('owner','operator') AND revoked_at IS NULL",
     ).map((d) => d.device_id);
-    // Recovery frees the revoked owners' slots; adding a device (same account, nothing revoked)
-    // is a plain extra privileged device and counts against the cap.
-    const taken = revokeOthers
-      ? this.count("privileged") - owners.length
-      : this.count("privileged");
-    if (taken >= LIMITS.privileged) return fail("ROOM_FULL");
+    if (this.count("privileged") - revoked.length >= LIMITS.privileged) return fail("ROOM_FULL");
     const now = this.env.now();
     const active = this.gameRow().active_device;
-    const revoked = revokeOthers ? owners : [];
     const wasActive = active !== null && revoked.includes(active);
     const device = this.env.tx(() => {
-      if (revokeOthers) {
-        this.sql.exec(
-          "UPDATE devices SET revoked_at=? WHERE role='owner' AND revoked_at IS NULL",
-          now,
-        );
-      }
+      this.sql.exec(
+        "UPDATE devices SET revoked_at=? WHERE role IN('owner','operator') AND revoked_at IS NULL",
+        now,
+      );
       if (wasActive) this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
       return this.newDevice("owner", sub);
     });
@@ -439,14 +441,27 @@ export class RoomCore {
   }
 
   /**
-   * Same-account second operator: the account that owns the room adds another owner-role device
-   * without revoking any (recovery stays the revoking flow). The caller proved the account with a
-   * valid access token at the Worker; a different account is FORBIDDEN.
+   * Same-account second operator (no fresh sign-in, by owner decision): a device with the LOWER
+   * `operator` role. It can run the game and take the seat, but cannot revoke, mint, release,
+   * finish or end (see `handleLogged` / `handleAdmin`), so a stolen session cannot outrun owner
+   * recovery. Nothing is revoked. Refused for `selfOperatorCooldownMs` after a recovery: owner
+   * devices are only ever created at room creation and by recovery, so a second row marks one.
    */
-  addOwnerDevice(
-    sub: string,
-  ): Result<{ deviceId: string; token: string; revoked: string[]; operatorChanged: boolean }> {
-    return this.createOwnerDevice(sub, false);
+  addOperatorDevice(sub: string): Result<{ deviceId: string; token: string }> {
+    if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
+    const room = this.room();
+    if (room.status !== "active") return fail("ROOM_CLOSED");
+    if (!ctEqual(sha256Hex(room.owner_sub), sha256Hex(sub))) return fail("FORBIDDEN");
+    const now = this.env.now();
+    const owners = this.one<{ n: number; newest: number }>(
+      "SELECT COUNT(*) AS n, MAX(created_at) AS newest FROM devices WHERE role='owner'",
+    );
+    if (owners && owners.n > 1 && now - owners.newest < LIMITS.selfOperatorCooldownMs) {
+      return fail("RATE_LIMITED");
+    }
+    if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
+    const device = this.env.tx(() => this.newDevice("operator", sub));
+    return { ok: true, ...device };
   }
 
   /**
@@ -463,7 +478,7 @@ export class RoomCore {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     if (this.room().status !== "active") return fail("ROOM_CLOSED");
     const caller = this.authenticate(callerToken);
-    if (!caller || caller.role === "viewer") return fail("FORBIDDEN");
+    if (!caller || caller.role === "viewer" || caller.role === "operator") return fail("FORBIDDEN");
     if (this.device(caller.deviceId)?.sub !== sub) return fail("FORBIDDEN");
     if (caller.role !== "owner" && this.gameRow().active_device !== caller.deviceId) {
       return fail("FORBIDDEN");
@@ -573,7 +588,12 @@ export class RoomCore {
       role: d.role,
       connected: this.env.presence.connected(d.device_id),
     }));
-    const kinds = role === "owner" ? ["viewer", "privileged"] : isActive ? ["viewer"] : [];
+    const kinds =
+      role === "owner"
+        ? ["viewer", "privileged"]
+        : isActive && role === "co_host"
+          ? ["viewer"]
+          : [];
     const codes = rowsOf<CodeRow>(
       this.sql,
       "SELECT * FROM codes WHERE revoked_at IS NULL AND expires_at>? AND uses<max_uses",
@@ -802,6 +822,13 @@ export class RoomCore {
         }
         if (frame.rev !== row.revision) return rejected("REVISION_CONFLICT");
         const game = this.loadGame(room, row);
+        // The self-minted operator runs the game but cannot end it early or wipe it.
+        if (
+          dev.role === "operator" &&
+          (frame.c.type === "finish_early" || frame.c.type === "restart")
+        ) {
+          return rejected("FORBIDDEN");
+        }
         if (!applyCommand(game, frame.c, now)) return rejected("INVALID_TRANSITION");
         const revision = row.revision + 1;
         this.env.tx(() => {
@@ -818,7 +845,7 @@ export class RoomCore {
         return { reply: [this.ack(id, revision, false)], broadcast: "game" };
       }
       case "takeover": {
-        const mayAlways = dev.role === "owner";
+        const mayAlways = dev.role === "owner" || dev.role === "operator";
         if (!mayAlways && !this.leaseExpired(row, now)) return rejected("FORBIDDEN");
         if (frame.expectEpoch !== row.epoch) return rejected("STALE_EPOCH");
         if (row.active_device === dev.device_id) return rejected("INVALID_TRANSITION");
@@ -830,6 +857,7 @@ export class RoomCore {
         return { reply: [this.ack(id, row.revision, false)], operator: true, broadcast: "priv" };
       }
       case "release": {
+        if (dev.role === "operator") return rejected("FORBIDDEN");
         if (row.active_device !== dev.device_id || frame.epoch !== row.epoch) {
           return rejected("STALE_EPOCH");
         }
@@ -878,6 +906,7 @@ export class RoomCore {
         return done();
       }
       case "revoke": {
+        if (!manage) return no("FORBIDDEN");
         const target = this.device(action.deviceId);
         if (target?.device_id === dev.device_id) return no("INVALID_TRANSITION");
         // Disconnecting something that is already gone is the state the host asked for: ack, no-op

@@ -378,8 +378,9 @@ export function Question({
               name="monitor"
               label={deviceEntryLabel()}
               onClick={(event) => {
-                // The Devices sheet returns focus here on close; only the bare projector toggle blurs.
-                if (!__MQ_CONNECTED__) event.currentTarget.blur();
+                // Blur so Enter/Space (reveal, confirm) cannot re-activate this button, and the
+                // Devices sheet, which restores focus on close, hands it back to the page.
+                event.currentTarget.blur();
                 onOpenViewer();
               }}
             />

@@ -22,6 +22,8 @@ export const LIMITS = {
   idleMs: 12 * 3_600_000,
   hardMs: 24 * 3_600_000,
   closeDeleteMs: 10 * 60_000,
+  /** After an owner recovery, `operators/self` is refused for this long so a thief cannot re-mint. */
+  selfOperatorCooldownMs: 15 * 60_000,
   /** Command-log entries younger than this are never pruned (M6). */
   replayMs: 3_600_000,
 } as const;
@@ -250,7 +252,7 @@ export const sessionStateSchema = z.strictObject({
   updatedAt: z.number(),
 });
 
-const role = z.enum(["owner", "co_host", "viewer"]);
+const role = z.enum(["owner", "operator", "co_host", "viewer"]);
 export type Role = z.infer<typeof role>;
 
 export const privSchema = z.strictObject({

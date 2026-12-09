@@ -7,7 +7,7 @@ import type { RemoteSession, RemoteSnapshot } from "../../sync/connected/remote-
 import { Button, Field, Notice } from "../components";
 import { QrCode } from "../qr-code";
 
-export type RoomAsk = "end" | "revokeAll" | "finish" | "forget";
+export type RoomAsk = "end" | "revokeAll" | "finish" | "forget" | { revoke: string; name: string };
 
 function Group({
   title,
@@ -124,6 +124,8 @@ export function RoomPanel({
   const controllers = priv?.devices.filter((d) => d.role !== "viewer") ?? [];
   const link = viewerCode ? `${location.origin}/viewer#join=${viewerCode.code}` : "";
   const finished = snap.view?.stage === "results";
+  // A device added with the same account runs the game only (the server refuses the rest).
+  const limited = snap.self?.role === "operator";
 
   return (
     <div className="room-panel" data-testid="room-panel">
@@ -138,15 +140,17 @@ export function RoomPanel({
           >
             {t("connect.r.undo")}
           </Button>
-          <Button
-            variant="secondary"
-            icon="trophy"
-            data-testid="remote-finish"
-            disabled={off || !isOperator || finished}
-            onClick={() => onAsk("finish")}
-          >
-            {t("connect.r.finish")}
-          </Button>
+          {limited ? null : (
+            <Button
+              variant="secondary"
+              icon="trophy"
+              data-testid="remote-finish"
+              disabled={off || !isOperator || finished}
+              onClick={() => onAsk("finish")}
+            >
+              {t("connect.r.finish")}
+            </Button>
+          )}
         </div>
       </Group>
 
@@ -159,15 +163,17 @@ export function RoomPanel({
               <li key={d.deviceId} data-testid="connect-display">
                 <span className="rp-name">{name}</span>
                 <Presence live={d.connected} />
-                <Button
-                  variant="ghost"
-                  data-testid="connect-display-revoke"
-                  aria-label={t("rm.disconnectNamed", { name })}
-                  disabled={off}
-                  onClick={() => session.admin({ type: "revoke", deviceId: d.deviceId })}
-                >
-                  {t("connect.display.revoke")}
-                </Button>
+                {limited ? null : (
+                  <Button
+                    variant="ghost"
+                    data-testid="connect-display-revoke"
+                    aria-label={t("rm.disconnectNamed", { name })}
+                    disabled={off}
+                    onClick={() => onAsk({ revoke: d.deviceId, name })}
+                  >
+                    {t("connect.display.revoke")}
+                  </Button>
+                )}
               </li>
             );
           })}
@@ -185,7 +191,8 @@ export function RoomPanel({
             <QrCode text={link} label={t("connect.code.qr")} />
           </div>
         ) : null}
-        <div className="rp-actions">
+        {limited ? <p className="hint">{t("rm.limited")}</p> : null}
+        <div className="rp-actions" hidden={limited}>
           <Button
             variant="secondary"
             icon="plus"
@@ -206,22 +213,24 @@ export function RoomPanel({
             </Button>
           ) : null}
         </div>
-        <CodeForm
-          label={t("connect.pair.input")}
-          action={t("connect.pair.go")}
-          testid="connect-pair"
-          length={6}
-          disabled={!auth}
-          onSubmit={(code) => {
-            setPairError("");
-            setPairDone(false);
-            if (!auth) return onSignIn();
-            claimPairing(auth, code, stored).then(
-              () => setPairDone(true),
-              (failure) => setPairError(errorText(failure)),
-            );
-          }}
-        />
+        {limited ? null : (
+          <CodeForm
+            label={t("connect.pair.input")}
+            action={t("connect.pair.go")}
+            testid="connect-pair"
+            length={6}
+            disabled={!auth}
+            onSubmit={(code) => {
+              setPairError("");
+              setPairDone(false);
+              if (!auth) return onSignIn();
+              claimPairing(auth, code, stored).then(
+                () => setPairDone(true),
+                (failure) => setPairError(errorText(failure)),
+              );
+            }}
+          />
+        )}
         {pairDone ? <Notice inline tone="success" message={t("connect.pair.done")} /> : null}
         {pairError ? <Notice inline tone="danger" message={pairError} /> : null}
         {!auth ? (
@@ -252,7 +261,7 @@ export function RoomPanel({
           ))}
         </ul>
         <div className="rp-actions">
-          {isOperator ? (
+          {isOperator && !limited ? (
             <Button
               variant="secondary"
               data-testid="connect-release"

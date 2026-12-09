@@ -318,7 +318,9 @@ function RemoteRoom({
               ? session.admin({ type: "close" })
               : what === "revokeAll"
                 ? session.admin({ type: "revoke_viewers" })
-                : session.command({ type: "finish_early" });
+                : typeof what === "object" && what !== null
+                  ? session.admin({ type: "revoke", deviceId: what.revoke })
+                  : session.command({ type: "finish_early" });
           // Never a silent no-op: the socket may be reconnecting, or another action is in flight.
           if (!sent && session.get().link !== "live") setNote(t("connect.r.err.offline"));
         }}
@@ -328,6 +330,7 @@ function RemoteRoom({
 }
 
 function askTitle(ask: RoomAsk | null): string {
+  if (typeof ask === "object" && ask !== null) return t("connect.display.revoke");
   if (ask === "end") return t("connect.session.end");
   if (ask === "revokeAll") return t("connect.display.revokeAll");
   if (ask === "finish") return t("connect.r.finish");
@@ -335,6 +338,7 @@ function askTitle(ask: RoomAsk | null): string {
 }
 
 function askMessage(ask: RoomAsk | null): string {
+  if (typeof ask === "object" && ask !== null) return t("rm.revokeMessage", { name: ask.name });
   if (ask === "end") return t("connect.session.endMessage");
   if (ask === "revokeAll") return t("connect.display.revokeAllMessage");
   if (ask === "finish") return t("rm.finishMessage");

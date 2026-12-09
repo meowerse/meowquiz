@@ -90,6 +90,9 @@ mean the client id was not applied) and prints the version id.
 2. `bun run deploy:staging` (section 3). Production (`rooms/wrangler.jsonc`) has no route and
    `workers_dev: false` on purpose: add the `quiz.alxnko.dev/api/*` route only when you decide to
    go live. The production CSP already allows `wss://quiz.alxnko.dev` and `https://auth.alxnko.dev`.
+   Deploy the rooms Worker BEFORE the client (static assets): the new client sends a game
+   `seed` on room create and calls `operators/self`; an old Worker rejects the seed (`BAD_MESSAGE`)
+   and has no such route (404). Old clients keep working against the new Worker.
 3. Verify the production bundle is clean: `bun run build` runs `tools/check-no-synthetic.ts`.
 4. Smoke on staging with a real account: create a room, pair a display, recover.
 5. Before enabling for real users, update the privacy text: team names typed for a room are

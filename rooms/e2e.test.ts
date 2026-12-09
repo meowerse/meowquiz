@@ -457,7 +457,7 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
     expect(added.status).toBe(200);
     const second = await Client.open({ ...owner, ...(added.body as unknown as Device) });
     const snap = await snapshot(second);
-    expect((snap["self"] as { role: string }).role).toBe("owner");
+    expect((snap["self"] as { role: string }).role).toBe("operator");
     // the first device is still attached and still the operator
     expect(snap["operator"]).toEqual({ deviceId: owner.deviceId });
     // 20 per hour per account: this was call 1 (+1 refused-before-gate calls do not count)

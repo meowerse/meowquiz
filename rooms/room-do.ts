@@ -15,7 +15,7 @@ import { TOKEN_PATTERN } from "./util";
 /** Socket attachment: small (well under 512 B) and re-validated on every frame. */
 interface Attachment {
   deviceId: string;
-  role: "owner" | "co_host" | "viewer";
+  role: "owner" | "operator" | "co_host" | "viewer";
   lastSeen: number;
   /** Viewer frame budget (fixed window). */
   b?: Budget;
@@ -120,7 +120,7 @@ export class Room {
       }
       case "/operators": {
         // Same account, nothing revoked: no sockets to close, no seat change.
-        return this.result(this.core.addOwnerDevice(sub));
+        return this.result(this.core.addOperatorDevice(sub));
       }
       case "/devices": {
         const recovered = this.core.createOwnerDevice(sub);

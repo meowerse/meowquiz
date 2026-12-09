@@ -537,6 +537,11 @@ export const en: Record<MsgKey, string> = {
   "dev.online.gameHint":
     "The game continues on the control page. The projector window in this browser will close.",
   "dev.online.go": "Continue online",
+  "rm.limited":
+    "This device was added with your account: it runs the game. The first device can disconnect screens and end the game.",
+  "rm.revokeMessage": 'Disconnect "{name}"? It stops showing the game until you connect it again.',
+  "dev.online.longName":
+    "A team name is longer than {max} characters. Shorten it in the team settings, then you can continue online.",
   "dev.online.fresh": "New online game",
   "dev.online.goFresh": "Start online",
   "dev.online.have": "An online game is running",

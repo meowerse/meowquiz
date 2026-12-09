@@ -54,11 +54,34 @@ authority and the game continues on `/remote`; the local saved session is left u
 
 ## Same account, second operator
 
-`POST /api/rooms/:id/operators/self` (access token, no fresh sign-in, no code): the account that
-owns the room gets one more `owner`-role device. Nothing is revoked (owner recovery,
-`POST /api/rooms/:id/devices`, stays the revoking flow). Another account is 403, a closed room is 404,
-the privileged-device cap applies (`ROOM_FULL`), and it is rate limited to 20 per hour per account.
-The phone lists the account's games from `GET /api/rooms/mine`, one tap joins.
+`POST /api/rooms/:id/operators/self` (access token, no fresh sign-in, no code, by owner decision):
+the account that owns the room gets one more device with the LOWER `operator` role. Another account
+is 403, a closed room is 404, the privileged-device cap applies (`ROOM_FULL`), and it is rate
+limited to 20 per hour per account. The phone lists the account's games from `GET /api/rooms/mine`.
+
+What the `operator` role can and cannot do (enforced in `rooms/room-core.ts`, not only hidden in the UI):
+
+- can: take the seat (`takeover`, always, like the owner), select, reveal, pick, award, undo,
+  timer, scores, turn, appearance;
+- cannot (`FORBIDDEN`): revoke any device, mint viewer or invite codes, pair a display, label devices,
+  end the room (`close`), `finish_early`, `restart`, release the seat; it sees no codes in its snapshot.
+- the first (owner) device can always take the seat back.
+
+Owner recovery (`POST /api/rooms/:id/devices`, needs a FRESH sign-in and the explicit confirmation,
+5 per hour) mints a new `owner` device and revokes EVERY other owner and operator device, so exactly
+one owner device is live afterwards. After a recovery `operators/self` answers 429 `RATE_LIMITED`
+for 15 minutes (`LIMITS.selfOperatorCooldownMs`), so a thief cannot re-mint at once.
+Co-hosts joined by code are untouched.
+
+Residual risk, stated plainly: someone who holds a LIVE Meowerse session of the owner (a stolen
+unlocked browser profile) can still mint operator devices and run the game until the owner
+signs out everywhere at Auth. They cannot kick the owner, end the room or add screens, and the
+owner's recovery removes them, but the cooldown only delays a re-mint if that session is still alive:
+revoke the session at Auth first, then recover.
+
+Rollout: the `devices.role` CHECK gained `operator`. A room that was created before this deploy
+keeps the old constraint, so `operators/self` fails for it with a server error; rooms live at most
+24 hours, so deploy at a quiet moment or accept that old rooms cannot add a second device.
 
 ## Not done / follow-ups
 

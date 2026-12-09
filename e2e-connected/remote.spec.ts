@@ -233,6 +233,7 @@ test("disconnecting displays that are switched off works, for one and for all", 
     await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText("не подключён", { timeout: 30_000 });
     await rows.first().getByTestId("connect-display-revoke").click();
+    await page.locator("dialog.dialog[open]").locator("button").last().click();
     await expect(rows).toHaveCount(1);
     await page.getByTestId("connect-revoke-all").click();
     await page.locator("dialog.dialog[open]").locator("button").last().click();

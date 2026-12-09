@@ -226,29 +226,116 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
     expect(position(h)).toEqual({ rev: 0, epoch: 3 });
   });
 
-  test("26c: same-account second operator: nothing is revoked, other accounts are refused, quota applies", () => {
+  test("26c: same-account second operator: lower role, nothing is revoked, other accounts are refused, quota applies", () => {
     const h = createHarness();
-    expect(h.core.addOwnerDevice("someone-else")).toEqual({ ok: false, code: "FORBIDDEN" });
+    expect(h.core.addOperatorDevice("someone-else")).toEqual({ ok: false, code: "FORBIDDEN" });
     const before = position(h);
-    const second = h.core.addOwnerDevice("owner-sub");
+    const second = h.core.addOperatorDevice("owner-sub");
     if (!second.ok) throw new Error(second.code);
-    expect(second.revoked).toEqual([]);
-    expect(second.operatorChanged).toBe(false);
     expect(h.core.authenticate(h.owner.token)).toMatchObject({ role: "owner" });
-    expect(h.core.authenticate(second.token)).toMatchObject({ role: "owner" });
+    expect(h.core.authenticate(second.token)).toMatchObject({ role: "operator" });
     // the seat is untouched: the first device still operates, the second only observes until it takes over
     expect(position(h)).toEqual(before);
     expect(first(sendFrame(h.core, h.owner.deviceId, cmdFrame(0, 1, SELECT))).t).toBe("ack");
     expect(first(sendFrame(h.core, second.deviceId, cmdFrame(1, 1, REVEAL)))).toMatchObject({
       code: "STALE_EPOCH",
     });
-    // quota: owner + owner + 2 co-hosts fill the privileged cap, the next add is refused
+    // quota: owner + operator + 2 co-hosts fill the privileged cap, the next add is refused
     coHost(h);
     coHost(h);
-    expect(h.core.addOwnerDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_FULL" });
+    expect(h.core.addOperatorDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_FULL" });
     // an audience view is unchanged by any of this: no answer or note ever appears in it
     expect(h.core.viewerState()).not.toContain("ANS_");
     expect(h.core.viewerState()).not.toContain("NOTE_");
+  });
+
+  test("26e: the self-minted operator runs the game but cannot revoke, mint, label, release, finish or end", () => {
+    const h = createHarness();
+    const op = h.core.addOperatorDevice("owner-sub");
+    if (!op.ok) throw new Error(op.code);
+    const take = first(
+      sendFrame(h.core, op.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 }),
+    );
+    expect(take.t).toBe("ack");
+    // it can drive the game, including undo
+    expect(first(sendFrame(h.core, op.deviceId, cmdFrame(0, 2, SELECT))).t).toBe("ack");
+    for (const [rev, c] of [
+      [1, REVEAL],
+      [2, AWARD],
+      [3, { type: "undo" }],
+    ] as const) {
+      expect(first(sendFrame(h.core, op.deviceId, cmdFrame(rev, 2, c))).t).toBe("ack");
+    }
+    for (const c of [{ type: "finish_early" }, { type: "restart" }]) {
+      expect(first(sendFrame(h.core, op.deviceId, cmdFrame(4, 2, c)))).toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
+    const admin = (a: unknown): unknown =>
+      first(sendFrame(h.core, op.deviceId, { t: "admin", id: crypto.randomUUID(), a }));
+    // revoke is refused whatever the target is: another device, an unknown one, an owner
+    expect(admin({ type: "revoke", deviceId: h.owner.deviceId })).toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(admin({ type: "revoke", deviceId: crypto.randomUUID() })).toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(admin({ type: "mint", kind: "viewer" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(admin({ type: "mint", kind: "privileged" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(admin({ type: "revoke_viewers" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(admin({ type: "label", deviceId: h.owner.deviceId, label: "x" })).toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(admin({ type: "close" })).toMatchObject({ code: "FORBIDDEN" });
+    expect(
+      first(sendFrame(h.core, op.deviceId, { t: "release", id: crypto.randomUUID(), epoch: 2 })),
+    ).toMatchObject({ code: "FORBIDDEN" });
+    // pairing a display is minting a device too
+    expect(h.core.pairViewer(op.token, "owner-sub", "a".repeat(64))).toEqual({
+      ok: false,
+      code: "FORBIDDEN",
+    });
+    // it never sees the viewer or invite codes the owner mints
+    const mintOut = sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id: crypto.randomUUID(),
+      a: { type: "mint", kind: "viewer" },
+    });
+    expect(mintOut.mint).toBeDefined();
+    const codes = (JSON.parse(h.core.snapshot(op.deviceId)) as { priv: { codes: unknown[] } }).priv
+      .codes;
+    expect(codes).toEqual([]);
+    // the owner device can always take the seat back
+    const back = first(
+      sendFrame(h.core, h.owner.deviceId, {
+        t: "takeover",
+        id: crypto.randomUUID(),
+        expectEpoch: 2,
+      }),
+    );
+    expect(back.t).toBe("ack");
+  });
+
+  test("26f: recovery revokes the self-minted operators too, and operators/self is refused for the cooldown", () => {
+    const h = createHarness();
+    const op = h.core.addOperatorDevice("owner-sub");
+    if (!op.ok) throw new Error(op.code);
+    const recovered = h.core.createOwnerDevice("owner-sub");
+    if (!recovered.ok) throw new Error(recovered.code);
+    expect(recovered.revoked.toSorted()).toEqual([h.owner.deviceId, op.deviceId].toSorted());
+    expect(h.core.authenticate(op.token)).toBeNull();
+    expect(h.core.authenticate(recovered.token)).toMatchObject({ role: "owner" });
+    // exactly one live owner device
+    const roles = (
+      JSON.parse(h.core.snapshot(recovered.deviceId)) as { priv: { devices: { role: string }[] } }
+    ).priv.devices.map((d) => d.role);
+    expect(roles).toEqual(["owner"]);
+    // a thief who still holds a live session cannot re-mint right away
+    expect(h.core.addOperatorDevice("owner-sub")).toEqual({ ok: false, code: "RATE_LIMITED" });
+    h.clock.now += LIMITS.selfOperatorCooldownMs - 1;
+    expect(h.core.addOperatorDevice("owner-sub")).toEqual({ ok: false, code: "RATE_LIMITED" });
+    h.clock.now += 1;
+    expect(h.core.addOperatorDevice("owner-sub").ok).toBe(true);
   });
 
   test("26d: a closed room adds no operator", () => {
@@ -258,7 +345,7 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
       id: crypto.randomUUID(),
       a: { type: "close" },
     });
-    expect(h.core.addOwnerDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_CLOSED" });
+    expect(h.core.addOperatorDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_CLOSED" });
   });
 
   test("26b: owner + 3 co-hosts, owner phone lost: recovery still succeeds (slot freed)", () => {
@@ -543,7 +630,7 @@ describe("credentials and caps (scenario 19, room side)", () => {
     const h = createHarness(markedQuiz(), "owner-sub", {
       seed: {
         scores: [300, 100],
-        answered: ["0:0", "1:1", "9:9"],
+        answered: ["0:0", "1:1"],
         currentTeamIndex: 1,
         open: { themeIndex: 0, questionIndex: 2 },
         reveal: false,
@@ -574,6 +661,15 @@ describe("credentials and caps (scenario 19, room side)", () => {
     expect(createSeeded({ ...ok, scores: [0, Number.POSITIVE_INFINITY] }).ok).toBe(false);
     expect(createSeeded({ ...ok, extra: 1 }).ok).toBe(false);
     expect(createSeeded({ ...ok, currentTeamIndex: 7 }).ok).toBe(false);
+    // answered keys must be canonical `t:q`, unique and real
+    for (const answered of [["01:0"], ["0:0", "0:0"], ["0:0 "], ["99:99"], ["a:b"]]) {
+      expect(createSeeded({ ...ok, answered }).ok).toBe(false);
+    }
+    expect(createSeeded({ ...ok, answered: ["0:0", "1:1"] }).ok).toBe(true);
+    // a pick without a reveal is not a state the game can be in: dropped
+    expect(
+      createSeeded({ ...ok, open: { themeIndex: 0, questionIndex: 0 }, pickedOption: 1 }).ok,
+    ).toBe(true);
   });
 
   test("permissions: co-host cannot mint privileged codes, close, or revoke a co-host", () => {

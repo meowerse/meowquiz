@@ -25,6 +25,8 @@ import { errorText, readStored, writeStored } from "../../sync/connected/stored"
 import { isTauri } from "../../services/shell";
 import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
 
+const TEAM_NAME_MAX = 40;
+
 /** What a running local game carries into a new room (timers and undo stay behind on purpose). */
 export function seedOf(game: GameSession): RoomSeed {
   return {
@@ -275,6 +277,8 @@ function GoOnline({
   const hasMedia = JSON.stringify(wire).includes("[[img:");
   const count = source.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
   if (game) {
+    // The room keeps team names up to 40 characters; refuse instead of silently cutting them.
+    const longName = game.teams.some((team) => team.name.length > TEAM_NAME_MAX);
     return (
       <Card>
         <h3 className="section-title">{t("dev.online.title")}</h3>
@@ -287,10 +291,13 @@ function GoOnline({
         </p>
         <p className="hint">{t("dev.online.gameHint")}</p>
         {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
+        {longName ? (
+          <Notice inline tone="danger" message={t("dev.online.longName", { max: TEAM_NAME_MAX })} />
+        ) : null}
         <Button
           variant="primary"
           data-testid="connect-upload"
-          disabled={busy || hasMedia}
+          disabled={busy || hasMedia || longName}
           onClick={() =>
             void onCreate(
               game.teams.map((team) => team.name),
@@ -317,7 +324,7 @@ function GoOnline({
               className="input"
               data-testid={`connect-team-${index}`}
               value={name}
-              maxLength={40}
+              maxLength={TEAM_NAME_MAX}
               onChange={(event) =>
                 setNames((current) => current.map((n, i) => (i === index ? event.target.value : n)))
               }
