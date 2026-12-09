@@ -450,6 +450,8 @@ export const en: Record<MsgKey, string> = {
   "connect.err.network": "The server is unreachable. Playing locally is not affected.",
   "connect.err.auth": "Please sign in again.",
   "connect.err.rate": "Too many attempts. Wait a moment and try again.",
+  "connect.err.tooOld":
+    "This room was created before an update and cannot add operators. Restart the room to add one.",
   "connect.err.full": "The room has reached its device limit.",
   "connect.err.code": "The code is wrong or has expired.",
   "connect.err.quiz": "The quiz cannot be used in a room: check it in the editor.",
@@ -494,7 +496,7 @@ export const en: Record<MsgKey, string> = {
     "The room closes, every display and co-host loses access and the server data is deleted.",
   "connect.recover.title": "Recover owner access",
   "connect.recover.message":
-    "If the owner's phone is lost, sign in again: every other owner device is disconnected from the room. A normal reconnect never does this.",
+    "If the owner's phone is lost, sign in again: every other owner, added and co-host device is disconnected and unused invite codes stop working; co-hosts join again with a new code. A normal reconnect never does this.",
   "connect.recover.confirm": "Disconnect other devices",
   "connect.ended.revoked": "This device was disconnected from the room.",
   "connect.ended.closed": "The room is closed.",

@@ -32,6 +32,7 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   QUIZ_INVALID: 422,
   QUIZ_HAS_MEDIA: 422,
   TOO_LARGE: 413,
+  ROOM_TOO_OLD: 409,
   INTERNAL: 500,
 };
 

@@ -338,6 +338,46 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
     expect(h.core.addOperatorDevice("owner-sub").ok).toBe(true);
   });
 
+  test("26g: recovery leaves a thief no co-host power: redeemed seats and held invite codes both die", () => {
+    const h = createHarness();
+    const thief = coHost(h); // redeemed before recovery
+    const held = mint(h, "privileged"); // minted, kept for after
+    const recovered = h.core.createOwnerDevice("owner-sub");
+    if (!recovered.ok) throw new Error(recovered.code);
+    expect(recovered.revoked).toContain(thief.deviceId);
+    expect(recovered.revokedCodes).toContain(held);
+    expect(h.core.authenticate(thief.token)).toBeNull();
+    expect(
+      h.core.handleFrame(thief.deviceId, JSON.stringify({ t: "resume", rev: 0 })).close?.code,
+    ).toBe(4001);
+    // the code held until after recovery is dead, even for another account
+    expect(h.core.redeemPrivileged(held, "thief-account")).toEqual({
+      ok: false,
+      code: "CODE_INVALID",
+    });
+    // legitimate flow: the new owner mints a fresh code and a co-host joins and still works
+    const fresh = mint({ ...h, owner: recovered }, "privileged");
+    const legit = h.core.redeemPrivileged(fresh, "owner-sub");
+    expect(legit.ok).toBe(true);
+    if (!legit.ok) return;
+    expect(h.core.authenticate(legit.token)).toMatchObject({ role: "co_host" });
+  });
+
+  test("26h: a room created under the old schema (no operator role) answers ROOM_TOO_OLD, not a 500", () => {
+    const h = createHarness();
+    const ddl = (
+      h.db.query("SELECT sql FROM sqlite_master WHERE name='devices'").get() as { sql: string }
+    ).sql;
+    const old = ddl.replace("'owner','operator','co_host'", "'owner','co_host'");
+    expect(old).not.toBe(ddl);
+    h.db.exec("ALTER TABLE devices RENAME TO devices_new");
+    h.db.exec(old);
+    h.db.exec("INSERT INTO devices SELECT * FROM devices_new");
+    h.db.exec("DROP TABLE devices_new");
+    expect(h.core.addOperatorDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_TOO_OLD" });
+    expect(h.core.authenticate(h.owner.token)).toMatchObject({ role: "owner" });
+  });
+
   test("26d: a closed room adds no operator", () => {
     const h = createHarness();
     sendFrame(h.core, h.owner.deviceId, {
@@ -356,13 +396,13 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
     const fresh = h.core.createOwnerDevice("owner-sub");
     expect(fresh.ok).toBe(true);
     expect(h.core.authenticate(h.owner.token)).toBeNull();
-    // co-hosts are untouched
+    // every co-host is revoked too: legitimate ones re-redeem a fresh code
     const roles = (
       JSON.parse(h.core.snapshot((fresh as { deviceId: string }).deviceId)) as {
         priv: { devices: { role: string }[] };
       }
     ).priv.devices.map((d) => d.role);
-    expect(roles.toSorted()).toEqual(["co_host", "co_host", "co_host", "owner"]);
+    expect(roles).toEqual(["owner"]);
   });
 
   test("M4: a mint whose Registry write failed is rolled back: no code, no log entry, a nack", () => {

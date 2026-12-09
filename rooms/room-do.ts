@@ -86,6 +86,7 @@ export class Room {
         ok: _ok,
         revoked: _revoked,
         operatorChanged: _changed,
+        revokedCodes: _revokedCodes,
         ...rest
       } = result as Record<string, unknown>;
       return this.json({ ...rest, roomId: this.ctx.id.toString() }, status);
@@ -130,6 +131,9 @@ export class Room {
             for (const ws of this.sockets(`dev:${deviceId}`))
               tryClose(ws, CLOSE.revoked, "revoked");
           }
+          await this.registry(
+            recovered.revokedCodes.map((code) => ({ op: "revoke" as const, code })),
+          );
           if (recovered.operatorChanged) {
             const frame = this.core.operatorFrame();
             for (const ws of this.sockets("role:priv")) trySend(ws, frame);

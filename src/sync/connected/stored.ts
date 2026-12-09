@@ -40,6 +40,7 @@ export function errorText(error: unknown): string {
   if (error.status === 429) return t("connect.err.rate");
   if (error.code === "ROOM_FULL") return t("connect.err.full");
   if (error.code === "CODE_INVALID") return t("connect.err.code");
+  if (error.code === "ROOM_TOO_OLD") return t("connect.err.tooOld");
   if (error.code === "FORBIDDEN") return t("connect.err.forbidden");
   if (error.code === "ROOM_CLOSED") return t("connect.err.gone");
   if (error.code === "QUIZ_INVALID" || error.code === "QUIZ_HAS_MEDIA") {

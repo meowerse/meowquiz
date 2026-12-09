@@ -42,6 +42,7 @@ export const ERROR_CODES = [
   "QUIZ_INVALID",
   "QUIZ_HAS_MEDIA",
   "TOO_LARGE",
+  "ROOM_TOO_OLD",
   "INTERNAL",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

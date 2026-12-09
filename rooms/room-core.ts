@@ -408,36 +408,49 @@ export class RoomCore {
   }
 
   /**
-   * Owner recovery: the same `sub` as the creator gets a new owner device and EVERY other owner
-   * and self-minted operator device is revoked (a lost or stolen phone must not keep its power).
-   * That also frees their slots, so the privileged cap cannot lock the owner out. If a revoked
-   * device was the active operator the seat becomes empty (epoch + 1) and the new device takes it.
-   * Exactly one live owner device exists afterwards.
+   * Owner recovery: the same `sub` as the creator gets a new owner device and EVERY other owner,
+   * self-minted operator and code-joined co-host device is revoked, together with every unused
+   * invite code, in one transaction (a thief holding the old owner device must keep no power:
+   * not a co-host seat it already redeemed, nor an invite code it minted and is holding).
+   * Legitimate co-hosts redeem a fresh code. That also frees every slot, so the privileged cap
+   * cannot lock the owner out. If a revoked device was the active operator the seat becomes empty
+   * (epoch + 1) and the new device takes it. Exactly one live privileged device exists afterwards.
    */
-  createOwnerDevice(
-    sub: string,
-  ): Result<{ deviceId: string; token: string; revoked: string[]; operatorChanged: boolean }> {
+  createOwnerDevice(sub: string): Result<{
+    deviceId: string;
+    token: string;
+    revoked: string[];
+    revokedCodes: string[];
+    operatorChanged: boolean;
+  }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     const room = this.room();
     if (room.status !== "active") return fail("ROOM_CLOSED");
     if (!ctEqual(sha256Hex(room.owner_sub), sha256Hex(sub))) return fail("FORBIDDEN");
     const revoked = rowsOf<{ device_id: string }>(
       this.sql,
-      "SELECT device_id FROM devices WHERE role IN('owner','operator') AND revoked_at IS NULL",
+      "SELECT device_id FROM devices WHERE role!='viewer' AND revoked_at IS NULL",
     ).map((d) => d.device_id);
-    if (this.count("privileged") - revoked.length >= LIMITS.privileged) return fail("ROOM_FULL");
+    const revokedCodes = rowsOf<{ code: string }>(
+      this.sql,
+      "SELECT code FROM codes WHERE kind='privileged' AND revoked_at IS NULL",
+    ).map((c) => c.code);
     const now = this.env.now();
     const active = this.gameRow().active_device;
     const wasActive = active !== null && revoked.includes(active);
     const device = this.env.tx(() => {
       this.sql.exec(
-        "UPDATE devices SET revoked_at=? WHERE role IN('owner','operator') AND revoked_at IS NULL",
+        "UPDATE devices SET revoked_at=? WHERE role!='viewer' AND revoked_at IS NULL",
+        now,
+      );
+      this.sql.exec(
+        "UPDATE codes SET revoked_at=? WHERE kind='privileged' AND revoked_at IS NULL",
         now,
       );
       if (wasActive) this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
       return this.newDevice("owner", sub);
     });
-    return { ok: true, ...device, revoked, operatorChanged: wasActive };
+    return { ok: true, ...device, revoked, revokedCodes, operatorChanged: wasActive };
   }
 
   /**
@@ -460,8 +473,14 @@ export class RoomCore {
       return fail("RATE_LIMITED");
     }
     if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
-    const device = this.env.tx(() => this.newDevice("operator", sub));
-    return { ok: true, ...device };
+    try {
+      const device = this.env.tx(() => this.newDevice("operator", sub));
+      return { ok: true, ...device };
+    } catch {
+      // A room created before the `operator` role existed still has the old CHECK on devices.role:
+      // a clear, non-retryable answer instead of a 500 (the owner restarts the room).
+      return fail("ROOM_TOO_OLD");
+    }
   }
 
   /**

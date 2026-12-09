@@ -69,9 +69,8 @@ What the `operator` role can and cannot do (enforced in `rooms/room-core.ts`, no
 
 Owner recovery (`POST /api/rooms/:id/devices`, needs a FRESH sign-in and the explicit confirmation,
 5 per hour) mints a new `owner` device and revokes EVERY other owner and operator device, so exactly
-one owner device is live afterwards. After a recovery `operators/self` answers 429 `RATE_LIMITED`
+one owner device is live afterwards. It ALSO revokes every co-host device joined by code and every unused invite code (in the same transaction, with the registry entries), because a thief holding the old owner device could otherwise keep a redeemed co-host seat or an invite code held for later. Legitimate co-hosts simply redeem a fresh code from the recovered owner. After a recovery `operators/self` answers 429 `RATE_LIMITED`
 for 15 minutes (`LIMITS.selfOperatorCooldownMs`), so a thief cannot re-mint at once.
-Co-hosts joined by code are untouched.
 
 Residual risk, stated plainly: someone who holds a LIVE Meowerse session of the owner (a stolen
 unlocked browser profile) can still mint operator devices and run the game until the owner
@@ -79,8 +78,10 @@ signs out everywhere at Auth. They cannot kick the owner, end the room or add sc
 owner's recovery removes them, but the cooldown only delays a re-mint if that session is still alive:
 revoke the session at Auth first, then recover.
 
+A manual revoke of an operator does NOT start the cooldown (decision): whoever holds the owner device can already do everything an operator can and more, so a revoke-then-re-add loop gains nothing, while blocking a legitimate owner from re-adding a phone for 15 minutes in the middle of a game would hurt.
+
 Rollout: the `devices.role` CHECK gained `operator`. A room that was created before this deploy
-keeps the old constraint, so `operators/self` fails for it with a server error; rooms live at most
+keeps the old constraint, so `operators/self` answers 409 `ROOM_TOO_OLD` ("restart the room to add an operator", not retryable, no sign-out); rooms live at most
 24 hours, so deploy at a quiet moment or accept that old rooms cannot add a second device.
 
 ## Not done / follow-ups
