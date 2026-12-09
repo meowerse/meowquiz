@@ -6,12 +6,13 @@
  * entry first, so no Cloudflare route precedence is involved on workers.dev.
  */
 import rooms from "./worker";
-import type { Env } from "./env";
+import type { Env, SessionResolver } from "./env";
 export { Room } from "./room-do";
 export { Registry } from "./registry-do";
 
+/** The same binding serves the forwarded `fetch` and the `resolve` RPC used by ROOM_AUTH=oidc+bff. */
 interface StagingEnv extends Env {
-  SESSION: { fetch(request: Request): Promise<Response> };
+  SESSION: SessionResolver & { fetch(request: Request): Promise<Response> };
 }
 
 export default {
