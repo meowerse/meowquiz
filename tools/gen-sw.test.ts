@@ -192,3 +192,10 @@ test("kill worker skips waiting, wipes meowquiz caches, unregisters and reloads 
     ["nav", "u"],
   ]);
 });
+
+test("the service worker never answers /api/** (C15): only precached paths are intercepted", () => {
+  const js = renderWorker({ "/index.html": "h", "/assets/a.js": "h" }, "v");
+  expect(js).toContain("if (!KNOWN.has(path)) return;");
+  expect(js).not.toContain("/api/");
+  expect(js).toContain('if (request.method !== "GET") return;');
+});
