@@ -51,24 +51,49 @@ Browser build (Vite env at build time):
 Without `VITE_MQ_CONNECTED=1` the build has no "Connect displays" button, `/viewer` ignores
 `#join`, `#connect` and a stored pairing (it is always the local projector), and the connected
 code is compiled out: no `/api/rooms` or `auth.alxnko.dev` call is possible (`bun run build`
-fails via `tools/check-no-synthetic.ts` if either string leaks into `dist/`). To build a staging
-bundle:
-
-```sh
-VITE_MQ_CONNECTED=1 VITE_MQ_OIDC_CLIENT_ID=<client id> bun run build
-```
+fails via `tools/check-no-synthetic.ts` if either string leaks into `dist/`). For staging use `bun run build:staging` (section 3); it fails when the client id is empty.
 
 `bun run e2e:connected` builds with `VITE_MQ_CONNECTED=1` and `VITE_MQ_SYNTHETIC=1` itself.
 
-## 3. Deploy checklist (owner)
+## 3. Staging (one command)
+
+One Worker, `meowquiz-rooms-staging` (`https://meowquiz-rooms-staging.alxnko.workers.dev`), serves
+the static app and the rooms API on `/api/*`, same origin (`rooms/wrangler.staging.jsonc`: assets
+from `dist-staging`, `run_worker_first: ["/api/*"]`, own Durable Objects, never routed to
+`quiz.alxnko.dev`). The staging redirect URI is the origin with a trailing slash, and the Auth
+`CORS_ORIGINS` must include it (section 1).
+
+```sh
+export VITE_MQ_OIDC_CLIENT_ID=<client id>   # public id; CLOUDFLARE_API_TOKEN/ACCOUNT_ID also in env
+bun run deploy:staging                       # scripts/deploy-staging.sh
+```
+
+It refuses to run with an empty client id, off a dirty tree or a HEAD that is not `origin/main`;
+builds `dist-staging` (`tools/build-staging.ts`: `VITE_MQ_CONNECTED=1`, never synthetic sign-in);
+deploys with `--var AUTH_CLIENT_ID` and `--var ALLOWED_ORIGINS` from env (no ids are committed);
+then checks the live origin (`/` is 200, `/api/rooms/mine` without a token is 401, so 503 would
+mean the client id was not applied) and prints the version id.
+
+- Guards: `tools/check-no-synthetic.ts --target production` (the `bun run build` default) still
+  forbids synthetic and `/api/rooms` / `auth.alxnko.dev` strings in `dist/`; `--target staging`
+  (run by the staging build) forbids synthetic only.
+- CSP: the staging build rewrites only `connect-src` in `dist-staging/_headers`, swapping
+  `wss://quiz.alxnko.dev` for the staging host (Auth stays). `public/_headers`, the production CSP,
+  gains no staging origin.
+- Local check without deploying: `bun run build:staging && bun run smoke:staging` (needs the client
+  id in env; runs `wrangler dev` on the staging config and a headless browser; fails on any
+  console or CSP error).
+
+## 3a. Deploy checklist (owner)
 
 1. Register the client (section 1). Do not reuse a production client.
-2. `wrangler deploy -c rooms/wrangler.staging.jsonc`, then fill `AUTH_CLIENT_ID` and
-   `ALLOWED_ORIGINS`. Production (`rooms/wrangler.jsonc`) has no route and `workers_dev: false`
-   on purpose: add the `quiz.alxnko.dev/api/*` route only when you decide to go live. The CSP
-   already allows `wss://quiz.alxnko.dev` and `https://auth.alxnko.dev`.
+2. `bun run deploy:staging` (section 3). Production (`rooms/wrangler.jsonc`) has no route and
+   `workers_dev: false` on purpose: add the `quiz.alxnko.dev/api/*` route only when you decide to
+   go live. The production CSP already allows `wss://quiz.alxnko.dev` and `https://auth.alxnko.dev`.
 3. Verify the production bundle is clean: `bun run build` runs `tools/check-no-synthetic.ts`.
 4. Smoke on staging with a real account: create a room, pair a display, recover.
+5. Before enabling for real users, update the privacy text: team names typed for a room are
+   stored server-side (as is the uploaded quiz content), unlike offline play.
 
 ## 4. Known limits
 
