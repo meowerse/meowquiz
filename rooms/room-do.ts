@@ -118,6 +118,10 @@ export class Room {
         const { code } = (await request.json()) as { code: string };
         return this.result(this.core.redeemPrivileged(code, sub));
       }
+      case "/operators": {
+        // Same account, nothing revoked: no sockets to close, no seat change.
+        return this.result(this.core.addOwnerDevice(sub));
+      }
       case "/devices": {
         const recovered = this.core.createOwnerDevice(sub);
         if (recovered.ok) {

@@ -49,13 +49,41 @@ export interface DeviceCreds {
   token: string;
 }
 
+/** A game already in progress, carried into a new room (see `seedSchema` in rooms/protocol.ts). */
+export interface RoomSeed {
+  scores: number[];
+  answered: string[];
+  currentTeamIndex: number;
+  open: { themeIndex: number; questionIndex: number } | null;
+  reveal: boolean;
+  pickedOption: number | null;
+}
+
 export async function createRoom(
   auth: AuthSession,
   quiz: unknown,
   teams: string[],
+  seed?: RoomSeed,
 ): Promise<DeviceCreds> {
-  return (await call<DeviceCreds>("/api/rooms", { headers: auth.headers(), body: { quiz, teams } }))
-    .body;
+  return (
+    await call<DeviceCreds>("/api/rooms", {
+      headers: auth.headers(),
+      body: { quiz, teams, ...(seed ? { seed } : {}) },
+    })
+  ).body;
+}
+
+/**
+ * The account that owns a room adds this device as another operator: no code, nothing revoked.
+ * (Recovery, which revokes the owner's other devices, is `recoverOwner`.)
+ */
+export async function joinOwnRoom(auth: AuthSession, roomId: string): Promise<DeviceCreds> {
+  return (
+    await call<DeviceCreds>(`/api/rooms/${encodeURIComponent(roomId)}/operators/self`, {
+      headers: auth.headers(),
+      body: {},
+    })
+  ).body;
 }
 
 export async function ownedRooms(auth: AuthSession): Promise<string[]> {

@@ -3,6 +3,7 @@ import { Button, IconButton, PresenterButton, Scoreboard, TeamDot } from "../com
 import { Icon } from "../icons";
 import { t } from "../../i18n";
 import { useStageFocus } from "../motion";
+import { deviceEntryLabel } from "../device-entry";
 
 /** New user-visible copy, kept in one place for translation. */
 const BOARD_TEXT = {
@@ -113,7 +114,7 @@ export function Board({
               </Button>
             ) : null}
             <IconButton name="users" label={t("board.editScores")} onClick={onScores} />
-            <IconButton name="monitor" label={t("ui.projector")} onClick={onOpenViewer} />
+            <IconButton name="monitor" label={deviceEntryLabel()} onClick={onOpenViewer} />
             <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />
             <IconButton name="settings" label={t("ui.settings")} onClick={onSettings} />
             <PresenterButton active={false} onToggle={onPresenter} />

@@ -1,0 +1,844 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { QuizWire } from "../../contracts/quiz";
+import type { SessionView } from "../../contracts/session";
+import type { GameCommand } from "../../core/commands";
+import { DEFAULT_SETTINGS, type Settings } from "../../core/settings";
+import { autoReturnArg } from "../../core/verdict-timer";
+import { t } from "../../i18n";
+import { loadWorkspace } from "../../services/persistence";
+import { isTauri } from "../../services/shell";
+import { currentAuth, beginSignIn } from "../../sync/connected/auth";
+import { hostAvailable, wsUrl } from "../../sync/connected/config";
+import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
+import { readStored, remoteError, writeStored, type Stored } from "../../sync/connected/stored";
+import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
+import { Button, Card, ConfirmDialog, IconButton, Notice, TeamDot } from "../components";
+import { Icon } from "../icons";
+import { useStagedView } from "../motion";
+import { useServices } from "../services-context";
+import { Sheet } from "../sheet";
+import { RoomPanel, type RoomAsk } from "./remote-room";
+
+const LETTERS = ["A", "B", "C", "D", "E", "F"];
+const WIDE = "(min-width: 900px)";
+
+function useMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      const list = globalThis.matchMedia(query);
+      list.addEventListener("change", listener);
+      return () => list.removeEventListener("change", listener);
+    },
+    () => globalThis.matchMedia(query).matches,
+  );
+}
+
+/** A clock that ticks while `active`, for countdowns that are derived from absolute instants. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return undefined;
+    setNow(Date.now());
+    const id = globalThis.setInterval(() => setNow(Date.now()), 250);
+    return () => globalThis.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+const clock = (ms: number): string => {
+  const total = Math.ceil(Math.max(0, ms) / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+};
+
+/** Parks focus on the new stage after a change (never steals it from something the user focused). */
+function useFocusOnStage(stage: string | undefined): void {
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const target = document.querySelector<HTMLElement>("[data-stage-focus]");
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+  }, [stage]);
+}
+
+/** Pairing a screen by code needs the account (tokens live in memory): sign in, come back. */
+const signInAgain = (): void => void beginSignIn({ after: "connect" });
+
+// ---- entry ---------------------------------------------------------------------------------
+
+/**
+ * `/remote`: the live control surface. Reload-safe (the room credential is stored on this device),
+ * deep-linkable; without a credential it says so and offers the way in instead of a blank page.
+ */
+export default function RemotePage({
+  onMenu,
+  onSetup,
+}: {
+  onMenu: () => void;
+  onSetup: () => void;
+}) {
+  const [stored, setStored] = useState<Stored | null>(readStored);
+  if (isTauri() || !hostAvailable()) {
+    return (
+      <main className="app app-narrow remote-empty" data-testid="remote-page">
+        <Notice inline message={t(isTauri() ? "connect.desktop" : "connect.unavailable")} />
+        <Button variant="ghost" icon="back" onClick={onMenu}>
+          {t("team.back")}
+        </Button>
+      </main>
+    );
+  }
+  if (!stored) {
+    return (
+      <main className="app app-narrow remote-empty" data-testid="remote-page">
+        <Card>
+          <h1 className="section-title" data-stage-focus>
+            {t("rm.empty.title")}
+          </h1>
+          <p>{t("rm.empty.body")}</p>
+          <div className="rp-actions">
+            <Button variant="primary" data-testid="remote-setup" onClick={onSetup}>
+              {t("rm.empty.go")}
+            </Button>
+            <Button variant="ghost" icon="back" data-testid="remote-menu" onClick={onMenu}>
+              {t("team.back")}
+            </Button>
+          </div>
+        </Card>
+      </main>
+    );
+  }
+  return (
+    <RemoteRoom
+      key={stored.roomId + stored.deviceId}
+      stored={stored}
+      onMenu={onMenu}
+      onGone={() => {
+        writeStored(null);
+        setStored(null);
+      }}
+    />
+  );
+}
+
+// ---- the room ------------------------------------------------------------------------------
+
+function RemoteRoom({
+  stored,
+  onMenu,
+  onGone,
+}: {
+  stored: Stored;
+  onMenu: () => void;
+  onGone: () => void;
+}) {
+  const [session] = useState(() => new RemoteSession(stored.token, { url: wsUrl(stored.roomId) }));
+  const snap = useSyncExternalStore(
+    (listener) => session.subscribe(listener),
+    () => session.get(),
+  );
+  const { storage } = useServices();
+  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
+  const [ask, setAsk] = useState<RoomAsk | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [note, setNote] = useState("");
+  const wide = useMedia(WIDE);
+  const auth = currentAuth();
+
+  useEffect(() => {
+    session.start();
+    const nudge = (): void => session.nudge();
+    globalThis.addEventListener("online", nudge);
+    document.addEventListener("visibilitychange", nudge);
+    return () => {
+      globalThis.removeEventListener("online", nudge);
+      document.removeEventListener("visibilitychange", nudge);
+      session.stop();
+    };
+  }, [session]);
+
+  // Read-only: this page never writes the workspace the local game owns.
+  useEffect(() => {
+    let live = true;
+    loadWorkspace(storage).then(
+      (workspace) => live && setSettings(workspace.settings),
+      () => undefined, // defaults are fine
+    );
+    return () => {
+      live = false;
+    };
+  }, [storage]);
+
+  const view = useVerdictExpiry(snap.view);
+  const shown = useStagedView(view);
+  useFocusOnStage(shown?.stage);
+
+  const send = useCallback(
+    (command: GameCommand): void => {
+      setNote("");
+      if (!session.command(command) && session.get().link !== "live") {
+        setNote(t("connect.r.err.offline"));
+      }
+    },
+    [session],
+  );
+
+  const isOwner = snap.self?.role === "owner";
+  const isOperator = snap.self !== null && snap.operatorId === snap.self.deviceId;
+  const live = snap.link === "live";
+  const off = snap.pending || !live;
+
+  if (snap.link === "ended") {
+    return (
+      <main className="app app-narrow remote-empty" data-testid="remote-page">
+        <Card>
+          <h1 className="section-title" data-stage-focus>
+            {t("connect.link.ended")}
+          </h1>
+          <p data-testid="connect-ended">
+            {snap.ended === "revoked" ? t("connect.ended.revoked") : t("connect.ended.closed")}
+          </p>
+          <div className="rp-actions">
+            <Button variant="primary" data-testid="connect-forget" onClick={onGone}>
+              {t("rm.ended.go")}
+            </Button>
+            <Button variant="ghost" icon="back" onClick={onMenu}>
+              {t("team.back")}
+            </Button>
+          </div>
+        </Card>
+      </main>
+    );
+  }
+
+  const quiz = snap.quiz;
+  const panel = (
+    <RoomPanel
+      snap={snap}
+      session={session}
+      stored={stored}
+      auth={auth}
+      onSignIn={signInAgain}
+      onAsk={setAsk}
+      canUndo={Boolean(snap.priv?.canUndo)}
+      isOwner={isOwner}
+      isOperator={isOperator}
+      expiresFallback={stored.createdAt + 24 * 3_600_000}
+    />
+  );
+  const error = note || (snap.lastError ? remoteError(snap.lastError) : "");
+
+  return (
+    <main className="app remote-app" data-testid="remote-page">
+      <header className="remote-head">
+        <IconButton name="back" label={t("team.back")} onClick={onMenu} data-testid="remote-menu" />
+        <div className="remote-title">
+          <h1 className="remote-quiz">{quiz?.title ?? t("rm.title")}</h1>
+          <p
+            className={`status-chip is-${snap.link}`}
+            role="status"
+            data-testid="connect-link"
+            data-state={snap.link}
+          >
+            <span className="status-dot" aria-hidden="true" />
+            {t(`connect.link.${snap.link}` as "connect.link.live")}
+          </p>
+        </div>
+        {wide ? null : (
+          <IconButton
+            name="more"
+            label={t("rm.room")}
+            onClick={() => setSheet(true)}
+            data-testid="remote-room-open"
+          />
+        )}
+      </header>
+
+      <div className="remote-layout">
+        <div className="remote-main">
+          {shown ? (
+            <Scores
+              view={shown}
+              interactive={isOperator && shown.stage === "board" && !off}
+              onTurn={(team) => send({ type: "set_turn", team })}
+            />
+          ) : null}
+          {error ? <Notice inline tone="danger" message={error} /> : null}
+          {!shown || !quiz ? (
+            <p className="hint" data-testid="remote-loading">
+              {t("connect.link.connecting")}
+            </p>
+          ) : (
+            <Stage
+              key={shown.stage}
+              view={shown}
+              quiz={quiz}
+              isOperator={isOperator}
+              off={off}
+              snap={snap}
+              settings={settings}
+              send={send}
+              onTakeover={() => session.takeover()}
+              onBoardMenu={onMenu}
+            />
+          )}
+        </div>
+        {wide ? <aside className="remote-rail">{panel}</aside> : null}
+      </div>
+
+      {wide ? null : (
+        <Sheet
+          open={sheet}
+          title={t("rm.room")}
+          onClose={() => setSheet(false)}
+          testid="room-sheet"
+        >
+          {panel}
+        </Sheet>
+      )}
+
+      <ConfirmDialog
+        open={ask !== null}
+        title={askTitle(ask)}
+        message={askMessage(ask)}
+        confirmLabel={askTitle(ask)}
+        onCancel={() => setAsk(null)}
+        onConfirm={() => {
+          const what = ask;
+          setAsk(null);
+          if (what === "forget") return onGone();
+          if (what === "end") session.admin({ type: "close" });
+          else if (what === "revokeAll") session.admin({ type: "revoke_viewers" });
+          else if (what === "finish") session.command({ type: "finish_early" });
+        }}
+      />
+    </main>
+  );
+}
+
+function askTitle(ask: RoomAsk | null): string {
+  if (ask === "end") return t("connect.session.end");
+  if (ask === "revokeAll") return t("connect.display.revokeAll");
+  if (ask === "finish") return t("connect.r.finish");
+  return t("connect.forget");
+}
+
+function askMessage(ask: RoomAsk | null): string {
+  if (ask === "end") return t("connect.session.endMessage");
+  if (ask === "revokeAll") return t("connect.display.revokeAllMessage");
+  if (ask === "finish") return t("rm.finishMessage");
+  return t("rm.forgetMessage");
+}
+
+// ---- header pieces -------------------------------------------------------------------------
+
+function Scores({
+  view,
+  interactive,
+  onTurn,
+}: {
+  view: SessionView;
+  interactive: boolean;
+  onTurn: (team: number) => void;
+}) {
+  return (
+    <ol className="remote-scores" aria-label={t("connect.r.score")} data-testid="remote-scores">
+      {view.teams.map((team, index) => {
+        const current = index === view.currentTeamIndex;
+        const body = (
+          <>
+            <TeamDot colorIndex={team.colorIndex} />
+            <span className="rs-name">{team.name}</span>
+            <span className="rs-score tabular">{team.score}</span>
+            {current ? <span className="visually-hidden">{t("rm.turnNow")}</span> : null}
+          </>
+        );
+        return (
+          <li key={`${team.name}-${index}`} className={current ? "is-active" : ""}>
+            {interactive ? (
+              <button
+                type="button"
+                className="rs-pick"
+                aria-pressed={current}
+                aria-label={t("board.passTurn", { name: team.name })}
+                onClick={() => onTurn(index)}
+              >
+                {body}
+              </button>
+            ) : (
+              <span className="rs-pick">{body}</span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// ---- stages --------------------------------------------------------------------------------
+
+interface StageProps {
+  view: SessionView;
+  quiz: QuizWire;
+  isOperator: boolean;
+  off: boolean;
+  snap: RemoteSnapshot;
+  settings: Settings;
+  send: (command: GameCommand) => void;
+  onTakeover: () => void;
+  onBoardMenu: () => void;
+}
+
+function Stage(props: StageProps) {
+  const { view, isOperator, off, onTakeover } = props;
+  return (
+    <>
+      <div className="remote-stage" data-testid="remote" data-stage={view.stage}>
+        {view.stage === "board" ? <BoardStage {...props} /> : null}
+        {view.stage === "question" ? <QuestionStage {...props} /> : null}
+        {view.stage === "verdict" ? <VerdictStage {...props} /> : null}
+        {view.stage === "results" ? <ResultsStage {...props} /> : null}
+        {view.stage === "idle" ? <p className="hint">{t("connect.link.connecting")}</p> : null}
+      </div>
+      {isOperator ? null : (
+        <div className="remote-bar" data-testid="remote-bar">
+          <p className="remote-bar-note" data-testid="connect-operator-note">
+            {props.snap.operatorId ? t("connect.control.other") : t("connect.control.none")}
+          </p>
+          <Button
+            variant="primary"
+            className="remote-primary"
+            data-testid="connect-takeover"
+            disabled={off}
+            onClick={onTakeover}
+          >
+            {t("connect.control.take")}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function BoardStage({ view, quiz, isOperator, off, send }: StageProps) {
+  const team = view.teams[view.currentTeamIndex];
+  return (
+    <>
+      <h2 className="remote-heading" data-stage-focus>
+        {t("connect.r.pick")}
+      </h2>
+      {team ? (
+        <p className="hint" data-testid="remote-turn">
+          {t("rm.teamsTurn", { name: team.name })}
+        </p>
+      ) : null}
+      <div className="remote-board">
+        {quiz.themes.map((theme, ti) => (
+          <section key={ti} className="remote-theme">
+            <h3 className="remote-theme-name">{theme.name}</h3>
+            <div className="remote-tiles">
+              {theme.questions.map((_q, qi) => {
+                const done = view.answered.includes(`${ti}:${qi}`);
+                return (
+                  <button
+                    key={qi}
+                    type="button"
+                    className={`remote-tile ${done ? "is-done" : ""}`.trim()}
+                    data-testid={`remote-tile-${ti}-${qi}`}
+                    data-tile={`${ti}-${qi}`}
+                    aria-label={t("board.tileLabel", {
+                      name: theme.name,
+                      questionIndex: (qi + 1) * 100,
+                    })}
+                    disabled={off || done || !isOperator}
+                    onClick={() => send({ type: "select_question", theme: ti, question: qi })}
+                  >
+                    {done ? (
+                      <Icon name="check" size={18} />
+                    ) : (
+                      <span className="tabular">{(qi + 1) * 100}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: StageProps) {
+  const open = view.open
+    ? quiz.themes[view.open.themeIndex]?.questions[view.open.questionIndex]
+    : null;
+  const theme = view.open ? quiz.themes[view.open.themeIndex] : null;
+  const choice = open?.type === "choice" ? open : null;
+  const [armed, setArmed] = useState<number | null>(null);
+  const openKey = `${view.open?.themeIndex}:${view.open?.questionIndex}`;
+  useEffect(() => setArmed(null), [openKey]);
+  const revealed = view.reveal;
+  const arm = autoReturnArg(settings.verdictAutoReturn, snap.features);
+  const correctIndex = view.reveal ? view.correctOption : null;
+
+  const primary = useCallback((): void => {
+    if (!isOperator || off) return;
+    if (revealed) return;
+    if (choice && armed !== null) send({ type: "pick_option", option: armed });
+    else send({ type: "reveal_answer" });
+  }, [isOperator, off, revealed, choice, armed, send]);
+  const verdict = useCallback(
+    (correct: boolean): void => {
+      if (isOperator && !off && revealed) send({ type: "award_points", correct, ...arm });
+    },
+    [isOperator, off, revealed, send, arm],
+  );
+
+  // The local operator's keys: digit arms an option, Enter/Space locks it in (or reveals),
+  // 1/2 judge after the reveal, Escape goes back to the board before the reveal.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("dialog, input, select, textarea")) return;
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (revealed) {
+        if (event.key === "1") verdict(true);
+        else if (event.key === "2") verdict(false);
+        return;
+      }
+      if (event.key === "Escape") {
+        if (isOperator && !off) send({ type: "cancel_question" });
+        return;
+      }
+      if (
+        target?.closest("button, a, [role='button']") &&
+        (event.key === " " || event.key === "Enter")
+      )
+        return;
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        primary();
+      } else if (choice && /^[1-6]$/.test(event.key)) {
+        const index = Number(event.key) - 1;
+        if (index < choice.options.length) setArmed(index);
+      }
+    };
+    globalThis.addEventListener("keydown", onKey);
+    return () => globalThis.removeEventListener("keydown", onKey);
+  }, [revealed, choice, isOperator, off, primary, verdict, send]);
+
+  if (!open || !theme) return null;
+  const value = view.value;
+  const picked = view.pickedOption;
+  const answer =
+    open.type === "text"
+      ? open.answer
+      : `${LETTERS[open.correct] ?? ""}. ${open.options[open.correct] ?? ""}`;
+  const pickedRight = revealed && choice && picked !== null && picked === correctIndex;
+
+  return (
+    <>
+      <section className="remote-card question-stage" data-testid="remote-question-card">
+        <p className="eyebrow">
+          {theme.name} · {t("ui.pointsShort", { value })}
+        </p>
+        <h2 className="remote-q" data-testid="remote-question" data-stage-focus>
+          {open.text}
+        </h2>
+        {choice ? (
+          <ul className="remote-options" aria-label={t("rm.options")}>
+            {choice.options.map((option, index) => {
+              const isCorrect = revealed && index === correctIndex;
+              const isPicked = revealed && picked === index;
+              const state = revealed
+                ? isCorrect
+                  ? "is-correct"
+                  : isPicked
+                    ? "is-wrong"
+                    : "is-dim"
+                : armed === index
+                  ? "is-armed"
+                  : "";
+              return (
+                <li key={index}>
+                  <button
+                    type="button"
+                    className={`remote-option ${state}`.trim()}
+                    data-testid={`remote-option-${index}`}
+                    aria-pressed={revealed ? isPicked : armed === index}
+                    disabled={revealed || off || !isOperator}
+                    onClick={() => setArmed(armed === index ? null : index)}
+                  >
+                    <span className="ro-key" aria-hidden="true">
+                      {LETTERS[index] ?? index + 1}
+                    </span>
+                    <span className="ro-text">{option}</span>
+                    {isCorrect ? (
+                      <span className="ro-tag" data-testid="remote-option-correct">
+                        <Icon name="check" size={16} />
+                        {t("rm.tag.correct")}
+                      </span>
+                    ) : null}
+                    {isPicked ? (
+                      <span className="ro-tag" data-testid="remote-option-picked">
+                        {isCorrect ? null : <Icon name="x" size={16} />}
+                        {t("rm.tag.picked")}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {choice && !revealed ? <p className="hint">{t("rm.pickHint")}</p> : null}
+        {revealed && choice ? (
+          <p className="remote-result" data-testid="remote-result">
+            {picked === null
+              ? t("rm.noPick")
+              : pickedRight
+                ? t("rm.pickedRight", { letter: LETTERS[picked] ?? "" })
+                : t("rm.pickedWrong", { letter: LETTERS[picked] ?? "" })}
+          </p>
+        ) : null}
+        <div className="remote-private">
+          <p className="remote-private-head">
+            <Icon name="eye" size={16} />
+            {t("rm.private")}
+          </p>
+          <p>
+            <strong>{t("connect.r.answer")}: </strong>
+            <span data-testid="remote-answer">{answer}</span>
+          </p>
+          {open.notes ? (
+            <p>
+              <strong>{t("connect.r.notes")}: </strong>
+              {open.notes}
+            </p>
+          ) : null}
+        </div>
+        <TimerRow view={view} settings={settings} disabled={off || !isOperator} send={send} />
+        {revealed ? null : (
+          <Button
+            variant="ghost"
+            icon="back"
+            data-testid="remote-cancel"
+            disabled={off || !isOperator}
+            onClick={() => send({ type: "cancel_question" })}
+          >
+            {t("rm.backToBoard")}
+          </Button>
+        )}
+      </section>
+
+      {isOperator ? (
+        <div className="remote-bar" data-testid="remote-bar">
+          {revealed ? (
+            <div className="remote-verdict">
+              <Button
+                variant="success"
+                icon="check"
+                className="remote-primary"
+                data-testid="remote-correct"
+                disabled={off}
+                onClick={() => verdict(true)}
+              >
+                {t("question.correctPlus", { value })}
+              </Button>
+              <Button
+                variant="danger"
+                icon="x"
+                className="remote-primary"
+                data-testid="remote-wrong"
+                disabled={off}
+                onClick={() => verdict(false)}
+              >
+                {t("question.wrong")}
+              </Button>
+            </div>
+          ) : choice && armed !== null ? (
+            <Button
+              variant="primary"
+              icon="check"
+              className="remote-primary"
+              data-testid="remote-lock"
+              disabled={off}
+              onClick={primary}
+            >
+              {t("rm.lockIn", { letter: LETTERS[armed] ?? "" })}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              icon="eye"
+              className="remote-primary"
+              data-testid="remote-reveal"
+              disabled={off}
+              onClick={primary}
+            >
+              {t("connect.r.reveal")}
+            </Button>
+          )}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function TimerRow({
+  view,
+  settings,
+  disabled,
+  send,
+}: {
+  view: SessionView;
+  settings: Settings;
+  disabled: boolean;
+  send: (command: GameCommand) => void;
+}) {
+  const waiting =
+    !view.timerRunning && typeof view.timerStartsAt === "number" && view.timerDuration > 0;
+  const ticking =
+    waiting || Boolean(view.timerRunning && view.timerEndsAt && view.timerEndsAt > Date.now());
+  const now = useNow(ticking);
+  const seconds = settings.timerSeconds > 0 ? settings.timerSeconds : 30;
+  if (view.timerDuration === 0) {
+    return (
+      <Button
+        variant="ghost"
+        icon="timer"
+        data-testid="remote-timer-start"
+        disabled={disabled}
+        onClick={() => send({ type: "start_timer", seconds })}
+      >
+        {t("question.timerLabel", { timerSeconds: seconds })}
+      </Button>
+    );
+  }
+  const remaining = Math.max(
+    0,
+    Math.min(
+      view.timerRunning && view.timerEndsAt ? view.timerEndsAt - now : view.timerRemaining,
+      view.timerDuration * 1000,
+    ),
+  );
+  return (
+    <div className="remote-timer" data-testid="remote-timer">
+      <span className={`timer-chip tabular ${remaining <= 0 ? "is-finished" : ""}`.trim()}>
+        <Icon name="timer" size={16} />
+        {clock(remaining)}
+        {waiting ? (
+          <span>
+            {t("question.startIn", {
+              seconds: Math.max(1, Math.ceil(((view.timerStartsAt ?? now) - now) / 1000)),
+            })}
+          </span>
+        ) : null}
+      </span>
+      {view.timerRunning ? (
+        <IconButton
+          name="pause"
+          label={t("question.pauseTimer")}
+          disabled={disabled}
+          onClick={() => send({ type: "pause_timer" })}
+        />
+      ) : (
+        <IconButton
+          name="play"
+          label={t("question.resumeTimer")}
+          disabled={disabled || remaining <= 0}
+          onClick={() => send({ type: "resume_timer" })}
+        />
+      )}
+      <IconButton
+        name="refresh"
+        label={t("question.resetTimer")}
+        disabled={disabled}
+        onClick={() => send({ type: "reset_timer" })}
+      />
+    </div>
+  );
+}
+
+function VerdictStage({ view, isOperator, off, send }: StageProps) {
+  const v = view.verdict;
+  const returning = typeof v?.returnAt === "number";
+  const now = useNow(returning);
+  const left = returning && v?.returnAt ? Math.max(0, v.returnAt - now) : 0;
+  return (
+    <>
+      <section className="remote-card" data-testid="remote-verdict">
+        <h2 className="remote-q" data-stage-focus>
+          {v?.correct ? t("verdict.correct") : t("question.wrong")}
+        </h2>
+        {v ? (
+          <p>
+            {v.correct
+              ? t("rm.verdictRight", { name: v.teamName, points: v.awarded })
+              : t("rm.verdictWrong", { name: v.teamName })}
+          </p>
+        ) : null}
+        {returning ? (
+          <p className="hint" data-testid="remote-countdown">
+            {t("verdict.returnIn", { seconds: Math.max(1, Math.ceil(left / 1000)) })}
+          </p>
+        ) : null}
+      </section>
+      {isOperator ? (
+        <div className="remote-bar" data-testid="remote-bar">
+          <Button
+            variant="primary"
+            className="remote-primary"
+            data-testid="remote-continue"
+            disabled={off}
+            onClick={() => send({ type: "continue" })}
+          >
+            {t("connect.r.continue")}
+          </Button>
+          {returning ? (
+            <Button
+              variant="secondary"
+              className="remote-primary"
+              data-testid="remote-hold"
+              disabled={off}
+              onClick={() => send({ type: "hold_verdict" })}
+            >
+              {t("verdict.hold")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function ResultsStage({ view, onBoardMenu }: StageProps) {
+  const ranked = view.teams
+    .map((team, index) => ({ team, index }))
+    .toSorted((a, b) => b.team.score - a.team.score);
+  return (
+    <section className="remote-card" data-testid="remote-results">
+      <h2 className="remote-q" data-stage-focus>
+        {t("connect.r.resultsHint")}
+      </h2>
+      <ol className="remote-standings">
+        {ranked.map(({ team, index }) => (
+          <li key={index}>
+            <TeamDot colorIndex={team.colorIndex} />
+            <span className="rs-name">{team.name}</span>
+            <span className="rs-score tabular">{team.score}</span>
+          </li>
+        ))}
+      </ol>
+      <Button variant="ghost" icon="back" onClick={onBoardMenu}>
+        {t("team.back")}
+      </Button>
+    </section>
+  );
+}

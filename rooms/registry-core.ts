@@ -239,6 +239,11 @@ export class RegistryCore {
     return this.hit(`recover:${limitKey(sub)}`, 5, 3_600_000);
   }
 
+  /** Same-account second operator: a device credential per call, 20 per hour per account. */
+  selfOperatorGate(sub: string): Gate {
+    return this.hit(`selfop:${limitKey(sub)}`, 20, 3_600_000);
+  }
+
   pairingGate(ip: string): Gate {
     return this.hit(`pair:${limitKey(ip)}`, 10, 60_000);
   }

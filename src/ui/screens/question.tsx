@@ -13,6 +13,7 @@ import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { t } from "../../i18n";
 import { useStageFocus } from "../motion";
+import { deviceEntryLabel } from "../device-entry";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
 
@@ -375,9 +376,10 @@ export function Question({
             />
             <IconButton
               name="monitor"
-              label={t("ui.projector")}
+              label={deviceEntryLabel()}
               onClick={(event) => {
-                event.currentTarget.blur();
+                // The Devices sheet returns focus here on close; only the bare projector toggle blurs.
+                if (!__MQ_CONNECTED__) event.currentTarget.blur();
                 onOpenViewer();
               }}
             />

@@ -17,6 +17,7 @@ const METHODS = new Set([
   "createRoomGate",
   "pairingGate",
   "recoveryGate",
+  "selfOperatorGate",
   "addOwner",
   "owned",
 ]);

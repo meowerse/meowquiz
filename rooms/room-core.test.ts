@@ -41,6 +41,14 @@ function coHost(h: Harness): { deviceId: string; token: string } {
   return redeemed;
 }
 
+/** A fresh room created with `seed` (and the default two teams). */
+function createSeeded(seed: unknown) {
+  const core = new RoomCore(
+    testEnv(new Database(":memory:"), { now: 1_000_000 }, new FakePresence()),
+  );
+  return core.createRoom(JSON.stringify({ quiz: markedQuiz(), teams: ["A", "B"], seed }), "s");
+}
+
 describe("scenario 1 happy path", () => {
   test("create, select, reveal, award, continue: revision 0 to 4", () => {
     const h = createHarness();
@@ -216,6 +224,41 @@ describe("operator epoch (scenarios 6, 7, 9, 15, 26, 27)", () => {
     );
     expect(take.t).toBe("ack");
     expect(position(h)).toEqual({ rev: 0, epoch: 3 });
+  });
+
+  test("26c: same-account second operator: nothing is revoked, other accounts are refused, quota applies", () => {
+    const h = createHarness();
+    expect(h.core.addOwnerDevice("someone-else")).toEqual({ ok: false, code: "FORBIDDEN" });
+    const before = position(h);
+    const second = h.core.addOwnerDevice("owner-sub");
+    if (!second.ok) throw new Error(second.code);
+    expect(second.revoked).toEqual([]);
+    expect(second.operatorChanged).toBe(false);
+    expect(h.core.authenticate(h.owner.token)).toMatchObject({ role: "owner" });
+    expect(h.core.authenticate(second.token)).toMatchObject({ role: "owner" });
+    // the seat is untouched: the first device still operates, the second only observes until it takes over
+    expect(position(h)).toEqual(before);
+    expect(first(sendFrame(h.core, h.owner.deviceId, cmdFrame(0, 1, SELECT))).t).toBe("ack");
+    expect(first(sendFrame(h.core, second.deviceId, cmdFrame(1, 1, REVEAL)))).toMatchObject({
+      code: "STALE_EPOCH",
+    });
+    // quota: owner + owner + 2 co-hosts fill the privileged cap, the next add is refused
+    coHost(h);
+    coHost(h);
+    expect(h.core.addOwnerDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_FULL" });
+    // an audience view is unchanged by any of this: no answer or note ever appears in it
+    expect(h.core.viewerState()).not.toContain("ANS_");
+    expect(h.core.viewerState()).not.toContain("NOTE_");
+  });
+
+  test("26d: a closed room adds no operator", () => {
+    const h = createHarness();
+    sendFrame(h.core, h.owner.deviceId, {
+      t: "admin",
+      id: crypto.randomUUID(),
+      a: { type: "close" },
+    });
+    expect(h.core.addOwnerDevice("owner-sub")).toEqual({ ok: false, code: "ROOM_CLOSED" });
   });
 
   test("26b: owner + 3 co-hosts, owner phone lost: recovery still succeeds (slot freed)", () => {
@@ -472,6 +515,67 @@ describe("credentials and caps (scenario 19, room side)", () => {
     expect(h.core.authenticate(h.owner.token)).not.toBeNull();
   });
 
+  test("disconnecting a display that never attached or is already gone succeeds, every time", () => {
+    const h = createHarness();
+    const admin = (a: unknown): unknown =>
+      first(sendFrame(h.core, h.owner.deviceId, { t: "admin", id: crypto.randomUUID(), a }));
+    // no display at all: disconnect-all is a no-op ack
+    expect(admin({ type: "revoke_viewers" })).toMatchObject({ t: "ack" });
+    // a display that was paired but whose screen is off (no socket was ever open)
+    const v = viewer(h);
+    expect(h.presence.connected(v.deviceId)).toBe(false);
+    expect(admin({ type: "revoke", deviceId: v.deviceId })).toMatchObject({ t: "ack" });
+    // the same device again (a stale list on another phone): still an ack, not an error
+    expect(admin({ type: "revoke", deviceId: v.deviceId })).toMatchObject({ t: "ack" });
+    expect(admin({ type: "revoke", deviceId: crypto.randomUUID() })).toMatchObject({ t: "ack" });
+    viewer(h);
+    expect(admin({ type: "revoke_viewers" })).toMatchObject({ t: "ack" });
+    expect(admin({ type: "revoke_viewers" })).toMatchObject({ t: "ack" });
+    // the host cannot disconnect itself
+    expect(admin({ type: "revoke", deviceId: h.owner.deviceId })).toMatchObject({
+      code: "INVALID_TRANSITION",
+    });
+    // and the host's own state frame still validates afterwards
+    expect(() => h.core.privState(h.owner.deviceId)).not.toThrow();
+  });
+
+  test("seeded room: scores, answered tiles, turn and the open question carry over; nothing leaks", () => {
+    const h = createHarness(markedQuiz(), "owner-sub", {
+      seed: {
+        scores: [300, 100],
+        answered: ["0:0", "1:1", "9:9"],
+        currentTeamIndex: 1,
+        open: { themeIndex: 0, questionIndex: 2 },
+        reveal: false,
+        pickedOption: null,
+      },
+    });
+    const v = view(h.core);
+    expect((v["teams"] as { score: number }[]).map((t) => t.score)).toEqual([300, 100]);
+    expect(v["answered"]).toEqual(["0:0", "1:1"]); // the key outside the quiz is dropped
+    expect(v["currentTeamIndex"]).toBe(1);
+    expect(v["stage"]).toBe("question");
+    expect(v["reveal"]).toBe(false);
+    expect(JSON.stringify(v)).not.toContain("ANS_");
+    expect(h.core.viewerState()).not.toContain("NOTE_");
+  });
+
+  test("seeded room: a bad seed is refused, never half applied", () => {
+    const ok = {
+      scores: [0, 0],
+      answered: [],
+      currentTeamIndex: 0,
+      open: null,
+      reveal: false,
+      pickedOption: null,
+    };
+    expect(createSeeded(ok).ok).toBe(true);
+    expect(createSeeded({ ...ok, scores: [0] })).toEqual({ ok: false, code: "BAD_MESSAGE" });
+    expect(createSeeded({ ...ok, scores: [0, Number.POSITIVE_INFINITY] }).ok).toBe(false);
+    expect(createSeeded({ ...ok, extra: 1 }).ok).toBe(false);
+    expect(createSeeded({ ...ok, currentTeamIndex: 7 }).ok).toBe(false);
+  });
+
   test("permissions: co-host cannot mint privileged codes, close, or revoke a co-host", () => {
     const h = createHarness();
     const co = coHost(h);
@@ -582,7 +686,7 @@ describe("limits (scenario 23)", () => {
     const withImage = markedQuiz();
     const firstQuestion = withImage.themes[0]?.questions[0];
     if (firstQuestion) firstQuestion.text = "look [[img:cat.webp]]";
-    expect(create({ quiz: withImage, teams: ["a", "b"] })).toEqual({
+    expect(createSeeded({ quiz: withImage, teams: ["a", "b"] })).toEqual({
       ok: false,
       code: "QUIZ_HAS_MEDIA",
     });
@@ -590,14 +694,17 @@ describe("limits (scenario 23)", () => {
     const noteImage = markedQuiz();
     const q = noteImage.themes[0]?.questions[0];
     if (q) q.notes = "[[img:x.png]]";
-    expect(create({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_HAS_MEDIA" });
+    expect(createSeeded({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_HAS_MEDIA" });
 
     const broken = markedQuiz();
     const target = broken.themes[0]?.questions[1];
     if (target?.type === "choice") target.correct = 9;
-    expect(create({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
-    expect(create({ quiz: { schema: 2, extra: 1 } })).toEqual({ ok: false, code: "QUIZ_INVALID" });
-    expect(create({ quiz: markedQuiz(), teams: ["a"], surplus: true })).toEqual({
+    expect(createSeeded({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
+    expect(createSeeded({ quiz: { schema: 2, extra: 1 } })).toEqual({
+      ok: false,
+      code: "QUIZ_INVALID",
+    });
+    expect(createSeeded({ quiz: markedQuiz(), teams: ["a"], surplus: true })).toEqual({
       ok: false,
       code: "BAD_MESSAGE",
     });

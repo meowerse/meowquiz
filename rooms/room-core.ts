@@ -261,7 +261,23 @@ export class RoomCore {
 
     const now = this.env.now();
     const appearance = parsed.data.appearance ?? DEFAULT_APPEARANCE;
-    const session = GameSession.create(quiz, parsed.data.teams, newId());
+    let session = GameSession.create(quiz, parsed.data.teams, newId());
+    const seed = parsed.data.seed;
+    if (seed) {
+      if (seed.scores.length !== session.teams.length) return fail("BAD_MESSAGE");
+      const state = session.toState(now);
+      const seeded = GameSession.fromState({
+        ...state,
+        teams: state.teams.map((team, index) => ({ ...team, score: seed.scores[index] ?? 0 })),
+        answered: seed.answered,
+        currentTeamIndex: seed.currentTeamIndex,
+        open: seed.open,
+        reveal: seed.reveal,
+        pickedOption: seed.pickedOption,
+      });
+      if (!seeded) return fail("BAD_MESSAGE");
+      session = seeded;
+    }
     const quizText = serializeQuizText(quiz);
     const token = newToken();
     const deviceId = newId();
@@ -389,6 +405,7 @@ export class RoomCore {
    */
   createOwnerDevice(
     sub: string,
+    revokeOthers = true,
   ): Result<{ deviceId: string; token: string; revoked: string[]; operatorChanged: boolean }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     const room = this.room();
@@ -398,19 +415,38 @@ export class RoomCore {
       this.sql,
       "SELECT device_id FROM devices WHERE role='owner' AND revoked_at IS NULL",
     ).map((d) => d.device_id);
-    if (this.count("privileged") - owners.length >= LIMITS.privileged) return fail("ROOM_FULL");
+    // Recovery frees the revoked owners' slots; adding a device (same account, nothing revoked)
+    // is a plain extra privileged device and counts against the cap.
+    const taken = revokeOthers
+      ? this.count("privileged") - owners.length
+      : this.count("privileged");
+    if (taken >= LIMITS.privileged) return fail("ROOM_FULL");
     const now = this.env.now();
     const active = this.gameRow().active_device;
-    const wasActive = active !== null && owners.includes(active);
+    const revoked = revokeOthers ? owners : [];
+    const wasActive = active !== null && revoked.includes(active);
     const device = this.env.tx(() => {
-      this.sql.exec(
-        "UPDATE devices SET revoked_at=? WHERE role='owner' AND revoked_at IS NULL",
-        now,
-      );
+      if (revokeOthers) {
+        this.sql.exec(
+          "UPDATE devices SET revoked_at=? WHERE role='owner' AND revoked_at IS NULL",
+          now,
+        );
+      }
       if (wasActive) this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
       return this.newDevice("owner", sub);
     });
-    return { ok: true, ...device, revoked: owners, operatorChanged: wasActive };
+    return { ok: true, ...device, revoked, operatorChanged: wasActive };
+  }
+
+  /**
+   * Same-account second operator: the account that owns the room adds another owner-role device
+   * without revoking any (recovery stays the revoking flow). The caller proved the account with a
+   * valid access token at the Worker; a different account is FORBIDDEN.
+   */
+  addOwnerDevice(
+    sub: string,
+  ): Result<{ deviceId: string; token: string; revoked: string[]; operatorChanged: boolean }> {
+    return this.createOwnerDevice(sub, false);
   }
 
   /**
@@ -843,8 +879,12 @@ export class RoomCore {
       }
       case "revoke": {
         const target = this.device(action.deviceId);
-        if (!target || target.revoked_at !== null || target.device_id === dev.device_id) {
-          return no("INVALID_TRANSITION");
+        if (target?.device_id === dev.device_id) return no("INVALID_TRANSITION");
+        // Disconnecting something that is already gone is the state the host asked for: ack, no-op
+        // (a stale list on a second phone must not turn into an error).
+        if (!target || target.revoked_at !== null) {
+          log(row.revision);
+          return done();
         }
         if (!(isOwner || (isActiveCoHost && target.role === "viewer"))) return no("FORBIDDEN");
         const wasActive = row.active_device === target.device_id;

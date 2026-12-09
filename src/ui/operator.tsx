@@ -41,6 +41,7 @@ import { Results } from "./screens/results";
 import { TeamSetup } from "./screens/team-setup";
 import { VerdictView } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
+import { DevicesSheet } from "./devices-sheet";
 import { ServicesProvider } from "./services-context";
 import { getLanguage, setLanguagePref, t } from "../i18n";
 import { useLanguage } from "../i18n/react";
@@ -85,10 +86,20 @@ function messageOf(error: unknown): string {
 type NoticeState = { message: string; tone: "info" | "success" | "danger" } | null;
 
 /** Only the tab holding the host lock may host, publish or persist. */
-export function OperatorApp({ storage }: { storage: StorageAdapter }) {
+export function OperatorApp({
+  storage,
+  onRemote,
+  startAt,
+}: {
+  storage: StorageAdapter;
+  /** Connected builds: navigate to the /remote control page. */
+  onRemote: () => void;
+  /** Land on the "go online" page (from /remote's empty state). */
+  startAt?: "connect" | undefined;
+}) {
   useLanguage();
   const lock = useHostLock();
-  if (lock === "held") return <HostApp storage={storage} />;
+  if (lock === "held") return <HostApp storage={storage} onRemote={onRemote} startAt={startAt} />;
   if (lock === "pending") return null;
   return (
     <main className="app app-loading" data-testid="host-other-tab">
@@ -99,7 +110,15 @@ export function OperatorApp({ storage }: { storage: StorageAdapter }) {
   );
 }
 
-function HostApp({ storage }: { storage: StorageAdapter }) {
+function HostApp({
+  storage,
+  onRemote,
+  startAt,
+}: {
+  storage: StorageAdapter;
+  onRemote: () => void;
+  startAt: "connect" | undefined;
+}) {
   // A bfcache-restored page keeps the lock but its HostLink is dead.
   useEffect(() => {
     const onShow = (event: PageTransitionEvent): void => {
@@ -119,6 +138,8 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
     quiz: Quiz | null;
     intent: SignInIntent | "failed" | null;
   }>({ quiz: null, intent: null });
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [sheetQuiz, setSheetQuiz] = useState<Quiz | null>(null);
   const [pendingQuiz, setPendingQuiz] = useState<Quiz | null>(null);
   const [session, setSession] = useState<GameSession | null>(null);
   const [savedSession, setSavedSession] = useState<GameSession | null>(null);
@@ -592,6 +613,8 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
       });
   };
   openProjectorRef.current = openProjector;
+  // Connected builds: one entry for every screen and phone; offline builds keep the bare projector.
+  const devicesEntry = __MQ_CONNECTED__ ? (): void => setDevicesOpen(true) : openProjector;
 
   const openConnect = async (intent: SignInIntent | "failed" | null = null): Promise<void> => {
     const id = intent && intent !== "failed" ? (intent.quizId ?? selectedId) : selectedId;
@@ -608,6 +631,24 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
       if (outcome) await openConnect(outcome);
     });
   }, []);
+
+  // /remote -> "set up a game": land on the go-online page once the library is ready.
+  useEffect(() => {
+    if (__MQ_CONNECTED__ && startAt === "connect" && ready) void openConnect();
+  }, [ready]);
+
+  // The sheet offers a fresh online game from the selected quiz when no game is running.
+  useEffect(() => {
+    if (!__MQ_CONNECTED__ || !devicesOpen || session || !selectedId) return;
+    let live = true;
+    library.load(selectedId).then(
+      (quiz) => live && setSheetQuiz(quiz),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [devicesOpen, session, selectedId, library]);
 
   if (!ready) {
     return (
@@ -645,10 +686,11 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
         <Suspense fallback={null}>
           <ConnectScreen
             quiz={connect.quiz}
+            game={session ?? (savedSession && !savedSession.isFinished() ? savedSession : null)}
             teamCount={settings.teamCount}
-            verdictAutoReturn={settings.verdictAutoReturn}
             intent={connect.intent}
             onBack={() => setScreen("menu")}
+            onOnline={onRemote}
           />
         </Suspense>
       ) : screen === "teams" && pendingQuiz ? (
@@ -704,14 +746,14 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
                 { from: stageElement(), to: tileOf },
               );
             }}
-            onOpenViewer={openProjector}
+            onOpenViewer={devicesEntry}
           />
         ) : stage === "results" ? (
           <Results
             session={session}
             onRestart={restart}
             onMenu={toMenuAndClear}
-            onOpenViewer={openProjector}
+            onOpenViewer={devicesEntry}
             onScores={() => setScoresOpen(true)}
             presenter={presenter}
             onPresenter={togglePresenter}
@@ -754,7 +796,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
               bump();
             }}
             onMenu={toMenu}
-            onOpenViewer={openProjector}
+            onOpenViewer={devicesEntry}
             onSettings={() => setSettingsOpen(true)}
             onScores={() => setScoresOpen(true)}
             onFullscreen={() => {
@@ -773,7 +815,7 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
           onTeamCount={(count) => updateSettings({ ...settings, teamCount: count })}
           onStart={() => void startGame()}
           onEditor={() => setScreen("editor")}
-          onOpenViewer={openProjector}
+          onOpenViewer={devicesEntry}
           {...(__MQ_CONNECTED__ ? { onConnect: () => void openConnect() } : {})}
           viewerConnected={viewerConnected}
           resume={
@@ -832,6 +874,22 @@ function HostApp({ storage }: { storage: StorageAdapter }) {
                 },
               }
             : {})}
+        />
+      ) : null}
+
+      {__MQ_CONNECTED__ ? (
+        <DevicesSheet
+          open={devicesOpen}
+          onClose={() => setDevicesOpen(false)}
+          viewerConnected={viewerConnected}
+          onToggleProjector={openProjector}
+          quiz={session?.quiz ?? sheetQuiz}
+          game={session}
+          teamCount={settings.teamCount}
+          onOnline={() => {
+            setDevicesOpen(false);
+            onRemote();
+          }}
         />
       ) : null}
 

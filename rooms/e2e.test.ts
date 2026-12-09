@@ -436,6 +436,39 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
     await fresh.close();
   }, 60_000);
 
+  test("27: same-account second operator over HTTP: no code, nothing revoked, other accounts refused, rate limited", async () => {
+    const owner = await createRoom("kim");
+    const first = await Client.open(owner);
+    await snapshot(first);
+    const url = `/api/rooms/${owner.roomId}/operators/self`;
+    expect((await api(url, { method: "POST", body: {} })).status).toBe(401);
+    expect((await api(url, { sub: "mallory", method: "POST", body: {} })).status).toBe(403);
+    expect(
+      (
+        await api(url, {
+          sub: "kim",
+          method: "POST",
+          body: {},
+          headers: { authorization: "Bearer synthetic:" },
+        })
+      ).status,
+    ).toBe(401);
+    const added = await api(url, { sub: "kim", method: "POST", body: {} });
+    expect(added.status).toBe(200);
+    const second = await Client.open({ ...owner, ...(added.body as unknown as Device) });
+    const snap = await snapshot(second);
+    expect((snap["self"] as { role: string }).role).toBe("owner");
+    // the first device is still attached and still the operator
+    expect(snap["operator"]).toEqual({ deviceId: owner.deviceId });
+    // 20 per hour per account: this was call 1 (+1 refused-before-gate calls do not count)
+    let last = added;
+    for (let i = 0; i < 19; i += 1) last = await api(url, { sub: "kim", method: "POST", body: {} });
+    // owner + 4 devices hit the privileged cap long before 20 calls
+    expect([last.status, last.body["error"]]).toEqual([409, "ROOM_FULL"]);
+    await second.close();
+    await first.close();
+  }, 60_000);
+
   test("22: close deletes everything (tables, alarm); probes of unknown rooms answer 404 and write nothing", async () => {
     const owner = await createRoom("frank");
     const op = await Client.open(owner);

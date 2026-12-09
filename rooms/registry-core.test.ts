@@ -151,3 +151,14 @@ describe("owner recovery gate", () => {
     expect(reg.recoveryGate("alice").ok).toBe(true);
   });
 });
+
+describe("same-account operator gate", () => {
+  test("20 per hour per account, others unaffected", () => {
+    const { reg, clock } = registry();
+    for (let i = 0; i < 20; i += 1) expect(reg.selfOperatorGate("alice").ok).toBe(true);
+    expect(reg.selfOperatorGate("alice").ok).toBe(false);
+    expect(reg.selfOperatorGate("bob").ok).toBe(true);
+    clock.now += 3_600_001;
+    expect(reg.selfOperatorGate("alice").ok).toBe(true);
+  });
+});

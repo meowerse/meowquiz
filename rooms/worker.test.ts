@@ -26,6 +26,7 @@ const ROUTES: [string, string][] = [
   ["POST", "/api/rooms"],
   ["GET", "/api/rooms/mine"],
   ["POST", "/api/rooms/abc/devices"],
+  ["POST", "/api/rooms/abc/operators/self"],
   ["POST", "/api/join"],
   ["POST", "/api/join/privileged"],
   ["POST", "/api/pairings"],
@@ -72,6 +73,7 @@ describe("scenario 20: fail-closed identity", () => {
         ["POST", "/api/join/privileged"],
         ["POST", "/api/pairings/claim"],
         ["POST", "/api/rooms/abc/devices"],
+        ["POST", "/api/rooms/abc/operators/self"],
         ["GET", "/api/rooms/mine"],
       ] as const) {
         const response = await app.request(

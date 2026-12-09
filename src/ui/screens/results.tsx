@@ -2,6 +2,7 @@ import type { GameSession } from "../../core/session";
 import { Button, Eyebrow, PresenterButton } from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
+import { deviceEntryLabel } from "../device-entry";
 
 function standings(session: GameSession): { team: GameSession["teams"][number]; rank: number }[] {
   let previousScore: number | null = null;
@@ -51,7 +52,7 @@ export function Results({
               {t("board.editScores")}
             </Button>
             <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
-              {t("ui.projector")}
+              {deviceEntryLabel()}
             </Button>
             <PresenterButton active={false} onToggle={onPresenter} />
           </div>

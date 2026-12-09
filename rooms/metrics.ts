@@ -11,6 +11,7 @@ export type MetricName =
   | "rate_limited"
   | "origin_denied"
   | "owner_recovery"
+  | "operator_self"
   | "auth_unavailable"
   | "cleanup_sockets";
 

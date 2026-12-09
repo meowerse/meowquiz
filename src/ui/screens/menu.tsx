@@ -32,6 +32,7 @@ import {
 import { BrandMark } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
+import { deviceEntryLabel } from "../device-entry";
 import { t, tn, type LanguagePref, type MsgKey } from "../../i18n";
 
 /** One calm line on whether the browser may evict this site's data (web only). */
@@ -963,7 +964,6 @@ export function Menu({
   onStart,
   onEditor,
   onOpenViewer,
-  onConnect,
   viewerConnected,
   resume,
   onResume,
@@ -980,7 +980,6 @@ export function Menu({
   onStart: () => void;
   onEditor: () => void;
   onOpenViewer: () => void;
-  onConnect?: () => void;
   viewerConnected: boolean;
   resume: { title: string; answered: number; total: number } | null;
   onResume: () => void;
@@ -1012,17 +1011,7 @@ export function Menu({
             </span>
           ) : null}
           <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />
-          <IconButton name="monitor" label={t("ui.projector")} onClick={onOpenViewer} />
-          {onConnect ? (
-            <button
-              type="button"
-              className="button button-ghost"
-              data-testid="connect-open"
-              onClick={onConnect}
-            >
-              {t("connect.open")}
-            </button>
-          ) : null}
+          <IconButton name="monitor" label={deviceEntryLabel()} onClick={onOpenViewer} />
           <IconButton name="settings" label={t("ui.settings")} onClick={onSettings} />
         </div>
       </header>
