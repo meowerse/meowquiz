@@ -77,6 +77,8 @@ export default function LibraryShell({
   const [panel, setPanel] = useState(false);
   const [signOut, setSignOut] = useState(false);
   const [booted, setBooted] = useState(false);
+  // Bumped when the panel changed a library behind the host's back (import): remounts the host list.
+  const [listRev, setListRev] = useState(0);
 
   // Boot: finish a queued logout first, then resolve who we are.
   useEffect(() => {
@@ -155,6 +157,19 @@ export default function LibraryShell({
     };
   }, [identity, space, storage]);
 
+  // Booted offline from the cached account: once a sync succeeds the cookie is proven, so show signed in.
+  useEffect(() => {
+    if (!identity || identity.signedIn || status.status !== "idle") return undefined;
+    let alive = true;
+    void fetchSession().then((session) => {
+      if (alive && session.state === "in" && session.sub === identity.sub)
+        setIdentity({ ...identity, signedIn: true });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [identity, status.status]);
+
   const viewCloud = Boolean(identity && device?.active === identity.k);
   const switchTo = useCallback(
     async (next: "device" | "cloud") => {
@@ -186,7 +201,7 @@ export default function LibraryShell({
       {notice ? (
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
-      <Fragment key={cloud ? `cloud:${identity?.k}` : "device"}>
+      <Fragment key={`${cloud ? `cloud:${identity?.k}` : "device"}:${listRev}`}>
         {renderHost({ storage: hostStorage, cloud, bar })}
       </Fragment>
       <LibraryPanel
@@ -200,7 +215,7 @@ export default function LibraryShell({
           setPanel(false);
           setSignOut(true);
         }}
-        onChanged={() => setDevice((d) => (d ? { ...d } : d))}
+        onChanged={() => setListRev((r) => r + 1)}
         notify={setNotice}
       />
       {identity && engine && space ? (

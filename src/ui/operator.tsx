@@ -185,6 +185,12 @@ function HostApp({ storage, cloud, bar }: HostProps) {
     void refreshQuizzes();
   }, [language, ready, refreshQuizzes]);
 
+  // A finished background sync may have pulled, removed or conflict-copied quizzes: re-list.
+  const syncedAt = cloud ? `${cloud.status}:${cloud.pending}` : "";
+  useEffect(() => {
+    if (ready && syncedAt.startsWith("idle")) void refreshQuizzes();
+  }, [ready, syncedAt, refreshQuizzes]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -197,7 +203,8 @@ function HostApp({ storage, cloud, bar }: HostProps) {
         const workspace = await loadWorkspace(storage);
         if (!active) return;
         setLanguagePref(workspace.settings.language);
-        const list = await library.ensureDemo();
+        // A cloud space is never seeded: every device would mint its own demo uid and sync a duplicate.
+        const list = cloud ? await library.list() : await library.ensureDemo();
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);

@@ -22,7 +22,8 @@
     "smoke:staging": "bun tools/smoke-staging.ts",
     "build:staging": "bun tools/build-staging.ts",
     "deploy:staging": "bash scripts/deploy-staging.sh",
-    "e2e:connected": "bun run build:connected && playwright test -c playwright.connected.config.ts"
+    "e2e:connected": "bun run build:connected && playwright test -c playwright.connected.config.ts",
+    "library:e2e": "bun tools/build-library.ts && playwright test -c playwright.library.config.ts"
   },
   "dependencies": {
     "fflate": "0.8.3",

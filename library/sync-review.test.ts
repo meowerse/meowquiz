@@ -109,12 +109,12 @@ describe("I-1: the editor draft comes from the engine's read (C1)", () => {
   });
 });
 
-describe("I-2: R1 holds on the full-scan and no-link paths, images included", () => {
-  /** Rolls the tombstone floor up so the next pull is a reset with the SAME gen. */
-  const forceFullScan = (server: ReturnType<typeof makeLibrary>): void => {
-    server.db.exec("UPDATE accounts SET tomb_floor_seq = seq");
-  };
+/** Rolls the tombstone floor up so the next pull is a reset with the SAME gen. */
+const forceFullScan = (server: ReturnType<typeof makeLibrary>): void => {
+  server.db.exec("UPDATE accounts SET tomb_floor_seq = seq");
+};
 
+describe("I-2: R1 holds on the full-scan and no-link paths, images included", () => {
   test("full scan: an open clean uid with a newer remote is deferred, not downloaded", async () => {
     const server = makeLibrary();
     const a = device(server);
