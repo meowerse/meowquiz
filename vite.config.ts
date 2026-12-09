@@ -21,7 +21,9 @@ export default defineConfig({
         main: resolve(root, "index.html"),
         viewer: resolve(root, "viewer.html"),
         // /remote: the connected host's control page, the same app bundle. Not emitted when off.
-        ...(process.env["VITE_MQ_CONNECTED"] === "1" ? { remote: resolve(root, "remote.html") } : {}),
+        ...(process.env["VITE_MQ_CONNECTED"] === "1"
+          ? { remote: resolve(root, "remote.html") }
+          : {}),
       },
     },
   },

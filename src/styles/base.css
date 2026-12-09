@@ -4335,6 +4335,12 @@ button.rs-pick {
   gap: var(--space-sm);
 }
 
+.rp-code .display-code,
+.rp-group .display-code {
+  font-size: clamp(24px, 6vw, 32px);
+  letter-spacing: 0.08em;
+}
+
 .rp-code-form {
   display: grid;
   gap: var(--space-sm);

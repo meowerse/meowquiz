@@ -1,0 +1,67 @@
+# Connected host UX: `/remote`, the Devices sheet and going online
+
+Connected builds only (`VITE_MQ_CONNECTED=1`). A normal build emits no `remote.html`, no
+`/remote` route and no Devices sheet; `tools/check-no-synthetic.ts --target production` proves it.
+
+## URLs
+
+| URL       | What                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------- |
+| `/`       | The app. Menu and in-game top bar have one **Devices** button (the old projector button). |
+| `/remote` | The live control page for the room this device belongs to. Reload-safe, deep-linkable.    |
+| `/viewer` | The audience display (local projector, or a connected display with a code).               |
+
+`remote.html` is a byte copy of `index.html`: the same bundle boots, and `App.tsx` routes on
+`location.pathname` with the History API (no hashes). Sign-in tokens live in memory only, so
+navigating inside the same page (setup -> `/remote`) keeps the account, which a second HTML
+bundle would lose. Static assets use `html_handling: drop-trailing-slash`, so `/remote` serves
+`remote.html`; `tools/gen-sw.ts` maps the navigation to the precached file.
+
+## Control surface (`src/ui/screens/remote.tsx`)
+
+One column, one primary action per stage in a sticky bottom bar:
+
+| Stage            | Main area                                       | Primary action (bar)                                |
+| ---------------- | ----------------------------------------------- | --------------------------------------------------- |
+| not the operator | read-only game                                  | Take control                                        |
+| board            | team strip (tap a team to pass the turn), tiles | none: tap a tile                                    |
+| question, choice | text, options, private answer card, timer       | Reveal answer, or Lock in B once an option is armed |
+| question, text   | text, private answer card, timer                | Reveal answer                                       |
+| revealed         | picked option marked, correct option marked     | Correct +N / Wrong (icon + word, not colour only)   |
+| verdict          | result, countdown when auto-return is on        | Continue (+ Stay here while the countdown runs)     |
+| results          | standings                                       | none                                                |
+
+Option selection mirrors the local operator: `pick_option` records the team's choice **and**
+reveals in one command (`GameSession.pickOption`), allowed only before the reveal, once. A
+phone tap arms an option, the bar confirms it (a stray touch must not reveal the answer to the
+room). Keys as on the laptop: digit arms, Enter/Space confirms, 1/2 judge, Escape closes the question.
+
+The picked and the correct option are marked only after the reveal. `pickedOption` and
+`correctOption` were already in the viewer-safe projections, so no protocol change was needed;
+`rooms/leak.test.ts` still walks `pick_option`.
+
+Secondary actions (Undo, Finish game, displays, operators, code, End session, Forget) live in
+`RoomPanel`: the right rail on a desktop (>= 900 px), the **Room** sheet on a phone. It is mounted
+in exactly one of the two. Destructive ones ask first.
+
+## Going online from a running game
+
+Devices sheet -> sign in -> **Continue online**: `POST /api/rooms` now takes an optional `seed`
+(`seedSchema` in `rooms/protocol.ts`: scores, answered tiles, current team, open question,
+reveal, pick). The room rebuilds the session through `GameSession.fromState`, which drops
+anything invalid; timers and undo history are not carried. After that the room is the only
+authority and the game continues on `/remote`; the local saved session is left untouched.
+
+## Same account, second operator
+
+`POST /api/rooms/:id/operators/self` (access token, no fresh sign-in, no code): the account that
+owns the room gets one more `owner`-role device. Nothing is revoked (owner recovery,
+`POST /api/rooms/:id/devices`, stays the revoking flow). Another account is 403, a closed room is 404,
+the privileged-device cap applies (`ROOM_FULL`), and it is rate limited to 20 per hour per account.
+The phone lists the account's games from `GET /api/rooms/mine`, one tap joins.
+
+## Not done / follow-ups
+
+- The in-game sheet cannot list remote displays and operators of a room while the game is still
+  local: that list (with disconnect, add display, add operator) is on `/remote` after "Continue online".
+- A room created from a game cannot be taken back into the local game.

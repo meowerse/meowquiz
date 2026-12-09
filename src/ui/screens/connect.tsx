@@ -154,27 +154,31 @@ export function OnlinePanel({
             <h3 className="section-title">{t("dev.mine.title")}</h3>
             <p className="hint">{t("dev.mine.body")}</p>
             <ul className="rp-list" data-testid="connect-mine">
-              {owned.map((roomId, index) => (
-                <li key={roomId}>
-                  <span className="rp-name">{t("dev.mine.item", { n: index + 1 })}</span>
-                  <Button
-                    variant="secondary"
-                    data-testid="connect-mine-join"
-                    disabled={busy}
-                    onClick={() => void guard(async () => adopt(await joinOwnRoom(auth, roomId)))}
-                  >
-                    {t("dev.mine.join")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    data-testid="connect-recover"
-                    disabled={busy}
-                    onClick={() => signIn(true, { after: "recover", roomId })}
-                  >
-                    {t("dev.mine.recover")}
-                  </Button>
-                </li>
-              ))}
+              {/* newest first, and only a handful: the list has no titles to tell old games apart */}
+              {owned
+                .toReversed()
+                .slice(0, 5)
+                .map((roomId, index) => (
+                  <li key={roomId}>
+                    <span className="rp-name">{t("dev.mine.item", { n: index + 1 })}</span>
+                    <Button
+                      variant="secondary"
+                      data-testid="connect-mine-join"
+                      disabled={busy}
+                      onClick={() => void guard(async () => adopt(await joinOwnRoom(auth, roomId)))}
+                    >
+                      {t("dev.mine.join")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      data-testid="connect-recover"
+                      disabled={busy}
+                      onClick={() => signIn(true, { after: "recover", roomId })}
+                    >
+                      {t("dev.mine.recover")}
+                    </Button>
+                  </li>
+                ))}
             </ul>
           </Card>
         ) : null}

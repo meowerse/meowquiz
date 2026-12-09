@@ -312,9 +312,15 @@ function RemoteRoom({
           const what = ask;
           setAsk(null);
           if (what === "forget") return onGone();
-          if (what === "end") session.admin({ type: "close" });
-          else if (what === "revokeAll") session.admin({ type: "revoke_viewers" });
-          else if (what === "finish") session.command({ type: "finish_early" });
+          setNote("");
+          const sent =
+            what === "end"
+              ? session.admin({ type: "close" })
+              : what === "revokeAll"
+                ? session.admin({ type: "revoke_viewers" })
+                : session.command({ type: "finish_early" });
+          // Never a silent no-op: the socket may be reconnecting, or another action is in flight.
+          if (!sent && session.get().link !== "live") setNote(t("connect.r.err.offline"));
         }}
       />
     </main>
@@ -356,6 +362,9 @@ function Scores({
             <span className="rs-name">{team.name}</span>
             <span className="rs-score tabular">{team.score}</span>
             {current ? <span className="visually-hidden">{t("rm.turnNow")}</span> : null}
+            {interactive ? (
+              <span className="visually-hidden">{t("board.passTurn", { name: team.name })}</span>
+            ) : null}
           </>
         );
         return (
@@ -365,7 +374,6 @@ function Scores({
                 type="button"
                 className="rs-pick"
                 aria-pressed={current}
-                aria-label={t("board.passTurn", { name: team.name })}
                 onClick={() => onTurn(index)}
               >
                 {body}

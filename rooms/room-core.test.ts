@@ -686,7 +686,7 @@ describe("limits (scenario 23)", () => {
     const withImage = markedQuiz();
     const firstQuestion = withImage.themes[0]?.questions[0];
     if (firstQuestion) firstQuestion.text = "look [[img:cat.webp]]";
-    expect(createSeeded({ quiz: withImage, teams: ["a", "b"] })).toEqual({
+    expect(create({ quiz: withImage, teams: ["a", "b"] })).toEqual({
       ok: false,
       code: "QUIZ_HAS_MEDIA",
     });
@@ -694,17 +694,17 @@ describe("limits (scenario 23)", () => {
     const noteImage = markedQuiz();
     const q = noteImage.themes[0]?.questions[0];
     if (q) q.notes = "[[img:x.png]]";
-    expect(createSeeded({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_HAS_MEDIA" });
+    expect(create({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_HAS_MEDIA" });
 
     const broken = markedQuiz();
     const target = broken.themes[0]?.questions[1];
     if (target?.type === "choice") target.correct = 9;
-    expect(createSeeded({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
-    expect(createSeeded({ quiz: { schema: 2, extra: 1 } })).toEqual({
+    expect(create({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
+    expect(create({ quiz: { schema: 2, extra: 1 } })).toEqual({
       ok: false,
       code: "QUIZ_INVALID",
     });
-    expect(createSeeded({ quiz: markedQuiz(), teams: ["a"], surplus: true })).toEqual({
+    expect(create({ quiz: markedQuiz(), teams: ["a"], surplus: true })).toEqual({
       ok: false,
       code: "BAD_MESSAGE",
     });

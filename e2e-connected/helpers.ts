@@ -53,27 +53,62 @@ export async function signedInAs(context: BrowserContext, sub: string): Promise<
   }, sub);
 }
 
+/** The in-game / menu entry for every screen and phone (the old projector button). */
+export async function openDevices(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Устройства" }).click();
+  await expect(page.getByTestId("devices-sheet")).toBeVisible();
+}
+
+/** The menu with the Devices sheet open and the online panel ready. */
 export async function openConnect(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page.getByTestId("start-game")).toBeEnabled();
-  await page.getByTestId("connect-open").click();
-  await expect(page.getByTestId("connect-screen")).toBeVisible();
+  await openDevices(page);
+  await expect(page.getByTestId("online-panel")).toBeVisible();
 }
 
-/** Signs in, uploads the selected demo quiz and waits for a live connection. */
+/** Signs in, starts a fresh online game with the selected demo quiz and lands on /remote, live. */
 export async function createRoom(page: Page): Promise<void> {
   await openConnect(page);
   await page.getByTestId("connect-signin").click();
   await page.getByTestId("connect-upload").click();
+  await page.waitForURL("**/remote");
   await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
+}
+
+/** The room controls live in the desktop rail or, on a phone, in the Room sheet: open whichever applies. */
+export async function openRoomPanel(page: Page): Promise<void> {
+  if (await page.getByTestId("room-panel").isVisible()) return;
+  await page.getByTestId("remote-room-open").click();
+  await expect(page.getByTestId("room-panel")).toBeVisible();
+}
+
+/** Closes the phone's sheet (a no-op on a desktop, where the panel is a rail). */
+export async function closeRoomPanel(page: Page): Promise<void> {
+  if (await page.getByTestId("room-sheet").isVisible()) {
+    await page.getByTestId("sheet-close").click();
+    await expect(page.getByTestId("room-sheet")).toBeHidden();
+  }
+}
+
+/** Runs `work` with the room controls open, then puts the page back as it was. */
+export async function inRoomPanel<T>(page: Page, work: () => Promise<T>): Promise<T> {
+  await openRoomPanel(page);
+  try {
+    return await work();
+  } finally {
+    await closeRoomPanel(page);
+  }
 }
 
 /** Mints a viewer code on the phone and returns it. */
 export async function mintViewerCode(page: Page): Promise<string> {
-  await page.getByTestId("connect-mint-viewer").click();
-  const code = page.getByTestId("connect-code");
-  await expect(code).toHaveText(/^[2-9A-HJ-NP-Z]{8}$/);
-  return (await code.textContent()) ?? "";
+  return inRoomPanel(page, async () => {
+    await page.getByTestId("connect-mint-viewer").click();
+    const code = page.getByTestId("connect-code");
+    await expect(code).toHaveText(/^[2-9A-HJ-NP-Z]{8}$/);
+    return (await code.textContent()) ?? "";
+  });
 }
 
 export async function joinDisplay(page: Page, code: string): Promise<void> {
