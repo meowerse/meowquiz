@@ -88,8 +88,15 @@ class Retry extends Error {
 /** Gen changed under us: run a full reset pull before any further push. */
 class NeedReset extends Error {}
 
+export interface Unsynced {
+  uid: string;
+  kind: "dirty" | "new" | "delete" | "detached" | "invalid";
+}
+
 export interface EditorHandle {
   readonly uid: string;
+  /** The file text read INSIDE the engine queue at registration: the editor builds its draft from it (C1). */
+  readonly text: string | null;
   openHash: string | null;
   release(): Promise<void>;
 }
@@ -210,10 +217,12 @@ export class SyncEngine {
     }).then(() => this.syncNow());
   }
 
-  stop(): void {
+  /** Stops scheduling and resolves once the in-flight task has finished (nothing may write after a space is removed). */
+  stop(): Promise<void> {
     this.stopped = true;
     if (this.timer !== null) this.o.scheduler.clearTimeout(this.timer);
     this.timer = null;
+    return this.queue.then(() => undefined);
   }
 
   /** Debounced push after a local save (5 s). */
@@ -230,7 +239,7 @@ export class SyncEngine {
   /** Pull, push, then pull again if anything was pushed. Never throws: failures set the status. */
   syncNow(): Promise<void> {
     return this.run(async () => {
-      if (this.status === "gone") return;
+      if (this.status === "gone" || this.stopped) return;
       this.setStatus("syncing");
       try {
         await this.syncRound();
@@ -278,28 +287,47 @@ export class SyncEngine {
   }
 
   /** dirty + new + pending deletes: what sign-out must warn about. */
-  unsynced(): Promise<{ uid: string; kind: "dirty" | "new" | "delete" }[]> {
+  unsynced(): Promise<Unsynced[]> {
     return this.run(() => this.unsyncedNow());
   }
 
-  private async unsyncedNow(): Promise<{ uid: string; kind: "dirty" | "new" | "delete" }[]> {
-    const out: { uid: string; kind: "dirty" | "new" | "delete" }[] = [];
-    const files = new Set(await this.uids());
-    for (const uid of files) {
-      if (this.state.detached[uid] !== undefined) continue;
-      const entry = this.state.entries[uid];
+  /**
+   * Everything sign-out must not drop silently. `detached` files (unlinked after a reset or a
+   * deleted remote) and `invalid` ones (corrupt, or not a uid file: the engine never pushes them)
+   * count too: they exist only in this cache.
+   */
+  private async unsyncedNow(): Promise<Unsynced[]> {
+    const out: Unsynced[] = [];
+    const names = (await this.o.storage.list(DATA_LAYOUT.quizzes)).filter((n) =>
+      n.toLowerCase().endsWith(".json"),
+    );
+    const files = new Set<string>();
+    for (const name of names) {
+      const uid = name.slice(0, -5);
+      if (!isUid(uid) || !name.endsWith(".json")) {
+        out.push({ uid, kind: "invalid" });
+        continue;
+      }
+      files.add(uid);
       const f = await this.fileHash(uid);
-      if (!f) continue;
-      if (!entry) out.push({ uid, kind: "new" });
-      else if (f.hash !== entry.baseHash) out.push({ uid, kind: "dirty" });
+      if (!f) out.push({ uid, kind: "invalid" });
+      else if (this.state.detached[uid] !== undefined) out.push({ uid, kind: "detached" });
+      else {
+        const entry = this.state.entries[uid];
+        if (!entry) out.push({ uid, kind: "new" });
+        else if (f.hash !== entry.baseHash) out.push({ uid, kind: "dirty" });
+      }
     }
     for (const uid of Object.keys(this.state.entries))
       if (!files.has(uid)) out.push({ uid, kind: "delete" });
     return out;
   }
 
+  /** The status counter: only what a push could still deliver. */
   private async countPending(): Promise<void> {
-    this.pending = (await this.unsyncedNow()).length;
+    this.pending = (await this.unsyncedNow()).filter(
+      (u) => u.kind === "dirty" || u.kind === "new" || u.kind === "delete",
+    ).length;
   }
 
   // ---- editor interplay (R1, R2) -----------------------------------------------------------------
@@ -310,6 +338,7 @@ export class SyncEngine {
       const f = await this.fileHash(uid);
       const handle: EditorHandle = {
         uid,
+        text: f?.text ?? null,
         openHash: f?.hash ?? null,
         release: () =>
           this.run(async () => {
@@ -378,6 +407,7 @@ export class SyncEngine {
     let since = this.state.cursor;
     for (;;) {
       const page = await this.need(this.o.api.changes({ since, gen: this.state.gen }));
+      if (page.gen === "") throw new Retry(); // never an authoritative answer (read-only or broken server)
       if (page.reset) return this.fullScan("reset", page.gen !== this.state.gen);
       for (const head of page.items) await this.applyHead(head);
       const last = page.items.at(-1);
@@ -400,6 +430,7 @@ export class SyncEngine {
     let page: ChangesPage;
     do {
       page = await this.need(this.o.api.changes({ full: true, after, gen: this.state.gen }));
+      if (page.gen === "") throw new Retry(); // an empty gen is "try later", never an empty account
       first ??= page;
       for (const h of page.items) heads.set(h.uid, h);
       after = page.items.at(-1)?.uid ?? "";
@@ -434,10 +465,16 @@ export class SyncEngine {
     if (head && f && head.hash === f.hash) return this.link(uid, head); // R3
     const clean = f !== null && f.hash === entry.baseHash;
     if (head && !genChanged && clean && head.rev >= entry.baseRev) {
-      if (head.rev > entry.baseRev) await this.download(uid);
+      if (head.rev <= entry.baseRev) return;
+      if (this.open.has(uid)) entry.remote = { rev: head.rev, hash: head.hash ?? "" }; // R1
+      else await this.download(uid);
       return;
     }
-    if (!head && !genChanged && clean) return this.removeLocal(uid);
+    if (!head && !genChanged && clean) {
+      if (this.open.has(uid)) entry.remote = { rev: entry.baseRev, hash: "" }; // R1: deleted remotely, wait
+      else await this.removeLocal(uid);
+      return;
+    }
     this.detach(uid, genChanged ? "gen changed" : reason);
   }
 
@@ -454,8 +491,17 @@ export class SyncEngine {
     if (this.state.detached[uid] !== undefined) return;
     if (!entry) {
       const f = await this.fileHash(uid);
+      if (f !== null && f.hash === head.hash) return this.link(uid, head); // R3: lost ack / crashed sidecar write
+      if (this.open.has(uid)) {
+        // R1: the editor owns the file. A base of rev 0 makes the next push a conflict that parks here too.
+        this.state.entries[uid] = {
+          baseRev: 0,
+          baseHash: "",
+          remote: { rev: head.rev, hash: head.hash ?? "" },
+        };
+        return;
+      }
       if (f === null) return this.download(uid);
-      if (f.hash === head.hash) return this.link(uid, head); // R3: lost ack / crashed sidecar write
       return this.conflictCopy(uid); // local file with no link, different content
     }
     if (head.rev <= entry.baseRev) return;
@@ -597,7 +643,7 @@ export class SyncEngine {
       if (await this.pushOne(uid, entry?.baseRev ?? 0, f)) pushed = true;
     }
     for (const uid of Object.keys(this.state.entries)) {
-      if (files.includes(uid)) continue;
+      if (files.includes(uid) || this.open.has(uid)) continue; // an open quiz may simply be unsaved
       if (await this.pushDelete(uid)) pushed = true;
     }
     await this.countPending();
@@ -680,7 +726,12 @@ export class SyncEngine {
       return false;
     }
     if (head.deleted) {
-      if (baseRev === 0) return this.fail(r);
+      if (baseRev === 0) {
+        // Never synced and the uid is a tombstone: nothing to keep-as-copy against; stop retrying (I-5).
+        this.detach(uid, "deleted remotely");
+        await this.save();
+        return true;
+      }
       await this.editBeatsDelete(uid);
       return true;
     }
@@ -689,10 +740,13 @@ export class SyncEngine {
   }
 
   private async afterCreate(uid: string): Promise<void> {
-    const local = this.state.moves[uid];
-    if (local === undefined || !this.o.deviceStorage) return;
+    const move = this.state.moves[uid];
+    if (move === undefined || !this.o.deviceStorage) return;
     delete this.state.moves[uid];
-    await new QuizLibrary(this.o.deviceStorage).remove(local);
+    const lib = new QuizLibrary(this.o.deviceStorage);
+    const now = await lib.load(move.id);
+    // Edited on this device since the import was recorded: the original is the only copy of that edit.
+    if (now && (await contentHash(now)) === move.hash) await lib.remove(move.id);
   }
 
   private async pushDelete(uid: string): Promise<boolean> {
@@ -764,9 +818,9 @@ export class SyncEngine {
   }
 
   /** Records that `localId` (device space) moves into cloud quiz `uid` after the first push (import). */
-  async recordMove(uid: string, localId: string): Promise<void> {
+  async recordMove(uid: string, localId: string, hash: string): Promise<void> {
     await this.run(async () => {
-      this.state.moves[uid] = localId;
+      this.state.moves[uid] = { id: localId, hash };
       await this.save();
     });
   }

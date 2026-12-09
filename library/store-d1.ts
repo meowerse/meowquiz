@@ -462,7 +462,9 @@ export class LibraryStore {
         `UPDATE accounts SET tomb_floor_seq = CASE WHEN tomb_floor_seq > COALESCE((SELECT MAX(q.seq) FROM quizzes q
              WHERE q.sub = accounts.sub AND q.deleted_at IS NOT NULL AND q.deleted_at < ?1), 0)
            THEN tomb_floor_seq ELSE COALESCE((SELECT MAX(q.seq) FROM quizzes q
-             WHERE q.sub = accounts.sub AND q.deleted_at IS NOT NULL AND q.deleted_at < ?1), 0) END`,
+             WHERE q.sub = accounts.sub AND q.deleted_at IS NOT NULL AND q.deleted_at < ?1), 0) END
+         WHERE EXISTS (SELECT 1 FROM quizzes q WHERE q.sub = accounts.sub
+             AND q.deleted_at IS NOT NULL AND q.deleted_at < ?1)`,
         cut,
       ),
       this.stmt("DELETE FROM quizzes WHERE deleted_at IS NOT NULL AND deleted_at < ?", cut),

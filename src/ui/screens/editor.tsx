@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import type { Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
-import { cloneQuiz, createBlankQuiz, isPlayable, summaryText, validateQuiz } from "../../core/quiz";
+import {
+  cloneQuiz,
+  createBlankQuiz,
+  isPlayable,
+  parseQuiz,
+  summaryText,
+  validateQuiz,
+} from "../../core/quiz";
 import { exportQuizBundle, importQuizBundle, MAX_ARCHIVE } from "../../services/bundles";
 import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
@@ -33,9 +40,10 @@ export function Editor({ onClose }: { onClose: () => void }) {
   // R1: while a cloud quiz is open here the sync engine never writes its file; remote heads wait.
   const handle = useRef<EditorHandle | null>(null);
   const attach = useCallback(
-    async (uid: string): Promise<void> => {
+    async (uid: string): Promise<EditorHandle | null> => {
       await handle.current?.release();
       handle.current = cloud ? await cloud.engine.openInEditor(uid) : null;
+      return handle.current;
     },
     [cloud],
   );
@@ -94,9 +102,21 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
   const openQuiz = useCallback(
     async (id: string): Promise<void> => {
-      const quiz = await library.load(id);
-      if (!quiz) return;
-      await attach(id);
+      // Cloud: register first and take the text the engine read in its own queue (C1); a separate
+      // load() could be older than the hash the engine records.
+      const opened = await attach(id);
+      let quiz: Quiz | null;
+      if (opened) {
+        try {
+          quiz = opened.text === null ? null : parseQuiz(JSON.parse(opened.text), id);
+        } catch {
+          quiz = null;
+        }
+      } else quiz = await library.load(id);
+      if (!quiz) {
+        await detach();
+        return;
+      }
       lastTarget.current = null;
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
@@ -104,7 +124,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       setActiveTheme(0);
       setDirty(false);
     },
-    [library, attach],
+    [library, attach, detach],
   );
 
   useEffect(() => {

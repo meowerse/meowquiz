@@ -104,7 +104,7 @@ VITE_MQ_OIDC_CLIENT_ID=<connected client id> scripts/deploy-staging.sh
 
 - Rollback of code: `wrangler rollback -c library/wrangler.staging.jsonc`; the schema is additive.
 - D1 restore (Time Travel): first set `LIBRARY_READONLY=1`; restore; then run
-  `UPDATE accounts SET gen = gen + 1;` (R6: forces every client to re-scan, nothing replays stale cursors);
+  `UPDATE accounts SET gen = lower(hex(randomblob(16)));` (R6; gen is a random string: forces every client to re-scan, nothing replays stale cursors);
   set `BFF_FORCE_REFRESH_BEFORE=<now ms>` so sessions re-check Auth (erasures may have happened);
   clear `LIBRARY_READONLY`. F2 re-applies the erased-subject list from Auth after restore.
 
@@ -120,3 +120,6 @@ Rate Limiting binding on the Free plan (none is used; no rate limiting is implem
 D1/R2 free-tier status, total cron-trigger count against the account budget (library adds one: `17 * * * *`),
 whether `CF-Connecting-IP` is available for bucketing, where D1 Time Travel/logs are shown, and whether a
 service-binding RPC call counts as an extra billed request.
+
+R2 object keys are `lib/<sha256(sub)[0:32]>/m/<name>`: no key carries the account id.
+Under `LIBRARY_READONLY=1` `/changes` answers 503 `READ_ONLY` (clients back off, nothing is removed).

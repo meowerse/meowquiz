@@ -171,6 +171,17 @@ describe("changes, tombstone floor, reset (C08, C36)", () => {
     ).toEqual({ n: 0 });
   });
 
+  test("the tombstone prune touches only accounts that have a prunable tombstone (I-7)", async () => {
+    const { lib, db, store, clock } = makeLibrary();
+    const g = await gen(lib);
+    await lib.put(SUB, uidOf(1), g, await body(doc(), 0));
+    db.exec("CREATE TABLE upd (n INTEGER)");
+    db.exec("CREATE TRIGGER t AFTER UPDATE ON accounts BEGIN INSERT INTO upd VALUES (1); END");
+    clock.now += 91 * 86_400_000;
+    await store.pruneTombstones(clock.now);
+    expect(db.query("SELECT COUNT(*) AS n FROM upd").get()).toEqual({ n: 0 });
+  });
+
   test("a rewound store: push after restore is GEN_MISMATCH or a rotated-gen reset, never a reused rev (C36)", async () => {
     const { lib, db, store } = makeLibrary();
     const g = await gen(lib);
@@ -237,7 +248,11 @@ describe("tenant isolation, quotas, read-only, erased (C10, C12, C16)", () => {
     const { lib, db } = makeLibrary({ readOnly: true });
     expect((await lib.gate(SUB, true))?.code).toBe("READ_ONLY");
     expect(await lib.gate(SUB, false)).toBeNull();
-    val(await lib.changes(SUB, { since: null, full: false, after: "", gen: "" }));
+    // An empty answer would read as a wiped account (R6): reads the client trusts are refused too.
+    const r = await lib.changes(SUB, { since: null, full: false, after: "", gen: "" });
+    expect(r.ok ? "ok" : r.code).toBe("READ_ONLY");
+    const f = await lib.changes(SUB, { since: null, full: true, after: "", gen: "" });
+    expect(f.ok ? "ok" : f.code).toBe("READ_ONLY");
     expect(db.query("SELECT COUNT(*) AS n FROM accounts").get()).toEqual({ n: 0 });
   });
 

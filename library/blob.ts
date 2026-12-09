@@ -1,4 +1,4 @@
-/** Object storage port (R2 in production). Keys are `lib/<sub>/m/<name>`. */
+/** Object storage port (R2 in production). Keys are `lib/<sha256(sub)[0:32]>/m/<name>`. */
 export interface BlobStore {
   /** Verifies `sha256` (full hex) when the backend can; a mismatch throws. */
   put(key: string, bytes: Uint8Array, sha256: string): Promise<void>;
@@ -8,7 +8,18 @@ export interface BlobStore {
   delete(keys: string[]): Promise<void>;
 }
 
-export const mediaKey = (sub: string, name: string): string => `lib/${sub}/m/${name}`;
+const toHex = (b: ArrayBuffer): string =>
+  [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+/** The R2 prefix of one account: a hash of the sub, so no object key carries the account id (privacy). */
+export async function accountPrefix(sub: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sub));
+  return `lib/${toHex(d).slice(0, 32)}/`;
+}
+
+export async function mediaKey(sub: string, name: string): Promise<string> {
+  return `${await accountPrefix(sub)}m/${name}`;
+}
 
 /** Structural slice of `R2Bucket`. */
 export interface R2Like {

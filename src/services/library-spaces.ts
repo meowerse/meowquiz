@@ -1,3 +1,4 @@
+import { makeId } from "../core/ids";
 import type { DeviceState } from "../contracts/library";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { contentHash } from "../core/content-hash";
@@ -125,7 +126,17 @@ export async function keepIndependentCopies(
   const ids: string[] = [];
   for (const uid of uids) {
     const id = await rekeyToTitleId(space, uid, root);
-    if (id) ids.push(id);
+    if (id) {
+      ids.push(id);
+      continue;
+    }
+    // Corrupt or non-uid file: never dropped silently. Copy the bytes so the user can repair them.
+    const bytes = await space.readBytes(`${DATA_LAYOUT.quizzes}/${uid}.json`);
+    if (bytes) {
+      const name = `recovered-${makeId(uid)}`;
+      await root.writeBytesAtomic(`${DATA_LAYOUT.quizzes}/${name}.json`, bytes);
+      ids.push(name);
+    }
   }
   return ids;
 }
@@ -160,7 +171,8 @@ export async function importToCloud(opts: {
   for (const id of localIds) {
     const quiz = await rootLib.load(id);
     if (!quiz) continue;
-    const existing = known.get(await contentHash(quiz));
+    const hash = await contentHash(quiz);
+    const existing = known.get(hash);
     if (existing) {
       if (!keepCopy) await rootLib.remove(id);
       uids.push(existing);
@@ -169,7 +181,7 @@ export async function importToCloud(opts: {
     const uid = newUid();
     await copyMedia(root, `${DATA_LAYOUT.media}/${id}`, space, `${DATA_LAYOUT.media}/${uid}`);
     await engine.userLibrary().save(quiz, uid);
-    if (!keepCopy) await engine.recordMove(uid, id);
+    if (!keepCopy) await engine.recordMove(uid, id, hash);
     uids.push(uid);
   }
   return uids;
@@ -189,3 +201,17 @@ export async function activeStorage(root: StorageAdapter): Promise<StorageAdapte
 /** Two `activeStorage` results for the same account are interchangeable (avoids re-rendering the projector). */
 export const sameSpace = (a: StorageAdapter, b: StorageAdapter): boolean =>
   scopes.has(a) && scopes.get(a) === scopes.get(b);
+
+/**
+ * Boot identity (I-4): a queued logout is finished first, and while it is still pending the live
+ * cookie must NOT unlock anything: the session counts as signed out until the server confirms.
+ */
+export async function bootSession<S extends { state: string }>(
+  root: StorageAdapter,
+  logout: () => Promise<boolean>,
+  session: () => Promise<S>,
+): Promise<{ dev: DeviceState; session: S | { state: "out" } }> {
+  let dev = await readDevice(root);
+  if (dev.pendingLogout && (await logout())) dev = await setPendingLogout(root, false);
+  return { dev, session: dev.pendingLogout ? { state: "out" } : await session() };
+}

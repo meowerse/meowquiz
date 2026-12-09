@@ -30,6 +30,8 @@ export function safeReturn(value: string | null): string {
 
 export function authRoutes(deps: BffDeps): Hono {
   const app = new Hono();
+  app.onError(() => Response.json({ code: "INTERNAL" }, { status: 500, headers: NO_STORE }));
+  app.notFound(() => Response.json({ code: "NOT_FOUND" }, { status: 404, headers: NO_STORE }));
 
   app.get("/api/auth/login", async (c) => {
     const state = randomB64(24);
@@ -56,19 +58,20 @@ export function authRoutes(deps: BffDeps): Hono {
   });
 
   app.get("/api/auth/callback", async (c) => {
-    const state = c.req.query("state") ?? "";
+    // The state names a cookie: only our own alphabet may reach a cookie name or a Set-Cookie header.
+    const rawState = c.req.query("state") ?? "";
+    const state = /^[A-Za-z0-9_-]{16,64}$/.test(rawState) ? rawState : "";
     const code = c.req.query("code") ?? "";
     const fail = (): Response =>
       new Response(null, {
         status: 302,
         headers: [
           ["location", "/?auth=failed"],
-          ["set-cookie", expireCookie(txCookie(state))],
+          ...(state ? [["set-cookie", expireCookie(txCookie(state))] as [string, string]] : []),
           ["cache-control", "private, no-store"],
         ],
       });
-    const raw =
-      state.length >= 16 ? readCookie(c.req.header("cookie") ?? null, txCookie(state)) : null;
+    const raw = state !== "" ? readCookie(c.req.header("cookie") ?? null, txCookie(state)) : null;
     if (!raw || !code) return fail();
     let tx: { state: string; nonce: string; verifier: string; ret: string };
     try {

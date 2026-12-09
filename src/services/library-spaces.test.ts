@@ -7,6 +7,8 @@ import { exportBackup, restoreBackup } from "./backup";
 import { createHttpApi, fetchSession, postLogout } from "./library-api";
 import {
   activateSpace,
+  bootSession,
+  setPendingLogout,
   exportCloudLibrary,
   keepIndependentCopies,
   lockedSummary,
@@ -201,5 +203,29 @@ describe("http api + session", () => {
         throw new Error("x");
       }),
     ).toBe(false);
+  });
+});
+
+const inSession = async (): Promise<{ state: string }> => ({ state: "in" });
+const logoutResult = async (ok: boolean): Promise<boolean> => ok;
+
+describe("review fixes", () => {
+  test("a failed queued logout keeps the live cookie from unlocking anything (I-4)", async () => {
+    const root = new MemoryStorage();
+    await setPendingLogout(root, true);
+    const failed = await bootSession(root, () => logoutResult(false), inSession);
+    expect(failed.session.state).toBe("out");
+    expect(failed.dev.pendingLogout).toBe(true);
+    const done = await bootSession(root, () => logoutResult(true), inSession);
+    expect(done.dev.pendingLogout).toBeUndefined();
+    expect(done.session.state).toBe("in");
+  });
+
+  test("keep independent copy never drops a corrupt or non-uid file (C-2)", async () => {
+    const root = new MemoryStorage();
+    const space = scoped(root, accountRoot("k"));
+    await space.writeTextAtomic("quizzes/broken.json", "{not json");
+    expect(await keepIndependentCopies(root, space, ["broken"])).toEqual(["recovered-broken"]);
+    expect(await root.readText("quizzes/recovered-broken.json")).toBe("{not json");
   });
 });

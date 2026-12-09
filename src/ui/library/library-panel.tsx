@@ -365,7 +365,7 @@ export function SignOutDialog(props: {
   const finish = async (mode: "remove" | "lock"): Promise<void> => {
     setBusy(true);
     try {
-      engine.stop();
+      await engine.stop();
       // Locally first: the effect is immediate even offline; the server logout follows.
       if (mode === "lock") await lockSpace(root, k);
       else await removeSpace(root, k);

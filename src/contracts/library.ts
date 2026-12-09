@@ -100,7 +100,8 @@ export interface SyncState {
   /** Unlinked cloud copies: never auto-uploaded (R5). Only "Add to cloud library" mints a new uid. */
   detached: Record<string, string>;
   /** uid -> local device quiz id to remove after the first successful push (import = move). */
-  moves: Record<string, string>;
+  /** import-as-move: cloud uid -> the device original and its content hash when recorded (I-6). */
+  moves: Record<string, { id: string; hash: string }>;
 }
 
 /** `accounts/state.json`: which space is active and which are locked on this device. */

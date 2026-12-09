@@ -171,6 +171,18 @@ describe("worker HTTP (C10, C11, C17 W)", () => {
     expect(((await r.json()) as { code: string }).code).toBe("READ_ONLY");
   });
 
+  test("READ_ONLY /changes answers 503, never an empty list", async () => {
+    const s = await setup();
+    const cookie = await s.login(SUB);
+    const r = await s.app.request(
+      `${APP}/api/library/v1/changes?since=0&gen=x`,
+      { headers: { cookie } },
+      { ...s.env, LIBRARY_READONLY: "1" },
+    );
+    expect(r.status).toBe(503);
+    expect(((await r.json()) as { code: string }).code).toBe("READ_ONLY");
+  });
+
   test("SESSION.resolve returns identity only and refuses a foreign Origin (R11)", async () => {
     const s = await setup();
     const cookie = await s.login(SUB);
@@ -205,6 +217,10 @@ describe("media (C09)", () => {
     expect((await lib.putMedia(SUB, name, PNG, sha)).ok).toBe(true);
     expect(await store.account(SUB)).toEqual(once ?? null);
     expect(once?.media_count).toBe(1);
+    // privacy: no object key carries the account id
+    expect(
+      [...blob.objects.keys()].every((k) => !k.includes(SUB) && /^lib\/[0-9a-f]{32}\/m\//.test(k)),
+    ).toBe(true);
     expect(await lib.mediaMissing(SUB, [name])).toEqual({ ok: true, value: { missing: [] } });
     const put = await lib.put(SUB, uidOf(1), gen, await body(withImage, 0));
     expect(put.ok).toBe(true);

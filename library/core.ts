@@ -58,7 +58,8 @@ export class Library {
 
   async changes(sub: string, q: ChangesQuery): Promise<Outcome<ChangesPage>> {
     const { store } = this.d;
-    if (this.d.readOnly) return ok({ gen: "", seq: 0, more: false, items: [] });
+    // An empty list is indistinguishable from a wiped account: never answer one under read-only (R6).
+    if (this.d.readOnly) return fail("READ_ONLY");
     let account = await store.ensureAccount(sub, this.d.randomHex(16), this.d.now());
     if (q.full) {
       const page = await store.liveAfter(sub, q.after);
@@ -244,7 +245,7 @@ export class Library {
         return fail("QUOTA");
     }
     try {
-      await this.d.blob.put(mediaKey(sub, name), bytes, sha256Header); // the store verifies the digest
+      await this.d.blob.put(await mediaKey(sub, name), bytes, sha256Header); // the store verifies the digest
     } catch {
       return fail("HASH_MISMATCH");
     }
@@ -256,7 +257,7 @@ export class Library {
     if (!MediaName.safeParse(name).success) return fail("NOT_FOUND");
     const row = await this.d.store.mediaRow(sub, name);
     if (!row || row.gc_at !== null) return fail("NOT_FOUND");
-    const bytes = await this.d.blob.get(mediaKey(sub, name));
+    const bytes = await this.d.blob.get(await mediaKey(sub, name));
     return bytes ? ok({ bytes, type: row.type }) : fail("NOT_FOUND");
   }
 
@@ -280,7 +281,8 @@ export class Library {
   /** Cron: media GC, deleting R2 objects of the rows the store reports as claimed. */
   async gc(budget = 20): Promise<number> {
     const gone = await this.d.store.gcMedia(this.d.now(), budget);
-    if (gone.length > 0) await this.d.blob.delete(gone.map((g) => mediaKey(g.sub, g.name)));
+    if (gone.length > 0)
+      await this.d.blob.delete(await Promise.all(gone.map((g) => mediaKey(g.sub, g.name))));
     return gone.length;
   }
 }

@@ -10,9 +10,9 @@ import {
 import { SyncEngine, type SyncEvent, type SyncStatus } from "../../services/library-sync";
 import {
   activateSpace,
+  bootSession,
   lockSpace,
   readDevice,
-  setPendingLogout,
   viewDevice,
 } from "../../services/library-spaces";
 import { accountKey, accountRoot, scoped } from "../../services/scoped-storage";
@@ -82,9 +82,9 @@ export default function LibraryShell({
   useEffect(() => {
     let alive = true;
     void (async () => {
-      let dev = await readDevice(storage);
-      if (dev.pendingLogout && (await postLogout())) dev = await setPendingLogout(storage, false);
-      const session: SessionInfo = await fetchSession();
+      const boot = await bootSession(storage, postLogout, fetchSession);
+      let dev = boot.dev;
+      const session: SessionInfo = boot.session;
       let next: Identity = null;
       if (session.state === "in") {
         const k = await accountKey(session.sub);
@@ -146,7 +146,7 @@ export default function LibraryShell({
       if (document.visibilityState === "visible") trigger();
     }, SYNC_INTERVAL_MS);
     return () => {
-      e.stop();
+      void e.stop();
       globalThis.removeEventListener("focus", trigger);
       globalThis.removeEventListener("online", trigger);
       document.removeEventListener("visibilitychange", onVisible);

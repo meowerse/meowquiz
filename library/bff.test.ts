@@ -74,6 +74,19 @@ describe("sign-in", () => {
     expect(m.db.query("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 });
   });
 
+  test("a hostile state never reaches a cookie name; unknown auth paths are no-store JSON", async () => {
+    const m = await makeBff();
+    const app = authRoutes(m.deps);
+    const bad = await app.request(
+      `${APP}/api/auth/callback?code=x&state=${"a=b; Domain=evil".replaceAll(" ", "%20")}`,
+    );
+    expect(bad.headers.get("location")).toBe("/?auth=failed");
+    expect(bad.headers.getSetCookie()).toEqual([]);
+    const nf = await app.request(`${APP}/api/auth/nope`);
+    expect(nf.status).toBe(404);
+    expect(nf.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   test("open redirect: return must be a same-origin relative path (C24)", () => {
     for (const bad of [
       "//evil.test",

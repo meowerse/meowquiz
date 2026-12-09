@@ -371,7 +371,8 @@ describe("errors and status", () => {
     const saved = await rootLib.save(createBlankQuiz("Local"));
     const a = device(server, { deviceStorage: root });
     await a.write(A, "Local", "q");
-    await a.engine.recordMove(A, saved.id);
+    const { contentHash } = await import("../src/core/content-hash");
+    await a.engine.recordMove(A, saved.id, await contentHash(await rootLib.load(saved.id)));
     expect(await rootLib.exists(saved.id)).toBe(true);
     a.faults.down = "NETWORK";
     await a.engine.syncNow();
