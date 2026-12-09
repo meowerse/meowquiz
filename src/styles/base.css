@@ -4016,7 +4016,7 @@ button.rs-pick {
 
 .remote-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--space-huge), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(var(--space-xxxl), 1fr));
   gap: var(--space-sm);
 }
 
@@ -4214,6 +4214,11 @@ button.rs-pick {
   display: flex;
   gap: var(--space-sm);
   width: 100%;
+}
+
+/* --success text on its own tint is 4.3:1 in the light theme; the accent text token clears 4.5. */
+.remote-bar .button-success {
+  color: var(--accent-text);
 }
 
 .remote-primary {

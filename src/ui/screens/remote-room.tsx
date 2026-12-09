@@ -192,27 +192,29 @@ export function RoomPanel({
           </div>
         ) : null}
         {limited ? <p className="hint">{t("rm.limited")}</p> : null}
-        <div className="rp-actions" hidden={limited}>
-          <Button
-            variant="secondary"
-            icon="plus"
-            data-testid="connect-mint-viewer"
-            disabled={off}
-            onClick={() => session.admin({ type: "mint", kind: "viewer" })}
-          >
-            {t("connect.code.show")}
-          </Button>
-          {displays.length > 0 ? (
+        {limited ? null : (
+          <div className="rp-actions">
             <Button
-              variant="danger"
-              data-testid="connect-revoke-all"
+              variant="secondary"
+              icon="plus"
+              data-testid="connect-mint-viewer"
               disabled={off}
-              onClick={() => onAsk("revokeAll")}
+              onClick={() => session.admin({ type: "mint", kind: "viewer" })}
             >
-              {t("connect.display.revokeAll")}
+              {t("connect.code.show")}
             </Button>
-          ) : null}
-        </div>
+            {displays.length > 0 ? (
+              <Button
+                variant="danger"
+                data-testid="connect-revoke-all"
+                disabled={off}
+                onClick={() => onAsk("revokeAll")}
+              >
+                {t("connect.display.revokeAll")}
+              </Button>
+            ) : null}
+          </div>
+        )}
         {limited ? null : (
           <CodeForm
             label={t("connect.pair.input")}

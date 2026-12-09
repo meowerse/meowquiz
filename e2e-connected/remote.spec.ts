@@ -22,6 +22,26 @@ const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 const CHOICE = "remote-tile-0-0";
 const CHOICE_2 = "remote-tile-0-2";
 
+/**
+ * The pages read their theme from the saved workspace, not from localStorage, so the light matrix
+ * would silently run dark. Pin the document theme the way e2e/matrix.spec.ts does.
+ */
+async function paint(page: Page, theme: "light" | "dark"): Promise<void> {
+  await page.evaluate((mode) => {
+    document.documentElement.dataset["theme"] = mode;
+    document.documentElement.style.colorScheme = mode;
+  }, theme);
+  // Theme colours transition: wait for them to land so axe and screenshots see the final state.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished),
+    ),
+  );
+}
+
 async function phoneIn(
   browser: import("@playwright/test").Browser,
   viewport = PHONE,
@@ -177,6 +197,12 @@ test("the same account opens its running game on a second device with no code, a
   await b.page.getByTestId("connect-takeover").click();
   await expect(b.page.getByTestId("remote-reveal")).toBeVisible();
   await expect(a.page.getByTestId("connect-takeover")).toBeVisible();
+  // The second device runs the game only: no end, finish, release, mint or per-display controls.
+  await inRoomPanel(b.page, async () => {
+    for (const id of ["connect-end", "remote-finish", "connect-release", "connect-mint-viewer"]) {
+      await expect(b.page.getByTestId(id)).toBeHidden();
+    }
+  });
 
   // Another account sees no game to open here.
   await openConnect(other.page);
@@ -197,7 +223,7 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await page.getByTestId("reveal-answer").click();
   await page.getByTestId("verdict-correct").click();
   await page.getByRole("button", { name: "Дальше" }).click();
-  await page.getByTestId("tile-0-0").click();
+  await page.getByTestId("tile-0-1").click();
   await expect(page.getByTestId("question-stage")).toBeVisible();
 
   await openDevices(page);
@@ -255,6 +281,7 @@ for (const theme of ["dark", "light"] as const) {
       const { ctx, page } = await phoneIn(browser, viewport, undefined, theme);
       await createRoom(page);
       const check = async (): Promise<void> => {
+        await paint(page, theme);
         expect(await axe(page)).toEqual([]);
         await expectTouchClean(page);
       };
@@ -295,10 +322,24 @@ test.describe("screenshots", () => {
         const tv = await tvCtx.newPage();
         const shot = async (label: string): Promise<void> => {
           await settled(page);
+          await paint(page, theme);
           await page.screenshot({ path: `${dir}/${name}-${theme}-${label}.png` });
         };
         await page.goto("/remote");
+        await expect(page.getByTestId("remote-setup")).toBeVisible();
         await shot("1-no-game");
+        await openConnect(page);
+        await shot("1b-devices-signed-out");
+        await page.getByTestId("connect-signin").click();
+        await expect(page.getByTestId("connect-upload")).toBeVisible();
+        await shot("1c-devices-signed-in");
+        await page.goto("/");
+        await expect(page.getByTestId("start-game")).toBeEnabled();
+        await page.getByTestId("start-game").click();
+        await page.getByTestId("start-quiz").click();
+        await page.getByTestId("tile-0-1").click();
+        await openDevices(page);
+        await shot("1d-devices-in-game");
         await createRoom(page);
         await shot("2-board");
         await joinDisplay(tv, await mintViewerCode(page));
