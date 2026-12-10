@@ -221,6 +221,8 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await openPanel(A.page);
     await A.page.getByTestId("library-signout").click();
     await A.page.getByTestId("signout-confirm").click();
+    // The sign-in link returns only after the logout POST answered; navigating earlier aborts it.
+    await expect(A.page.getByTestId("library-signin")).toBeVisible();
     await signIn(A.page, "alice");
     await cloudView(A.page);
     await expect.poll(() => titles(A.page)).toContain("Локальный один");
