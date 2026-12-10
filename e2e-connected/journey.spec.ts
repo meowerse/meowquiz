@@ -12,6 +12,10 @@ import {
   watchSockets,
 } from "./helpers";
 
+// The rooms registry allows 2 active rooms per account and the worker is shared by every test:
+// a fresh account per test keeps each test independent of the ones before it.
+const uniqueSub = (name: string) => `${name}-${crypto.randomUUID()}`;
+
 // Demo quiz (ru): theme 0 / question 1 is the text question "1453".
 const ANSWER = "1453";
 const TILE = "remote-tile-0-1";
@@ -27,7 +31,7 @@ test("phone operator + TV viewer: pairing needs a display-side confirm, answers 
     viewport: { width: 1280, height: 720 },
     locale: "ru-RU",
   });
-  await signedInAs(phoneCtx, "alice");
+  await signedInAs(phoneCtx, uniqueSub("alice"));
   const phone = await phoneCtx.newPage();
   const tv = await tvCtx.newPage();
   const tvNet = await watchSockets(tv);
@@ -86,7 +90,7 @@ test("a second display joins midway and never sees an unrevealed answer", async 
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const tv1Ctx = await browser.newContext();
   const tv2Ctx = await browser.newContext();
-  await signedInAs(phoneCtx, "alice");
+  await signedInAs(phoneCtx, uniqueSub("alice"));
   const phone = await phoneCtx.newPage();
   const tv1 = await tv1Ctx.newPage();
   const tv2 = await tv2Ctx.newPage();
@@ -118,7 +122,7 @@ test("connection loss shows a stale banner, recovers on its own and never leaks 
 }) => {
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const tvCtx = await browser.newContext();
-  await signedInAs(phoneCtx, "alice");
+  await signedInAs(phoneCtx, uniqueSub("alice"));
   const phone = await phoneCtx.newPage();
   const tv = await tvCtx.newPage();
   const net = await watchSockets(tv);
@@ -151,8 +155,8 @@ test("transfer of control: the old operator is rejected, the new one drives the 
   const aliceCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const bobCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const tvCtx = await browser.newContext();
-  await signedInAs(aliceCtx, "alice");
-  await signedInAs(bobCtx, "bob");
+  await signedInAs(aliceCtx, uniqueSub("alice"));
+  await signedInAs(bobCtx, uniqueSub("bob"));
   const alice = await aliceCtx.newPage();
   const bob = await bobCtx.newPage();
   const tv = await tvCtx.newPage();
@@ -197,7 +201,7 @@ test("transfer of control: the old operator is rejected, the new one drives the 
 test("closing the room invalidates the display's credentials", async ({ browser }) => {
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const tvCtx = await browser.newContext();
-  await signedInAs(phoneCtx, "alice");
+  await signedInAs(phoneCtx, uniqueSub("alice"));
   const phone = await phoneCtx.newPage();
   const tv = await tvCtx.newPage();
 
@@ -234,7 +238,7 @@ test("offline standalone never touches the network and works without an account"
 
 test("a display paired in this browser never replaces the local projector", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-  await signedInAs(ctx, "alice");
+  await signedInAs(ctx, uniqueSub("alice"));
   const phone = await ctx.newPage();
   const tv = await ctx.newPage();
   await createRoom(phone);
@@ -267,7 +271,7 @@ test("the verdict returns to the board on its own on the room clock, and Stay he
 }) => {
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const tvCtx = await browser.newContext();
-  await signedInAs(phoneCtx, "alice");
+  await signedInAs(phoneCtx, uniqueSub("alice"));
   const phone = await phoneCtx.newPage();
   const tv = await tvCtx.newPage();
 

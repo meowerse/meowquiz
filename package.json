@@ -15,7 +15,7 @@
     "bench": "bun tools/bench.ts",
     "rooms:e2e": "bun test ./rooms/e2e.test.ts",
     "check": "bun run tokens && bun run typecheck && vp check --deny-warnings && bun run guards",
-    "gate": "bun run check && bun run test && bun run build && playwright test",
+    "gate": "bun run check && bun run test && bun run build && playwright test && bun run library:e2e && bun run e2e:connected",
     "e2e": "playwright test",
     "deploy:production": "bash scripts/deploy-production.sh",
     "e2e:webkit": "bash scripts/e2e-webkit.sh",
