@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import type { Env, SessionResolver, SessionState } from "./env";
 import { CLOSE, SUBPROTOCOL } from "./protocol";
 import type { RoomCore } from "./room-core";
-import { markedQuiz } from "./test-fixtures";
-import { bunSql } from "./test-sql";
+import { markedQuiz, mediaName, mediaQuiz } from "./test-fixtures";
+import { NO_MEDIA, bunSql } from "./test-sql";
 import { newToken } from "./util";
 
 class FakeSocket {
@@ -77,6 +77,7 @@ Object.assign(globalThis, {
 interface RoomLike {
   fetch(request: Request): Promise<Response>;
   webSocketMessage(ws: FakeSocket, message: string): Promise<void>;
+  alarm(): Promise<void>;
   core: RoomCore;
 }
 type RoomCtor = new (ctx: FakeCtx, env: Env) => RoomLike;
@@ -90,6 +91,10 @@ class FakeSession implements SessionResolver {
   fail = false;
   /** The next `check` that names this sref waits for the promise (one shot). */
   hold: { sref: string; until: Promise<void> } | null = null;
+  pinMedia = NO_MEDIA.pinMedia;
+  readonly unpinned: string[] = [];
+  unpinMedia = async (roomId: string): Promise<void> => void this.unpinned.push(roomId);
+  readMedia = NO_MEDIA.readMedia;
   resolve = async (): Promise<never> => {
     throw new Error("rooms never call resolve from the Room");
   };
@@ -139,12 +144,12 @@ function rig() {
   const room = new Room(ctx, env);
   const post = (path: string, headers: Record<string, string>, body = "") =>
     room.fetch(new Request(`https://room.internal${path}`, { method: "POST", headers, body }));
-  async function create(sref = "S1") {
+  async function create(sref = "S1", quiz: unknown = markedQuiz()) {
     const token = newToken();
     const response = await post(
       "/create",
       { ...principal("owner", sref), "x-device-token": token },
-      JSON.stringify({ quiz: markedQuiz(), teams: ["A", "B"] }),
+      JSON.stringify({ quiz, teams: ["A", "B"] }),
     );
     expect(response.status).toBe(201);
     session.live.set(sref, { state: "live", sub: "owner" });
@@ -429,5 +434,153 @@ describe("account erased (`gone`)", () => {
     expect(ownerWs.closed).toBeNull();
     expect(core.isLive()).toBe(true);
     expect(core.authenticate(guest.token)).toBeNull();
+  });
+});
+
+/** A media room, an owner socket bound to S1, a viewer device redeemed from a minted code. */
+async function mediaRoom() {
+  const r = rig();
+  const owner = await r.create("S1", mediaQuiz());
+  const ws = await r.connect(owner.token, principal("owner", "S1"));
+  await r.send(ws, {
+    t: "admin",
+    id: crypto.randomUUID(),
+    a: { type: "mint", kind: "viewer" },
+  });
+  const { code } = r.ctx.db.query("SELECT code FROM codes").get() as { code: string };
+  const joined = (await (await r.post("/redeem-viewer", {}, JSON.stringify({ code }))).json()) as {
+    token: string;
+  };
+  const auth = async (token: string, name: string) =>
+    (await (await r.post("/media-auth", {}, JSON.stringify({ token, name }))).json()) as {
+      ownerSub?: string;
+      error?: string;
+    };
+  const command = (c: unknown) =>
+    r.send(ws, {
+      t: "cmd",
+      id: crypto.randomUUID(),
+      rev: r.revision(),
+      epoch: 1,
+      c,
+    });
+  return { ...r, owner, ws, viewer: joined.token, auth, command };
+}
+
+const Q = mediaName("q", 0, 0);
+const A = mediaName("a", 0, 0);
+const N = mediaName("n", 0, 0);
+
+describe("room media: /media-auth", () => {
+  test("a viewer device reads the open question image, the answer image only after reveal, never notes", async () => {
+    const m = await mediaRoom();
+    expect(await m.auth(m.viewer, Q)).toEqual({ error: "FORBIDDEN" }); // nothing open yet
+    await m.command({ type: "select_question", theme: 0, question: 0 });
+    expect(await m.auth(m.viewer, Q)).toEqual({ ownerSub: "owner" });
+    expect(await m.auth(m.viewer, A)).toEqual({ error: "FORBIDDEN" }); // before reveal
+    expect(await m.auth(m.viewer, N)).toEqual({ error: "FORBIDDEN" });
+    await m.command({ type: "reveal_answer" });
+    expect(await m.auth(m.viewer, A)).toEqual({ ownerSub: "owner" }); // after reveal
+    expect(await m.auth(m.viewer, N)).toEqual({ error: "FORBIDDEN" });
+    // the privileged device reads the notes image too, answered with the OWNER's sub
+    expect(await m.auth(m.owner.token, N)).toEqual({ ownerSub: "owner" });
+  });
+
+  test("a malformed token or body, a revoked device and an unknown token read nothing", async () => {
+    const m = await mediaRoom();
+    await m.command({ type: "select_question", theme: 0, question: 0 });
+    for (const body of [{}, { token: "x", name: Q }, { token: m.viewer, name: 7 }, null]) {
+      expect(await (await m.post("/media-auth", {}, JSON.stringify(body))).json()).toEqual({
+        error: "FORBIDDEN",
+      });
+    }
+    expect(await m.auth("z".repeat(43), Q)).toEqual({ error: "FORBIDDEN" });
+    m.room.core.revokeDevice(
+      (
+        m.ctx.db.query("SELECT device_id FROM devices WHERE role='viewer'").get() as {
+          device_id: string;
+        }
+      ).device_id,
+    );
+    expect(await m.auth(m.viewer, Q)).toEqual({ error: "FORBIDDEN" });
+  });
+
+  test("a privileged device re-proves its session only when the last check is older than 60 s", async () => {
+    const m = await mediaRoom();
+    m.session.calls.length = 0;
+    expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" });
+    expect(m.session.calls).toEqual([]); // cached
+    m.session.live.delete("S1");
+    expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" }); // still within 60 s
+    setSystemTime(new Date(T0 + 61_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ error: "FORBIDDEN" });
+    expect(m.session.calls).toEqual([["S1"]]);
+    expect(m.ws.closed).toBe(CLOSE.sessionRequired);
+    // a viewer needs no session at all
+    expect(await m.auth(m.viewer, Q)).toEqual({ error: "FORBIDDEN" }); // (no question open)
+  });
+
+  test("a library blip keeps an operator's images for 5 minutes, then refuses", async () => {
+    const m = await mediaRoom();
+    m.session.fail = true;
+    setSystemTime(new Date(T0 + 61_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" });
+    setSystemTime(new Date(T0 + 6 * 60_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ error: "INTERNAL" });
+  });
+
+  test("120 reads per device per minute, then 429; the window resets", async () => {
+    const m = await mediaRoom();
+    await m.command({ type: "select_question", theme: 0, question: 0 });
+    for (let i = 0; i < 120; i += 1)
+      expect(await m.auth(m.viewer, Q)).toEqual({ ownerSub: "owner" });
+    expect(await m.auth(m.viewer, Q)).toEqual({ error: "RATE_LIMITED" });
+    // another device is unaffected
+    expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" });
+    setSystemTime(new Date(T0 + 61_000));
+    expect(await m.auth(m.viewer, Q)).toEqual({ ownerSub: "owner" });
+  });
+
+  test("the room's lifetime cap (5000) is a DO SQL counter", async () => {
+    const m = await mediaRoom();
+    await m.command({ type: "select_question", theme: 0, question: 0 });
+    expect(await m.auth(m.viewer, Q)).toEqual({ ownerSub: "owner" });
+    m.ctx.db.exec("UPDATE media_budget SET gets = 4999");
+    expect(await m.auth(m.viewer, Q)).toEqual({ ownerSub: "owner" });
+    expect(await m.auth(m.viewer, Q)).toEqual({ error: "RATE_LIMITED" });
+  });
+
+  test("closing the room, and its expiry, unpin the media; a text-only room makes no RPC", async () => {
+    const m = await mediaRoom();
+    await m.send(m.ws, {
+      t: "admin",
+      id: crypto.randomUUID(),
+      a: { type: "close" },
+    });
+    expect(m.session.unpinned).toEqual(["room-1"]);
+    expect(await m.auth(m.viewer, Q)).toEqual({ error: "ROOM_CLOSED" });
+
+    const text = rig();
+    const owner = await text.create();
+    const ws = await text.connect(owner.token, principal("owner", "S1"));
+    await text.send(ws, { t: "admin", id: crypto.randomUUID(), a: { type: "close" } });
+    expect(text.session.unpinned).toEqual([]);
+  });
+
+  test("expiry (alarm past the hard limit) unpins before the room is wiped", async () => {
+    const m = await mediaRoom();
+    setSystemTime(new Date(T0 + 25 * 3_600_000));
+    await m.room.alarm();
+    expect(m.session.unpinned).toEqual(["room-1"]);
+    expect(m.ctx.db.query("SELECT name FROM sqlite_master WHERE type='table'").all()).toEqual([]);
+  });
+
+  test("an unpin that throws never blocks the close", async () => {
+    const m = await mediaRoom();
+    m.session.unpinMedia = async () => {
+      throw new Error("library down");
+    };
+    await m.send(m.ws, { t: "admin", id: crypto.randomUUID(), a: { type: "close" } });
+    expect(m.room.core.status()).toBe("closed");
   });
 });

@@ -34,6 +34,47 @@ export function markedQuiz(): QuizWire {
   };
 }
 
+/** Library media names that never collide: kind (a=question, b=answer, c=notes, d=option) + t/q/i digits. */
+export type MediaKind = "q" | "a" | "n" | "o";
+const KIND_HEX = { q: "a", a: "b", n: "c", o: "d" } as const;
+export const mediaName = (kind: MediaKind, t: number, q: number, i = 0): string =>
+  `${KIND_HEX[kind]}${t}${q}${i}`.padEnd(24, "0") + ".webp";
+const img = (name: string): string => `[[img:${name}|m]]`;
+
+/**
+ * `markedQuiz` with an image in EVERY place a question can carry one: the question text, the text
+ * answer, each choice option, and the presenter notes. All names are distinct.
+ */
+export function mediaQuiz(): QuizWire {
+  const quiz = markedQuiz();
+  // Themes 0-1 only: 45 names, under the 64-ref cap; themes 2-3 stay text-only on purpose.
+  quiz.themes.slice(0, 2).forEach((theme, t) =>
+    theme.questions.forEach((question, q) => {
+      question.text += ` ${img(mediaName("q", t, q))}`;
+      question.notes += ` ${img(mediaName("n", t, q))}`;
+      if (question.type === "text") question.answer += ` ${img(mediaName("a", t, q))}`;
+      else
+        question.options = question.options.map((o, i) => `${o} ${img(mediaName("o", t, q, i))}`);
+    }),
+  );
+  return quiz;
+}
+
+/** Every distinct library name the quiz references. */
+export function allMediaNames(quiz: QuizWire): string[] {
+  const names = new Set<string>();
+  for (const theme of quiz.themes)
+    for (const q of theme.questions)
+      for (const text of [
+        q.text,
+        q.notes ?? "",
+        q.type === "text" ? q.answer : "",
+        ...(q.type === "choice" ? q.options : []),
+      ])
+        for (const m of text.matchAll(/\[\[img:([^|\]]+)/g)) names.add(m[1] ?? "");
+  return [...names];
+}
+
 export interface Harness {
   db: Database;
   clock: Clock;

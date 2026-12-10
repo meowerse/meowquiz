@@ -210,6 +210,8 @@ export class Room {
           this.core.pairViewer(request.headers.get("x-device-token") ?? "", sub, tokenHash),
         );
       }
+      case "/media-auth":
+        return this.mediaAuth(await request.json());
       case "/discard": {
         const { deviceId } = (await request.json()) as { deviceId: string };
         this.core.discardDevice(deviceId);
@@ -315,6 +317,70 @@ export class Room {
         FRESH_AUTH_SECONDS,
       )
     );
+  }
+
+  // ---- room media ---------------------------------------------------------------------------
+
+  /** Per-device media GETs in the current minute. In memory: a reset on hibernation is accepted. */
+  private readonly mediaBudgets = new Map<string, Budget>();
+
+  /**
+   * `/media-auth {token, name}`: may this device read this image NOW? The decision is the core's
+   * projection rule; this adds the device (token), the session of a privileged device (cached
+   * `checked_at` <= 60 s, else one `check`) and the per-device rate. The answer carries the owner's
+   * sub for the Worker's `readMedia`; the Worker never decides which name is allowed.
+   */
+  private async mediaAuth(input: unknown): Promise<Response> {
+    const { token, name } = (input ?? {}) as { token?: unknown; name?: unknown };
+    if (typeof token !== "string" || !TOKEN_PATTERN.test(token) || typeof name !== "string") {
+      return this.json({ error: "FORBIDDEN" });
+    }
+    const device = this.core.authenticate(token);
+    if (!device) return this.json({ error: this.core.isLive() ? "FORBIDDEN" : "ROOM_CLOSED" });
+    const { budget, over } = spend(this.mediaBudgets.get(device.deviceId), Date.now(), {
+      frames: LIMITS.mediaPerDevicePerMin,
+      windowMs: 60_000,
+    });
+    this.mediaBudgets.set(device.deviceId, budget);
+    if (over) return this.json({ error: "RATE_LIMITED" });
+    const row = device.role === "viewer" ? null : this.core.bound(device.deviceId);
+    if (device.role !== "viewer" && !isSynthetic(this.env)) {
+      if (!row) return this.json({ error: "FORBIDDEN" });
+      if (Date.now() - row.checkedAt > CHECK_TTL_MS) {
+        const bound: Bound = { deviceId: device.deviceId, ...row };
+        let verdict: Verdict | undefined;
+        let proven = true;
+        try {
+          verdict = (await this.verdicts([bound])).get(bound.sref);
+        } catch {
+          // A library blip keeps an image visible for the grace window, like a state frame; it
+          // does NOT renew `checked_at`, so the grace cannot be extended by asking again.
+          if (Date.now() - row.checkedAt > CHECK_GRACE_MS) return this.json({ error: "INTERNAL" });
+          proven = false;
+          verdict = "live";
+        }
+        if (verdict !== "live") {
+          await this.endSession(bound, verdict ?? "ended");
+          return this.json({ error: "FORBIDDEN" });
+        }
+        if (proven) this.core.markChecked([bound.sref]);
+      }
+    }
+    // Synchronous from here: the core re-validates the device and reads the CURRENT revision.
+    const access = this.core.mediaAccess(device.deviceId, name);
+    return access.ok ? this.json({ ownerSub: access.ownerSub }) : this.json({ error: access.code });
+  }
+
+  /** Room end: drop the pins best effort (their `until` is the backstop). No RPC for a text-only quiz. */
+  private async unpinMedia(): Promise<void> {
+    const session = this.env.SESSION;
+    if (!session) return;
+    try {
+      if (!this.core.hasMedia()) return;
+      await session.unpinMedia(this.ctx.id.toString());
+    } catch {
+      metric("unpin_failed");
+    }
   }
 
   // ---- session liveness ----------------------------------------------------------------------
@@ -456,6 +522,7 @@ export class Room {
     if (outcome.alarmAt !== undefined) await this.ctx.storage.setAlarm(outcome.alarmAt);
     if (outcome.registry?.some((op) => op.op === "closeRoom")) {
       await this.registry(outcome.registry.filter((op) => op.op === "closeRoom"));
+      await this.unpinMedia();
     }
   }
 
@@ -624,6 +691,7 @@ export class Room {
   /** Expiry, and the end of a room whose owner account was erased (no close delay). */
   private async destroy(): Promise<void> {
     metric("room_expired", { sockets: this.ctx.getWebSockets().length });
+    await this.unpinMedia(); // before expireRoom wipes the quiz that tells whether there is anything to unpin
     await expireRoom({
       markClosed: () => this.core.markClosed(),
       closedFrame: (reason) => this.core.closedFrame(reason),

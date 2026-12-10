@@ -14,7 +14,8 @@ export type MetricName =
   | "operator_self"
   | "auth_unavailable"
   | "cleanup_sockets"
-  | "push_priv_failed";
+  | "push_priv_failed"
+  | "unpin_failed";
 
 export function metric(name: MetricName, fields: Record<string, number> = {}): void {
   // oxlint-disable-next-line no-console -- the only metrics sink; fields are integers by type

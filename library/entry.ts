@@ -2,7 +2,9 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "./env";
 import {
   app,
+  buildLibrary,
   checkSessions,
+  readRoomMedia,
   resolvePrincipal,
   runCron,
   type Resolved,
@@ -11,7 +13,7 @@ import {
 
 /**
  * One entrypoint for the browser (`fetch`), the cron (`scheduled`) and the rooms Worker's service
- * binding (`resolve`/`check`, frozen RPC). Pure Workers glue: everything testable lives in worker.ts.
+ * binding (`resolve`/`check`/`pinMedia`/`unpinMedia`/`readMedia`, frozen RPC). Pure Workers glue: everything testable lives in worker.ts.
  */
 export default class Library extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Promise<Response> | Response {
@@ -28,5 +30,18 @@ export default class Library extends WorkerEntrypoint<Env> {
 
   check(srefs: string[]): Promise<Record<string, SessionState>> {
     return checkSessions(this.env, this.ctx, srefs);
+  }
+
+  /** Room media (frozen RPC): pins protect GC while a room shows the owner's images. */
+  pinMedia(sub: string, roomId: string, names: string[], until: number) {
+    return buildLibrary(this.env).pinMedia(sub, roomId, names, until);
+  }
+
+  unpinMedia(roomId: string): Promise<void> {
+    return buildLibrary(this.env).unpinMedia(roomId);
+  }
+
+  readMedia(sub: string, name: string) {
+    return readRoomMedia(this.env, sub, name);
   }
 }

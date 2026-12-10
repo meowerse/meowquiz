@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Resolved, SessionResolver } from "./env";
+import { NO_MEDIA } from "./test-sql";
 import { AuthUnavailableError, PreviewOnlyError, createCookieAuth, resolveAuth } from "./verifier";
 
 const ORIGIN = "https://app.test";
@@ -21,6 +22,7 @@ const resolver = (
     return "reason" in over ? over : { ...OK, ...over };
   },
   check: async () => ({}),
+  ...NO_MEDIA,
 });
 
 const req = (init: { method?: string; headers?: Record<string, string> } = {}): Request =>
@@ -99,6 +101,7 @@ describe("cookie principal", () => {
     const broken: SessionResolver = {
       resolve: () => Promise.reject(new Error("down")),
       check: async () => ({}),
+      ...NO_MEDIA,
     };
     await expect(auth(broken).principal(req({ headers: cookie }))).rejects.toBeInstanceOf(
       AuthUnavailableError,
