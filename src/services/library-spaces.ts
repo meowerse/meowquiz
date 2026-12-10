@@ -153,17 +153,18 @@ export async function exportCloudLibrary(space: StorageAdapter): Promise<BackupR
 /**
  * "Add to cloud library" (explicit import). Copies doc + media into the account space under a new
  * uid; when the content already exists on the server (same hash as a known head) it links instead
- * of duplicating. Default = move: the device original is removed after the first successful push,
- * unless `keepCopy`.
+ * of duplicating. Default = COPY: the device original stays. With `removeOriginal` it is removed only
+ * after the first push ack (and only if it was not edited meanwhile), so an interrupted import or a
+ * refused push (quota) never costs the original.
  */
 export async function importToCloud(opts: {
   root: StorageAdapter;
   space: StorageAdapter;
   engine: SyncEngine;
   localIds: string[];
-  keepCopy: boolean;
+  removeOriginal: boolean;
 }): Promise<string[]> {
-  const { root, space, engine, localIds, keepCopy } = opts;
+  const { root, space, engine, localIds, removeOriginal } = opts;
   const rootLib = new QuizLibrary(root);
   const known = new Map(
     Object.entries(engine.syncState.entries).map(([uid, e]) => [e.baseHash, uid]),
@@ -175,17 +176,32 @@ export async function importToCloud(opts: {
     const hash = await contentHash(quiz);
     const existing = known.get(hash);
     if (existing) {
-      if (!keepCopy) await rootLib.remove(id);
+      if (removeOriginal) await rootLib.remove(id);
       uids.push(existing);
       continue;
     }
     const uid = newUid();
     await copyMedia(root, `${DATA_LAYOUT.media}/${id}`, space, `${DATA_LAYOUT.media}/${uid}`);
     await engine.userLibrary().save(quiz, uid);
-    if (!keepCopy) await engine.recordMove(uid, id, hash);
+    if (removeOriginal) await engine.recordMove(uid, id, hash);
     uids.push(uid);
   }
   return uids;
+}
+
+/** Derived "In cloud" badge: local quizzes whose content hash equals a synced cloud head. No stored link. */
+export async function inCloudIds(
+  root: StorageAdapter,
+  engine: Pick<SyncEngine, "syncState">,
+): Promise<Set<string>> {
+  const heads = new Set(Object.values(engine.syncState.entries).map((e) => e.baseHash));
+  const rootLib = new QuizLibrary(root);
+  const out = new Set<string>();
+  for (const { id } of await rootLib.list()) {
+    const quiz = await rootLib.load(id);
+    if (quiz && heads.has(await contentHash(quiz))) out.add(id);
+  }
+  return out;
 }
 
 const scopes = new WeakMap<StorageAdapter, string>();

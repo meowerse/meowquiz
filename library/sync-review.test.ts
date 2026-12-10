@@ -209,7 +209,7 @@ async function importAndSync(edit: boolean) {
       space: a.storage,
       engine: a.engine,
       localIds: [original],
-      keepCopy: false,
+      removeOriginal: true,
     });
     if (edit) {
       const q = (await rootLib.load(original)) ?? createBlankQuiz("Orig");

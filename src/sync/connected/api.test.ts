@@ -1,3 +1,5 @@
+import { setLanguagePref } from "../../i18n";
+import { errorText } from "./stored";
 import { describe, expect, test } from "bun:test";
 import { ApiError, definitiveRefusal, newCreateAttempt } from "./api";
 
@@ -17,5 +19,20 @@ describe("create attempt", () => {
     expect(a.key).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(a.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(newCreateAttempt().key).not.toBe(a.key);
+  });
+});
+
+describe("refusal messages", () => {
+  test("ROOM_LIMIT, CONFLICT, PREVIEW_ONLY and ROOMS_PAUSED have their own localized line", () => {
+    for (const lang of ["en", "ru"] as const) {
+      setLanguagePref(lang);
+      const lines = ["ROOM_LIMIT", "CONFLICT", "PREVIEW_ONLY", "ROOMS_PAUSED"].map((code) =>
+        errorText(
+          new ApiError(code === "ROOMS_PAUSED" ? 503 : code === "PREVIEW_ONLY" ? 403 : 409, code),
+        ),
+      );
+      expect(new Set(lines).size).toBe(4);
+      expect(lines).not.toContain(errorText(new Error("x")));
+    }
   });
 });

@@ -230,6 +230,10 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await page.getByTestId("connect-signin").click();
   await expect(page.getByTestId("connect-upload-body")).toContainText("отвечено 1");
   await page.getByTestId("connect-upload").click();
+  // The confirm states the cost: the timer stops and undo history is not carried.
+  const confirm = page.getByRole("dialog").filter({ hasText: "таймер" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Продолжить онлайн" }).click();
   await page.waitForURL("**/remote");
   await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
   await expect(page.getByTestId("remote-question")).toHaveText("Кто был первым космонавтом?");
@@ -237,6 +241,24 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await page.getByTestId("remote-cancel").click();
   await expect(page.getByTestId("remote-tile-0-1")).toBeDisabled();
   await expect(page.getByTestId("remote-tile-0-0")).toBeEnabled();
+
+  // The local save is now a checkpoint: no plain "resume", a banner offers the room or a fork.
+  await page.goto("/");
+  await expect(page.getByTestId("promotion-open")).toBeVisible();
+  await expect(page.getByTestId("resume-game")).toHaveCount(0);
+  await page.getByTestId("promotion-fork").click();
+  await expect(page.getByTestId("promotion-open")).toHaveCount(0);
+  await ctx.close();
+});
+
+test("the Online panel sign-out button signs out and brings the sign-in entry back", async ({
+  browser,
+}) => {
+  const { ctx, page } = await phoneIn(browser, DESKTOP);
+  await openConnect(page);
+  await page.getByTestId("connect-signin").click();
+  await page.getByTestId("connect-signout").click();
+  await expect(page.getByTestId("connect-signin")).toBeVisible();
   await ctx.close();
 });
 

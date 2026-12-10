@@ -88,6 +88,9 @@ export function login(returnTo: string, fresh = false): void {
   location.assign(`${apiBase()}/api/auth/login?${query.toString()}`);
 }
 
+/** How a sign-in return ends: an intent to resume, `failed` (aborted, offline), `denied` (not on the preview allowlist) or nothing. */
+export type SignInReturn = SignInIntent | "failed" | "denied" | null;
+
 export interface SignInIntent {
   /** What to do once the user is back (survives the redirect in sessionStorage). */
   after: "connect" | "recover";
@@ -119,10 +122,8 @@ export function isSignInReturn(): boolean {
   }
 }
 
-/** Once on startup after `isSignInReturn()`: the intent to resume, or `"failed"` (denied, aborted, offline). */
-export async function completeSignIn(
-  root: StorageAdapter,
-): Promise<SignInIntent | "failed" | null> {
+/** Once on startup after `isSignInReturn()`: the intent to resume, or `"failed"`/`"denied"`. */
+export async function completeSignIn(root: StorageAdapter): Promise<SignInReturn> {
   let raw: string | null = null;
   try {
     raw = sessionStorage.getItem(INTENT_KEY);
@@ -131,9 +132,11 @@ export async function completeSignIn(
     return null;
   }
   const query = new URLSearchParams(location.search);
-  const failed = query.has("auth") || query.get("preview") === "denied";
+  const denied = query.get("preview") === "denied";
+  const failed = query.has("auth") || denied;
   if (failed) history.replaceState(null, "", location.pathname);
   if (!raw) return null;
+  if (denied) return "denied";
   if (failed || !(await loadSession(root))) return "failed";
   try {
     return JSON.parse(raw) as SignInIntent;

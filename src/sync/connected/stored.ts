@@ -37,6 +37,10 @@ export function errorText(error: unknown): string {
   if (!(error instanceof ApiError)) return t("connect.err.generic");
   if (error.status === 0) return t("connect.err.network");
   if (error.status === 401 || error.code === "FRESH_AUTH_REQUIRED") return t("connect.err.auth");
+  if (error.code === "PREVIEW_ONLY") return t("connect.err.preview");
+  if (error.code === "ROOM_LIMIT") return t("connect.err.roomLimit");
+  if (error.code === "CONFLICT") return t("connect.err.conflict");
+  if (error.code === "ROOMS_PAUSED") return t("connect.err.paused");
   if (error.status === 429) return t("connect.err.rate");
   if (error.code === "ROOM_FULL") return t("connect.err.full");
   if (error.code === "CODE_INVALID") return t("connect.err.code");

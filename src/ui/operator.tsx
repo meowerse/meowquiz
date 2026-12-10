@@ -27,7 +27,7 @@ import {
   toggleViewer,
 } from "../services/shell";
 import { HostLink } from "../sync/host";
-import { completeSignIn, isSignInReturn, type SignInIntent } from "../sync/connected/session";
+import { completeSignIn, isSignInReturn, type SignInReturn } from "../sync/connected/session";
 import { useHostLock } from "../sync/lock";
 import { holdVerdict, newVerdict } from "../core/verdict-timer";
 import { Notice } from "./components";
@@ -38,6 +38,7 @@ import { Menu, SettingsDialog } from "./screens/menu";
 import { Question } from "./screens/question";
 import { Results } from "./screens/results";
 import { TeamSetup } from "./screens/team-setup";
+import type { Promotion } from "../sync/connected/promotion";
 import { VerdictView } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
 import { DevicesSheet } from "./devices-sheet";
@@ -55,6 +56,11 @@ const LibraryShell = __MQ_LIBRARY__ ? lazy(() => import("./library/library-shell
 
 // Connected mode (rooms, sign-in, QR) is its own chunk: the offline app never loads it unless the
 // host opens "Connect displays".
+const MovedOnlineBanner = __MQ_CONNECTED__
+  ? lazy(() =>
+      import("./screens/moved-online-banner").then((m) => ({ default: m.MovedOnlineBanner })),
+    )
+  : () => null;
 const ConnectScreen = __MQ_CONNECTED__ ? lazy(() => import("./screens/connect")) : () => null;
 
 let sharedHost: HostLink | null = null;
@@ -151,13 +157,15 @@ function HostApp({
   const [screen, setScreen] = useState<"menu" | "teams" | "editor" | "connect">("menu");
   const [connect, setConnect] = useState<{
     quiz: Quiz | null;
-    intent: SignInIntent | "failed" | null;
+    intent: SignInReturn;
   }>({ quiz: null, intent: null });
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [sheetQuiz, setSheetQuiz] = useState<Quiz | null>(null);
   const [pendingQuiz, setPendingQuiz] = useState<Quiz | null>(null);
   const [session, setSession] = useState<GameSession | null>(null);
   const [savedSession, setSavedSession] = useState<GameSession | null>(null);
+  // "Continue online": while a record exists the local save is not offered (never two live copies).
+  const [promotion, setPromotion] = useState<Promotion | null>(null);
   const [verdict, setVerdict] = useState<VerdictInfo | null>(null);
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<NoticeState>(null);
@@ -230,7 +238,11 @@ function HostApp({
         if (!active) return;
         setQuizzes(list);
         setSettings(workspace.settings);
-        setSavedSession(workspace.session);
+        const moved = __MQ_CONNECTED__
+          ? await import("../sync/connected/promotion").then((m) => m.readPromotion(storage))
+          : null;
+        setPromotion(moved);
+        setSavedSession(moved ? null : workspace.session);
         const totalImported = migration.imported.length + (godot?.quizzes ?? 0);
         if (totalImported > 0) {
           setNotice({
@@ -546,6 +558,15 @@ function HostApp({
     setNotice({ message: t("op.dataRestored"), tone: "success" });
   };
 
+  /** The promotion record changed: a record hides the local game; none brings the save back. */
+  const refreshPromotion = async (): Promise<void> => {
+    const { readPromotion } = await import("../sync/connected/promotion");
+    const [moved, workspace] = await Promise.all([readPromotion(storage), loadWorkspace(storage)]);
+    setPromotion(moved);
+    if (moved) setSession(null);
+    setSavedSession(moved || session ? null : workspace.session);
+  };
+
   const startGame = async (): Promise<void> => {
     const summary = quizzes.find((quiz) => quiz.id === selectedId);
     if (!summary?.playable) {
@@ -638,8 +659,8 @@ function HostApp({
   // Connected builds: one entry for every screen and phone; offline builds keep the bare projector.
   const devicesEntry = __MQ_CONNECTED__ ? (): void => setDevicesOpen(true) : openProjector;
 
-  const openConnect = async (intent: SignInIntent | "failed" | null = null): Promise<void> => {
-    const id = intent && intent !== "failed" ? (intent.quizId ?? selectedId) : selectedId;
+  const openConnect = async (intent: SignInReturn = null): Promise<void> => {
+    const id = intent && typeof intent === "object" ? (intent.quizId ?? selectedId) : selectedId;
     setConnect({ quiz: id ? await library.load(id) : null, intent });
     setScreen("connect");
   };
@@ -712,6 +733,7 @@ function HostApp({
             intent={connect.intent}
             onBack={() => setScreen("menu")}
             onOnline={onRemote}
+            onPromotion={() => void refreshPromotion()}
           />
         </Suspense>
       ) : screen === "teams" && pendingQuiz ? (
@@ -830,6 +852,16 @@ function HostApp({
       ) : (
         <>
           {bar}
+          {__MQ_CONNECTED__ && promotion ? (
+            <Suspense fallback={null}>
+              <MovedOnlineBanner
+                storage={storage}
+                promotion={promotion}
+                onOpenOnline={onRemote}
+                onChanged={() => void refreshPromotion()}
+              />
+            </Suspense>
+          ) : null}
           <Menu
             quizzes={quizzes}
             selectedId={selectedId}
@@ -911,6 +943,7 @@ function HostApp({
           quiz={session?.quiz ?? sheetQuiz}
           game={session}
           teamCount={settings.teamCount}
+          onPromotion={() => void refreshPromotion()}
           onOnline={() => {
             setDevicesOpen(false);
             onRemote();

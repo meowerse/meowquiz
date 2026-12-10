@@ -447,6 +447,12 @@ export const en: Record<MsgKey, string> = {
   "connect.uploading": "Uploading…",
   "connect.hasMedia": "This quiz has images, which connected mode does not support yet.",
   "connect.noQuiz": "Pick a quiz in the menu first.",
+  "connect.err.preview":
+    "Online play is in a closed preview and this account is not on the list yet.",
+  "connect.err.roomLimit": "You already have two games open. End one before starting another.",
+  "connect.err.conflict":
+    "This start was already used for a different game. Cancel and start again.",
+  "connect.err.paused": "New online games are paused for now. Playing locally is not affected.",
   "connect.err.network": "The server is unreachable. Playing locally is not affected.",
   "connect.err.auth": "Please sign in again.",
   "connect.err.rate": "Too many attempts. Wait a moment and try again.",
@@ -626,8 +632,33 @@ export const en: Record<MsgKey, string> = {
   "library.close": "Close",
   "library.importTitle": "Add to cloud",
   "library.importHint":
-    "The selected quizzes move into this account's cloud library. The others stay on this device only.",
-  "library.importKeep": "Also keep a copy on this device",
+    "The selected quizzes are copied into this account's cloud library. The originals stay on this device.",
+  "library.importRemove": "Remove the originals from this device after upload",
+  "promo.confirm.title": "Continue this game online?",
+  "promo.confirm.message":
+    "The running timer stops and the undo history is not carried over. The room starts on the current question with the timer idle. While it moves, this game is read-only. Until the online game ends it counts toward your limit of two open games.",
+  "promo.confirm.ok": "Continue online",
+  "promo.changed": "The saved game changed. Please try again.",
+  "promo.pending.title": "Going online...",
+  "promo.pending.body":
+    "This game is read-only until it is online. Try again once you are connected.",
+  "promo.pending.retry": "Try again",
+  "promo.pending.cancel": "Cancel",
+  "promo.signin": "Sign in to finish moving this game online.",
+  "promo.cancel.title": "Cancel going online?",
+  "promo.cancel.message":
+    "If the room was already created it is closed. If the server cannot be reached it may stay open for up to 12 hours and counts toward your limit of two open games.",
+  "promo.cancel.ok": "Cancel going online",
+  "promo.cancel.back": "Keep waiting",
+  "promo.orphan":
+    "The online game could not be confirmed closed. It ends on its own, or close it from your list of games.",
+  "promo.moved.title": "This game moved online",
+  "promo.moved.body":
+    "The online game is now the only live copy. This save is a checkpoint from before the move. Continuing locally starts a separate game: online progress is not merged back.",
+  "promo.moved.open": "Open online game",
+  "promo.moved.fork": "Continue locally from this save",
+  "library.startConnected": "Start online game",
+  "library.inCloud": "In cloud",
   "library.importAction": "Add to cloud",
   "library.importNone": "There are no quizzes on this device to add.",
   "library.importDone": "Added to the cloud: {n}",
