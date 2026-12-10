@@ -7,13 +7,13 @@ holds an HttpOnly `__Host-mq_sid` cookie. Deploy and rollback: `docs/LIBRARY-DEP
 
 ## Rooms Worker configuration (`rooms/wrangler.jsonc`)
 
-| Var / binding     | Production value                                                                          |
-| ----------------- | ----------------------------------------------------------------------------------------- |
-| `ENVIRONMENT`     | `production`                                                                              |
-| `ROOM_AUTH`       | `bff`. `synthetic` exists only for `dev`/`test` (the test harness passes it with `--var`) |
-| `ALLOWED_ORIGINS` | `https://quiz.alxnko.dev` (exact; a WebSocket upgrade and every cookie non-GET need it)   |
-| `ROOMS_PAUSED`    | `0`; `1` makes room creation answer 503 (running rooms continue)                          |
-| service `SESSION` | `meowquiz-library`: RPC `resolve(cookie, origin)` and `check(srefs)` only                 |
+| Var / binding     | Production value                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ENVIRONMENT`     | `production`                                                                                                 |
+| `ROOM_AUTH`       | `bff`. `synthetic` exists only for `dev`/`test` (the test harness passes it with `--var`)                    |
+| `ALLOWED_ORIGINS` | `https://quiz.alxnko.dev` (exact; a WebSocket upgrade and every cookie non-GET need it)                      |
+| `ROOMS_PAUSED`    | `0`; `1` makes room creation answer 503 (running rooms continue)                                             |
+| service `SESSION` | `meowquiz-library`: RPC `resolve`, `check`, and the room media trio `pinMedia`/`unpinMedia`/`readMedia` only |
 
 `bff` mode without `SESSION` or `ALLOWED_ORIGINS` answers 503 on every route (fail closed).
 
@@ -48,3 +48,23 @@ has no room yet counts). A refused create frees its claim.
 - Team names typed for a room are stored server-side (the quiz content is uploaded on purpose).
 - The command log is pruned by count AND age: rows beyond the newest 256 are deleted only when also older than
   one hour (`LIMITS.replayMs`), so a retry after a long outage stays replayable.
+
+## Room media
+
+A connected game shows the owner's library images; nothing is copied into the room and the stored quiz text
+is never rewritten (the room revision still equals the library content hash).
+
+- **Create.** `POST /api/rooms` pins every `[[img:<name>]]` of the quiz (text, answer, options and presenter
+  notes) with `SESSION.pinMedia(sub, roomId, names, until)` BEFORE the Room exists. A name that is not a library
+  `MediaName`, or more than 64 names, is 422 `QUIZ_INVALID`. A missing object is 409
+  `{error:"MEDIA_MISSING", missing:[...]}`: upload through `PUT /api/library/v1/media/:name`, retry with the SAME
+  `createKey` (the claim is kept and addresses the same room). A text-only quiz makes no pin call. Pins expire at
+  `now + hardMs + closeDeleteMs`; the Room unpins on close and expiry (best effort).
+- **Read.** `GET /api/rooms/:id/media/:name` with the `x-device-token` header (no URL credential, no bucket URL).
+  The Room allows a name only if it occurs in the projection built for that device's role right now: a viewer or
+  display gets the open question's text and option images and the answer image only after reveal, never presenter
+  notes; an operator, owner or co-host gets every image of the quiz. Every refusal is the same 403. Caps: 5,000
+  reads per room lifetime (DO SQL `media_budget`) and 120 per device per minute (DO memory).
+- **GC.** The library media GC checks live pins (`until > now`) at mark and at claim, so a pin that races a claim
+  wins; a pin also rescues a `gc_at` row. Purge Phase B must call `LibraryStore.deletePins(sub)` (the lifecycle
+  receiver is not part of this change).

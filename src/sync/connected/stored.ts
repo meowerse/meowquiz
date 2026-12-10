@@ -43,7 +43,7 @@ export function errorText(error: unknown): string {
   if (error.code === "ROOM_TOO_OLD") return t("connect.err.tooOld");
   if (error.code === "FORBIDDEN") return t("connect.err.forbidden");
   if (error.code === "ROOM_CLOSED") return t("connect.err.gone");
-  if (error.code === "QUIZ_INVALID" || error.code === "QUIZ_HAS_MEDIA") {
+  if (error.code === "QUIZ_INVALID") {
     return t("connect.err.quiz");
   }
   return t("connect.err.generic");

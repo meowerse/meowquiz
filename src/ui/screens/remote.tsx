@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { QuizWire } from "../../contracts/quiz";
 import type { SessionView } from "../../contracts/session";
 import type { GameCommand } from "../../core/commands";
@@ -12,10 +12,11 @@ import { hostAvailable, wsUrl } from "../../sync/connected/config";
 import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
 import { readStored, remoteError, writeStored, type Stored } from "../../sync/connected/stored";
 import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
-import { Button, Card, ConfirmDialog, IconButton, Notice, TeamDot } from "../components";
+import { Button, Card, ConfirmDialog, IconButton, Notice, RichText, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { useStagedView } from "../motion";
-import { useServices } from "../services-context";
+import { MediaSourceContext, useServices } from "../services-context";
+import { createMediaSource } from "../../sync/connected/media";
 import { Sheet } from "../sheet";
 import { RoomPanel, type RoomAsk } from "./remote-room";
 
@@ -143,6 +144,11 @@ function RemoteRoom({
     () => session.get(),
   );
   const { storage } = useServices();
+  // Images of this room: fetched with this device's token, shown as blob: URLs (never a bucket URL).
+  const media = useMemo(
+    () => createMediaSource(stored.roomId, stored.token),
+    [stored.roomId, stored.token],
+  );
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [ask, setAsk] = useState<RoomAsk | null>(null);
   const [sheet, setSheet] = useState(false);
@@ -262,98 +268,105 @@ function RemoteRoom({
   const error = note || (snap.lastError ? remoteError(snap.lastError) : "");
 
   return (
-    <main className="app remote-app" data-testid="remote-page">
-      <header className="remote-head">
-        <IconButton name="back" label={t("team.back")} onClick={onMenu} data-testid="remote-menu" />
-        <div className="remote-title">
-          <h1 className="remote-quiz">{quiz?.title ?? t("rm.title")}</h1>
-          <p
-            className={`status-chip is-${snap.link}`}
-            role="status"
-            data-testid="connect-link"
-            data-state={snap.link}
-          >
-            <span className="status-dot" aria-hidden="true" />
-            {t(`connect.link.${snap.link}` as "connect.link.live")}
-          </p>
-        </div>
-        {wide ? null : (
+    <MediaSourceContext.Provider value={media}>
+      <main className="app remote-app" data-testid="remote-page">
+        <header className="remote-head">
           <IconButton
-            name="more"
-            label={t("rm.room")}
-            onClick={() => setSheet(true)}
-            data-testid="remote-room-open"
+            name="back"
+            label={t("team.back")}
+            onClick={onMenu}
+            data-testid="remote-menu"
           />
-        )}
-      </header>
-
-      <div className="remote-layout">
-        <div className="remote-main">
-          {shown ? (
-            <Scores
-              view={shown}
-              interactive={isOperator && shown.stage === "board" && !off}
-              onTurn={(team) => send({ type: "set_turn", team })}
-            />
-          ) : null}
-          {error ? <Notice inline tone="danger" message={error} /> : null}
-          {!shown || !quiz ? (
-            <p className="hint" data-testid="remote-loading">
-              {t("connect.link.connecting")}
+          <div className="remote-title">
+            <h1 className="remote-quiz">{quiz?.title ?? t("rm.title")}</h1>
+            <p
+              className={`status-chip is-${snap.link}`}
+              role="status"
+              data-testid="connect-link"
+              data-state={snap.link}
+            >
+              <span className="status-dot" aria-hidden="true" />
+              {t(`connect.link.${snap.link}` as "connect.link.live")}
             </p>
-          ) : (
-            <Stage
-              key={shown.stage}
-              view={shown}
-              quiz={quiz}
-              isOperator={isOperator}
-              off={off}
-              snap={snap}
-              settings={settings}
-              send={send}
-              onTakeover={() => session.takeover()}
-              onBoardMenu={onMenu}
+          </div>
+          {wide ? null : (
+            <IconButton
+              name="more"
+              label={t("rm.room")}
+              onClick={() => setSheet(true)}
+              data-testid="remote-room-open"
             />
           )}
+        </header>
+
+        <div className="remote-layout">
+          <div className="remote-main">
+            {shown ? (
+              <Scores
+                view={shown}
+                interactive={isOperator && shown.stage === "board" && !off}
+                onTurn={(team) => send({ type: "set_turn", team })}
+              />
+            ) : null}
+            {error ? <Notice inline tone="danger" message={error} /> : null}
+            {!shown || !quiz ? (
+              <p className="hint" data-testid="remote-loading">
+                {t("connect.link.connecting")}
+              </p>
+            ) : (
+              <Stage
+                key={shown.stage}
+                view={shown}
+                quiz={quiz}
+                isOperator={isOperator}
+                off={off}
+                snap={snap}
+                settings={settings}
+                send={send}
+                onTakeover={() => session.takeover()}
+                onBoardMenu={onMenu}
+              />
+            )}
+          </div>
+          {wide ? <aside className="remote-rail">{panel}</aside> : null}
         </div>
-        {wide ? <aside className="remote-rail">{panel}</aside> : null}
-      </div>
 
-      {wide ? null : (
-        <Sheet
-          open={sheet}
-          title={t("rm.room")}
-          onClose={() => setSheet(false)}
-          testid="room-sheet"
-        >
-          {panel}
-        </Sheet>
-      )}
+        {wide ? null : (
+          <Sheet
+            open={sheet}
+            title={t("rm.room")}
+            onClose={() => setSheet(false)}
+            testid="room-sheet"
+          >
+            {panel}
+          </Sheet>
+        )}
 
-      <ConfirmDialog
-        open={ask !== null}
-        title={askTitle(ask)}
-        message={askMessage(ask)}
-        confirmLabel={askTitle(ask)}
-        onCancel={() => setAsk(null)}
-        onConfirm={() => {
-          const what = ask;
-          setAsk(null);
-          if (what === "forget") return onGone();
-          setNote("");
-          const sent =
-            what === "end"
-              ? session.admin({ type: "close" })
-              : what === "revokeAll"
-                ? session.admin({ type: "revoke_viewers" })
-                : typeof what === "object" && what !== null
-                  ? session.admin({ type: "revoke", deviceId: what.revoke })
-                  : session.command({ type: "finish_early" });
-          // Never a silent no-op: the socket may be reconnecting, or another action is in flight.
-          if (!sent && session.get().link !== "live") setNote(t("connect.r.err.offline"));
-        }}
-      />
-    </main>
+        <ConfirmDialog
+          open={ask !== null}
+          title={askTitle(ask)}
+          message={askMessage(ask)}
+          confirmLabel={askTitle(ask)}
+          onCancel={() => setAsk(null)}
+          onConfirm={() => {
+            const what = ask;
+            setAsk(null);
+            if (what === "forget") return onGone();
+            setNote("");
+            const sent =
+              what === "end"
+                ? session.admin({ type: "close" })
+                : what === "revokeAll"
+                  ? session.admin({ type: "revoke_viewers" })
+                  : typeof what === "object" && what !== null
+                    ? session.admin({ type: "revoke", deviceId: what.revoke })
+                    : session.command({ type: "finish_early" });
+            // Never a silent no-op: the socket may be reconnecting, or another action is in flight.
+            if (!sent && session.get().link !== "live") setNote(t("connect.r.err.offline"));
+          }}
+        />
+      </main>
+    </MediaSourceContext.Provider>
   );
 }
 
@@ -515,6 +528,7 @@ function BoardStage({ view, quiz, isOperator, off, send }: StageProps) {
 }
 
 function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: StageProps) {
+  const { storage } = useServices();
   const open = view.open
     ? quiz.themes[view.open.themeIndex]?.questions[view.open.questionIndex]
     : null;
@@ -589,7 +603,7 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
           {theme.name} · {t("ui.pointsShort", { value })}
         </p>
         <h2 className="remote-q" data-testid="remote-question" data-stage-focus>
-          {open.text}
+          <RichText text={open.text} storage={storage} quizId="room" />
         </h2>
         {choice ? (
           <ul className="remote-options" aria-label={t("rm.options")}>
@@ -618,7 +632,7 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
                     <span className="ro-key" aria-hidden="true">
                       {LETTERS[index] ?? index + 1}
                     </span>
-                    <span className="ro-text">{option}</span>
+                    <RichText className="ro-text" text={option} storage={storage} quizId="room" />
                     {isCorrect ? (
                       <span className="ro-tag" data-testid="remote-option-correct">
                         <Icon name="check" size={16} />
@@ -654,12 +668,14 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
           </p>
           <p>
             <strong>{t("connect.r.answer")}: </strong>
-            <span data-testid="remote-answer">{answer}</span>
+            <span data-testid="remote-answer">
+              <RichText text={answer} storage={storage} quizId="room" />
+            </span>
           </p>
           {open.notes ? (
             <p>
               <strong>{t("connect.r.notes")}: </strong>
-              {open.notes}
+              <RichText text={open.notes} storage={storage} quizId="room" />
             </p>
           ) : null}
         </div>
