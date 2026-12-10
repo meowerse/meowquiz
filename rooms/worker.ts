@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { Env, Stub } from "./env";
+import type { Env, PinResult, Stub } from "./env";
 import {
   LIMITS,
   SUBPROTOCOL,
@@ -9,8 +9,11 @@ import {
   createKeySchema,
   codeBodySchema,
   pairingBodySchema,
+  quizWireSchema,
   recoverBodySchema,
 } from "./protocol";
+import { parseQuiz } from "../src/core/quiz";
+import { MEDIA_NAME, quizRefs, refsValid } from "./media";
 import type { ErrorCode } from "./protocol";
 import type { ClaimResult, Gate } from "./registry-core";
 import { TOKEN_PATTERN, sha256Hex } from "./util";
@@ -37,7 +40,7 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   RATE_LIMITED: 429,
   CODE_INVALID: 400,
   QUIZ_INVALID: 422,
-  QUIZ_HAS_MEDIA: 422,
+  MEDIA_MISSING: 409,
   TOO_LARGE: 413,
   ROOM_TOO_OLD: 409,
   CONFLICT: 409,
@@ -227,6 +230,10 @@ app.post("/api/rooms", async (c) => {
     (safeJson(body) as { createKey?: unknown } | null)?.createKey,
   );
   if (!key.success) return c.json({ error: "BAD_MESSAGE" }, 400);
+  // The library names the quiz references: validated BEFORE a slot is claimed. An invalid quiz
+  // (or one the Room would refuse) is left to the Room to answer; no names = no pin RPC at all.
+  const names = quizMediaNames(body);
+  if (names && !refsValid(names)) return c.json({ error: "QUIZ_INVALID" }, 422);
   const claim = await reg<ClaimResult>(
     c.env,
     "claimCreate",
@@ -238,6 +245,29 @@ app.post("/api/rooms", async (c) => {
   if (!claim.ok) return c.json({ error: claim.code }, STATUS[claim.code]);
   const stub = roomStub(c.env, claim.roomId);
   if (!stub) return c.json({ error: "INTERNAL" }, 500);
+  // Pin the owner's media BEFORE the Room exists (the pins expire at `until` if the create fails).
+  // A retry with the same createKey finds the same roomId and re-pins (REPLACE). The slot is NOT
+  // released on MEDIA_MISSING: the client uploads and retries with the same key.
+  if (names && names.length > 0) {
+    const session = c.env.SESSION;
+    if (!session) return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
+    let pinned: PinResult;
+    try {
+      pinned = await session.pinMedia(
+        principal.sub,
+        claim.roomId,
+        names,
+        Date.now() + LIMITS.hardMs + LIMITS.closeDeleteMs,
+      );
+    } catch {
+      metric("auth_unavailable");
+      return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
+    }
+    if (!pinned.ok && pinned.code === "MEDIA_MISSING") {
+      return c.json({ error: "MEDIA_MISSING", missing: pinned.missing }, 409);
+    }
+    if (!pinned.ok) return c.json({ error: "FORBIDDEN" }, 403); // the account is gone
+  }
   const response = await roomCall(stub, "/create", body, {
     ...asHeaders(principal),
     "x-device-token": token,
@@ -246,12 +276,23 @@ app.post("/api/rooms", async (c) => {
   if (created.error) {
     // A definitive refusal frees the slot (the same key may be retried with a corrected quiz).
     await reg(c.env, "releaseCreate", principal.sub, key.data);
+    if (names && names.length > 0)
+      await c.env.SESSION?.unpinMedia(claim.roomId).catch(() => undefined);
   } else {
     metric("room_created");
     await reg(c.env, "addOwner", principal.sub, claim.roomId);
   }
   return relay(c, response);
 });
+
+/**
+ * The names a create body references, or `null` when the body is not a valid quiz (the Room then
+ * answers QUIZ_INVALID itself and nothing is pinned). Same parse and same `quizRefs` as the Room.
+ */
+function quizMediaNames(body: string): string[] | null {
+  const wire = quizWireSchema.safeParse((safeJson(body) as { quiz?: unknown } | null)?.quiz);
+  return wire.success ? quizRefs(parseQuiz(wire.data, "room")) : null;
+}
 
 app.get("/api/rooms/mine", async (c) => {
   const principal = await c.var.auth.principal(c.req.raw);
@@ -413,6 +454,50 @@ app.post("/api/pairings/claim", async (c) => {
     return fail();
   }
   return c.json({ ok: true }, 200);
+});
+
+// ---- room media: device-scoped, no bucket URL ----------------------------------------------
+
+/**
+ * `GET /api/rooms/:id/media/:name` with `x-device-token`. The Room decides (the name must occur in
+ * the projection built for THIS device's role right now); the bytes come from the room owner's pool
+ * through the SESSION binding. Every refusal is the same 403, so the response is no oracle for
+ * "exists but not yet shown". No account cookie: viewer devices have none.
+ */
+app.get("/api/rooms/:id/media/:name", async (c) => {
+  const token = c.req.header("x-device-token") ?? "";
+  const name = c.req.param("name");
+  if (!TOKEN_PATTERN.test(token)) return c.json({ error: "FORBIDDEN" }, 403);
+  if (!MEDIA_NAME.test(name)) return c.json({ error: "FORBIDDEN" }, 403);
+  const stub = roomStub(c.env, c.req.param("id"));
+  if (!stub) return c.json(NOT_FOUND, 404);
+  const answer = await roomCall(stub, "/media-auth", JSON.stringify({ token, name }));
+  const decided = (await answer.json()) as { error?: ErrorCode; ownerSub?: string };
+  if (decided.error || !decided.ownerSub) {
+    const code = decided.error ?? "FORBIDDEN";
+    return c.json({ error: code }, STATUS[code]);
+  }
+  if (!c.env.SESSION) return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
+  let media: Awaited<ReturnType<NonNullable<Env["SESSION"]>["readMedia"]>>;
+  try {
+    media = await c.env.SESSION.readMedia(decided.ownerSub, name);
+  } catch {
+    metric("auth_unavailable");
+    return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
+  }
+  if (!media) return c.json({ error: "NOT_FOUND" }, 404);
+  return new Response(media.body, {
+    headers: {
+      "content-type": media.type,
+      "content-length": String(media.bytes),
+      // The device token is the credential: a shared cache must never hand it to another device.
+      "cache-control": "private, max-age=3600",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'",
+      "cross-origin-resource-policy": "same-origin",
+      vary: "x-device-token",
+    },
+  });
 });
 
 // ---- WebSocket -----------------------------------------------------------------------------

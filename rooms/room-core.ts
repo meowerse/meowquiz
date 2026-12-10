@@ -5,6 +5,7 @@ import {
   type Appearance,
   type RoomGame,
 } from "../src/core/commands";
+import { MEDIA_NAME, publicRefs, quizRefs, refsValid } from "./media";
 import { parseQuiz, serializeQuizText, validateQuiz } from "../src/core/quiz";
 import { GameSession, questionKey } from "../src/core/session";
 import { createSessionView } from "../src/sync/protocol";
@@ -278,10 +279,11 @@ export class RoomCore {
     if (!parsed.success) return fail("BAD_MESSAGE");
     const wire = quizWireSchema.safeParse(parsed.data.quiz);
     if (!wire.success) return fail("QUIZ_INVALID");
-    if (JSON.stringify(wire.data).includes("[[img:")) return fail("QUIZ_HAS_MEDIA");
     const quiz = parseQuiz(wire.data, "room");
     quiz.id = "room";
     if (validateQuiz(quiz).length > 0) return fail("QUIZ_INVALID");
+    // Images are the owner's library media: a ref that is not a library name can never be served.
+    if (!refsValid(quizRefs(quiz))) return fail("QUIZ_INVALID");
 
     const now = this.env.now();
     const appearance = parsed.data.appearance ?? DEFAULT_APPEARANCE;
@@ -1150,6 +1152,55 @@ export class RoomCore {
       };
     }
     return { action: "delete" };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Room media (design 4.6). One rule: a device may fetch a name iff the projection the server
+  // builds for its role at the current revision references it.
+
+  /** Does the quiz show any library image at all? (Decides whether the room holds pins.) */
+  hasMedia(): boolean {
+    if (!RoomCore.exists(this.sql)) return false;
+    const room = this.room();
+    return quizRefs(this.loadGame(room, this.gameRow()).session.quiz).length > 0;
+  }
+
+  /**
+   * Allows or refuses one image read. Viewers (and displays) get the PUBLIC refs (open question,
+   * options, and the answer only after reveal); a privileged device gets every ref of the quiz,
+   * presenter notes included. Every refusal is the same `FORBIDDEN` (no oracle on what exists).
+   * Allowed reads spend the room's lifetime budget. Synchronous: no await between read and write.
+   */
+  mediaAccess(
+    deviceId: string,
+    name: string,
+  ):
+    | { ok: true; ownerSub: string }
+    | { ok: false; code: "ROOM_CLOSED" | "FORBIDDEN" | "RATE_LIMITED" } {
+    if (!RoomCore.exists(this.sql)) return { ok: false, code: "ROOM_CLOSED" };
+    const room = this.room();
+    if (room.status !== "active") return { ok: false, code: "ROOM_CLOSED" };
+    const dev = this.device(deviceId);
+    if (!dev || dev.revoked_at !== null || this.stale(dev) || !MEDIA_NAME.test(name)) {
+      return { ok: false, code: "FORBIDDEN" };
+    }
+    const now = this.env.now();
+    const game = this.loadGame(room, this.gameRow());
+    const refs =
+      dev.role === "viewer"
+        ? publicRefs(this.publicView(game, now), game.session.quiz)
+        : quizRefs(game.session.quiz);
+    if (!refs.includes(name)) return { ok: false, code: "FORBIDDEN" };
+    // The counter row is created by the first read (a missing row is 0); no DDL change for old rooms.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS media_budget(id INTEGER PRIMARY KEY CHECK(id=1), gets INTEGER NOT NULL)",
+    );
+    const gets = this.one<{ gets: number }>("SELECT gets FROM media_budget WHERE id=1")?.gets ?? 0;
+    if (gets >= LIMITS.mediaPerRoom) return { ok: false, code: "RATE_LIMITED" };
+    this.sql.exec(
+      "INSERT INTO media_budget(id,gets) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET gets=gets+1",
+    );
+    return { ok: true, ownerSub: room.owner_sub };
   }
 
   /** Pure read for the Worker's 404 path; never writes. */

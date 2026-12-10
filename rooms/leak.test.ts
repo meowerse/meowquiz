@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  allMediaNames,
   cmdFrame,
   createHarness,
   first,
   leakViolations,
+  mediaName,
+  mediaQuiz,
   position,
   QUESTIONS,
   sendFrame,
@@ -117,16 +120,62 @@ function assertNoLeak(
   }
 }
 
+type Access = (h: Harness, deviceId: string, name: string, model: LeakModel) => boolean;
+const realAccess: Access = (h, deviceId, name) => h.core.mediaAccess(deviceId, name).ok;
+
+const MEDIA_NAMES = allMediaNames(mediaQuiz());
+
+/**
+ * What an audience device may fetch, from the walk's OWN bookkeeping (never from a frame or from
+ * `rooms/media.ts`): the open question's text and option images, and a text question's answer image
+ * only after an accepted reveal. Notes images are never in the set. Themes 2-3 carry no images.
+ */
+function expectedPublic(model: LeakModel): Set<string> {
+  const out = new Set<string>();
+  if (!model.open || model.open.t >= 2) return out;
+  const { t, q } = model.open;
+  out.add(mediaName("q", t, q));
+  if ((t + q) % 2 === 0) {
+    if (model.revealed) out.add(mediaName("a", t, q));
+  } else for (let i = 0; i < 4; i += 1) out.add(mediaName("o", t, q, i));
+  return out;
+}
+
+/** Room media rule: an audience device gets exactly `expectedPublic`; a privileged one gets every name. */
+function assertMedia(
+  h: Harness,
+  viewerId: string,
+  model: LeakModel,
+  access: Access,
+  label: string,
+): void {
+  h.db.exec("DROP TABLE IF EXISTS media_budget"); // the lifetime cap is tested elsewhere
+  const allowed = expectedPublic(model);
+  for (const name of MEDIA_NAMES) {
+    const got = access(h, viewerId, name, model);
+    if (got !== allowed.has(name)) {
+      throw new Error(
+        `${label}: viewer media ${name} allowed=${String(got)} expected=${String(allowed.has(name))}`,
+      );
+    }
+    if (name.startsWith("c") && got)
+      throw new Error(`${label}: notes image ${name} reached the audience`);
+    if (!access(h, h.owner.deviceId, name, model))
+      throw new Error(`${label}: owner denied ${name}`);
+  }
+}
+
 function walk(
   seeds: number,
   steps: number,
   tamper?: Tamper,
+  media?: Access,
 ): { accepted: number; revealed: number } {
   let accepted = 0;
   let revealed = 0;
   for (let seed = 1; seed <= seeds; seed += 1) {
     const next = rng(seed);
-    const h = createHarness();
+    const h = media ? createHarness(mediaQuiz()) : createHarness();
     const v = viewer(h);
     const model: LeakModel = { revealed: false, open: null };
     for (let step = 0; step < steps; step += 1) {
@@ -141,6 +190,7 @@ function walk(
       advance(model, cmd, ok);
       if (model.revealed) revealed += 1;
       assertNoLeak(h, v.deviceId, model, `seed ${seed} step ${step}`, tamper);
+      if (media) assertMedia(h, v.deviceId, model, media, `seed ${seed} step ${step}`);
     }
   }
   return { accepted, revealed };
@@ -203,5 +253,33 @@ describe("L1: property walk over the room core (scenario 18)", () => {
     expect(() => walk(1, 300, early)).toThrow(/walk says false|outside its revealed question/);
     // control: the identical walk without the defect is green
     expect(() => walk(1, 300)).not.toThrow();
+  });
+});
+
+/** Planted defects: each lets one private image through to the audience. */
+const earlyAnswer: Access = (h, id, name, model) =>
+  realAccess(h, id, name, model) ||
+  (model.open !== null && !model.revealed && name === mediaName("a", model.open.t, model.open.q));
+const notesToAudience: Access = (h, id, name, model) =>
+  realAccess(h, id, name, model) ||
+  (model.open !== null && name === mediaName("n", model.open.t, model.open.q));
+
+describe("L2: room media follows the same reveal rule (design 4.6)", () => {
+  test("5 seeds x 600 commands: an audience device reads exactly the open question's images, the answer only after reveal, never notes", () => {
+    const { accepted, revealed } = walk(5, 600, undefined, realAccess);
+    expect(accepted).toBeGreaterThan(600);
+    expect(revealed).toBeGreaterThan(100);
+  }, 120_000);
+
+  test("planted defect: serving the answer image before reveal turns the media walk red", () => {
+    expect(() => walk(1, 300, undefined, earlyAnswer)).toThrow(
+      /viewer media .* allowed=true expected=false/,
+    );
+    // control: the identical walk against the real rule is green
+    expect(() => walk(1, 300, undefined, realAccess)).not.toThrow();
+  });
+
+  test("planted defect: serving a presenter-notes image to the audience turns the media walk red", () => {
+    expect(() => walk(1, 300, undefined, notesToAudience)).toThrow(/viewer media/);
   });
 });

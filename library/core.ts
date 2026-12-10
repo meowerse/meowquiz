@@ -278,6 +278,32 @@ export class Library {
     });
   }
 
+  // ---- room pins (the rooms Worker's service binding, spec 4) ---------------------------------
+
+  /** Pins `names` for `roomId` until `until`. Names are validated here too: an invalid one cannot exist. */
+  async pinMedia(
+    sub: string,
+    roomId: string,
+    names: string[],
+    until: number,
+  ): Promise<
+    | { ok: true }
+    | { ok: false; code: "MEDIA_MISSING"; missing: string[] }
+    | { ok: false; code: "GONE" }
+  > {
+    if (this.d.readOnly) throw new Error("library read-only"); // rooms answer a retryable 503
+    const unique = [...new Set(names)];
+    const invalid = unique.filter((n) => !MediaName.safeParse(n).success);
+    if (invalid.length > 0 || unique.length > LIMITS.refsPerQuiz || !roomId || roomId.length > 128)
+      return { ok: false, code: "MEDIA_MISSING", missing: invalid.length > 0 ? invalid : unique };
+    return this.d.store.pinMedia(sub, roomId, unique, until);
+  }
+
+  async unpinMedia(roomId: string): Promise<void> {
+    if (this.d.readOnly) throw new Error("library read-only");
+    await this.d.store.unpinMedia(roomId);
+  }
+
   /** Cron: media GC, deleting R2 objects of the rows the store reports as claimed. */
   async gc(budget = 20): Promise<number> {
     const gone = await this.d.store.gcMedia(this.d.now(), budget);

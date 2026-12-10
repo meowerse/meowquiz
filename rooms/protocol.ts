@@ -26,6 +26,9 @@ export const LIMITS = {
   selfOperatorCooldownMs: 15 * 60_000,
   /** Command-log entries younger than this are never pruned (M6). */
   replayMs: 3_600_000,
+  /** Media GETs per room lifetime (DO SQL counter) and per device per minute (DO memory). */
+  mediaPerRoom: 5000,
+  mediaPerDevicePerMin: 120,
 } as const;
 
 export const ERROR_CODES = [
@@ -40,7 +43,7 @@ export const ERROR_CODES = [
   "RATE_LIMITED",
   "CODE_INVALID",
   "QUIZ_INVALID",
-  "QUIZ_HAS_MEDIA",
+  "MEDIA_MISSING",
   "TOO_LARGE",
   "ROOM_TOO_OLD",
   "CONFLICT",

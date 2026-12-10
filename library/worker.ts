@@ -355,6 +355,29 @@ export async function checkSessions(
   return out;
 }
 
+/**
+ * `SESSION.readMedia(sub, name)`: the bytes of one object of the room OWNER's pool. The rooms Worker
+ * decides WHICH name a device may see (its projection refs); this only reads, keyed by `sub`.
+ * An erased account, a bad name, a missing or GC-marked object is `null`.
+ */
+export async function readRoomMedia(
+  env: Env,
+  sub: string,
+  name: string,
+): Promise<{ body: ReadableStream; type: string; bytes: number } | null> {
+  const lib = buildLibrary(env);
+  if (await lib.gate(sub, false)) return null;
+  const r = await lib.getMedia(sub, name);
+  if (!r.ok) return null;
+  const type = `image/${r.value.type === "jpg" ? "jpeg" : r.value.type}`;
+  const bytes = r.value.bytes;
+  return {
+    body: new Blob([bytes as Uint8Array<ArrayBuffer>]).stream(),
+    type,
+    bytes: bytes.byteLength,
+  };
+}
+
 /** Hourly cron: media GC, tombstone prune (maintains `tomb_floor_seq`), expired sessions, revocation retries. */
 export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   const store = new LibraryStore(env.DB);
