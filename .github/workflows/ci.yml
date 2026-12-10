@@ -186,8 +186,60 @@ jobs:
       - name: Run Playwright E2E (shard ${{ matrix.shard }}/6)
         run: bunx playwright test --shard=${{ matrix.shard }}/6
 
+  web-e2e-library:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Read Playwright version
+        id: pw-ver
+        run: echo "version=$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium headless shell
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+      - name: Install Chromium headless shell
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: bunx playwright install chromium --only-shell
+      - name: Library journey (build with library flag, chromium)
+        run: bun run library:e2e
+
+  web-e2e-connected:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Read Playwright version
+        id: pw-ver
+        run: echo "version=$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright Chromium headless shell
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-shell-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
+      - name: Install Chromium headless shell
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: bunx playwright install chromium --only-shell
+      - name: Connected journeys (synthetic-auth build + rooms Worker, chromium)
+        run: bun run e2e:connected
+
   web:
-    needs: [changes, web-build, web-test, web-e2e]
+    needs: [changes, web-build, web-test, web-e2e, web-e2e-library, web-e2e-connected]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -198,9 +250,11 @@ jobs:
           BUILD_RESULT: ${{ needs.web-build.result }}
           TEST_RESULT: ${{ needs.web-test.result }}
           E2E_RESULT: ${{ needs.web-e2e.result }}
+          LIBRARY_RESULT: ${{ needs.web-e2e-library.result }}
+          CONNECTED_RESULT: ${{ needs.web-e2e-connected.result }}
         run: |
-          echo "changes=$CHANGES_RESULT web-build=$BUILD_RESULT web-test=$TEST_RESULT web-e2e=$E2E_RESULT"
-          for r in "$CHANGES_RESULT" "$BUILD_RESULT" "$TEST_RESULT" "$E2E_RESULT"; do
+          echo "changes=$CHANGES_RESULT web-build=$BUILD_RESULT web-test=$TEST_RESULT web-e2e=$E2E_RESULT web-e2e-library=$LIBRARY_RESULT web-e2e-connected=$CONNECTED_RESULT"
+          for r in "$CHANGES_RESULT" "$BUILD_RESULT" "$TEST_RESULT" "$E2E_RESULT" "$LIBRARY_RESULT" "$CONNECTED_RESULT"; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
               echo "A required web gate did not succeed (result=$r)"
               exit 1
