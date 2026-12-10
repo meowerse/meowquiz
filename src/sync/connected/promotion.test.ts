@@ -183,4 +183,57 @@ describe("promotion (design 5.2)", () => {
     expect(await readPromotion(s)).toBeNull();
     expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
   });
+
+  test("begin never replays a stale transferred record or another game's pending key (I1)", async () => {
+    const s = new MemoryStorage();
+    const first = await beginPromotion(s, game());
+    await runPromotion(fake(s).deps); // -> transferred
+    const next = GameSession.create(createBlankQuiz("Other"), ["A", "B"]);
+    const fresh = await beginPromotion(s, next);
+    expect(fresh.key).not.toBe(first.key);
+    expect(fresh.state).toBe("pending");
+    const third = await beginPromotion(s, GameSession.create(createBlankQuiz("Third"), ["A", "B"]));
+    expect(third.key).not.toBe(fresh.key); // pending of a different game is replaced too
+  });
+
+  test("a 401 keeps the record pending (an earlier create may have succeeded) (I3)", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(401, "UNAUTHENTICATED"));
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect((await readPromotion(s))?.state).toBe("pending");
+  });
+
+  test("media quizzes are a definitive refusal that clears the record (I2)", async () => {
+    for (const code of ["MEDIA_MISSING", "QUIZ_HAS_MEDIA"]) {
+      const s = new MemoryStorage();
+      await beginPromotion(s, game());
+      const f = fake(s);
+      f.script.push(new ApiError(409, code));
+      expect((await runPromotion(f.deps)).kind).toBe("refused");
+      expect(await readPromotion(s)).toBeNull();
+      expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+    }
+  });
+
+  test("cancel waits for an in-flight run and leaves no orphan note after a definitive refusal", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    const running = runPromotion(f.deps);
+    const cancelled = cancelPromotion(f.deps);
+    await running;
+    await cancelled;
+    // The run finished first, so the room exists and the record is consistently `transferred`
+    // (never a cleared record next to a live room); cancel then has nothing pending to undo.
+    expect((await readPromotion(s))?.state).toBe("transferred");
+    expect(f.rooms.size).toBe(1);
+
+    const s2 = new MemoryStorage();
+    await beginPromotion(s2, game());
+    const f2 = fake(s2);
+    f2.script.push(new ApiError(409, "ROOM_LIMIT"));
+    expect(await cancelPromotion(f2.deps)).toEqual({ orphan: false });
+  });
 });

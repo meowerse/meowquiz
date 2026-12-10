@@ -141,17 +141,20 @@ export function OnlinePanel({
       if (!auth) return;
       await beginPromotion(storage, running);
       onPromotion?.(); // the local game is read-only from here on
-      const deps: PromotionDeps = {
-        storage,
-        create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
-        saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
-        closeRoom: closeRoomWithToken,
-      };
-      const result = await runPromotion(deps);
-      if (result.kind === "transferred") onOnline();
-      else if (result.kind === "changed") setError(t("promo.changed"));
-      else throw result.error;
-      onPromotion?.();
+      try {
+        const deps: PromotionDeps = {
+          storage,
+          create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
+          saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
+          closeRoom: closeRoomWithToken,
+        };
+        const result = await runPromotion(deps);
+        if (result.kind === "transferred") onOnline();
+        else if (result.kind === "changed") setError(t("promo.changed"));
+        else throw result.error;
+      } finally {
+        onPromotion?.(); // every outcome re-reads the record: refused/changed clear it, pending keeps it
+      }
     });
 
   let body;

@@ -55,11 +55,14 @@ export function MovedOnlineBanner({
       if (!d) return setNote(t("promo.signin"));
       const result = await runPromotion(d);
       if (result.kind === "transferred") onOpenOnline();
-      else if (result.kind === "changed") setNote(t("promo.changed"));
       else {
-        setNote(errorText(result.error));
-        if (result.kind === "refused") onChanged(); // cleared: the local game is editable again
+        setNote(result.kind === "changed" ? t("promo.changed") : errorText(result.error));
+        // refused/changed cleared the record: the host brings the editable save back
+        if (result.kind !== "pending") onChanged();
       }
+    } catch (error) {
+      setNote(errorText(error));
+      onChanged();
     } finally {
       setBusy(false);
     }

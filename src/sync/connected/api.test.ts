@@ -5,10 +5,10 @@ import { ApiError, definitiveRefusal, newCreateAttempt } from "./api";
 
 describe("create attempt", () => {
   test("a lost answer is retried; only a definitive 4xx spends the attempt", () => {
-    for (const status of [0, 408, 429, 500, 503]) {
+    for (const status of [0, 401, 408, 429, 500, 503]) {
       expect(definitiveRefusal(new ApiError(status, "X"))).toBe(false);
     }
-    for (const status of [400, 401, 403, 409, 413]) {
+    for (const status of [400, 403, 409, 413]) {
       expect(definitiveRefusal(new ApiError(status, "X"))).toBe(true);
     }
     expect(definitiveRefusal(new Error("x"))).toBe(false);

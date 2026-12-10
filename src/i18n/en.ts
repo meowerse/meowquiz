@@ -447,6 +447,12 @@ export const en: Record<MsgKey, string> = {
   "connect.uploading": "Uploading…",
   "connect.hasMedia": "This quiz has images, which connected mode does not support yet.",
   "connect.noQuiz": "Pick a quiz in the menu first.",
+  "connect.err.media":
+    "This quiz has images, which cannot go online yet. Playing it locally is not affected.",
+  "promo.startBlocked": "A game is moving online. Finish or cancel that first.",
+  "promo.newConfirm.title": "Start a new game?",
+  "promo.newConfirm.message":
+    "The game that moved online is kept online, but its local save is replaced by the new game.",
   "connect.err.preview":
     "Online play is in a closed preview and this account is not on the list yet.",
   "connect.err.roomLimit": "You already have two games open. End one before starting another.",

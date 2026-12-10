@@ -105,7 +105,7 @@ export interface PromotionDeps {
 
 /**
  * Step 1 (user confirmed): stop the timer, save the game, record `pending`. Idempotent: a second
- * click or a replay after a crash returns the record that already exists, never a second key.
+ * click or a replay after a crash returns the pending record of the same game, never a second key.
  */
 export async function beginPromotion(
   storage: StorageAdapter,
@@ -113,7 +113,11 @@ export async function beginPromotion(
   now = Date.now(),
 ): Promise<Promotion> {
   const existing = await readPromotion(storage);
-  if (existing) return existing;
+  // Replay (double click, crash) only for a pending record of THIS game: never reuse an old key or a
+  // stale `transferred` for a different game.
+  if (existing?.state === "pending" && existing.sessionHash === (await stateHash(game))) {
+    return existing;
+  }
   game.pauseTimer(now); // the running timer stops here and is not seeded (design: timer idle in the room)
   await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(game.toState(now)));
   const attempt = newCreateAttempt();
@@ -179,6 +183,8 @@ async function promote(deps: PromotionDeps): Promise<PromoteResult> {
       });
       return { kind: "transferred", creds };
     } catch (error) {
+      // Follow-up after the room-media PR: pass `uploadMissing`. Until then MEDIA_MISSING and
+      // QUIZ_HAS_MEDIA are definitive refusals (below): the record is cleared, the save stays editable.
       if (
         error instanceof ApiError &&
         error.code === "MEDIA_MISSING" &&
@@ -189,10 +195,7 @@ async function promote(deps: PromotionDeps): Promise<PromoteResult> {
       ) {
         continue;
       }
-      if (
-        definitiveRefusal(error) &&
-        !(error instanceof ApiError && error.code === "MEDIA_MISSING")
-      ) {
+      if (definitiveRefusal(error)) {
         await clearPromotion(storage); // editable again; the caller shows the reason
         return { kind: "refused", error };
       }
@@ -207,6 +210,8 @@ async function promote(deps: PromotionDeps): Promise<PromoteResult> {
  * Returns whether the orphan could not be confirmed closed.
  */
 export async function cancelPromotion(deps: PromotionDeps): Promise<{ orphan: boolean }> {
+  // An in-flight run must finish first, or it could write `transferred` after the cancel cleared it.
+  await inflight.get(deps.storage)?.catch(() => undefined);
   const record = await readPromotion(deps.storage);
   if (!record || record.state !== "pending") return { orphan: false };
   let orphan = false;
@@ -221,9 +226,9 @@ export async function cancelPromotion(deps: PromotionDeps): Promise<{ orphan: bo
         token: record.ownerToken,
       });
       orphan = !(await deps.closeRoom(creds).catch(() => false));
-    } catch {
-      // refused or unreachable: if a room exists it is the orphan described above
-      orphan = true;
+    } catch (error) {
+      // A definitive refusal means no room was made; anything else may have hidden a created room.
+      orphan = !definitiveRefusal(error);
     }
   }
   await clearPromotion(deps.storage);

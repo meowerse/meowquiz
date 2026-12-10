@@ -30,7 +30,7 @@ import { HostLink } from "../sync/host";
 import { completeSignIn, isSignInReturn, type SignInReturn } from "../sync/connected/session";
 import { useHostLock } from "../sync/lock";
 import { holdVerdict, newVerdict } from "../core/verdict-timer";
-import { Notice } from "./components";
+import { ConfirmDialog, Notice } from "./components";
 import { stageElement, tileElement, transition, verdictElement } from "./motion";
 import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
@@ -177,6 +177,8 @@ function HostApp({
   const writes = useRef<Promise<void>>(Promise.resolve());
   const viewerOpening = useRef(false);
   const openProjectorRef = useRef<() => void>(() => undefined);
+  const sessionRef = useRef<GameSession | null>(null);
+  sessionRef.current = session;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const geometryApplied = useRef(false);
@@ -564,10 +566,27 @@ function HostApp({
     const [moved, workspace] = await Promise.all([readPromotion(storage), loadWorkspace(storage)]);
     setPromotion(moved);
     if (moved) setSession(null);
-    setSavedSession(moved || session ? null : workspace.session);
+    // The ref, not the render closure: a game started meanwhile must not be shadowed by the old save.
+    setSavedSession(moved || sessionRef.current ? null : workspace.session);
   };
 
-  const startGame = async (): Promise<void> => {
+  /** A new game over a promotion: blocked while pending; a transferred one is forked after a confirm. */
+  const [forkAsk, setForkAsk] = useState(false);
+
+  const startGame = async (confirmedFork = false): Promise<void> => {
+    if (promotion?.state === "pending") {
+      setNotice({ message: t("promo.startBlocked"), tone: "danger" });
+      return;
+    }
+    if (promotion && !confirmedFork) {
+      setForkAsk(true);
+      return;
+    }
+    if (promotion) {
+      const { forkLocally } = await import("../sync/connected/promotion");
+      await forkLocally(storage);
+      setPromotion(null);
+    }
     const summary = quizzes.find((quiz) => quiz.id === selectedId);
     if (!summary?.playable) {
       setNotice({ message: t("op.finishQuizFirst"), tone: "danger" });
@@ -950,6 +969,19 @@ function HostApp({
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={forkAsk}
+        tone="primary"
+        title={t("promo.newConfirm.title")}
+        message={t("promo.newConfirm.message")}
+        confirmLabel={t("menu.newGame")}
+        onCancel={() => setForkAsk(false)}
+        onConfirm={() => {
+          setForkAsk(false);
+          void startGame(true);
+        }}
+      />
 
       <ScoreDialog
         open={scoresOpen}

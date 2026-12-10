@@ -251,6 +251,54 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await ctx.close();
 });
 
+test("a new game over a transferred save is an explicit fork that clears the record", async ({
+  browser,
+}) => {
+  const { ctx, page } = await phoneIn(browser, DESKTOP, `fork${Date.now()}`);
+  await startGame(page, { teams: ["Альфа", "Бета"], tile: "tile-0-0" });
+  await openDevices(page);
+  await page.getByTestId("connect-signin").click();
+  await page.getByTestId("connect-upload").click();
+  await page
+    .getByRole("dialog", { name: "Продолжить эту игру онлайн?" })
+    .getByRole("button", { name: "Продолжить онлайн" })
+    .click();
+  await page.waitForURL("**/remote");
+  await page.goto("/");
+  await expect(page.getByTestId("promotion-open")).toBeVisible();
+  await page.getByTestId("start-game").click();
+  await page
+    .getByRole("dialog", { name: "Начать новую игру?" })
+    .getByRole("button", { name: "Новая игра" })
+    .click();
+  await expect(page.getByTestId("promotion-open")).toHaveCount(0); // no stale banner
+  await ctx.close();
+});
+
+test("a refused promotion keeps the original save: no banner, resume still offered", async ({
+  browser,
+}) => {
+  const { ctx, page } = await phoneIn(browser, DESKTOP, `limit${Date.now()}`);
+  for (let n = 0; n < 2; n += 1) {
+    await createRoom(page);
+    await page.evaluate(() => localStorage.removeItem("meowquiz:room")); // this browser is free again
+  }
+  await page.goto("/");
+  await startGame(page, { teams: ["Альфа", "Бета"], tile: "tile-0-0" });
+  await openDevices(page);
+  await page.getByTestId("connect-signin").click();
+  await page.getByTestId("connect-upload").click();
+  await page
+    .getByRole("dialog", { name: "Продолжить эту игру онлайн?" })
+    .getByRole("button", { name: "Продолжить онлайн" })
+    .click();
+  await expect(page.getByText("уже открыто две игры")).toBeVisible(); // ROOM_LIMIT, localized
+  await page.goto("/");
+  await expect(page.getByTestId("promotion-retry")).toHaveCount(0);
+  await expect(page.getByTestId("resume-game")).toBeVisible(); // the save survived and is editable
+  await ctx.close();
+});
+
 test("the Online panel sign-out button signs out and brings the sign-in entry back", async ({
   browser,
 }) => {

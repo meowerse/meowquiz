@@ -51,7 +51,18 @@ Devices sheet -> sign in -> **Continue online**: `POST /api/rooms` now takes an 
 (`seedSchema` in `rooms/protocol.ts`: scores, answered tiles, current team, open question,
 reveal, pick). The room rebuilds the session through `GameSession.fromState`, which drops
 anything invalid; timers and undo history are not carried. After that the room is the only
-authority and the game continues on `/remote`; the local saved session is left untouched.
+authority and the game continues on `/remote`.
+
+Promotion is an explicit, idempotent transition (`src/sync/connected/promotion.ts`): after a confirm
+(the timer stops, undo history is dropped, the room counts toward the 2-room limit) a
+`promotion.json` record (`pending`, with the client create key and owner token) is written and the
+local game becomes read-only. The local save is kept as a recovery checkpoint and is marked
+`transferred` once the room exists, so there are never two live copies:
+- `pending`: starting a new game is BLOCKED; retry or Cancel first. A definitive refusal (limit,
+  preview, quiz with images, ...) clears the record and the save is editable again. A 401 keeps it
+  pending: an earlier create may have succeeded.
+- `transferred`: the menu shows "This game moved online" (open it, or continue locally from the
+  save). Starting a new game is an explicit fork after a confirm: it clears the record.
 
 ## Same account, second operator
 
