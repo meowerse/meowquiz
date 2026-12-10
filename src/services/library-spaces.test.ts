@@ -10,6 +10,8 @@ import {
   bootSession,
   setPendingLogout,
   exportCloudLibrary,
+  importToCloud,
+  inCloudIds,
   keepIndependentCopies,
   lockedSummary,
   lockSpace,
@@ -20,6 +22,8 @@ import { migrateLegacyData } from "./legacy";
 import { MemoryStorage } from "./memory";
 import { accountKey, accountRoot, scoped } from "./scoped-storage";
 import { loadStorageStats } from "./stats";
+import type { SyncEngine } from "./library-sync";
+import { contentHash } from "../core/content-hash";
 
 const UID = `q_${"a".repeat(32)}`;
 const bytes = (...v: number[]): Uint8Array => new Uint8Array(v);
@@ -191,6 +195,7 @@ describe("http api + session", () => {
     expect((await as(401)).state).toBe("out");
     expect((await as(410)).state).toBe("gone");
     expect((await as(503)).state).toBe("offline");
+    expect((await as(403)).state).toBe("preview"); // PREVIEW_ONLY is not "offline"
     expect(
       (
         await fetchSession(async () => {
@@ -227,5 +232,67 @@ describe("review fixes", () => {
     await space.writeTextAtomic("quizzes/broken.json", "{not json");
     expect(await keepIndependentCopies(root, space, ["broken"])).toEqual(["recovered-broken"]);
     expect(await root.readText("quizzes/recovered-broken.json")).toBe("{not json");
+  });
+});
+
+async function setup() {
+  const root = new MemoryStorage();
+  const space = scoped(root, accountRoot("k"));
+  const saved = await new QuizLibrary(root).save(createBlankQuiz("Local"));
+  const moves: string[] = [];
+  const entries: Record<string, { baseHash: string }> = {};
+  const engine = {
+    syncState: { entries },
+    userLibrary: () => new QuizLibrary(space, { stableIds: true }),
+    recordMove: async (uid: string) => void moves.push(uid),
+  } as unknown as SyncEngine;
+  return { root, space, saved, engine, moves, entries };
+}
+
+describe("import copy (design 5.1)", () => {
+  test("default copies: the original stays and no removal is recorded", async () => {
+    const { root, space, saved, engine, moves } = await setup();
+    const uids = await importToCloud({
+      root,
+      space,
+      engine,
+      localIds: [saved.id],
+      removeOriginal: false,
+    });
+    expect(uids).toHaveLength(1);
+    expect(await new QuizLibrary(root).load(saved.id)).not.toBeNull();
+    expect(await new QuizLibrary(space, { stableIds: true }).load(uids[0] ?? "")).not.toBeNull();
+    expect(moves).toEqual([]);
+  });
+
+  test("removeOriginal only records a move (removal waits for the push ack); empty selection is a no-op", async () => {
+    const { root, space, saved, engine, moves } = await setup();
+    expect(
+      await importToCloud({ root, space, engine, localIds: [], removeOriginal: true }),
+    ).toEqual([]);
+    const uids = await importToCloud({
+      root,
+      space,
+      engine,
+      localIds: [saved.id],
+      removeOriginal: true,
+    });
+    expect(moves).toEqual(uids);
+    expect(await new QuizLibrary(root).load(saved.id)).not.toBeNull();
+  });
+
+  test("a quiz equal to a synced head links instead of duplicating and shows as In cloud", async () => {
+    const { root, space, saved, engine, entries } = await setup();
+    entries["q_x"] = { baseHash: await contentHash(saved.quiz) };
+    expect([...(await inCloudIds(root, engine))]).toEqual([saved.id]);
+    const uids = await importToCloud({
+      root,
+      space,
+      engine,
+      localIds: [saved.id],
+      removeOriginal: false,
+    });
+    expect(uids).toEqual(["q_x"]);
+    expect(await new QuizLibrary(root).load(saved.id)).not.toBeNull();
   });
 });

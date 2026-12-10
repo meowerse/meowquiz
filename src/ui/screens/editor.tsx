@@ -561,7 +561,9 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   type="button"
                   className={`quiz-list-item ${summary.id === previousId ? "is-active" : ""}`.trim()}
                   onClick={() => {
-                    if (dirty && summary.id !== previousId) {
+                    // Re-selecting the open quiz must not reload it over unsaved edits.
+                    if (summary.id === previousId) return;
+                    if (dirty) {
                       setConfirm({
                         title: t("editor.openOtherTitle"),
                         message: t("editor.unsavedLost"),

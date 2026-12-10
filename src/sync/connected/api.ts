@@ -80,6 +80,8 @@ export const definitiveRefusal = (error: unknown): boolean =>
   error instanceof ApiError &&
   error.status >= 400 &&
   error.status < 500 &&
+  // 401 (expired session / fresh sign-in needed) says nothing about an EARLIER create that may have succeeded.
+  error.status !== 401 &&
   error.status !== 408 &&
   error.status !== 429;
 

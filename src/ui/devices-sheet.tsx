@@ -20,6 +20,7 @@ export function DevicesSheet({
   game,
   teamCount,
   onOnline,
+  onPromotion,
 }: {
   open: boolean;
   onClose: () => void;
@@ -29,6 +30,7 @@ export function DevicesSheet({
   game: GameSession | null;
   teamCount: number;
   onOnline: () => void;
+  onPromotion?: () => void;
 }) {
   return (
     <Sheet open={open} title={t("dev.title")} onClose={onClose} testid="devices-sheet">
@@ -75,6 +77,7 @@ export function DevicesSheet({
               teamCount={teamCount}
               intent={null}
               onOnline={onOnline}
+              {...(onPromotion ? { onPromotion } : {})}
             />
           </Suspense>
         </section>
