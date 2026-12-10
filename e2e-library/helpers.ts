@@ -67,12 +67,19 @@ export async function createQuiz(
 /** Opens the editor on the quiz whose title contains `title` and replaces question 1; saves. */
 export async function editQuiz(page: Page, title: string, question: string): Promise<void> {
   await page.getByTestId("open-editor").click();
-  await expect(page.getByTestId("editor-title")).toBeVisible();
-  await page.getByTestId("editor-list").getByText(title, { exact: false }).first().click();
+  // The editor opens its first quiz on mount, and a list click re-opens even the active quiz. An
+  // open that lands after the fill replaces the typed text, so: wait for the mount open, click
+  // only to switch, and wait until the target is the active one.
+  const list = page.getByTestId("editor-list");
+  await expect(list.locator(".quiz-list-item.is-active")).toHaveCount(1);
+  const item = list.locator(".quiz-list-item").filter({ hasText: title }).first();
+  if (!/\bis-active\b/.test((await item.getAttribute("class")) ?? "")) await item.click();
+  await expect(item).toHaveClass(/\bis-active\b/);
   await expect(page.getByTestId("editor-title")).toHaveValue(new RegExp(title));
   await page.getByTestId("editor-question-1").fill(question);
   await page.getByTestId("editor-save").click();
   await expect(page.getByText("Набор сохранён")).toBeVisible();
+  await expect(page.getByTestId("editor-question-1")).toHaveValue(question); // the save kept the edit
   await page.getByRole("button", { name: "Меню" }).click();
   await expect(page.getByTestId("quiz-select")).toBeVisible();
 }
