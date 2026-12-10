@@ -1,10 +1,17 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "./env";
-import { app, resolvePrincipal, runCron } from "./worker";
+import {
+  app,
+  checkSessions,
+  resolvePrincipal,
+  runCron,
+  type Resolved,
+  type SessionState,
+} from "./worker";
 
 /**
  * One entrypoint for the browser (`fetch`), the cron (`scheduled`) and the rooms Worker's service
- * binding (`resolve`, R11). Pure Workers glue: everything testable lives in worker.ts.
+ * binding (`resolve`/`check`, frozen RPC). Pure Workers glue: everything testable lives in worker.ts.
  */
 export default class Library extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Promise<Response> | Response {
@@ -15,10 +22,11 @@ export default class Library extends WorkerEntrypoint<Env> {
     await runCron(this.env, this.ctx);
   }
 
-  resolve(
-    cookieHeader: string,
-    origin: string | null,
-  ): Promise<{ sub: string; authTime: number; createdAt: number } | null> {
+  resolve(cookieHeader: string, origin: string | null): Promise<Resolved> {
     return resolvePrincipal(this.env, this.ctx, cookieHeader, origin);
+  }
+
+  check(srefs: string[]): Promise<Record<string, SessionState>> {
+    return checkSessions(this.env, this.ctx, srefs);
   }
 }

@@ -3,7 +3,7 @@ import { MemoryBlob } from "./blob";
 import { randomB64, sha256Text } from "./bff/crypto";
 import { SessionStore } from "./bff/session-store";
 import type { Env } from "./env";
-import { createApp, resolvePrincipal } from "./worker";
+import { checkSessions, createApp, resolvePrincipal } from "./worker";
 import { SUB, body, doc, uidOf } from "./test-harness";
 import { newTestDb } from "./test-d1";
 
@@ -20,6 +20,8 @@ const hexOf = async (b: Uint8Array): Promise<string> =>
     new Uint8Array(await crypto.subtle.digest("SHA-256", b as Uint8Array<ArrayBuffer>)),
     (x) => x.toString(16).padStart(2, "0"),
   ).join("");
+
+const srefOf = (c: string): Promise<string> => sha256Text(c.split("=")[1] ?? "");
 
 async function setup() {
   const { db, d1 } = newTestDb();
@@ -43,6 +45,7 @@ async function setup() {
     OIDC_CLIENT_ID: "mw_test",
     OIDC_CLIENT_SECRET: "x",
     BFF_TOKEN_KEY: `k1:${randomB64(32)}`,
+    PREVIEW_MODE: "open",
   };
   const app = createApp(() => ({ waitUntil: () => undefined }));
   const store = new SessionStore(d1);
@@ -183,16 +186,82 @@ describe("worker HTTP (C10, C11, C17 W)", () => {
     expect(((await r.json()) as { code: string }).code).toBe("READ_ONLY");
   });
 
-  test("SESSION.resolve returns identity only and refuses a foreign Origin (R11)", async () => {
+  test("SESSION.resolve returns identity plus sref only and refuses a foreign Origin", async () => {
     const s = await setup();
     const cookie = await s.login(SUB);
     const ctx = { waitUntil: () => undefined };
-    expect(await resolvePrincipal(s.env, ctx, cookie, APP)).toMatchObject({ sub: SUB });
+    const ok = await resolvePrincipal(s.env, ctx, cookie, APP);
+    expect(ok).toMatchObject({ ok: true, sub: SUB });
+    const none = { ok: false, reason: "none" } as const;
+    expect(Object.keys(await resolvePrincipal(s.env, ctx, cookie, null)).toSorted()).toEqual([
+      "authTime",
+      "createdAt",
+      "ok",
+      "sref",
+      "sub",
+    ]);
+    expect(await resolvePrincipal(s.env, ctx, cookie, "https://evil.test")).toEqual(none);
+    expect(await resolvePrincipal(s.env, ctx, "", null)).toEqual(none);
+  });
+
+  test("SESSION.check maps live, ended, gone and preview; empty input touches nothing", async () => {
+    const s = await setup();
+    const ctx = { waitUntil: () => undefined };
+    const cookie = await s.login(SUB);
+    const other = await s.login("acct_bob");
+    const [a, b] = [await srefOf(cookie), await srefOf(other)];
+    expect(await checkSessions(s.env, ctx, [])).toEqual({});
+    expect(await checkSessions(s.env, ctx, [a, b, "x".repeat(64)])).toEqual({
+      [a]: { state: "live", sub: SUB },
+      [b]: { state: "live", sub: "acct_bob" },
+      ["x".repeat(64)]: { state: "ended" },
+    });
+    s.db.exec(`UPDATE sessions SET revoked_at = 1 WHERE id_hash = '${b}'`);
+    expect((await checkSessions(s.env, ctx, [b]))[b]).toEqual({ state: "ended" });
+    s.db.exec(`INSERT INTO erased_subjects VALUES ('${SUB}', 1)`);
+    expect((await checkSessions(s.env, ctx, [a]))[a]).toEqual({ state: "gone" });
+    await expect(
+      checkSessions(
+        s.env,
+        ctx,
+        Array.from({ length: 9 }, (_, i) => String(i)),
+      ),
+    ).rejects.toThrow();
+  });
+});
+
+describe("preview gate", () => {
+  test("empty, missing or unknown config is closed; allowlist admits only listed subs; shrinking ends existing sessions", async () => {
+    const s = await setup();
+    const ctx = { waitUntil: () => undefined };
+    const cookie = await s.login(SUB);
+    const probe = async (env: Env) =>
+      (await s.app.request(`${APP}/api/library/v1/usage`, { headers: { cookie } }, env)).status;
+    expect(await probe(s.env)).toBe(200);
+    for (const mode of [undefined, "", "bogus", "closed", "OPEN"]) {
+      const { PREVIEW_MODE: _open, ...rest } = s.env;
+      const env: Env = {
+        ...rest,
+        PREVIEW_ALLOWLIST: SUB,
+        ...(mode === undefined ? {} : { PREVIEW_MODE: mode }),
+      };
+      expect(await probe(env)).toBe(403);
+      const json = await (
+        await s.app.request(`${APP}/api/library/v1/usage`, { headers: { cookie } }, env)
+      ).json();
+      expect(json).toMatchObject({ code: "PREVIEW_ONLY" });
+    }
+    expect(await probe({ ...s.env, PREVIEW_MODE: "allowlist", PREVIEW_ALLOWLIST: "" })).toBe(403);
     expect(
-      Object.keys((await resolvePrincipal(s.env, ctx, cookie, null)) ?? {}).toSorted(),
-    ).toEqual(["authTime", "createdAt", "sub"]);
-    expect(await resolvePrincipal(s.env, ctx, cookie, "https://evil.test")).toBeNull();
-    expect(await resolvePrincipal(s.env, ctx, "", null)).toBeNull();
+      await probe({ ...s.env, PREVIEW_MODE: "allowlist", PREVIEW_ALLOWLIST: `x, ${SUB}` }),
+    ).toBe(200);
+    // the list shrinks: the same session is now refused, and rooms see `preview`
+    const shrunk = { ...s.env, PREVIEW_MODE: "allowlist", PREVIEW_ALLOWLIST: "somebody_else" };
+    expect(await probe(shrunk)).toBe(403);
+    expect(await resolvePrincipal(shrunk, ctx, cookie, APP)).toEqual({
+      ok: false,
+      reason: "preview",
+    } as const);
   });
 });
 

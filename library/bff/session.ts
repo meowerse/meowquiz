@@ -24,13 +24,40 @@ export interface BffDeps {
   waitUntil(promise: Promise<unknown>): void;
   /** `BFF_FORCE_REFRESH_BEFORE` (ms): sessions last refreshed before this must refresh at Auth first. */
   forceRefreshBefore: number;
+  /** Preview gate (`PREVIEW_MODE`/`PREVIEW_ALLOWLIST`). Fails closed: see `previewGate`. */
+  previewAllows(sub: string): boolean;
+}
+
+/**
+ * The one preview gate. `open` lets everyone in; `allowlist` only the listed subs; a missing,
+ * empty or unknown mode is `closed` (nobody), and an empty allowlist is nobody too.
+ */
+export function previewGate(mode: string | undefined, allowlist: string | undefined) {
+  const subs = new Set(
+    (allowlist ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+  return (sub: string): boolean => mode === "open" || (mode === "allowlist" && subs.has(sub));
 }
 
 export type Resolved =
-  | { ok: true; sub: string; authTime: number; createdAt: number; expiresAt: number }
+  | {
+      ok: true;
+      sub: string;
+      authTime: number;
+      createdAt: number;
+      expiresAt: number;
+      /** `id_hash` of the cookie id: one-way, handed only to the rooms Worker over the service binding. */
+      sref: string;
+    }
   | {
       ok: false;
-      code: Extract<ErrorCode, "UNAUTHORIZED" | "SESSION_ENDED" | "ACCOUNT_GONE" | "RETRY_LATER">;
+      code: Extract<
+        ErrorCode,
+        "UNAUTHORIZED" | "SESSION_ENDED" | "ACCOUNT_GONE" | "RETRY_LATER" | "PREVIEW_ONLY"
+      >;
     };
 
 export function readCookie(header: string | null, name: string): string | null {
@@ -86,7 +113,11 @@ export async function createSession(
 export async function resolveSession(d: BffDeps, cookieHeader: string | null): Promise<Resolved> {
   const id = readCookie(cookieHeader, COOKIE);
   if (!id || id.length > 64) return { ok: false, code: "UNAUTHORIZED" };
-  const idHash = await sha256Text(id);
+  return resolveById(d, await sha256Text(id));
+}
+
+/** The same resolution keyed by `sref` (= `id_hash`): the rooms `check` RPC has no cookie. */
+export async function resolveById(d: BffDeps, idHash: string): Promise<Resolved> {
   let row = await d.store.get(idHash);
   if (!row) return { ok: false, code: "UNAUTHORIZED" };
   const now = d.now();
@@ -97,6 +128,8 @@ export async function resolveSession(d: BffDeps, cookieHeader: string | null): P
     };
   if (await d.store.isErased(row.sub)) return { ok: false, code: "ACCOUNT_GONE" };
   if (now > row.abs_exp || now > row.idle_exp) return { ok: false, code: "SESSION_ENDED" };
+  // Re-checked on every resolution so shrinking the list ends existing sessions, and before any refresh.
+  if (!d.previewAllows(row.sub)) return { ok: false, code: "PREVIEW_ONLY" };
 
   const forced = row.at_exp - ACCESS_MS < d.forceRefreshBefore;
   if (now > row.at_exp || forced) {
@@ -116,6 +149,7 @@ export async function resolveSession(d: BffDeps, cookieHeader: string | null): P
     authTime: row.auth_time,
     createdAt: row.created_at,
     expiresAt: row.abs_exp,
+    sref: idHash,
   };
 }
 

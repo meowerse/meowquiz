@@ -1,15 +1,29 @@
 {
-  // Dedicated connected-room Worker. No routes and no workers.dev: nothing is reachable from the
-  // internet until the owner decides the hostname. Production vars (ROOM_AUTH=oidc, AUTH_*) are set
-  // only when that decision is made. NEVER set ENVIRONMENT or ROOM_AUTH=synthetic here: synthetic
-  // identity is passed only by the test harness (`wrangler dev --var ENVIRONMENT:test --var ROOM_AUTH:synthetic`),
-  // so a plain `wrangler deploy` fails closed with 503 (R-AUTH).
+  // PRODUCTION rooms Worker on the ONE origin quiz.alxnko.dev. Three non-overlapping routes (no
+  // rule ranks them against the library's /api/auth/* and /api/library/*). Auth is the library BFF
+  // session (service binding SESSION, RPC only: rooms never fetch library paths). Deploy AFTER
+  // meowquiz-library: a binding to a Worker that does not exist fails this deploy.
+  // NEVER set ROOM_AUTH=synthetic here: synthetic identity exists only in the test harness
+  // (`wrangler dev --var ENVIRONMENT:test --var ROOM_AUTH:synthetic`).
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "meowquiz-rooms",
   "main": "entry.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "observability": { "enabled": true },
+  "routes": [
+    { "pattern": "quiz.alxnko.dev/api/rooms*", "zone_name": "alxnko.dev" },
+    { "pattern": "quiz.alxnko.dev/api/join*", "zone_name": "alxnko.dev" },
+    { "pattern": "quiz.alxnko.dev/api/pairings*", "zone_name": "alxnko.dev" },
+  ],
+  "vars": {
+    "ENVIRONMENT": "production",
+    "ROOM_AUTH": "bff",
+    "ALLOWED_ORIGINS": "https://quiz.alxnko.dev",
+    // 1 = room creation answers 503 (running rooms continue). Redeploy to flip.
+    "ROOMS_PAUSED": "0",
+  },
+  "services": [{ "binding": "SESSION", "service": "meowquiz-library" }],
   "durable_objects": {
     "bindings": [
       { "name": "ROOM", "class_name": "Room" },

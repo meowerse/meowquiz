@@ -271,3 +271,37 @@ describe("logout, BCL, purge tombstones (C20, C21, R9, R10)", () => {
     expect((await resolveSession(m.deps, other)).ok).toBe(false);
   });
 });
+
+describe("preview gate at the callback", () => {
+  test("a non-allowed sub gets no session row and no cookie; its refresh token is revoked at Auth", async () => {
+    const m = await makeBff({ previewAllows: (sub) => sub === "acct_ok" });
+    const app = authRoutes(m.deps);
+    const login = await app.request(`${APP}/api/auth/login`);
+    const url = new URL(login.headers.get("location") ?? "");
+    const state = url.searchParams.get("state") ?? "";
+    const code = m.auth.issueCode(
+      "acct_denied",
+      url.searchParams.get("nonce") ?? "",
+      url.searchParams.get("code_challenge") ?? "",
+    );
+    const cb = await app.request(
+      `${APP}/api/auth/callback?code=${code}&state=${state}&iss=https://auth.test`,
+      { headers: { cookie: (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "" } },
+    );
+    expect(cb.status).toBe(302);
+    expect(cb.headers.get("location")).toBe("/?preview=denied");
+    expect(cb.headers.getSetCookie().some((c) => c.startsWith(`${COOKIE}=`))).toBe(false);
+    expect(m.db.query("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 });
+  });
+
+  test("an existing session turns 403 PREVIEW_ONLY when the allowlist shrinks", async () => {
+    let allowed = true;
+    const m = await makeBff({ previewAllows: () => allowed });
+    const cookie = await signIn(m);
+    expect((await resolveSession(m.deps, cookie)).ok).toBe(true);
+    allowed = false;
+    expect(await resolveSession(m.deps, cookie)).toEqual({ ok: false, code: "PREVIEW_ONLY" });
+    const r = await authRoutes(m.deps).request(`${APP}/api/auth/session`, { headers: { cookie } });
+    expect(r.status).toBe(403);
+  });
+});

@@ -36,6 +36,7 @@ export async function makeBff(over: Partial<BffDeps> = {}) {
     now: () => clock.now,
     waitUntil: (p) => void pending.push(p),
     forceRefreshBefore: 0,
+    previewAllows: () => true,
     ...over,
   };
   return {
