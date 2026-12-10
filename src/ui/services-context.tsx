@@ -13,6 +13,15 @@ interface Services {
 
 const ServicesContext = createContext<Services | null>(null);
 
+/**
+ * Connected rooms only: where inline images come from. Set by the remote page and the connected
+ * display with a device-token fetch (`sync/connected/media.ts`); `null` (local games) keeps reading
+ * the local media store. Never a URL: a source resolves to a `Blob` shown as a `blob:` URL.
+ */
+export const MediaSourceContext = createContext<((file: string) => Promise<Blob | null>) | null>(
+  null,
+);
+
 export function ServicesProvider({
   storage,
   cloud,

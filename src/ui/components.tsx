@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -12,6 +13,7 @@ import type { Team } from "../contracts/session";
 import { parseRichText } from "../core/rich-text";
 import { readMediaBlob } from "../services/media";
 import { Icon, type IconName } from "./icons";
+import { MediaSourceContext } from "./services-context";
 import { t } from "../i18n";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "success";
@@ -159,11 +161,12 @@ function InlineImage({
   onOpen?: (url: string) => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
+  const source = useContext(MediaSourceContext);
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
-    void readMediaBlob(storage, quizId, file)
+    void (source ? source(file) : readMediaBlob(storage, quizId, file))
       .then((blob) => {
         if (!active || !blob) return;
         objectUrl = URL.createObjectURL(blob);
@@ -176,7 +179,7 @@ function InlineImage({
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [file, storage, quizId]);
+  }, [file, storage, quizId, source]);
 
   if (!url)
     return <span className={`inline-image inline-image-${size} is-loading`} aria-hidden="true" />;

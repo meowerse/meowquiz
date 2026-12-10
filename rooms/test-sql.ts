@@ -37,3 +37,10 @@ export function testEnv(db: Database, clock: Clock, presence = new FakePresence(
     presence,
   };
 }
+
+/** A SESSION binding with no media: the pool is empty and pins always succeed. */
+export const NO_MEDIA = {
+  pinMedia: async () => ({ ok: true as const }),
+  unpinMedia: async () => undefined,
+  readMedia: async () => null,
+};

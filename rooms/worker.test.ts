@@ -2,7 +2,9 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import type { Env, Namespace } from "./env";
 import { RegistryCore } from "./registry-core";
-import { testEnv } from "./test-sql";
+import { NO_MEDIA, testEnv } from "./test-sql";
+import { markedQuiz, mediaName, mediaQuiz } from "./test-fixtures";
+import { LIMITS } from "./protocol";
 import { app } from "./worker";
 
 /** Bindings that fail the test if touched: every assertion below must be decided before any DO. */
@@ -201,6 +203,7 @@ function bff(over: Partial<Env> = {}) {
       sref: "sref_real",
     }),
     check: async () => ({}),
+    ...NO_MEDIA,
   };
   const mkEnv = (): Env => ({
     ROOM: room,
@@ -278,6 +281,7 @@ describe("cookie WebSocket upgrade", () => {
       SESSION: {
         resolve: async () => ({ ok: false as const, reason: "preview" as const }),
         check: async () => ({}),
+        ...NO_MEDIA,
       },
     });
     const response = await app.request(
@@ -293,7 +297,11 @@ describe("cookie WebSocket upgrade", () => {
 describe("library down at upgrade", () => {
   test("the socket still reaches the Room with no principal and an explicit marker; a client cannot forge the marker", async () => {
     const t = bff({
-      SESSION: { resolve: () => Promise.reject(new Error("down")), check: async () => ({}) },
+      SESSION: {
+        resolve: () => Promise.reject(new Error("down")),
+        check: async () => ({}),
+        ...NO_MEDIA,
+      },
     });
     const response = await app.request(
       "/api/rooms/abc/ws",
@@ -320,6 +328,7 @@ describe("preview gate on HTTP", () => {
       SESSION: {
         resolve: async () => ({ ok: false as const, reason: "preview" as const }),
         check: async () => ({}),
+        ...NO_MEDIA,
       },
     });
     const r = await app.request("/api/rooms/mine", { headers: COOKIE }, denied.env());
@@ -329,6 +338,7 @@ describe("preview gate on HTTP", () => {
       SESSION: {
         resolve: () => Promise.reject(new Error("down")),
         check: async () => ({}),
+        ...NO_MEDIA,
       },
     });
     expect((await app.request("/api/rooms/mine", { headers: COOKIE }, down.env())).status).toBe(
@@ -422,5 +432,245 @@ describe("create contract", () => {
     const r = await create(t, KEY);
     expect(r.status).toBe(503);
     expect((await app.request("/api/rooms/mine", { headers: COOKIE }, t.env())).status).toBe(200);
+  });
+});
+
+// ---- room media: create-time pins and the device-scoped read ------------------------------------
+
+type Pin = { sub: string; roomId: string; names: string[]; until: number };
+
+/** A recording SESSION: `pin` decides the pin answer, `media` the bytes of the owner's pool. */
+function mediaSession(
+  pin: (p: Pin) => Awaited<ReturnType<NonNullable<Env["SESSION"]>["pinMedia"]>> = () => ({
+    ok: true,
+  }),
+  media: (
+    sub: string,
+    name: string,
+  ) => ReturnType<NonNullable<Env["SESSION"]>["readMedia"]> = async () => null,
+) {
+  const pins: Pin[] = [];
+  const unpinned: string[] = [];
+  const reads: [string, string][] = [];
+  const session: NonNullable<Env["SESSION"]> = {
+    resolve: async () => ({
+      ok: true as const,
+      sub: "acct_a",
+      authTime: 1_800_000_000,
+      createdAt: 1,
+      sref: "sref_real",
+    }),
+    check: async () => ({}),
+    pinMedia: async (sub, roomId, names, until) => {
+      const p = { sub, roomId, names, until };
+      pins.push(p);
+      return pin(p);
+    },
+    unpinMedia: async (roomId) => void unpinned.push(roomId),
+    readMedia: async (sub, name) => {
+      reads.push([sub, name]);
+      return media(sub, name);
+    },
+  };
+  return { session, pins, unpinned, reads };
+}
+
+/** Replaces what the Room answers; records the path and the JSON body of every call. */
+function withRoom(bound: Env, reply: (path: string, body: string) => Response) {
+  const calls: { path: string; body: string; headers: Headers }[] = [];
+  bound.ROOM.get = (() => {
+    return {
+      fetch: async (input: Request | string, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(String(input), init);
+        const body = await request.clone().text();
+        const path = new URL(request.url).pathname;
+        calls.push({ path, body, headers: request.headers });
+        return reply(path, body);
+      },
+    };
+  }) as typeof bound.ROOM.get;
+  return calls;
+}
+
+describe("room create with media", () => {
+  const KEY = "k".repeat(22);
+  const TOKEN = "t".repeat(43);
+  const post = (bound: Env, quiz: unknown, key = KEY) =>
+    app.request(
+      "/api/rooms",
+      {
+        method: "POST",
+        headers: { ...COOKIE, origin: ORIGIN, "x-mq-csrf": "1", "x-device-token": TOKEN },
+        body: JSON.stringify({ quiz, createKey: key }),
+      },
+      bound,
+    );
+
+  test("a text-only quiz makes no pin RPC at all", async () => {
+    const m = mediaSession();
+    const t = bff({ SESSION: m.session });
+    expect((await post(t.env(), markedQuiz())).status).toBe(201);
+    expect(m.pins).toEqual([]);
+  });
+
+  test("a media quiz pins its names (notes included) for the room's whole life BEFORE the Room is created", async () => {
+    const m = mediaSession();
+    const t = bff({ SESSION: m.session });
+    const before = Date.now();
+    expect((await post(t.env(), mediaQuiz())).status).toBe(201);
+    const [pin] = m.pins;
+    expect(pin?.sub).toBe("acct_a");
+    expect(pin?.roomId).toBe("room-1");
+    expect(pin?.names).toContain(mediaName("n", 0, 0));
+    expect(pin?.names).toHaveLength(45);
+    expect(pin?.until).toBeGreaterThanOrEqual(before + LIMITS.hardMs + LIMITS.closeDeleteMs);
+    expect(pin?.until).toBeLessThanOrEqual(Date.now() + LIMITS.hardMs + LIMITS.closeDeleteMs);
+    expect(t.seen).toHaveLength(1); // the Room was created after the pin
+  });
+
+  test("MEDIA_MISSING is a 409 with the names; the slot is kept, a retry with the same key reaches the SAME room", async () => {
+    let missing = true;
+    const m = mediaSession((p) =>
+      missing ? { ok: false, code: "MEDIA_MISSING", missing: [p.names[0] ?? ""] } : { ok: true },
+    );
+    const t = bff({ SESSION: m.session });
+    const first = await post(t.env(), mediaQuiz());
+    expect(first.status).toBe(409);
+    expect(await first.json()).toEqual({
+      error: "MEDIA_MISSING",
+      missing: [m.pins[0]?.names[0]],
+    });
+    expect(t.seen).toEqual([]); // no Room yet
+    expect(t.core.owned("acct_a")).toEqual([]);
+    missing = false; // the client uploaded the media
+    expect((await post(t.env(), mediaQuiz())).status).toBe(201);
+    expect(m.pins[1]?.roomId).toBe(m.pins[0]?.roomId); // same claim, same room id
+    expect(t.seen[0]?.room).toBe(m.pins[0]?.roomId);
+  });
+
+  test("a library name that is not a MediaName, or more than 64 refs, is 422 before any claim or pin", async () => {
+    const m = mediaSession();
+    const t = bff({ SESSION: m.session });
+    const legacy = markedQuiz();
+    const q = legacy.themes[0]?.questions[0];
+    if (q) q.text = "look [[img:cat.webp]]";
+    const r = await post(t.env(), legacy);
+    expect(r.status).toBe(422);
+    expect(await r.json()).toEqual({ error: "QUIZ_INVALID" });
+    const many = markedQuiz();
+    const q2 = many.themes[0]?.questions[0];
+    if (q2)
+      q2.text = Array.from(
+        { length: 65 },
+        (_, i) => `[[img:${i.toString(16).padStart(24, "0")}.png]]`,
+      ).join(" ");
+    expect((await post(t.env(), many, "m".repeat(22))).status).toBe(422);
+    expect(m.pins).toEqual([]);
+    expect(t.seen).toEqual([]);
+    // no claim was made: the account still has both room slots
+    expect((await post(t.env(), markedQuiz(), "a".repeat(22))).status).toBe(201);
+    expect((await post(t.env(), markedQuiz(), "b".repeat(22))).status).toBe(201);
+  });
+
+  test("the library unreachable at pin time is a retryable 503 and no Room exists; an erased account is 403", async () => {
+    const down = mediaSession(() => {
+      throw new Error("down");
+    });
+    const t = bff({ SESSION: down.session });
+    const r = await post(t.env(), mediaQuiz());
+    expect(r.status).toBe(503);
+    expect(await r.json()).toEqual({ error: "AUTH_UNAVAILABLE" });
+    expect(t.seen).toEqual([]);
+    const gone = mediaSession(() => ({ ok: false, code: "GONE" }));
+    expect((await post(bff({ SESSION: gone.session }).env(), mediaQuiz())).status).toBe(403);
+  });
+
+  test("failure after the pin: a definitive Room refusal unpins and frees the slot", async () => {
+    const m = mediaSession();
+    const t = bff({ SESSION: m.session });
+    const bound = t.env();
+    withRoom(bound, () => Response.json({ error: "QUIZ_INVALID" }));
+    expect((await post(bound, mediaQuiz())).status).toBe(422);
+    expect(m.unpinned).toEqual([m.pins[0]?.roomId ?? "?"]);
+    expect(t.core.owned("acct_a")).toEqual([]);
+  });
+});
+
+describe("GET /api/rooms/:id/media/:name", () => {
+  const TOKEN = "d".repeat(43);
+  const NAME = mediaName("q", 0, 0);
+  const bytes = new Uint8Array([1, 2, 3]);
+  const get = (
+    bound: Env,
+    headers: Record<string, string> = { "x-device-token": TOKEN },
+    name = NAME,
+  ) => app.request(`/api/rooms/room-1/media/${name}`, { headers }, bound);
+  const setup = (
+    reply: Response | (() => Response),
+    media = mediaSession(undefined, async () => ({
+      body: new Blob([bytes]).stream(),
+      type: "image/webp",
+      bytes: bytes.length,
+    })),
+  ) => {
+    const t = bff({ SESSION: media.session });
+    const bound = t.env();
+    const calls = withRoom(bound, () => (typeof reply === "function" ? reply() : reply.clone()));
+    return { bound, calls, media, t };
+  };
+
+  test("the Room decides; the bytes come from the OWNER's pool with private headers and no bucket URL", async () => {
+    const { bound, calls, media } = setup(Response.json({ ownerSub: "owner_x" }));
+    const r = await get(bound);
+    expect(r.status).toBe(200);
+    expect(new Uint8Array(await r.arrayBuffer())).toEqual(bytes);
+    expect(r.headers.get("content-type")).toBe("image/webp");
+    expect(r.headers.get("cache-control")).toBe("private, max-age=3600");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("content-security-policy")).toBe("default-src 'none'");
+    expect(r.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    // the owner sub is the Room's answer, never anything the client sent
+    expect(media.reads).toEqual([["owner_x", NAME]]);
+    expect(calls[0]?.path).toBe("/media-auth");
+    expect(JSON.parse(calls[0]?.body ?? "{}")).toEqual({ token: TOKEN, name: NAME });
+    // no account identity travels with a device read
+    expect(calls[0]?.headers.get("x-room-sub")).toBeNull();
+    expect(JSON.stringify([...r.headers])).not.toMatch(/r2|bucket|cloudflarestorage/i);
+  });
+
+  test("a refusal by the Room is a 403 (429 for the rate cap) and the pool is never read", async () => {
+    const denied = setup(Response.json({ error: "FORBIDDEN" }));
+    expect((await get(denied.bound)).status).toBe(403);
+    expect(denied.media.reads).toEqual([]);
+    const limited = setup(Response.json({ error: "RATE_LIMITED" }));
+    expect((await get(limited.bound)).status).toBe(429);
+    const closed = setup(Response.json({ error: "ROOM_CLOSED" }));
+    expect((await get(closed.bound)).status).toBe(404);
+    expect(limited.media.reads).toEqual([]);
+  });
+
+  test("a missing or malformed token or name never reaches the Room", async () => {
+    const { bound, calls, media } = setup(Response.json({ ownerSub: "owner_x" }));
+    expect((await get(bound, {})).status).toBe(403);
+    expect((await get(bound, { "x-device-token": "short" })).status).toBe(403);
+    expect((await get(bound, { "x-device-token": TOKEN }, "..%2Fetc.png")).status).toBe(403);
+    expect((await get(bound, { "x-device-token": TOKEN }, "cat.webp")).status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(media.reads).toEqual([]);
+  });
+
+  test("the object missing from the pool is 404; the library unreachable is a retryable 503", async () => {
+    const gone = setup(
+      Response.json({ ownerSub: "owner_x" }),
+      mediaSession(undefined, async () => null),
+    );
+    expect((await get(gone.bound)).status).toBe(404);
+    const down = setup(
+      Response.json({ ownerSub: "owner_x" }),
+      mediaSession(undefined, async () => {
+        throw new Error("down");
+      }),
+    );
+    expect((await get(down.bound)).status).toBe(503);
   });
 });

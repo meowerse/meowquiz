@@ -47,7 +47,8 @@ export function errorText(error: unknown): string {
   if (error.code === "ROOM_TOO_OLD") return t("connect.err.tooOld");
   if (error.code === "FORBIDDEN") return t("connect.err.forbidden");
   if (error.code === "ROOM_CLOSED") return t("connect.err.gone");
-  if (error.code === "QUIZ_HAS_MEDIA" || error.code === "MEDIA_MISSING") {
+  // QUIZ_HAS_MEDIA is retired by the room-media change; a missing library image still refuses the create.
+  if (error.code === "MEDIA_MISSING") {
     return t("connect.err.media");
   }
   if (error.code === "QUIZ_INVALID") {

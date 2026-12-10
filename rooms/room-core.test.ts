@@ -817,22 +817,23 @@ const create = (body: unknown): unknown => {
 };
 
 describe("limits (scenario 23)", () => {
-  test("a 257 KB upload is TOO_LARGE, images are refused, invalid quizzes are QUIZ_INVALID", () => {
+  test("a 257 KB upload is TOO_LARGE, non-library images and bad quizzes are QUIZ_INVALID", () => {
     expect(create("x".repeat(257 * 1024))).toEqual({ ok: false, code: "TOO_LARGE" });
     expect(create("{nope")).toEqual({ ok: false, code: "BAD_MESSAGE" });
 
+    // a local-file name can never be served from the owner's library pool
     const withImage = markedQuiz();
     const firstQuestion = withImage.themes[0]?.questions[0];
     if (firstQuestion) firstQuestion.text = "look [[img:cat.webp]]";
     expect(create({ quiz: withImage, teams: ["a", "b"] })).toEqual({
       ok: false,
-      code: "QUIZ_HAS_MEDIA",
+      code: "QUIZ_INVALID",
     });
 
     const noteImage = markedQuiz();
     const q = noteImage.themes[0]?.questions[0];
     if (q) q.notes = "[[img:x.png]]";
-    expect(create({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_HAS_MEDIA" });
+    expect(create({ quiz: noteImage })).toEqual({ ok: false, code: "QUIZ_INVALID" });
 
     const broken = markedQuiz();
     const target = broken.themes[0]?.questions[1];

@@ -14,10 +14,24 @@ export type Resolved =
   | { ok: false; reason: "none" | "ended" | "gone" | "preview" };
 export type SessionState = { state: "live"; sub: string } | { state: "ended" | "gone" | "preview" };
 
-/** Service binding to the library Worker: identity (`resolve`) and liveness (`check`, at most 8 srefs). */
+export type PinResult =
+  | { ok: true }
+  | { ok: false; code: "MEDIA_MISSING"; missing: string[] }
+  | { ok: false; code: "GONE" };
+
+/**
+ * Service binding to the library Worker: identity (`resolve`), liveness (`check`, at most 8 srefs)
+ * and the owner's media pool (`pinMedia`/`unpinMedia`/`readMedia`). Rooms hold no R2 binding.
+ */
 export interface SessionResolver {
   resolve(cookieHeader: string, origin: string | null): Promise<Resolved>;
   check(srefs: string[]): Promise<Record<string, SessionState>>;
+  pinMedia(sub: string, roomId: string, names: string[], until: number): Promise<PinResult>;
+  unpinMedia(roomId: string): Promise<void>;
+  readMedia(
+    sub: string,
+    name: string,
+  ): Promise<{ body: ReadableStream; type: string; bytes: number } | null>;
 }
 
 export interface Env {

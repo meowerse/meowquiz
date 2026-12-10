@@ -79,6 +79,13 @@ const GUARDS = `EXISTS(SELECT 1 FROM accounts WHERE sub = ?2 AND gen = ?6)
   AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?2)
   AND NOT EXISTS(SELECT 1 FROM lifecycle_jobs WHERE sub = ?2 AND kind = 'wipe' AND phase <> 'done')`;
 
+/**
+ * A live room pin protects its media from GC (spec 4.5). Used at MARK (`media` is the updated
+ * table, `?1` = now) and at CLAIM (`?4` = now), so a pin that races a claim wins.
+ */
+const NOT_PINNED = `NOT EXISTS(SELECT 1 FROM room_pins p WHERE p.sub = media.sub AND p.name = media.name AND p.until > ?1)`;
+const NOT_PINNED_ROW = `NOT EXISTS(SELECT 1 FROM room_pins p WHERE p.sub = ?1 AND p.name = ?2 AND p.until > ?4)`;
+
 export class LibraryStore {
   private readonly d1: D1Like;
   constructor(d1: D1Like) {
@@ -420,9 +427,11 @@ export class LibraryStore {
   /** Cron GC (<= `budget` media per run): mark unreferenced media older than 24 h, then delete marked ones. */
   async gcMedia(now: number, budget: number): Promise<{ sub: string; name: string }[]> {
     const cut = now - LIMITS.gcAfterMs;
+    await this.stmt("DELETE FROM room_pins WHERE until < ?", now).run();
     await this.stmt(
-      `UPDATE media SET gc_at = ? WHERE gc_at IS NULL AND created_at < ?
-         AND NOT EXISTS(SELECT 1 FROM media_refs r WHERE r.sub = media.sub AND r.name = media.name)`,
+      `UPDATE media SET gc_at = ?1 WHERE gc_at IS NULL AND created_at < ?2
+         AND NOT EXISTS(SELECT 1 FROM media_refs r WHERE r.sub = media.sub AND r.name = media.name)
+         AND ${NOT_PINNED}`,
       now,
       cut,
     ).run();
@@ -436,20 +445,86 @@ export class LibraryStore {
       const claimed = await this.d1.batch([
         this.stmt(
           `UPDATE accounts SET media_bytes = media_bytes - ?3, media_count = media_count - 1
-           WHERE sub = ?1 AND EXISTS(SELECT 1 FROM media WHERE sub = ?1 AND name = ?2 AND gc_at IS NOT NULL)`,
+           WHERE sub = ?1 AND EXISTS(SELECT 1 FROM media WHERE sub = ?1 AND name = ?2 AND gc_at IS NOT NULL
+             AND ${NOT_PINNED_ROW})`,
           row.sub,
           row.name,
           row.bytes,
+          now,
         ),
         this.stmt(
-          "DELETE FROM media WHERE sub = ? AND name = ? AND gc_at IS NOT NULL",
+          `DELETE FROM media WHERE sub = ?1 AND name = ?2 AND gc_at IS NOT NULL AND ${NOT_PINNED_ROW}`,
           row.sub,
           row.name,
+          row.bytes,
+          now,
         ),
       ]);
       if ((claimed[1]?.meta.changes ?? 0) > 0) gone.push({ sub: row.sub, name: row.name });
     }
     return gone;
+  }
+
+  // ---- room pins (spec 4.4) -----------------------------------------------------------------------
+
+  /**
+   * One batch: every name must exist in `media` for this sub (any `gc_at`), the rescue clears
+   * `gc_at` (a commit's `refsOk` needs NULL) and the pins are written; both steps carry the same
+   * guard, so a miss writes nothing. `names` are distinct and valid (the caller checked).
+   */
+  async pinMedia(
+    sub: string,
+    roomId: string,
+    names: string[],
+    until: number,
+  ): Promise<
+    | { ok: true }
+    | { ok: false; code: "MEDIA_MISSING"; missing: string[] }
+    | { ok: false; code: "GONE" }
+  > {
+    if (names.length === 0) return { ok: true };
+    const list = JSON.stringify(names);
+    // ?1 sub ?2 names ?3 count ?4 room ?5 until
+    const guard = `(SELECT COUNT(*) FROM media WHERE sub = ?1 AND name IN (SELECT value FROM json_each(?2))) = ?3
+      AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?1)
+      AND NOT EXISTS(SELECT 1 FROM lifecycle_jobs WHERE sub = ?1 AND kind = 'wipe' AND phase <> 'done')`;
+    const bind = (sql: string): D1Stmt => this.stmt(sql, sub, list, names.length, roomId, until);
+    await this.d1.batch([
+      bind(
+        `UPDATE media SET gc_at = NULL WHERE sub = ?1 AND gc_at IS NOT NULL
+           AND name IN (SELECT value FROM json_each(?2)) AND ${guard}`,
+      ),
+      bind(
+        `INSERT OR REPLACE INTO room_pins (room_id, sub, name, until)
+         SELECT ?4, ?1, value, ?5 FROM json_each(?2) WHERE ${guard}`,
+      ),
+    ]);
+    const pinned = await this.stmt(
+      "SELECT COUNT(*) AS n FROM room_pins WHERE room_id = ? AND sub = ? AND name IN (SELECT value FROM json_each(?)) AND until = ?",
+      roomId,
+      sub,
+      list,
+      until,
+    ).first<{ n: number }>();
+    if (pinned?.n === names.length) return { ok: true };
+    if ((await this.isErased(sub)) || (await this.wipeOpen(sub)))
+      return { ok: false, code: "GONE" };
+    const { results } = await this.stmt(
+      "SELECT name FROM media WHERE sub = ? AND name IN (SELECT value FROM json_each(?))",
+      sub,
+      list,
+    ).all<{ name: string }>();
+    const have = new Set(results.map((r) => r.name));
+    return { ok: false, code: "MEDIA_MISSING", missing: names.filter((n) => !have.has(n)) };
+  }
+
+  async unpinMedia(roomId: string): Promise<void> {
+    await this.stmt("DELETE FROM room_pins WHERE room_id = ?", roomId).run();
+  }
+
+  /** Purge Phase B of an erased account (the lifecycle receiver calls this; not wired here). */
+  async deletePins(sub: string): Promise<void> {
+    await this.stmt("DELETE FROM room_pins WHERE sub = ?", sub).run();
   }
 
   // ---- cron / lifecycle store functions (F2 wires the receivers) ----------------------------------

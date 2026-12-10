@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { setLanguagePref, t } from "../../i18n";
 import { useLanguage } from "../../i18n/react";
 import {
@@ -12,6 +12,8 @@ import { wsUrl } from "../../sync/connected/config";
 import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
 import { ViewerSession } from "../../sync/connected/viewer-session";
 import { Button, Card } from "../components";
+import { createMediaSource } from "../../sync/connected/media";
+import { MediaSourceContext } from "../services-context";
 import { ViewerStage } from "./viewer";
 
 const STORE_KEY = "meowquiz:display";
@@ -309,6 +311,11 @@ function Attached({ creds, onForget }: { creds: Creds; onForget: () => void }) {
   }, [session]);
 
   const view = useVerdictExpiry(snap.view);
+  // Images come with this device's token and are shown as blob: URLs; the Room decides which ones.
+  const media = useMemo(
+    () => createMediaSource(creds.roomId, creds.token),
+    [creds.roomId, creds.token],
+  );
 
   if (snap.link === "ended") {
     return (
@@ -326,7 +333,7 @@ function Attached({ creds, onForget }: { creds: Creds; onForget: () => void }) {
     );
   }
   return (
-    <>
+    <MediaSourceContext.Provider value={media}>
       <ViewerStage view={view} stale={snap.link !== "live" && snap.view !== null} />
       {/* Never reached the room (dead or wrong room after a reload): offer a way out. */}
       {snap.view === null && snap.link === "stale" ? (
@@ -339,6 +346,6 @@ function Attached({ creds, onForget }: { creds: Creds; onForget: () => void }) {
           {t("display.again")}
         </button>
       ) : null}
-    </>
+    </MediaSourceContext.Provider>
   );
 }
