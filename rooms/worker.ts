@@ -111,7 +111,11 @@ const asHeaders = (p: Principal): Record<string, string> => ({
  * A NEW request for the Room Durable Object: every inbound `x-room-*`, the cookie and any
  * Authorization are dropped, then the principal (if any) is set from `resolve` alone.
  */
-function forwardUpgrade(request: Request, principal: Principal | null): Request {
+function forwardUpgrade(
+  request: Request,
+  principal: Principal | null,
+  authUnavailable = false,
+): Request {
   const headers = new Headers(request.headers);
   for (const name of Array.from(headers.keys()))
     if (name.startsWith("x-room-")) headers.delete(name);
@@ -120,6 +124,8 @@ function forwardUpgrade(request: Request, principal: Principal | null): Request 
   for (const [name, value] of Object.entries(principal ? asHeaders(principal) : {})) {
     headers.set(name, value);
   }
+  // Set here only (every inbound x-room-* was just stripped): "no principal because the library was down".
+  if (authUnavailable) headers.set("x-room-auth", "unavailable");
   return new Request(request, { headers });
 }
 
@@ -424,14 +430,18 @@ app.get("/api/rooms/:id/ws", async (c) => {
   // No principal (no cookie, absent or foreign Origin) = viewer only; the Room closes a privileged
   // device with 4401. An account outside the preview gate is simply not a principal here.
   let principal: Principal | null = null;
+  let authUnavailable = false;
   try {
     principal = await c.var.auth.principal(c.req.raw, { upgrade: true });
   } catch (error) {
-    // Library down: a viewer (no account) must still connect; a privileged device then has no
-    // principal, so the Room closes it with 4401 (fail closed).
-    if (!(error instanceof PreviewOnlyError || error instanceof AuthUnavailableError)) throw error;
+    if (error instanceof AuthUnavailableError) {
+      // Library down: a viewer (no account) still connects; a privileged device is closed by the
+      // Room with a RETRYABLE code (it keeps its place, O2), never the terminal 4401.
+      authUnavailable = true;
+      metric("auth_unavailable");
+    } else if (!(error instanceof PreviewOnlyError)) throw error;
   }
-  return stub.fetch(forwardUpgrade(c.req.raw, principal));
+  return stub.fetch(forwardUpgrade(c.req.raw, principal, authUnavailable));
 });
 
 // ---- test-only introspection (ENVIRONMENT=test; the R-AUTH gate already ran) ----------------

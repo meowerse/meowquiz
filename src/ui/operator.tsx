@@ -128,6 +128,7 @@ export function OperatorApp({
 function HostApp({
   storage,
   cloud,
+  requestSignOut,
   bar,
   onRemote,
   startAt,
@@ -688,7 +689,7 @@ function HostApp({
   };
 
   return (
-    <ServicesProvider storage={storage} cloud={cloud}>
+    <ServicesProvider storage={storage} cloud={cloud} requestSignOut={requestSignOut}>
       {notice ? (
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}

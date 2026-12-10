@@ -277,7 +277,9 @@ export class Room {
       !this.principalBinds(request, device.deviceId)
     ) {
       this.ctx.acceptWebSocket(server, ["rejected"]);
-      server.close(CLOSE.sessionRequired, "session");
+      // The Worker could not ask the library: retryable, not "sign in again".
+      const down = request.headers.get("x-room-auth") === "unavailable";
+      server.close(down ? CLOSE.unavailable : CLOSE.sessionRequired, down ? "retry" : "session");
       return new Response(null, { status: 101, webSocket: client, headers });
     }
     if (this.ctx.getWebSockets(`dev:${device.deviceId}`).length >= MAX_SOCKETS_PER_DEVICE) {

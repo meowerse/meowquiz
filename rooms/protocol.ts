@@ -56,6 +56,8 @@ export const CLOSE = {
   /** Privileged device without a live session of its own account: "Sign in again". */
   sessionRequired: 4401,
   policy: 1008,
+  /** The library could not be asked: retry later (clients reconnect with backoff, never sign out). */
+  unavailable: 1013,
   outbound: 1011,
 } as const;
 

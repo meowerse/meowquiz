@@ -291,7 +291,7 @@ describe("cookie WebSocket upgrade", () => {
 });
 
 describe("library down at upgrade", () => {
-  test("the socket still reaches the Room with no principal (a viewer connects; a privileged device is closed there with 4401)", async () => {
+  test("the socket still reaches the Room with no principal and an explicit marker; a client cannot forge the marker", async () => {
     const t = bff({
       SESSION: { resolve: () => Promise.reject(new Error("down")), check: async () => ({}) },
     });
@@ -302,6 +302,15 @@ describe("library down at upgrade", () => {
     );
     expect(response.status).toBe(201);
     expect(t.seen[0]?.headers.get("x-room-sub")).toBeNull();
+    expect(t.seen[0]?.headers.get("x-room-auth")).toBe("unavailable");
+    // a healthy library: a forged marker from the client never reaches the Room
+    const healthy = bff();
+    await app.request(
+      "/api/rooms/abc/ws",
+      upgrade({ ...COOKIE, origin: ORIGIN, "x-room-auth": "unavailable" }),
+      healthy.env(),
+    );
+    expect(healthy.seen[0]?.headers.get("x-room-auth")).toBeNull();
   });
 });
 

@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { MemoryStorage } from "../../services/memory";
-import { activateSpace, readDevice } from "../../services/library-spaces";
+import {
+  bootSession,
+  activateSpace,
+  finishSignOut,
+  readDevice,
+} from "../../services/library-spaces";
+import { fetchSession, postLogout } from "../../services/library-api";
+import { accountRoot, scoped } from "../../services/scoped-storage";
 
 const store = new Map<string, string>();
 const assigned: string[] = [];
@@ -36,6 +43,11 @@ afterEach(() => {
 });
 
 const mod = () => import("./session");
+
+const engineFake = () => {
+  const calls: string[] = [];
+  return { calls, stop: async () => void calls.push("stop") };
+};
 
 describe("BFF session client", () => {
   test("login redirects to the library with a relative return path; fresh adds fresh=1", async () => {
@@ -98,6 +110,63 @@ describe("BFF session client", () => {
     respond = async () => new Response(null, { status: 204 });
     expect(await loadSession(root)).toBeNull();
     expect((await readDevice(root)).pendingLogout).toBeUndefined();
+  });
+
+  describe("under the library shell the Online panel signs out through the shell's path on the ROOT storage", () => {
+    // The shell hands the host a SCOPED storage while an account space is shown; the sign-out must
+    // still read and write the device state on the ROOT, or it locks nothing and loses its queue.
+    test("online: space locked on the root, engine stopped, reload is signed out", async () => {
+      const root = new MemoryStorage();
+      await activateSpace(root, "k1");
+      const hostStorage = scoped(root, accountRoot("k1")); // what useServices() returns
+      expect(await readDevice(hostStorage)).toEqual({ active: null, locked: [] }); // the wrong path sees nothing
+      const engine = engineFake();
+      respond = async () => new Response(null, { status: 204 });
+      await finishSignOut(root, engine, "k1", "lock");
+      expect(engine.calls).toEqual(["stop"]);
+      expect(await readDevice(root)).toEqual({ active: null, locked: ["k1"] });
+      respond = async () => new Response("{}", { status: 401 });
+      const boot = await bootSession(root, postLogout, fetchSession);
+      expect(boot.session).toEqual({ state: "out" });
+      expect(boot.dev.locked).toEqual(["k1"]);
+    });
+
+    test("offline: the logout is queued on the root and finished on boot; the live cookie unlocks nothing meanwhile", async () => {
+      const root = new MemoryStorage();
+      await activateSpace(root, "k1");
+      respond = () => Promise.reject(new Error("offline"));
+      await finishSignOut(root, engineFake(), "k1", "lock");
+      expect((await readDevice(root)).pendingLogout).toBe(true);
+      respond = async (init) =>
+        init?.method === "POST" ? new Response(null, { status: 503 }) : Response.json({ sub: "a" });
+      expect((await bootSession(root, postLogout, fetchSession)).session).toEqual({ state: "out" });
+      respond = async () => new Response(null, { status: 204 });
+      const boot = await bootSession(root, postLogout, fetchSession);
+      expect(boot.dev.pendingLogout).toBeUndefined();
+    });
+
+    test("viewing the device space (nothing active): the engine is still stopped and the account is still locked", async () => {
+      const root = new MemoryStorage();
+      const engine = engineFake();
+      respond = async () => new Response(null, { status: 204 });
+      await finishSignOut(root, engine, "k1", "lock");
+      expect(engine.calls).toEqual(["stop"]);
+      expect((await readDevice(root)).locked).toEqual(["k1"]);
+    });
+  });
+
+  test("a loadSession that was in flight cannot repopulate the session a sign-out cleared", async () => {
+    const { loadSession, forgetSession, currentAuth } = await mod();
+    const gate = Promise.withResolvers<void>();
+    respond = async (init) => {
+      if (init?.method !== "POST") await gate.promise;
+      return Response.json({ sub: "acct_a" });
+    };
+    const pending = loadSession(new MemoryStorage());
+    forgetSession();
+    gate.resolve();
+    expect(await pending).toBeNull();
+    expect(currentAuth()).toBeNull();
   });
 
   test("the sign-in intent survives the redirect once; a denied or failed return is `failed`", async () => {

@@ -418,4 +418,12 @@ describe("RemoteSession: ordering and the session-required close", () => {
     second.r.last().drop(4001);
     expect(second.session.get().ended).toBe("revoked");
   });
+
+  test("close 1013 (library unreachable) keeps the place: stale, then it reconnects", () => {
+    const { r, session } = setupRemote();
+    r.last().drop(1013);
+    expect(session.get().link).toBe("stale");
+    r.advance(60_000);
+    expect(r.sockets.length).toBeGreaterThan(1);
+  });
 });

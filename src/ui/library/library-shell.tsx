@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DeviceState } from "../../contracts/library";
 import type { StorageAdapter } from "../../contracts/storage";
 import {
@@ -16,6 +16,7 @@ import {
   viewDevice,
 } from "../../services/library-spaces";
 import { accountKey, accountRoot, scoped } from "../../services/scoped-storage";
+import { forgetSession } from "../../sync/connected/session";
 import { t } from "../../i18n";
 import { Notice } from "../components";
 import type { CloudHandle, HostProps } from "./cloud";
@@ -76,6 +77,8 @@ export default function LibraryShell({
   const [notice, setNotice] = useState<{ message: string; tone: Tone } | null>(null);
   const [panel, setPanel] = useState(false);
   const [signOut, setSignOut] = useState(false);
+  // What the Online panel wants done once the shell's sign-out finished (clear its own state).
+  const afterSignOut = useRef<(() => void) | null>(null);
   const [booted, setBooted] = useState(false);
   // Bumped when the panel changed a library behind the host's back (import): remounts the host list.
   const [listRev, setListRev] = useState(0);
@@ -202,7 +205,18 @@ export default function LibraryShell({
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
       <Fragment key={`${cloud ? `cloud:${identity?.k}` : "device"}:${listRev}`}>
-        {renderHost({ storage: hostStorage, cloud, bar })}
+        {renderHost({
+          storage: hostStorage,
+          cloud,
+          bar,
+          requestSignOut:
+            identity && engine && space
+              ? (after) => {
+                  afterSignOut.current = after;
+                  setSignOut(true);
+                }
+              : undefined,
+        })}
       </Fragment>
       <LibraryPanel
         open={panel}
@@ -225,10 +239,16 @@ export default function LibraryShell({
           space={space}
           engine={engine}
           k={identity.k}
-          onCancel={() => setSignOut(false)}
+          onCancel={() => {
+            setSignOut(false);
+            afterSignOut.current = null;
+          }}
           onDone={() => {
             setSignOut(false);
             setIdentity(null);
+            forgetSession(); // the connected host identity ends with the account
+            afterSignOut.current?.();
+            afterSignOut.current = null;
             void readDevice(storage).then(setDevice);
           }}
         />

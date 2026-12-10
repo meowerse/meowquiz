@@ -63,7 +63,7 @@ export function OnlinePanel({
   intent: SignInIntent | "failed" | null;
   onOnline: () => void;
 }) {
-  const { storage, cloud } = useServices();
+  const { storage, requestSignOut } = useServices();
   const [auth, setAuth] = useState<AuthSession | null>(currentAuth);
   const [error, setError] = useState<string>(intent === "failed" ? t("connect.signInFailed") : "");
   const [busy, setBusy] = useState(false);
@@ -87,6 +87,8 @@ export function OnlinePanel({
   // key and owner token, so it returns the same room instead of claiming a second one.
   // shortcut: not keyed by quiz/teams; a changed body under a kept key is the server's call, tighten if it matters.
   const attempt = useRef<{ key: string; token: string } | null>(null);
+
+  const signedOut = (): void => setAuth(null);
 
   const guard = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -217,7 +219,10 @@ export function OnlinePanel({
         />
         <Button
           variant="ghost"
-          onClick={() => void signOut(storage, cloud?.engine).then(() => setAuth(null))}
+          onClick={() => {
+            if (requestSignOut) requestSignOut(signedOut);
+            else void signOut(storage).then(signedOut);
+          }}
         >
           {t("connect.signOut")}
         </Button>

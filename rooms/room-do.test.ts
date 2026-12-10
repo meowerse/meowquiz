@@ -185,6 +185,14 @@ describe("upgrade: the cookie principal is the authority for privileged devices"
     expect(forged.closed).toBe(CLOSE.sessionRequired);
   });
 
+  test("auth unavailable (library down at the Worker) closes a privileged device with the RETRYABLE 1013, never 4401", async () => {
+    const r = rig();
+    const owner = await r.create();
+    const ws = await r.connect(owner.token, { "x-room-auth": "unavailable" });
+    expect(ws.closed).toBe(CLOSE.unavailable);
+    expect(CLOSE.unavailable).not.toBe(CLOSE.sessionRequired);
+  });
+
   test("a bound principal connects; another account never does", async () => {
     const r = rig();
     const owner = await r.create();

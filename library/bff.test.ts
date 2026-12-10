@@ -156,6 +156,29 @@ describe("single-flight refresh (C18, C19, C22, C37)", () => {
     ).toBe(1);
   });
 
+  test("after a restore (mandatory refresh) a lease LOSER fails closed too; the pre-restore row is never served", async () => {
+    const m = await makeBff();
+    const cookie = await signIn(m);
+    m.clock.now += 60_000; // access token still valid: only the restore forces a refresh
+    m.deps.forceRefreshBefore = m.clock.now;
+    const gate = deferred();
+    m.auth.state.gate = gate;
+    const arrived = deferred();
+    m.auth.state.onRefresh = () => arrived.resolve();
+    const holder = resolveSession(m.deps, cookie);
+    await arrived.promise; // the holder is inside /token, the lease is taken
+    expect(await resolveSession(m.deps, cookie)).toEqual({
+      ok: false,
+      code: "RETRY_LATER",
+      forced: true,
+    });
+    gate.resolve();
+    expect((await holder).ok).toBe(true);
+    expect((await resolveSession(m.deps, cookie)).ok).toBe(true); // refreshed: served again
+    await m.settle();
+    expect(m.auth.state.presentations).toBe(1);
+  });
+
   test("a stale-gen persist is a no-op (the newer rotation wins)", async () => {
     const m = await makeBff();
     const cookie = await signIn(m);

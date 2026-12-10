@@ -1,11 +1,6 @@
 import type { StorageAdapter } from "../../contracts/storage";
 import { fetchSession, postLogout } from "../../services/library-api";
-import {
-  bootSession,
-  lockSpace,
-  readDevice,
-  setPendingLogout,
-} from "../../services/library-spaces";
+import { bootSession, finishSignOut, readDevice } from "../../services/library-spaces";
 import { apiBase } from "./config";
 
 /**
@@ -26,29 +21,34 @@ export function currentAuth(): AuthSession | null {
 }
 
 const closers = new Set<() => void>();
+/** Bumped on every sign-out so a `loadSession` that was in flight cannot repopulate the cleared session. */
+let generation = 0;
 
-/** Room sockets register here so a sign-out closes them at once (they would otherwise end on the next check). */
+/**
+ * Room sockets register here so a sign-out closes them at once. shortcut: only /remote registers,
+ * so on other pages a socket ends at its next server-side `check` (bounded by the 60 s cache);
+ * register the operator's links too if that window matters.
+ */
 export function onSignOut(close: () => void): () => void {
   closers.add(close);
   return () => closers.delete(close);
 }
 
-/**
- * The library sign-out flow (spec 2.9), locally first so the effect is immediate even offline:
- * close the room sockets, stop sync, LOCK the account space (unsynced data stays, hidden), then end
- * the server session. A logout that could not be sent is queued as `pendingLogout`, which boot
- * (`loadSession`, the library shell) finishes and honours as signed out until the server confirms.
- */
-export async function signOut(
-  root: StorageAdapter,
-  engine?: { stop(): Promise<void> },
-): Promise<void> {
+/** Forget the signed-in identity locally and close room sockets. The server side is `finishSignOut`. */
+export function forgetSession(): void {
+  generation += 1;
   session = null;
   for (const close of closers) close();
-  await engine?.stop();
-  const { active } = await readDevice(root);
-  if (active) await lockSpace(root, active);
-  if (!(await postLogout())) await setPendingLogout(root, true);
+}
+
+/**
+ * Sign-out when the library shell is NOT mounted (library off, or no account space): `root` is the
+ * real root storage here. Under the shell the Online panel calls the shell's own sign-out
+ * (`requestSignOut`), which locks the right space and stops sync.
+ */
+export async function signOut(root: StorageAdapter): Promise<void> {
+  forgetSession();
+  await finishSignOut(root, undefined, (await readDevice(root)).active, "lock");
 }
 
 /** Test-build only: folded away (with its caller) in a normal build. */
@@ -71,8 +71,9 @@ export function signInSynthetic(sub: string): AuthSession {
  */
 export async function loadSession(root: StorageAdapter): Promise<AuthSession | null> {
   if (session) return session;
+  const started = generation;
   const boot = await bootSession(root, postLogout, fetchSession);
-  if (boot.session.state !== "in") return null;
+  if (boot.session.state !== "in" || started !== generation) return null;
   session = { sub: boot.session.sub, headers: () => ({}) };
   return session;
 }

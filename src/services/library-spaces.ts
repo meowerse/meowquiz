@@ -3,6 +3,7 @@ import type { DeviceState } from "../contracts/library";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { contentHash } from "../core/content-hash";
 import { QuizLibrary } from "./library";
+import { postLogout } from "./library-api";
 import { exportBackup, type BackupResult } from "./backup";
 import { newUid, type SyncEngine } from "./library-sync";
 import { MemoryStorage } from "./memory";
@@ -214,4 +215,21 @@ export async function bootSession<S extends { state: string }>(
   let dev = await readDevice(root);
   if (dev.pendingLogout && (await logout())) dev = await setPendingLogout(root, false);
   return { dev, session: dev.pendingLogout ? { state: "out" } : await session() };
+}
+
+/**
+ * Sign-out (spec 2.9) on the ROOT storage, whichever space is being viewed: stop sync, hide
+ * (`lock`) or delete (`remove`) the account's space locally first so the effect is immediate even
+ * offline, then end the server session; a logout that could not be sent is queued as
+ * `pendingLogout`, which `bootSession` finishes and honours as signed out.
+ */
+export async function finishSignOut(
+  root: StorageAdapter,
+  engine: { stop(): Promise<void> } | undefined,
+  k: string | null,
+  mode: "lock" | "remove",
+): Promise<void> {
+  await engine?.stop();
+  if (k) await (mode === "lock" ? lockSpace(root, k) : removeSpace(root, k));
+  if (!(await postLogout())) await setPendingLogout(root, true);
 }

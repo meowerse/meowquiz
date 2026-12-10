@@ -176,7 +176,10 @@ async function refreshSession(
     // Lost the lease: look again once. A moved `at_exp` means the holder already finished.
     const again = await d.store.get(idHash);
     if (!again || again.revoked_at !== null) return { kind: "ended" };
-    return again.at_exp > now ? { kind: "ok", row: again } : { kind: "retry" };
+    // After a restore the pre-restore row is not proof of anything: the loser serves only a row the
+    // holder has actually refreshed (past `forceRefreshBefore`), else it fails closed like the holder.
+    const refreshed = again.at_exp - ACCESS_MS >= d.forceRefreshBefore;
+    return again.at_exp > now && refreshed ? { kind: "ok", row: again } : { kind: "retry" };
   }
   const work = (async (): Promise<RefreshOutcome> => {
     const token = await d.keyring.decrypt(row.refresh_enc);
