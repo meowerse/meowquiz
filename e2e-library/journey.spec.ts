@@ -45,11 +45,12 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await noTokensInStorage(A.page);
   });
 
-  await test.step("2 import one quiz: it moves to the cloud, the other stays on this device", async () => {
+  await test.step("2 import one quiz with remove-the-original ticked: it moves to the cloud, the other stays on this device", async () => {
     await createQuiz(A.page, "Локальный один", "вопрос один", true);
     await createQuiz(A.page, "Локальный два", "вопрос два");
     await openPanel(A.page);
     await A.page.getByTestId("library-panel").getByLabel("Локальный один").check();
+    await A.page.getByTestId("library-import-remove").check(); // the default is COPY (design 5.1)
     await A.page.getByTestId("library-import").click();
     await expect(A.page.getByText("Добавлено в облако", { exact: false })).toBeVisible();
     await closePanel(A.page);

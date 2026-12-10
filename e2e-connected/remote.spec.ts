@@ -231,7 +231,7 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await expect(page.getByTestId("connect-upload-body")).toContainText("отвечено 1");
   await page.getByTestId("connect-upload").click();
   // The confirm states the cost: the timer stops and undo history is not carried.
-  const confirm = page.getByRole("dialog").filter({ hasText: "таймер" });
+  const confirm = page.getByRole("dialog", { name: "Продолжить эту игру онлайн?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Продолжить онлайн" }).click();
   await page.waitForURL("**/remote");
