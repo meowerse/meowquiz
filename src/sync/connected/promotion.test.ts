@@ -1,0 +1,239 @@
+import { describe, expect, test } from "bun:test";
+import { DATA_LAYOUT } from "../../contracts/storage";
+import { createBlankQuiz } from "../../core/quiz";
+import { GameSession } from "../../core/session";
+import { MemoryStorage } from "../../services/memory";
+import { ApiError, type DeviceCreds } from "./api";
+import {
+  PROMOTION_FILE,
+  beginPromotion,
+  cancelPromotion,
+  forkLocally,
+  readPromotion,
+  runPromotion,
+  type PromotionDeps,
+} from "./promotion";
+
+function game(): GameSession {
+  const g = GameSession.create(createBlankQuiz("Q"), ["A", "B"]);
+  g.startTimer(30, 1000);
+  return g;
+}
+
+/** A fake server that is idempotent on (key, token) like registry `claimCreate`. */
+function fake(storage: MemoryStorage) {
+  const rooms = new Map<string, string>(); // key -> token
+  const closed: string[] = [];
+  const script: Array<unknown> = []; // errors thrown AFTER the room exists (lost ack) or before
+  const state = { saved: null as DeviceCreds | null, writeFails: false };
+  const deps: PromotionDeps = {
+    storage,
+    create: async (b) => {
+      const known = rooms.get(b.key);
+      if (known !== undefined && known !== b.token) throw new ApiError(409, "CONFLICT");
+      const next = script.shift();
+      if (next instanceof ApiError && next.code !== "LOST") throw next; // refused before creating
+      if (rooms.size >= 2 && known === undefined) throw new ApiError(409, "ROOM_LIMIT");
+      rooms.set(b.key, b.token);
+      if (next instanceof ApiError) throw new ApiError(0, "NETWORK"); // created, answer lost
+      return { roomId: `room-${b.key}`, deviceId: "d", token: b.token };
+    },
+    saveCreds: (c) => {
+      state.saved = c;
+    },
+    closeRoom: async (c) => {
+      closed.push(c.roomId);
+      return true;
+    },
+  };
+  return { deps, rooms, closed, script, state };
+}
+
+describe("promotion (design 5.2)", () => {
+  test("begin stops the timer, keeps the save and records pending; a second click reuses the record", async () => {
+    const s = new MemoryStorage();
+    const g = game();
+    const a = await beginPromotion(s, g);
+    const b = await beginPromotion(s, g);
+    expect(b.key).toBe(a.key);
+    expect(a.state).toBe("pending");
+    expect(g.timerRunning).toBe(false);
+    expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+  });
+
+  test("success writes creds, marks transferred, keeps the original save", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    const r = await runPromotion(f.deps);
+    expect(r.kind).toBe("transferred");
+    expect(f.state.saved?.roomId).toMatch(/^room-/);
+    expect((await readPromotion(s))?.state).toBe("transferred");
+    expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+  });
+
+  test("lost ack: the retry returns the same room, one room in total", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(0, "LOST"));
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect((await readPromotion(s))?.state).toBe("pending");
+    expect((await runPromotion(f.deps)).kind).toBe("transferred");
+    expect(f.rooms.size).toBe(1);
+  });
+
+  test("crash after the room ack, before `transferred`: replay is idempotent", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    const original = s.writeTextAtomic.bind(s);
+    s.writeTextAtomic = async (path, text) => {
+      if (path === PROMOTION_FILE && text.includes("transferred")) throw new Error("crash");
+      return original(path, text);
+    };
+    expect((await runPromotion(f.deps)).kind).toBe("pending"); // thrown write -> not definitive
+    s.writeTextAtomic = original;
+    expect((await readPromotion(s))?.state).toBe("pending");
+    expect((await runPromotion(f.deps)).kind).toBe("transferred");
+    expect(f.rooms.size).toBe(1);
+  });
+
+  test("double click runs one create", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    const [a, b] = await Promise.all([runPromotion(f.deps), runPromotion(f.deps)]);
+    expect(a).toBe(b);
+    expect(f.rooms.size).toBe(1);
+  });
+
+  test("offline stays pending and keeps the same key", async () => {
+    const s = new MemoryStorage();
+    const rec = await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(0, "NETWORK"));
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect((await readPromotion(s))?.key).toBe(rec.key);
+  });
+
+  test("a definitive refusal (ROOM_LIMIT) clears the record and keeps the editable save", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "ROOM_LIMIT"));
+    const r = await runPromotion(f.deps);
+    expect(r.kind).toBe("refused");
+    expect(await readPromotion(s)).toBeNull();
+    expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+  });
+
+  test("server 5xx and 429 stay pending", async () => {
+    for (const status of [503, 429]) {
+      const s = new MemoryStorage();
+      await beginPromotion(s, game());
+      const f = fake(s);
+      f.script.push(new ApiError(status, "X"));
+      expect((await runPromotion(f.deps)).kind).toBe("pending");
+    }
+  });
+
+  test("a save that changed under a pending record drops to none", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const other = GameSession.create(createBlankQuiz("Other"), ["A", "B"]);
+    await s.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(other.toState()));
+    expect((await runPromotion(fake(s).deps)).kind).toBe("changed");
+    expect(await readPromotion(s)).toBeNull();
+  });
+
+  test("a re-save of the same state (new write time) still matches", async () => {
+    const s = new MemoryStorage();
+    const g = game();
+    await beginPromotion(s, g);
+    await s.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(g.toState(Date.now() + 99_999)));
+    expect((await runPromotion(fake(s).deps)).kind).toBe("transferred");
+  });
+
+  test("cancel with a room that exists closes it; unreachable leaves an orphan note", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(0, "LOST")); // room created, answer lost
+    await runPromotion(f.deps);
+    expect(await cancelPromotion(f.deps)).toEqual({ orphan: false });
+    expect(f.closed).toHaveLength(1);
+    expect(await readPromotion(s)).toBeNull();
+
+    const s2 = new MemoryStorage();
+    await beginPromotion(s2, game());
+    const f2 = fake(s2);
+    f2.script.push(new ApiError(0, "NETWORK"));
+    expect(await cancelPromotion(f2.deps)).toEqual({ orphan: true });
+    expect(await readPromotion(s2)).toBeNull();
+  });
+
+  test("fork deletes only a transferred record; the save stays", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    await forkLocally(s);
+    expect((await readPromotion(s))?.state).toBe("pending"); // pending is not forkable
+    await runPromotion(fake(s).deps);
+    await forkLocally(s);
+    expect(await readPromotion(s)).toBeNull();
+    expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+  });
+
+  test("begin never replays a stale transferred record or another game's pending key (I1)", async () => {
+    const s = new MemoryStorage();
+    const first = await beginPromotion(s, game());
+    await runPromotion(fake(s).deps); // -> transferred
+    const next = GameSession.create(createBlankQuiz("Other"), ["A", "B"]);
+    const fresh = await beginPromotion(s, next);
+    expect(fresh.key).not.toBe(first.key);
+    expect(fresh.state).toBe("pending");
+    const third = await beginPromotion(s, GameSession.create(createBlankQuiz("Third"), ["A", "B"]));
+    expect(third.key).not.toBe(fresh.key); // pending of a different game is replaced too
+  });
+
+  test("a 401 keeps the record pending (an earlier create may have succeeded) (I3)", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(401, "UNAUTHENTICATED"));
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect((await readPromotion(s))?.state).toBe("pending");
+  });
+
+  test("media quizzes are a definitive refusal that clears the record (I2)", async () => {
+    for (const code of ["MEDIA_MISSING", "QUIZ_HAS_MEDIA"]) {
+      const s = new MemoryStorage();
+      await beginPromotion(s, game());
+      const f = fake(s);
+      f.script.push(new ApiError(409, code));
+      expect((await runPromotion(f.deps)).kind).toBe("refused");
+      expect(await readPromotion(s)).toBeNull();
+      expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+    }
+  });
+
+  test("cancel waits for an in-flight run and leaves no orphan note after a definitive refusal", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    const running = runPromotion(f.deps);
+    const cancelled = cancelPromotion(f.deps);
+    await running;
+    await cancelled;
+    // The run finished first, so the room exists and the record is consistently `transferred`
+    // (never a cleared record next to a live room); cancel then has nothing pending to undo.
+    expect((await readPromotion(s))?.state).toBe("transferred");
+    expect(f.rooms.size).toBe(1);
+
+    const s2 = new MemoryStorage();
+    await beginPromotion(s2, game());
+    const f2 = fake(s2);
+    f2.script.push(new ApiError(409, "ROOM_LIMIT"));
+    expect(await cancelPromotion(f2.deps)).toEqual({ orphan: false });
+  });
+});

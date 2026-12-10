@@ -230,6 +230,10 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await page.getByTestId("connect-signin").click();
   await expect(page.getByTestId("connect-upload-body")).toContainText("отвечено 1");
   await page.getByTestId("connect-upload").click();
+  // The confirm states the cost: the timer stops and undo history is not carried.
+  const confirm = page.getByRole("dialog", { name: "Продолжить эту игру онлайн?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Продолжить онлайн" }).click();
   await page.waitForURL("**/remote");
   await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
   await expect(page.getByTestId("remote-question")).toHaveText("Кто был первым космонавтом?");
@@ -237,6 +241,72 @@ test("going online from a game in progress keeps scores, answered tiles and the 
   await page.getByTestId("remote-cancel").click();
   await expect(page.getByTestId("remote-tile-0-1")).toBeDisabled();
   await expect(page.getByTestId("remote-tile-0-0")).toBeEnabled();
+
+  // The local save is now a checkpoint: no plain "resume", a banner offers the room or a fork.
+  await page.goto("/");
+  await expect(page.getByTestId("promotion-open")).toBeVisible();
+  await expect(page.getByTestId("resume-game")).toHaveCount(0);
+  await page.getByTestId("promotion-fork").click();
+  await expect(page.getByTestId("promotion-open")).toHaveCount(0);
+  await ctx.close();
+});
+
+test("a new game over a transferred save is an explicit fork that clears the record", async ({
+  browser,
+}) => {
+  const { ctx, page } = await phoneIn(browser, DESKTOP, `fork${Date.now()}`);
+  await startGame(page, { teams: ["Альфа", "Бета"], tile: "tile-0-0" });
+  await openDevices(page);
+  await page.getByTestId("connect-signin").click();
+  await page.getByTestId("connect-upload").click();
+  await page
+    .getByRole("dialog", { name: "Продолжить эту игру онлайн?" })
+    .getByRole("button", { name: "Продолжить онлайн" })
+    .click();
+  await page.waitForURL("**/remote");
+  await page.goto("/");
+  await expect(page.getByTestId("promotion-open")).toBeVisible();
+  await page.getByTestId("start-game").click();
+  await page
+    .getByRole("dialog", { name: "Начать новую игру?" })
+    .getByRole("button", { name: "Новая игра" })
+    .click();
+  await expect(page.getByTestId("promotion-open")).toHaveCount(0); // no stale banner
+  await ctx.close();
+});
+
+test("a refused promotion keeps the original save: no banner, resume still offered", async ({
+  browser,
+}) => {
+  const { ctx, page } = await phoneIn(browser, DESKTOP, `limit${Date.now()}`);
+  for (let n = 0; n < 2; n += 1) {
+    await createRoom(page);
+    await page.evaluate(() => localStorage.removeItem("meowquiz:room")); // this browser is free again
+  }
+  await page.goto("/");
+  await startGame(page, { teams: ["Альфа", "Бета"], tile: "tile-0-0" });
+  await openDevices(page);
+  await page.getByTestId("connect-signin").click();
+  await page.getByTestId("connect-upload").click();
+  await page
+    .getByRole("dialog", { name: "Продолжить эту игру онлайн?" })
+    .getByRole("button", { name: "Продолжить онлайн" })
+    .click();
+  await expect(page.getByText("уже открыто две игры")).toBeVisible(); // ROOM_LIMIT, localized
+  await page.goto("/");
+  await expect(page.getByTestId("promotion-retry")).toHaveCount(0);
+  await expect(page.getByTestId("resume-game")).toBeVisible(); // the save survived and is editable
+  await ctx.close();
+});
+
+test("the Online panel sign-out button signs out and brings the sign-in entry back", async ({
+  browser,
+}) => {
+  const { ctx, page } = await phoneIn(browser, DESKTOP);
+  await openConnect(page);
+  await page.getByTestId("connect-signin").click();
+  await page.getByTestId("connect-signout").click();
+  await expect(page.getByTestId("connect-signin")).toBeVisible();
   await ctx.close();
 });
 

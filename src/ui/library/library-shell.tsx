@@ -96,6 +96,9 @@ export default function LibraryShell({
         if (dev.active && dev.active !== k) dev = await lockSpace(storage, dev.active); // another account's data never shows
         if (dev.locked.includes(k)) dev = await activateSpace(storage, k); // the same sub is back: the locked data returns
         next = { sub: session.sub, k, signedIn: true };
+      } else if (session.state === "preview") {
+        if (dev.active) dev = await lockSpace(storage, dev.active);
+        setNotice({ message: t("connect.err.preview"), tone: "danger" });
       } else if (session.state === "gone") {
         if (dev.active) dev = await lockSpace(storage, dev.active);
         setNotice({ message: t("library.gone"), tone: "danger" });

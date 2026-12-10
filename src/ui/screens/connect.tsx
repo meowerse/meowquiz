@@ -22,26 +22,21 @@ import {
   signOut,
   type AuthSession,
   type SignInIntent,
+  type SignInReturn,
 } from "../../sync/connected/session";
 import { hostAvailable } from "../../sync/connected/config";
 import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
+import {
+  beginPromotion,
+  closeRoomWithToken,
+  runPromotion,
+  type PromotionDeps,
+} from "../../sync/connected/promotion";
 import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
 import { useServices } from "../services-context";
 
 const TEAM_NAME_MAX = 40;
-
-/** What a running local game carries into a new room (timers and undo stay behind on purpose). */
-export function seedOf(game: GameSession): RoomSeed {
-  return {
-    scores: game.teams.map((team) => team.score),
-    answered: [...game.answered],
-    currentTeamIndex: game.currentTeamIndex,
-    open: game.open ? { ...game.open } : null,
-    reveal: game.reveal,
-    pickedOption: game.pickedOption,
-  };
-}
 
 /**
  * Going online: sign in, then either carry the game in progress into a new room, start a fresh
@@ -54,21 +49,32 @@ export function OnlinePanel({
   teamCount,
   intent,
   onOnline,
+  onPromotion,
 }: {
   quiz: Quiz | null;
   /** The game being played (or saved), when there is one. */
   game: GameSession | null;
   teamCount: number;
   /** Set when this page load is the return from Meowerse sign-in. */
-  intent: SignInIntent | "failed" | null;
+  intent: SignInReturn;
   onOnline: () => void;
+  /** The promotion record changed (pending/refused): the host re-reads it and leaves the local game. */
+  onPromotion?: () => void;
 }) {
   const { storage, requestSignOut } = useServices();
   const [auth, setAuth] = useState<AuthSession | null>(currentAuth);
-  const [error, setError] = useState<string>(intent === "failed" ? t("connect.signInFailed") : "");
+  const [error, setError] = useState<string>(
+    intent === "failed"
+      ? t("connect.signInFailed")
+      : intent === "denied"
+        ? t("connect.err.preview")
+        : "",
+  );
   const [busy, setBusy] = useState(false);
   const [recoverRoom, setRecoverRoom] = useState<string | null>(
-    intent && intent !== "failed" && intent.after === "recover" ? (intent.roomId ?? null) : null,
+    typeof intent === "object" && intent && intent.after === "recover"
+      ? (intent.roomId ?? null)
+      : null,
   );
   const [owned, setOwned] = useState<string[]>([]);
   const stored = readStored();
@@ -130,6 +136,27 @@ export function OnlinePanel({
     beginSignIn(next, fresh);
   };
 
+  const promote = (running: GameSession): Promise<void> =>
+    guard(async () => {
+      if (!auth) return;
+      await beginPromotion(storage, running);
+      onPromotion?.(); // the local game is read-only from here on
+      try {
+        const deps: PromotionDeps = {
+          storage,
+          create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
+          saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
+          closeRoom: closeRoomWithToken,
+        };
+        const result = await runPromotion(deps);
+        if (result.kind === "transferred") onOnline();
+        else if (result.kind === "changed") setError(t("promo.changed"));
+        else throw result.error;
+      } finally {
+        onPromotion?.(); // every outcome re-reads the record: refused/changed clear it, pending keeps it
+      }
+    });
+
   let body;
   if (isTauri()) body = <Notice inline message={t("connect.desktop")} />;
   else if (!hostAvailable()) body = <Notice inline message={t("connect.unavailable")} />;
@@ -165,6 +192,7 @@ export function OnlinePanel({
           game={game}
           teamCount={teamCount}
           busy={busy}
+          onPromote={game ? () => promote(game) : undefined}
           onCreate={(names, seed) =>
             guard(async () => {
               const source = game?.quiz ?? quiz;
@@ -219,6 +247,7 @@ export function OnlinePanel({
         />
         <Button
           variant="ghost"
+          data-testid="connect-signout"
           onClick={() => {
             if (requestSignOut) requestSignOut(signedOut);
             else void signOut(storage).then(signedOut);
@@ -260,13 +289,15 @@ export default function ConnectScreen({
   intent,
   onBack,
   onOnline,
+  onPromotion,
 }: {
   quiz: Quiz | null;
   game: GameSession | null;
   teamCount: number;
-  intent: SignInIntent | "failed" | null;
+  intent: SignInReturn;
   onBack: () => void;
   onOnline: () => void;
+  onPromotion?: () => void;
 }) {
   return (
     <main className="app app-connect" data-testid="connect-screen">
@@ -284,6 +315,7 @@ export default function ConnectScreen({
           teamCount={teamCount}
           intent={intent}
           onOnline={onOnline}
+          {...(onPromotion ? { onPromotion } : {})}
         />
       </section>
     </main>
@@ -296,13 +328,16 @@ function GoOnline({
   teamCount,
   busy,
   onCreate,
+  onPromote,
 }: {
   quiz: Quiz | null;
   game: GameSession | null;
   teamCount: number;
   busy: boolean;
   onCreate: (names: string[], seed?: RoomSeed) => Promise<void>;
+  onPromote: (() => Promise<void>) | undefined;
 }) {
+  const [confirm, setConfirm] = useState(false);
   const [names, setNames] = useState(() =>
     Array.from({ length: Math.max(2, teamCount) }, (_, i) => t("team.default", { index: i + 1 })),
   );
@@ -333,15 +368,22 @@ function GoOnline({
           variant="primary"
           data-testid="connect-upload"
           disabled={busy || hasMedia || longName}
-          onClick={() =>
-            void onCreate(
-              game.teams.map((team) => team.name),
-              seedOf(game),
-            )
-          }
+          onClick={() => setConfirm(true)}
         >
           {busy ? t("connect.uploading") : t("dev.online.go")}
         </Button>
+        <ConfirmDialog
+          open={confirm}
+          tone="primary"
+          title={t("promo.confirm.title")}
+          message={t("promo.confirm.message")}
+          confirmLabel={t("promo.confirm.ok")}
+          onCancel={() => setConfirm(false)}
+          onConfirm={() => {
+            setConfirm(false);
+            void onPromote?.();
+          }}
+        />
       </Card>
     );
   }

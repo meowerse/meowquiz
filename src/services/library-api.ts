@@ -135,9 +135,11 @@ export type SessionInfo =
   | { state: "in"; sub: string; authTime: number; expiresAt: number }
   | { state: "out" }
   | { state: "gone" }
+  /** 403 PREVIEW_ONLY: signed in, but the account is not (or no longer) on the preview allowlist. */
+  | { state: "preview" }
   | { state: "offline" };
 
-/** The client's only identity source (spec 2.3). 503 and network errors are `offline`, never `out`. */
+/** The client's only identity source (spec 2.3). 5xx and network errors are `offline`, never `out`. */
 export async function fetchSession(
   fetchFn: Fetch = (input, init) => fetch(input, init),
 ): Promise<SessionInfo> {
@@ -145,6 +147,7 @@ export async function fetchSession(
     const r = await fetchFn("/api/auth/session", { credentials: "same-origin" });
     if (r.status === 410) return { state: "gone" };
     if (r.status === 401) return { state: "out" };
+    if (r.status === 403) return { state: "preview" };
     if (!r.ok) return { state: "offline" };
     const b = (await r.json()) as { sub?: string; authTime?: number; expiresAt?: number };
     return typeof b.sub === "string"
