@@ -6,6 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ORIGIN="${STAGING_ORIGIN:-https://meowquiz-rooms-staging.alxnko.workers.dev}"
+[[ "$ORIGIN" =~ ^https://[A-Za-z0-9.-]+\.(workers|alxnko)\.(dev)(/)?$ ]] || { echo "ERROR: STAGING_ORIGIN must be https on *.workers.dev or *.alxnko.dev" >&2; exit 1; }
 CLIENT_ID="${VITE_MQ_OIDC_CLIENT_ID:-}"
 [ -n "$CLIENT_ID" ] || { echo "ERROR: VITE_MQ_OIDC_CLIENT_ID is empty" >&2; exit 1; }
 git fetch -q origin

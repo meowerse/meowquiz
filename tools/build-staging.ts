@@ -14,7 +14,11 @@ const PROD_SOCKET = "wss://quiz.alxnko.dev";
 /** Swaps production's room socket for the staging one; throws if the CSP no longer has it. */
 export function stagingHeaders(headers: string, origin: string): string {
   if (!headers.includes(PROD_SOCKET)) throw new Error(`_headers has no ${PROD_SOCKET} to replace`);
-  return headers.replaceAll(PROD_SOCKET, `wss://${new URL(origin).host}`);
+  const u = new URL(origin);
+  // Env override must stay on our own hosts, over https.
+  if (u.protocol !== "https:" || !/(^|\.)(workers\.dev|alxnko\.dev)$/.test(u.hostname))
+    throw new Error(`STAGING_ORIGIN must be https on *.workers.dev or *.alxnko.dev: ${origin}`);
+  return headers.replaceAll(PROD_SOCKET, `wss://${u.host}`);
 }
 
 if (import.meta.main) {

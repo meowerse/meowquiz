@@ -19,3 +19,14 @@ test("production CSP carries no staging origin", () => {
 test("throws when the production socket is missing", () => {
   expect(() => stagingHeaders("x", STAGING_ORIGIN)).toThrow();
 });
+
+test("STAGING_ORIGIN override must be https on our own hosts", () => {
+  for (const bad of [
+    "http://a.alxnko.dev",
+    "https://evil.com",
+    "https://alxnko.dev.evil.com",
+    "https://notalxnko.dev",
+  ])
+    expect(() => stagingHeaders(prod, bad)).toThrow();
+  expect(stagingHeaders(prod, "https://x.alxnko.dev")).toContain("wss://x.alxnko.dev");
+});
