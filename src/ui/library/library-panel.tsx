@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StorageAdapter } from "../../contracts/storage";
+import { createHttpApi } from "../../services/library-api";
+import { hostAvailable } from "../../sync/connected/config";
 import type { SyncEngine, SyncStatus } from "../../services/library-sync";
 import {
   exportCloudLibrary,
   importToCloud,
+  inCloudIds,
   keepIndependentCopies,
   lockedSummary,
   finishSignOut,
@@ -127,7 +130,8 @@ export function LibraryPanel(props: {
   const [local, setLocal] = useState<QuizSummary[]>([]);
   const [cloudQuizzes, setCloudQuizzes] = useState<QuizSummary[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [keepCopy, setKeepCopy] = useState(false);
+  const [removeOriginal, setRemoveOriginal] = useState(false);
+  const [inCloud, setInCloud] = useState<Set<string>>(new Set());
   const [historyOf, setHistoryOf] = useState("");
   const [revs, setRevs] = useState<{ rev: number; bytes: number }[]>([]);
   const [locked, setLocked] = useState<{ spaces: number; quizzes: number; bytes: number } | null>(
@@ -135,12 +139,15 @@ export function LibraryPanel(props: {
   );
   const [removeLocked, setRemoveLocked] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Preview phase: the online entry shows only behind `/?preview=1` (a convenience; the server gates).
+  const hostAvailableNow = props.signedIn && __MQ_CONNECTED__ && hostAvailable();
 
   const load = useCallback(async () => {
     setLocal(await new QuizLibrary(root).list());
     if (space) setCloudQuizzes(await new QuizLibrary(space, { stableIds: true }).list());
     setLocked(await lockedSummary(root));
-  }, [root, space]);
+    setInCloud(engine ? await inCloudIds(root, engine) : new Set());
+  }, [root, space, engine]);
 
   useEffect(() => {
     if (props.open) void load();
@@ -163,7 +170,13 @@ export function LibraryPanel(props: {
   const doImport = (): Promise<void> =>
     run(async () => {
       if (!engine || !space) return;
-      const uids = await importToCloud({ root, space, engine, localIds: [...picked], keepCopy });
+      const uids = await importToCloud({
+        root,
+        space,
+        engine,
+        localIds: [...picked],
+        removeOriginal,
+      });
       setPicked(new Set());
       notify({ message: t("library.importDone", { n: uids.length }), tone: "success" });
       await engine.syncNow();
@@ -186,6 +199,27 @@ export function LibraryPanel(props: {
         tone: result === "ok" ? "success" : "danger",
       });
       if (result === "ok") await showHistory(historyOf);
+    });
+
+  const startOnline = (rev: number): Promise<void> =>
+    run(async () => {
+      const [{ startFromRevision }, { loadSession }, { writeStored, errorText }] =
+        await Promise.all([
+          import("../../sync/connected/revision-start"),
+          import("../../sync/connected/session"),
+          import("../../sync/connected/stored"),
+        ]);
+      const auth = await loadSession(root);
+      if (!auth) throw new Error(t("connect.err.auth"));
+      try {
+        writeStored({
+          ...(await startFromRevision(createHttpApi(), auth, historyOf, rev)),
+          createdAt: Date.now(),
+        });
+      } catch (failure) {
+        throw new Error(errorText(failure), { cause: failure });
+      }
+      location.assign("/remote");
     });
 
   const doExport = (): Promise<void> =>
@@ -226,6 +260,12 @@ export function LibraryPanel(props: {
                     }
                   />
                   {q.title}
+                  {inCloud.has(q.id) ? (
+                    <span className="field-hint" data-testid="library-in-cloud">
+                      {" "}
+                      {t("library.inCloud")}
+                    </span>
+                  ) : null}
                 </label>
               </li>
             ))}
@@ -233,10 +273,11 @@ export function LibraryPanel(props: {
           <label>
             <input
               type="checkbox"
-              checked={keepCopy}
-              onChange={(e) => setKeepCopy(e.target.checked)}
+              checked={removeOriginal}
+              data-testid="library-import-remove"
+              onChange={(e) => setRemoveOriginal(e.target.checked)}
             />{" "}
-            {t("library.importKeep")}
+            {t("library.importRemove")}
           </label>
           <Button
             variant="primary"
@@ -272,6 +313,16 @@ export function LibraryPanel(props: {
                     <Button variant="ghost" disabled={busy} onClick={() => void restore(r.rev)}>
                       {t("library.restore")}
                     </Button>
+                    {__MQ_CONNECTED__ && hostAvailableNow ? (
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        data-testid="library-start-online"
+                        onClick={() => void startOnline(r.rev)}
+                      >
+                        {t("library.startConnected")}
+                      </Button>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -402,6 +453,8 @@ export function SignOutDialog(props: {
       ref={ref}
       className="dialog"
       aria-labelledby={titleId}
+      // Escape is the dialog's `cancel` event: mid sign-out it must not close the dialog.
+      onCancel={(event) => busy && event.preventDefault()}
       onClose={props.onCancel}
       data-testid="signout-dialog"
     >
@@ -420,7 +473,7 @@ export function SignOutDialog(props: {
         )}
         {discard ? <p className="dialog-message">{t("library.signOutDiscardConfirm")}</p> : null}
         <div className="dialog-actions">
-          <Button variant="ghost" onClick={props.onCancel}>
+          <Button variant="ghost" disabled={busy} onClick={props.onCancel}>
             {t("library.cancel")}
           </Button>
           {clean ? (

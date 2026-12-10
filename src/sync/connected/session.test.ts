@@ -176,7 +176,7 @@ describe("BFF session client", () => {
     expect(isSignInReturn()).toBe(true);
     expect(assigned[0]).toContain("fresh=1");
     search = "?preview=denied";
-    expect(await completeSignIn(new MemoryStorage())).toBe("failed");
+    expect(await completeSignIn(new MemoryStorage())).toBe("denied");
     expect(isSignInReturn()).toBe(false); // consumed: a reload never replays it
     beginSignIn({ after: "connect" });
     search = "";
