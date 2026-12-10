@@ -58,6 +58,7 @@ Promotion is an explicit, idempotent transition (`src/sync/connected/promotion.t
 `promotion.json` record (`pending`, with the client create key and owner token) is written and the
 local game becomes read-only. The local save is kept as a recovery checkpoint and is marked
 `transferred` once the room exists, so there are never two live copies:
+
 - `pending`: starting a new game is BLOCKED; retry or Cancel first. A definitive refusal (limit,
   preview, quiz with images, ...) clears the record and the save is editable again. A 401 keeps it
   pending: an earlier create may have succeeded.
