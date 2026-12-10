@@ -1,26 +1,30 @@
 {
-  // PRODUCTION library Worker (cloud quiz library + BFF sessions). F1 deploys it with NO route and
-  // NO workers.dev: nothing is reachable until the owner activates it (activation gate, spec 5).
-  // At activation add routes quiz.alxnko.dev/api/library/* and quiz.alxnko.dev/api/auth/* (the most
-  // specific route wins over the rooms /api/* route and the static Custom Domain; prove with C25 on
-  // staging first). The lifecycle receiver Custom Domain (quiz-lc.alxnko.dev) is F2's.
+  // PRODUCTION library Worker (cloud quiz library + BFF sessions) on the ONE production origin
+  // quiz.alxnko.dev. Routes beat the Custom Domain of the static Worker on the same host
+  // (verified by scripts/deploy-production.sh: GET /api/auth/session must answer with the
+  // library's JSON body). The route patterns do not overlap with the rooms Worker's.
   //
   // Provisioning is by config only. Resources are created by docs/LIBRARY-DEPLOY.md BEFORE deploy:
   //   wrangler d1 create meowquiz-library --jurisdiction=eu     -> paste database_id below
   //   wrangler r2 bucket create meowquiz-library --jurisdiction eu
-  // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY.
+  // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, PREVIEW_MODE (closed |
+  // allowlist | open; missing = closed) and PREVIEW_ALLOWLIST (comma-separated subs).
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "meowquiz-library",
   "main": "entry.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
+  "routes": [
+    { "pattern": "quiz.alxnko.dev/api/auth/*", "zone_name": "alxnko.dev" },
+    { "pattern": "quiz.alxnko.dev/api/library/*", "zone_name": "alxnko.dev" },
+  ],
   "observability": { "enabled": false },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {
     "APP_ORIGIN": "https://quiz.alxnko.dev",
     "AUTH_ISSUER": "https://auth.alxnko.dev",
-    // Public id of the confidential client `meowquiz-web`. Its prod redirect URI
-    // (https://quiz.alxnko.dev/api/auth/callback) is NOT registered yet.
+    // Public id of the confidential client `meowquiz-web`. Its redirect URI
+    // https://quiz.alxnko.dev/api/auth/callback must be registered at Auth before the first deploy.
     "OIDC_CLIENT_ID": "mw_1659b4776b90452887c1b7ee8992af02",
   },
   "d1_databases": [

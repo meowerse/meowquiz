@@ -100,6 +100,8 @@ interface RoomRow {
   public_rev: string;
   created_at: number;
   closed_at: number | null;
+  /** Bumped by owner recovery: every privileged device of an older generation is invalid. */
+  priv_gen: number;
 }
 interface GameRow {
   revision: number;
@@ -118,6 +120,10 @@ interface DeviceRow {
   token_hash: string;
   created_at: number;
   revoked_at: number | null;
+  /** The session this privileged device is bound to (null for viewers). */
+  sref: string | null;
+  gen: number;
+  checked_at: number;
 }
 interface CodeRow {
   code: string;
@@ -131,13 +137,15 @@ interface CodeRow {
 const DDL = [
   `CREATE TABLE room(id INTEGER PRIMARY KEY CHECK(id=1), status TEXT NOT NULL CHECK(status IN('active','closed')),
     owner_sub TEXT NOT NULL, quiz_json TEXT NOT NULL, quiz_rev TEXT NOT NULL, public_rev TEXT NOT NULL,
-    created_at INTEGER NOT NULL, closed_at INTEGER)`,
+    created_at INTEGER NOT NULL, closed_at INTEGER, priv_gen INTEGER NOT NULL DEFAULT 1)`,
   `CREATE TABLE game(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, epoch INTEGER NOT NULL,
     active_device TEXT, session_json TEXT NOT NULL, verdict_json TEXT, appearance_json TEXT NOT NULL,
     last_cmd_at INTEGER NOT NULL)`,
   `CREATE TABLE devices(device_id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK(role IN('owner','operator','co_host','viewer')),
     sub TEXT, label TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, revoked_at INTEGER,
-    CHECK((role='viewer' AND sub IS NULL) OR (role!='viewer' AND sub IS NOT NULL)))`,
+    sref TEXT, gen INTEGER NOT NULL DEFAULT 1, checked_at INTEGER NOT NULL DEFAULT 0,
+    CHECK((role='viewer' AND sub IS NULL) OR (role!='viewer' AND sub IS NOT NULL)),
+    CHECK((role='viewer') = (sref IS NULL)))`,
   `CREATE TABLE codes(code TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN('viewer','privileged')),
     expires_at INTEGER NOT NULL, uses INTEGER NOT NULL, max_uses INTEGER NOT NULL, revoked_at INTEGER)`,
   `CREATE TABLE commands(device_id TEXT NOT NULL, command_id TEXT NOT NULL, payload_hash TEXT NOT NULL,
@@ -238,12 +246,28 @@ export class RoomCore {
   // -------------------------------------------------------------------------------------------
   // Creation.
 
+  /**
+   * `token` is the owner device token chosen by the client (create contract): the same token on a
+   * retry returns the existing room's owner device and does not re-seed (`replay`). Without it the
+   * core mints one (room-core tests). `sref` defaults to a value no real session can have, so a
+   * caller that forgets it makes the device unusable (fail closed), never unbound.
+   */
   createRoom(
     body: string,
     sub: string,
-  ): Result<{ deviceId: string; token: string; alarmAt: number }> {
+    sref = `unbound:${sub}`,
+    token: string = newToken(),
+  ): Result<{ deviceId: string; token: string; alarmAt: number; replay?: true }> {
     if (byteLength(body) > LIMITS.uploadBytes) return fail("TOO_LARGE");
-    if (RoomCore.exists(this.sql)) return fail("INTERNAL");
+    if (RoomCore.exists(this.sql)) {
+      const owner = this.one<DeviceRow>(
+        "SELECT * FROM devices WHERE token_hash=? AND role='owner' AND revoked_at IS NULL",
+        sha256Hex(token),
+      );
+      return owner && this.room().owner_sub === sub
+        ? { ok: true, deviceId: owner.device_id, token, alarmAt: 0, replay: true }
+        : fail("INTERNAL");
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(body);
@@ -289,14 +313,13 @@ export class RoomCore {
       session = seeded;
     }
     const quizText = serializeQuizText(quiz);
-    const token = newToken();
     const deviceId = newId();
     const alarmAt = now + LIMITS.idleMs;
     const { quiz: _quiz, ...state } = session.toState(now);
     this.env.tx(() => {
       for (const statement of DDL) this.sql.exec(statement);
       this.sql.exec(
-        "INSERT INTO room VALUES(1,'active',?,?,?,?,?,NULL)",
+        "INSERT INTO room(id,status,owner_sub,quiz_json,quiz_rev,public_rev,created_at) VALUES(1,'active',?,?,?,?,?)",
         sub,
         quizText,
         sha256Hex(quizText),
@@ -310,7 +333,7 @@ export class RoomCore {
         JSON.stringify(appearance),
         now,
       );
-      this.insertDevice(deviceId, "owner", sub, "", sha256Hex(token), now);
+      this.insertDevice(deviceId, "owner", sub, "", sha256Hex(token), now, sref, 1);
     });
     return { ok: true, deviceId, token, alarmAt };
   }
@@ -322,15 +345,21 @@ export class RoomCore {
     label: string,
     tokenHash: string,
     now: number,
+    sref: string | null = null,
+    gen = 1,
   ): void {
+    // A privileged device is bound to the session that minted it and to the current generation.
     this.sql.exec(
-      "INSERT INTO devices VALUES(?,?,?,?,?,?,NULL)",
+      "INSERT INTO devices(device_id,role,sub,label,token_hash,created_at,sref,gen,checked_at) VALUES(?,?,?,?,?,?,?,?,?)",
       deviceId,
       role,
       sub,
       label,
       tokenHash,
       now,
+      sref,
+      gen,
+      sref === null ? 0 : now,
     );
   }
 
@@ -348,13 +377,23 @@ export class RoomCore {
     role: Role,
     sub: string | null,
     tokenHash?: string,
+    sref: string | null = null,
   ): { deviceId: string; token: string } {
     const deviceId = newId();
     const token = tokenHash === undefined ? newToken() : "";
     const now = this.env.now();
     // Labels are chosen by the owner; an empty one is rendered by each client in its own
     // language. Server state never holds translated text.
-    this.insertDevice(deviceId, role, sub, "", tokenHash ?? sha256Hex(token), now);
+    this.insertDevice(
+      deviceId,
+      role,
+      sub,
+      "",
+      tokenHash ?? sha256Hex(token),
+      now,
+      sref,
+      sref === null ? 1 : this.room().priv_gen,
+    );
     return { deviceId, token };
   }
 
@@ -368,7 +407,74 @@ export class RoomCore {
       "SELECT * FROM devices WHERE token_hash=? AND revoked_at IS NULL",
       sha256Hex(token),
     );
-    return row ? { deviceId: row.device_id, role: row.role } : null;
+    return row && !this.stale(row) ? { deviceId: row.device_id, role: row.role } : null;
+  }
+
+  /** A privileged device of an older generation (before an owner recovery) is never valid again. */
+  private stale(row: DeviceRow): boolean {
+    return row.role !== "viewer" && row.gen !== this.room().priv_gen;
+  }
+
+  /** True while the device exists and is not revoked. */
+  isActive(deviceId: string): boolean {
+    const row = this.device(deviceId);
+    return row !== undefined && row.revoked_at === null;
+  }
+
+  /** What the socket layer needs to bind a privileged device to a live session; `null` for viewers. */
+  bound(deviceId: string): { sub: string; sref: string; checkedAt: number } | null {
+    const row = this.device(deviceId);
+    return row && row.role !== "viewer" && row.sref !== null && row.sub !== null
+      ? { sub: row.sub, sref: row.sref, checkedAt: row.checked_at }
+      : null;
+  }
+
+  /**
+   * Rebind (every login issues a new session id): a privileged device that presents a live
+   * principal of the SAME account, its generation current and not revoked, moves to the new
+   * session. An `owner` device also needs the Auth login to be recent (`maxAgeSeconds`); an
+   * operator or co-host does not. A stale generation never rebinds. Returns whether the device
+   * is bound to `principal.sref` afterwards.
+   */
+  rebind(
+    deviceId: string,
+    principal: { sub: string; sref: string; authTime: number },
+    nowSeconds: number,
+    maxAgeSeconds: number,
+  ): boolean {
+    const row = this.device(deviceId);
+    if (!row || row.role === "viewer" || row.revoked_at !== null || this.stale(row)) return false;
+    if (row.sub !== principal.sub) return false;
+    if (row.sref === principal.sref) return true;
+    if (row.role === "owner" && nowSeconds - principal.authTime > maxAgeSeconds) return false;
+    this.sql.exec(
+      "UPDATE devices SET sref=?, checked_at=? WHERE device_id=?",
+      principal.sref,
+      this.env.now(),
+      deviceId,
+    );
+    return true;
+  }
+
+  /** The session of these devices was just proven alive. */
+  markChecked(srefs: string[]): void {
+    for (const sref of srefs) {
+      this.sql.exec("UPDATE devices SET checked_at=? WHERE sref=?", this.env.now(), sref);
+    }
+  }
+
+  /** A device whose account was erased: revoked like any other. */
+  revokeDevice(deviceId: string): void {
+    this.sql.exec(
+      "UPDATE devices SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",
+      this.env.now(),
+      deviceId,
+    );
+  }
+
+  /** The nack for a command the socket layer refused before the core saw it. */
+  refuse(id: string, code: ErrorCode): string {
+    return this.nack(id, code);
   }
 
   private takeCode(code: string, kind: "viewer" | "privileged"): CodeRow | null {
@@ -395,14 +501,18 @@ export class RoomCore {
     return { ok: true, ...device, ...this.identity() };
   }
 
-  redeemPrivileged(code: string, sub: string): Result<{ deviceId: string; token: string }> {
+  redeemPrivileged(
+    code: string,
+    sub: string,
+    sref = `unbound:${sub}`,
+  ): Result<{ deviceId: string; token: string }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     if (this.room().status !== "active") return fail("ROOM_CLOSED");
     if (!this.takeCode(code, "privileged")) return fail("CODE_INVALID");
     if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
     const device = this.env.tx(() => {
       this.sql.exec("UPDATE codes SET uses=uses+1 WHERE code=?", code);
-      return this.newDevice("co_host", sub);
+      return this.newDevice("co_host", sub, undefined, sref);
     });
     return { ok: true, ...device };
   }
@@ -416,7 +526,10 @@ export class RoomCore {
    * cannot lock the owner out. If a revoked device was the active operator the seat becomes empty
    * (epoch + 1) and the new device takes it. Exactly one live privileged device exists afterwards.
    */
-  createOwnerDevice(sub: string): Result<{
+  createOwnerDevice(
+    sub: string,
+    sref = `unbound:${sub}`,
+  ): Result<{
     deviceId: string;
     token: string;
     revoked: string[];
@@ -439,6 +552,9 @@ export class RoomCore {
     const active = this.gameRow().active_device;
     const wasActive = active !== null && revoked.includes(active);
     const device = this.env.tx(() => {
+      // The generation bump invalidates every older privileged device by predicate; the rows are
+      // also marked revoked so the privileged cap and the device list stay accurate.
+      this.sql.exec("UPDATE room SET priv_gen=priv_gen+1 WHERE id=1");
       this.sql.exec(
         "UPDATE devices SET revoked_at=? WHERE role!='viewer' AND revoked_at IS NULL",
         now,
@@ -448,7 +564,7 @@ export class RoomCore {
         now,
       );
       if (wasActive) this.sql.exec("UPDATE game SET epoch=epoch+1, active_device=NULL WHERE id=1");
-      return this.newDevice("owner", sub);
+      return this.newDevice("owner", sub, undefined, sref);
     });
     return { ok: true, ...device, revoked, revokedCodes, operatorChanged: wasActive };
   }
@@ -460,7 +576,10 @@ export class RoomCore {
    * recovery. Nothing is revoked. Refused for `selfOperatorCooldownMs` after a recovery: owner
    * devices are only ever created at room creation and by recovery, so a second row marks one.
    */
-  addOperatorDevice(sub: string): Result<{ deviceId: string; token: string }> {
+  addOperatorDevice(
+    sub: string,
+    sref = `unbound:${sub}`,
+  ): Result<{ deviceId: string; token: string }> {
     if (!RoomCore.exists(this.sql)) return fail("ROOM_CLOSED");
     const room = this.room();
     if (room.status !== "active") return fail("ROOM_CLOSED");
@@ -474,7 +593,7 @@ export class RoomCore {
     }
     if (this.count("privileged") >= LIMITS.privileged) return fail("ROOM_FULL");
     try {
-      const device = this.env.tx(() => this.newDevice("operator", sub));
+      const device = this.env.tx(() => this.newDevice("operator", sub, undefined, sref));
       return { ok: true, ...device };
     } catch {
       // A room created before the `operator` role existed still has the old CHECK on devices.role:
@@ -742,7 +861,7 @@ export class RoomCore {
       return { reply: [], close: { code: CLOSE.closed, reason: "closed" } };
     }
     const dev = this.device(deviceId);
-    if (!dev || dev.revoked_at !== null) {
+    if (!dev || dev.revoked_at !== null || this.stale(dev)) {
       return { reply: [], close: { code: CLOSE.revoked, reason: "revoked" } };
     }
     const isViewer = dev.role === "viewer";

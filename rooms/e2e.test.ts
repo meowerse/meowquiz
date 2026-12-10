@@ -112,10 +112,17 @@ interface Device {
   token: string;
 }
 
+const newKey = (): string =>
+  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .slice(0, 22);
+
 async function createRoom(sub = "alice"): Promise<Device> {
   const created = await api("/api/rooms", {
     sub,
-    body: { quiz: markedQuiz(), teams: ["Red", "Blue"] },
+    headers: { "x-device-token": newToken() },
+    body: { quiz: markedQuiz(), teams: ["Red", "Blue"], createKey: newKey() },
   });
   expect(created.status).toBe(201);
   return created.body as unknown as Device;

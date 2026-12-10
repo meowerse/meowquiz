@@ -1,118 +1,50 @@
-# Connected rooms: OAuth client registration and deploy notes
+# Connected rooms: auth, configuration and limits
 
-Nothing here is registered or deployed. This is the exact list the owner needs. The code
-lives in `rooms/verifier.ts` (server) and `src/sync/connected/auth.ts` (browser).
+Rooms authenticate with the library's BFF session. There is no browser PKCE client, no bearer token and no
+OIDC verifier in the rooms Worker (retired by the 2026-12-10 production consolidation). The one OAuth client
+is the confidential `meowquiz-web`, used server-side by the library Worker (`library/bff/*`); the browser only
+holds an HttpOnly `__Host-mq_sid` cookie. Deploy and rollback: `docs/LIBRARY-DEPLOY.md`.
 
-## 1. OAuth client for the host app (Meowerse Auth)
+## Rooms Worker configuration (`rooms/wrangler.jsonc`)
 
-| Field             | Value                                                                                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------- |
-| Client type       | public (no secret), PKCE S256 only                                                                   |
-| client_id         | owner's choice, e.g. `meowquiz`; the SAME value goes into `AUTH_CLIENT_ID`                           |
-| Redirect URI      | `https://quiz.alxnko.dev/` (exact, with the trailing slash)                                          |
-| Scopes            | `openid` (no `profile`, no `email`: the room needs only `sub`)                                       |
-| Grant types       | `authorization_code`                                                                                 |
-| Token auth method | `none`                                                                                               |
-| Extra             | the Auth `CORS_ORIGINS` must include `https://quiz.alxnko.dev` (the browser calls `/token` directly) |
+| Var / binding     | Production value                                                                          |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `ENVIRONMENT`     | `production`                                                                              |
+| `ROOM_AUTH`       | `bff`. `synthetic` exists only for `dev`/`test` (the test harness passes it with `--var`) |
+| `ALLOWED_ORIGINS` | `https://quiz.alxnko.dev` (exact; a WebSocket upgrade and every cookie non-GET need it)   |
+| `ROOMS_PAUSED`    | `0`; `1` makes room creation answer 503 (running rooms continue)                          |
+| service `SESSION` | `meowquiz-library`: RPC `resolve(cookie, origin)` and `check(srefs)` only                 |
 
-Staging: add the staging origin as a second redirect URI and CORS origin, or register a
-separate staging client and put its id into `rooms/wrangler.staging.jsonc`.
+`bff` mode without `SESSION` or `ALLOWED_ORIGINS` answers 503 on every route (fail closed).
 
-Behaviour the Auth worker must support (already does, verify at registration):
+## Browser build
 
-- Issuer `https://auth.alxnko.dev` equals the `iss` of the tokens (the SDK README still says
-  `eu.org`, which is stale). Fixed access-token audience `https://api.meow.alxnko.dev`; the
-  rooms Worker also requires `client_id` to equal ours, because that audience is shared by every
-  Meowerse app.
-- Owner recovery sends `prompt=login&max_age=0`; the returned id_token must carry `auth_time`
-  and `at_hash`. The Worker accepts it only within 300 s and only for the same account.
-- Access tokens last 15 minutes and live in memory only (no refresh token in the browser). A
-  host whose token expired signs in again; a running game uses device tokens and is unaffected.
-  A pairing claim from a display (Flow A) needs a valid token at that moment.
+`bun run build:production` (`VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1`) is the single production build.
+Nothing about sign-in is configured at build time. Sign-in is a top-level redirect to
+`/api/auth/login?return=...` (`fresh=1` forces a new password entry for the owner seat). The CSP has no Auth
+origin: Auth is reached by redirects and by the library Worker only.
 
-## 2. Rooms Worker configuration
+During the preview phase the server gate (`PREVIEW_MODE`, `PREVIEW_ALLOWLIST` on the library Worker) is the
+control; the sign-in entry is additionally hidden unless the browser visited `/?preview=1`.
 
-| Var                 | Staging / production value                                             |
-| ------------------- | ---------------------------------------------------------------------- |
-| `ROOM_AUTH`         | `oidc` (synthetic is refused outside `dev`/`test`)                     |
-| `AUTH_ISSUER`       | `https://auth.alxnko.dev`                                              |
-| `AUTH_RESOURCE_AUD` | `https://api.meow.alxnko.dev`                                          |
-| `AUTH_CLIENT_ID`    | the client id from section 1 (empty = every request answers 503)       |
-| `ALLOWED_ORIGINS`   | exact browser origins, comma separated, e.g. `https://quiz.alxnko.dev` |
+`bun run e2e:connected` builds with `VITE_MQ_CONNECTED=1` and `VITE_MQ_SYNTHETIC=1` itself and runs the
+synthetic mode (Authorization header, `x-synthetic-fresh`), never the production path.
 
-Browser build (Vite env at build time):
+## Create contract
 
-| Env                      | Meaning                                                                              |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| `VITE_MQ_CONNECTED=1`    | **Master switch, default OFF.** Exactly the string `1` turns connected mode on       |
-| `VITE_MQ_OIDC_CLIENT_ID` | the client id from section 1 (empty: "Connect displays" shows the offline-only note) |
-| `VITE_MQ_OIDC_ISSUER`    | optional, default `https://auth.alxnko.dev`                                          |
+`POST /api/rooms` needs the `x-device-token` header (an owner device token the client generated, 43 base64url
+chars) and `createKey` in the body (22 base64url chars). The same key and token return the same room; the same
+key with another token is `409 CONFLICT`. At most 2 active rooms per account (`409 ROOM_LIMIT`; a claim that
+has no room yet counts). A refused create frees its claim.
 
-Without `VITE_MQ_CONNECTED=1` the build has no "Connect displays" button, `/viewer` ignores
-`#join`, `#connect` and a stored pairing (it is always the local projector), and the connected
-code is compiled out: no `/api/rooms` or `auth.alxnko.dev` call is possible (`bun run build`
-fails via `tools/check-no-synthetic.ts` if either string leaks into `dist/`). For staging use `bun run build:staging` (section 3); it fails when the client id is empty.
+## Known limits
 
-`bun run e2e:connected` builds with `VITE_MQ_CONNECTED=1` and `VITE_MQ_SYNTHETIC=1` itself.
-
-## 3. Staging (one command)
-
-One Worker, `meowquiz-rooms-staging` (`https://meowquiz-rooms-staging.alxnko.workers.dev`), serves
-the static app and the rooms API on `/api/*`, same origin (`rooms/wrangler.staging.jsonc`: assets
-from `dist-staging`, `run_worker_first: ["/api/*"]`, own Durable Objects, never routed to
-`quiz.alxnko.dev`). The staging redirect URI is the origin with a trailing slash, and the Auth
-`CORS_ORIGINS` must include it (section 1).
-
-```sh
-export VITE_MQ_OIDC_CLIENT_ID=<client id>   # public id; CLOUDFLARE_API_TOKEN/ACCOUNT_ID also in env
-bun run deploy:staging                       # scripts/deploy-staging.sh
-```
-
-It refuses to run with an empty client id, off a dirty tree or a HEAD that is not `origin/main`;
-builds `dist-staging` (`tools/build-staging.ts`: `VITE_MQ_CONNECTED=1`, never synthetic sign-in);
-deploys with `--var AUTH_CLIENT_ID` and `--var ALLOWED_ORIGINS` from env (no ids are committed);
-then checks the live origin (`/` is 200, `/api/rooms/mine` without a token is 401, so 503 would
-mean the client id was not applied) and prints the version id.
-
-- Guards: `tools/check-no-synthetic.ts --target production` (the `bun run build` default) still
-  forbids synthetic and `/api/rooms` / `auth.alxnko.dev` strings in `dist/`; `--target staging`
-  (run by the staging build) forbids synthetic only.
-- CSP: the staging build rewrites only `connect-src` in `dist-staging/_headers`, swapping
-  `wss://quiz.alxnko.dev` for the staging host (Auth stays). `public/_headers`, the production CSP,
-  gains no staging origin.
-- Local check without deploying: `bun run build:staging && bun run smoke:staging` (needs the client
-  id in env; runs `wrangler dev` on the staging config and a headless browser; fails on any
-  console or CSP error).
-
-## 3a. Deploy checklist (owner)
-
-1. Register the client (section 1). Do not reuse a production client.
-2. `bun run deploy:staging` (section 3). Production (`rooms/wrangler.jsonc`) has no route and
-   `workers_dev: false` on purpose: add the `quiz.alxnko.dev/api/*` route only when you decide to
-   go live. The production CSP already allows `wss://quiz.alxnko.dev` and `https://auth.alxnko.dev`.
-   Deploy the rooms Worker BEFORE the client (static assets): the new client sends a game
-   `seed` on room create and calls `operators/self`; an old Worker rejects the seed (`BAD_MESSAGE`)
-   and has no such route (404). Old clients keep working against the new Worker.
-3. Verify the production bundle is clean: `bun run build` runs `tools/check-no-synthetic.ts`.
-4. Smoke on staging with a real account: create a room, pair a display, recover.
-5. Before enabling for real users, update the privacy text: team names typed for a room are
-   stored server-side (as is the uploaded quiz content), unlike offline play.
-
-## 4. Known limits
-
-- Access tokens are stateless in the rooms Worker: a token revoked at Auth works for up to 15
-  minutes. It only gates create, recover, co-host redeem and pairing claim.
-- Connected mode (host and display) is browser only. The desktop app stays offline-only, so its
-  CSP has no room or Auth origins; running the display side in Tauri is a later change.
-- Cancelling the display-side confirm step does not remove the device the code created (a
-  viewer device cannot revoke itself: hash-only pairing leaves it no authenticated channel before
-  it attaches). It stays unattached and invisible to players; the host sees it in the displays list
-  and can revoke it, and it dies with the room.
+- Connected mode (host and display) is browser only. The desktop app stays offline-only.
+- Owner decision O3 (PROVISIONAL, needs the owner's confirmation): after an account is erased, an idle room
+  can keep its quiz text for up to 24 h (idle alarm 12 h, hard limit 24 h). An ACTIVE room ends within 60 s.
+  No rooms lifecycle receiver is built.
+- Cancelling the display-side confirm step does not remove the device the code created (a viewer device cannot
+  revoke itself). It stays unattached and invisible to players; the host can revoke it, and it dies with the room.
 - Team names typed for a room are stored server-side (the quiz content is uploaded on purpose).
-
-## 5. Deviation from the contract (section 2.2)
-
-The command log is pruned by count AND age: rows beyond the newest 256 are deleted only when
-they are also older than one hour (`LIMITS.replayMs`). The contract said count only. The age
-floor keeps an idempotent retry of a command after a long outage replayable; the log stays small
-because the rate limits bound the commands per hour.
+- The command log is pruned by count AND age: rows beyond the newest 256 are deleted only when also older than
+  one hour (`LIMITS.replayMs`), so a retry after a long outage stays replayable.

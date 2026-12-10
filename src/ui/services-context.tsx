@@ -7,6 +7,8 @@ interface Services {
   storage: StorageAdapter;
   /** Set only while the cloud space is active (cloud library flag on). */
   cloud?: CloudHandle;
+  /** See `HostProps.requestSignOut`. Set only under the library shell with an account space. */
+  requestSignOut?: (after: () => void) => void;
 }
 
 const ServicesContext = createContext<Services | null>(null);
@@ -14,14 +16,22 @@ const ServicesContext = createContext<Services | null>(null);
 export function ServicesProvider({
   storage,
   cloud,
+  requestSignOut,
   children,
 }: {
   storage: StorageAdapter;
   cloud?: CloudHandle | undefined;
+  requestSignOut?: ((after: () => void) => void) | undefined;
   children: ReactNode;
 }) {
   return (
-    <ServicesContext.Provider value={cloud ? { storage, cloud } : { storage }}>
+    <ServicesContext.Provider
+      value={{
+        storage,
+        ...(cloud ? { cloud } : {}),
+        ...(requestSignOut ? { requestSignOut } : {}),
+      }}
+    >
       {children}
     </ServicesContext.Provider>
   );

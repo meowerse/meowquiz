@@ -3,7 +3,14 @@ import { r2Blob } from "./blob";
 import { createKeyring, type Keyring } from "./bff/crypto";
 import { createJwksSource, type JwksSource } from "./bff/oidc";
 import { authRoutes } from "./bff/routes";
-import { csrfOk, resolveSession, retryRevocations, type BffDeps } from "./bff/session";
+import {
+  csrfOk,
+  previewGate,
+  resolveById,
+  resolveSession,
+  retryRevocations,
+  type BffDeps,
+} from "./bff/session";
 import { SessionStore } from "./bff/session-store";
 import { Library, type Failure, type Outcome } from "./core";
 import type { Env } from "./env";
@@ -57,6 +64,7 @@ export async function buildBff(env: Env, ctx: Ctx): Promise<BffDeps | null> {
     now: () => Date.now(),
     waitUntil: (p) => ctx.waitUntil(p),
     forceRefreshBefore: Number(env.BFF_FORCE_REFRESH_BEFORE ?? "0") || 0,
+    previewAllows: previewGate(env.PREVIEW_MODE, env.PREVIEW_ALLOWLIST),
   };
 }
 
@@ -274,17 +282,77 @@ export function createApp(ctxOf: (c: Context) => Ctx): App {
   return app;
 }
 
-/** `SESSION.resolve(cookieHeader, origin)` for the rooms Worker (R11): identity only, no tokens. */
+/** Frozen RPC shapes shared with the rooms Worker (`rooms/env.ts`); change neither side alone. */
+export type Resolved =
+  | { ok: true; sub: string; authTime: number; createdAt: number; sref: string }
+  | { ok: false; reason: "none" | "ended" | "gone" | "preview" };
+export type SessionState = { state: "live"; sub: string } | { state: "ended" | "gone" | "preview" };
+
+const REASON = {
+  UNAUTHORIZED: "none",
+  SESSION_ENDED: "ended",
+  ACCOUNT_GONE: "gone",
+  PREVIEW_ONLY: "preview",
+} as const;
+
+/**
+ * `SESSION.resolve(cookieHeader, origin)` for the rooms Worker: identity plus `sref`, no tokens.
+ * Throws when the library is unconfigured or Auth is unreachable past the grace (rooms answer 503).
+ */
 export async function resolvePrincipal(
   env: Env,
   ctx: Ctx,
   cookieHeader: string,
   origin: string | null,
-): Promise<{ sub: string; authTime: number; createdAt: number } | null> {
+): Promise<Resolved> {
   const deps = await buildBff(env, ctx);
-  if (!deps || (origin !== null && origin !== deps.appOrigin)) return null;
+  if (!deps) throw new Error("library not configured");
+  if (origin !== null && origin !== deps.appOrigin) return { ok: false, reason: "none" };
   const r = await resolveSession(deps, cookieHeader);
-  return r.ok ? { sub: r.sub, authTime: r.authTime, createdAt: r.createdAt } : null;
+  if (r.ok)
+    return { ok: true, sub: r.sub, authTime: r.authTime, createdAt: r.createdAt, sref: r.sref };
+  if (r.code === "RETRY_LATER") throw new Error("auth unavailable");
+  return { ok: false, reason: REASON[r.code] };
+}
+
+const SREF = /^[0-9a-f]{64}$/;
+
+/**
+ * `SESSION.check(srefs)`: is each bound session still alive? Runs the same resolution as a cookie
+ * request (including the lease-guarded refresh), so an Auth-side revoke reaches a WebSocket-only
+ * game. Auth unreachable (RETRY_LATER) answers `live`: a row that is unrevoked and unexpired keeps
+ * bound devices working through an outage (owner decision O2), EXCEPT after a post-restore
+ * mandatory refresh (`BFF_FORCE_REFRESH_BEFORE`), which fails closed. Never extends the idle timeout.
+ */
+export async function checkSessions(
+  env: Env,
+  ctx: Ctx,
+  srefs: string[],
+): Promise<Record<string, SessionState>> {
+  const out: Record<string, SessionState> = {};
+  if (srefs.length === 0) return out;
+  if (srefs.length > 8) throw new Error("too many srefs");
+  const deps = await buildBff(env, ctx);
+  if (!deps) throw new Error("library not configured");
+  for (const sref of srefs) {
+    if (!SREF.test(sref)) {
+      out[sref] = { state: "ended" };
+      continue;
+    }
+    const r = await resolveById(deps, sref, { touch: false });
+    if (r.ok) out[sref] = { state: "live", sub: r.sub };
+    else if (r.code === "RETRY_LATER" && r.forced) {
+      out[sref] = { state: "ended" }; // a mandatory post-restore refresh failed: fail closed
+    } else if (r.code === "RETRY_LATER") {
+      const row = await deps.store.get(sref);
+      out[sref] = row ? { state: "live", sub: row.sub } : { state: "ended" };
+    } else {
+      out[sref] = {
+        state: r.code === "ACCOUNT_GONE" ? "gone" : r.code === "PREVIEW_ONLY" ? "preview" : "ended",
+      };
+    }
+  }
+  return out;
 }
 
 /** Hourly cron: media GC, tombstone prune (maintains `tomb_floor_seq`), expired sessions, revocation retries. */

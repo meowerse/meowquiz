@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { sha256Text } from "./bff/crypto";
 import { authRoutes, safeReturn } from "./bff/routes";
 import {
   COOKIE,
   GRACE_MS,
   logout,
   readCookie,
+  resolveById,
   resolveSession,
   retryRevocations,
   txCookie,
@@ -154,6 +156,29 @@ describe("single-flight refresh (C18, C19, C22, C37)", () => {
     ).toBe(1);
   });
 
+  test("after a restore (mandatory refresh) a lease LOSER fails closed too; the pre-restore row is never served", async () => {
+    const m = await makeBff();
+    const cookie = await signIn(m);
+    m.clock.now += 60_000; // access token still valid: only the restore forces a refresh
+    m.deps.forceRefreshBefore = m.clock.now;
+    const gate = deferred();
+    m.auth.state.gate = gate;
+    const arrived = deferred();
+    m.auth.state.onRefresh = () => arrived.resolve();
+    const holder = resolveSession(m.deps, cookie);
+    await arrived.promise; // the holder is inside /token, the lease is taken
+    expect(await resolveSession(m.deps, cookie)).toEqual({
+      ok: false,
+      code: "RETRY_LATER",
+      forced: true,
+    });
+    gate.resolve();
+    expect((await holder).ok).toBe(true);
+    expect((await resolveSession(m.deps, cookie)).ok).toBe(true); // refreshed: served again
+    await m.settle();
+    expect(m.auth.state.presentations).toBe(1);
+  });
+
   test("a stale-gen persist is a no-op (the newer rotation wins)", async () => {
     const m = await makeBff();
     const cookie = await signIn(m);
@@ -214,7 +239,35 @@ describe("single-flight refresh (C18, C19, C22, C37)", () => {
     expect(m.auth.state.presentations).toBe(1);
     m.auth.state.mode = "down";
     m.deps.forceRefreshBefore = m.clock.now + 10 * 60_000; // another restore: mandatory, no grace
-    expect(await resolveSession(m.deps, cookie)).toEqual({ ok: false, code: "RETRY_LATER" });
+    expect(await resolveSession(m.deps, cookie)).toEqual({
+      ok: false,
+      code: "RETRY_LATER",
+      forced: true,
+    });
+  });
+
+  test("the rooms check path never extends the idle timeout, and flags a mandatory refresh as forced", async () => {
+    const m = await makeBff();
+    const cookie = await signIn(m);
+    const sref = await sha256Text(cookie.split("=")[1] ?? "");
+    const idle = () =>
+      (m.db.query("SELECT idle_exp FROM sessions").get() as { idle_exp: number }).idle_exp;
+    const before = idle();
+    m.clock.now += 2 * 3_600_000; // touch writes at most hourly
+    m.auth.state.mode = "up";
+    expect((await resolveById(m.deps, sref, { touch: false })).ok).toBe(true);
+    await m.settle();
+    expect(idle()).toBe(before); // a check is not activity
+    expect((await resolveById(m.deps, sref)).ok).toBe(true);
+    await m.settle();
+    expect(idle()).toBeGreaterThan(before); // a cookie request is
+    m.auth.state.mode = "down";
+    m.deps.forceRefreshBefore = m.clock.now + 10 * 60_000;
+    expect(await resolveById(m.deps, sref, { touch: false })).toEqual({
+      ok: false,
+      code: "RETRY_LATER",
+      forced: true,
+    });
   });
 });
 
@@ -269,5 +322,39 @@ describe("logout, BCL, purge tombstones (C20, C21, R9, R10)", () => {
     ).toBe("");
     await logout(m.deps, other);
     expect((await resolveSession(m.deps, other)).ok).toBe(false);
+  });
+});
+
+describe("preview gate at the callback", () => {
+  test("a non-allowed sub gets no session row and no cookie; its refresh token is revoked at Auth", async () => {
+    const m = await makeBff({ previewAllows: (sub) => sub === "acct_ok" });
+    const app = authRoutes(m.deps);
+    const login = await app.request(`${APP}/api/auth/login`);
+    const url = new URL(login.headers.get("location") ?? "");
+    const state = url.searchParams.get("state") ?? "";
+    const code = m.auth.issueCode(
+      "acct_denied",
+      url.searchParams.get("nonce") ?? "",
+      url.searchParams.get("code_challenge") ?? "",
+    );
+    const cb = await app.request(
+      `${APP}/api/auth/callback?code=${code}&state=${state}&iss=https://auth.test`,
+      { headers: { cookie: (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "" } },
+    );
+    expect(cb.status).toBe(302);
+    expect(cb.headers.get("location")).toBe("/?preview=denied");
+    expect(cb.headers.getSetCookie().some((c) => c.startsWith(`${COOKIE}=`))).toBe(false);
+    expect(m.db.query("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 });
+  });
+
+  test("an existing session turns 403 PREVIEW_ONLY when the allowlist shrinks", async () => {
+    let allowed = true;
+    const m = await makeBff({ previewAllows: () => allowed });
+    const cookie = await signIn(m);
+    expect((await resolveSession(m.deps, cookie)).ok).toBe(true);
+    allowed = false;
+    expect(await resolveSession(m.deps, cookie)).toEqual({ ok: false, code: "PREVIEW_ONLY" });
+    const r = await authRoutes(m.deps).request(`${APP}/api/auth/session`, { headers: { cookie } });
+    expect(r.status).toBe(403);
   });
 });

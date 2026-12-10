@@ -390,3 +390,40 @@ describe("RoomLink", () => {
     expect(states[0]).toBe("connecting");
   });
 });
+
+describe("RemoteSession: ordering and the session-required close", () => {
+  test("an older state frame never regresses the host; a same-revision frame (presence) still applies", () => {
+    const { h, r, session } = setupRemote();
+    const socket = r.last();
+    drive(h, { type: "select_question", theme: 0, question: 0 });
+    const one = h.core.privState(h.owner.deviceId);
+    drive(h, { type: "reveal_answer" });
+    const two = h.core.privState(h.owner.deviceId);
+    socket.deliver(two);
+    socket.deliver(one); // a late frame of an earlier revision (fan-out awaited a session check)
+    expect(session.get().rev).toBe(2);
+    expect(session.get().view?.reveal).toBe(true);
+    h.clock.now += 5_000;
+    socket.deliver(h.core.privState(h.owner.deviceId)); // same revision, newer content
+    expect(session.get().serverNow).toBe(h.clock.now);
+  });
+
+  test("close 4401 ends the link as `signin` (no reconnect loop); 4001 stays `revoked`", () => {
+    const { r, session } = setupRemote();
+    r.last().drop(4401);
+    expect(session.get()).toMatchObject({ link: "ended", ended: "signin" });
+    r.advance(60_000);
+    expect(r.sockets).toHaveLength(1);
+    const second = setupRemote();
+    second.r.last().drop(4001);
+    expect(second.session.get().ended).toBe("revoked");
+  });
+
+  test("close 1013 (library unreachable) keeps the place: stale, then it reconnects", () => {
+    const { r, session } = setupRemote();
+    r.last().drop(1013);
+    expect(session.get().link).toBe("stale");
+    r.advance(60_000);
+    expect(r.sockets.length).toBeGreaterThan(1);
+  });
+});

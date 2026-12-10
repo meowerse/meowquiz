@@ -45,6 +45,7 @@ const env: Env = {
   OIDC_CLIENT_ID: "mw_test",
   OIDC_CLIENT_SECRET: "s3cret",
   BFF_TOKEN_KEY: `k1:${Buffer.alloc(32, 7).toString("base64url")}`,
+  PREVIEW_MODE: "open",
 };
 const app = createApp(() => ({ waitUntil: () => undefined }));
 const log: string[] = [];

@@ -19,6 +19,8 @@ const METHODS = new Set([
   "recoveryGate",
   "selfOperatorGate",
   "addOwner",
+  "claimCreate",
+  "releaseCreate",
   "owned",
 ]);
 

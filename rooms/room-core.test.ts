@@ -30,8 +30,10 @@ function ownerTwo(h: Harness): { deviceId: string; token: string } {
   const token = newToken();
   const deviceId = crypto.randomUUID();
   h.db
-    .query("INSERT INTO devices VALUES(?,?,?,?,?,?,NULL)")
-    .run(deviceId, "owner", "owner-sub", "Хост 2", sha256Hex(token), h.clock.now);
+    .query(
+      "INSERT INTO devices(device_id,role,sub,label,token_hash,created_at,sref) VALUES(?,?,?,?,?,?,?)",
+    )
+    .run(deviceId, "owner", "owner-sub", "Хост 2", sha256Hex(token), h.clock.now, "s");
   return { deviceId, token };
 }
 
@@ -945,5 +947,71 @@ describe("hold_verdict after the countdown ran out", () => {
     drive(h, { type: "award_points", correct: true, autoReturn: 3 });
     h.clock.now += 3000;
     expect(drive(h, { type: "hold_verdict" }).t).toBe("nack");
+  });
+});
+
+const freshCore = () =>
+  new RoomCore(testEnv(new Database(":memory:"), { now: 1_000_000 }, new FakePresence()));
+const who = (sub: string, sref: string, authTime: number) => ({ sub, sref, authTime });
+
+describe("create contract and session-bound credentials", () => {
+  const body = JSON.stringify({ quiz: markedQuiz(), teams: ["A", "B"] });
+
+  test("the same owner token replays the create (no re-seed); another token is refused", () => {
+    const core = freshCore();
+    const token = newToken();
+    const made = core.createRoom(body, "owner-sub", "S1", token);
+    if (!made.ok) throw new Error(made.code);
+    expect(made.token).toBe(token);
+    core.handleFrame(
+      made.deviceId,
+      JSON.stringify(cmdFrame(0, 1, { type: "adjust_score", team: 0, delta: 5 })),
+    );
+    const again = core.createRoom(body, "owner-sub", "S1", token);
+    expect(again).toMatchObject({ ok: true, deviceId: made.deviceId, replay: true });
+    expect(core.snapshot(made.deviceId)).toContain('"score":5'); // untouched by the retry
+    expect(core.createRoom(body, "owner-sub", "S1", newToken())).toEqual({
+      ok: false,
+      code: "INTERNAL",
+    });
+    expect(core.createRoom(body, "someone-else", "S1", token).ok).toBe(false);
+  });
+
+  test("a privileged device always carries a session; a viewer never does", () => {
+    const h = createHarness();
+    expect(() =>
+      h.db
+        .query(
+          "INSERT INTO devices(device_id,role,sub,label,token_hash,created_at) VALUES('x','co_host','s','','h',1)",
+        )
+        .run(),
+    ).toThrow();
+    expect(() =>
+      h.db
+        .query(
+          "INSERT INTO devices(device_id,role,label,token_hash,created_at,sref) VALUES('y','viewer','','h2',1,'S')",
+        )
+        .run(),
+    ).toThrow();
+  });
+
+  test("rebind: same account only; owner needs a recent login; operator does not; stale generation never", () => {
+    const core = freshCore();
+    const owner = core.createRoom(body, "o", "S1", newToken());
+    if (!owner.ok) throw new Error(owner.code);
+    const op = core.addOperatorDevice("o", "S1");
+    if (!op.ok) throw new Error(op.code);
+    const now = 2_000_000;
+    expect(core.rebind(owner.deviceId, who("x", "S2", now), now, 300)).toBe(false);
+    expect(core.rebind(owner.deviceId, who("o", "S2", now - 301), now, 300)).toBe(false);
+    expect(core.rebind(op.deviceId, who("o", "S2", now - 99_999), now, 300)).toBe(true);
+    expect(core.bound(op.deviceId)?.sref).toBe("S2");
+    expect(core.rebind(owner.deviceId, who("o", "S3", now - 299), now, 300)).toBe(true);
+    // recovery: the generation moves on, the old devices can never rebind or authenticate
+    const recovered = core.createOwnerDevice("o", "S3");
+    if (!recovered.ok) throw new Error(recovered.code);
+    expect(core.rebind(op.deviceId, who("o", "S3", now), now, 300)).toBe(false);
+    expect(core.rebind(owner.deviceId, who("o", "S3", now), now, 300)).toBe(false);
+    expect(core.rebind(recovered.deviceId, who("o", "S4", now), now, 300)).toBe(true);
   });
 });

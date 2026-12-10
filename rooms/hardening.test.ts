@@ -79,29 +79,30 @@ const vars = (c: Record<string, unknown>): Record<string, unknown> =>
   (c["vars"] as Record<string, unknown> | undefined) ?? {};
 
 describe("configuration files", () => {
-  test("production rooms worker has no route, no workers.dev and no auth mode", () => {
+  test("production rooms worker: three non-overlapping routes, bff auth, library binding, never synthetic", () => {
     const prod = read("rooms/wrangler.jsonc");
-    expect(prod["routes"]).toBeUndefined();
-    expect(prod["route"]).toBeUndefined();
+    const patterns = (prod["routes"] as { pattern: string }[]).map((r) => r.pattern).toSorted();
+    expect(patterns).toEqual([
+      "quiz.alxnko.dev/api/join*",
+      "quiz.alxnko.dev/api/pairings*",
+      "quiz.alxnko.dev/api/rooms*",
+    ]);
     expect(prod["workers_dev"]).toBe(false);
-    expect(vars(prod)["ROOM_AUTH"]).toBeUndefined();
-    expect(vars(prod)["ENVIRONMENT"]).toBeUndefined();
-  });
-
-  test("staging is a separate worker, never synthetic, never routed", () => {
-    const prod = read("rooms/wrangler.jsonc");
-    const staging = read("rooms/wrangler.staging.jsonc");
-    expect(staging["name"]).not.toBe(prod["name"]);
-    expect(staging["routes"]).toBeUndefined();
-    expect(vars(staging)["ENVIRONMENT"]).toBe("staging");
-    expect(vars(staging)["ROOM_AUTH"]).toBe("oidc");
+    expect(vars(prod)["ROOM_AUTH"]).toBe("bff");
+    expect(vars(prod)["ENVIRONMENT"]).toBe("production");
+    expect(vars(prod)["ALLOWED_ORIGINS"]).toBe("https://quiz.alxnko.dev");
+    expect(prod["services"]).toEqual([{ binding: "SESSION", service: "meowquiz-library" }]);
+    // The library owns the two other path families: no pattern is shared.
+    const lib = read("library/wrangler.jsonc");
+    const libPatterns = (lib["routes"] as { pattern: string }[]).map((r) => r.pattern).toSorted();
+    expect(libPatterns).toEqual(["quiz.alxnko.dev/api/auth/*", "quiz.alxnko.dev/api/library/*"]);
   });
 
   test("no committed config enables synthetic identities", () => {
     for (const file of [
       "rooms/wrangler.jsonc",
-      "rooms/wrangler.staging.jsonc",
       "rooms/wrangler.e2e.jsonc",
+      "library/wrangler.jsonc",
       "wrangler.jsonc",
     ]) {
       expect(JSON.stringify(read(file))).not.toContain("synthetic");

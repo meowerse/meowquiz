@@ -1,8 +1,14 @@
-import { CLOSE_REVOKED, CLOSE_CLOSED, CLOSE_ROLE_CHANGED, SUBPROTOCOL } from "./protocol-const";
+import {
+  CLOSE_REVOKED,
+  CLOSE_CLOSED,
+  CLOSE_ROLE_CHANGED,
+  CLOSE_SESSION,
+  SUBPROTOCOL,
+} from "./protocol-const";
 
 /** `live`: frames are arriving. `stale`: connection lost, last state still shown. `ended`: no reconnect. */
 export type LinkState = "connecting" | "live" | "stale" | "ended";
-export type EndReason = "revoked" | "closed" | "unsupported";
+export type EndReason = "revoked" | "closed" | "unsupported" | "signin";
 
 export interface SocketLike {
   send(data: string): void;
@@ -147,6 +153,7 @@ export class RoomLink {
     this.clearBeat();
     if (this.stopped) return;
     if (code === CLOSE_REVOKED) return this.end("revoked");
+    if (code === CLOSE_SESSION) return this.end("signin");
     if (code === CLOSE_CLOSED) return this.end("closed");
     if (code === 1002 || code === 1003) return this.end("unsupported");
     this.options.onState("stale");

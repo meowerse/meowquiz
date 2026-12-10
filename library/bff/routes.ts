@@ -85,6 +85,25 @@ export function authRoutes(deps: BffDeps): Hono {
     if (!tokens?.idToken || !tokens.refreshToken) return fail();
     const claims = await oidc.verifyIdToken(deps.cfg, deps.oidc, tokens.idToken, tx.nonce);
     if (!claims) return fail();
+    if (!deps.previewAllows(claims.sub)) {
+      // Preview gate: no session row, no cookie. The refresh token is revoked at Auth; if that
+      // fails the cron retries it (`pending_revocations`).
+      if (!(await oidc.revoke(deps.cfg, deps.oidc, tokens.refreshToken))) {
+        await deps.store.queueRevocation(
+          randomB64(16),
+          await deps.keyring.encrypt(tokens.refreshToken),
+          deps.now(),
+        );
+      }
+      return new Response(null, {
+        status: 302,
+        headers: [
+          ["location", "/?preview=denied"],
+          ["set-cookie", expireCookie(txCookie(state))],
+          ["cache-control", "private, no-store"],
+        ],
+      });
+    }
     const { id, remainingMs } = await createSession(
       deps,
       claims,
@@ -106,12 +125,20 @@ export function authRoutes(deps: BffDeps): Hono {
       return Response.json(
         { code: r.code },
         {
-          status: r.code === "ACCOUNT_GONE" ? 410 : r.code === "RETRY_LATER" ? 503 : 401,
+          status:
+            r.code === "ACCOUNT_GONE"
+              ? 410
+              : r.code === "RETRY_LATER"
+                ? 503
+                : r.code === "PREVIEW_ONLY"
+                  ? 403
+                  : 401,
           headers: NO_STORE,
         },
       );
     return Response.json(
-      { sub: r.sub, authTime: r.authTime, expiresAt: r.expiresAt },
+      // `preview: true` = this account passes the preview gate: the UI may show its entry points.
+      { sub: r.sub, authTime: r.authTime, expiresAt: r.expiresAt, preview: true },
       { headers: NO_STORE },
     );
   });

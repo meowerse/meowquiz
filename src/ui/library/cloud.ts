@@ -11,6 +11,11 @@ export interface CloudHandle {
 export interface HostProps {
   storage: import("../../contracts/storage").StorageAdapter;
   cloud?: CloudHandle | undefined;
+  /**
+   * The shell's own sign-out (locks/removes the right space, stops sync, queues the logout on the
+   * ROOT storage, clears the identity). `after` runs once it is done. Absent while no account space exists.
+   */
+  requestSignOut?: ((after: () => void) => void) | undefined;
   /** Rendered above the menu while no game is running (space switch, sync status, library button). */
   bar?: import("react").ReactNode;
 }

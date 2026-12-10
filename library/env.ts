@@ -14,6 +14,9 @@ export interface Env {
   /** Worker secrets. */
   OIDC_CLIENT_SECRET?: string;
   BFF_TOKEN_KEY?: string;
+  /** Secrets, `closed` | `allowlist` | `open`; missing, empty or unknown = closed. `PREVIEW_ALLOWLIST` = comma-separated subs. */
+  PREVIEW_MODE?: string;
+  PREVIEW_ALLOWLIST?: string;
   /** `1`: mutations answer READ_ONLY (restore runbook, rollback). */
   LIBRARY_READONLY?: string;
   /** ms epoch after which every session must have refreshed at Auth (post-restore gate). */

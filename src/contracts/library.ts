@@ -29,6 +29,7 @@ export type ErrorCode =
   | "UNAUTHORIZED"
   | "SESSION_ENDED"
   | "FORBIDDEN"
+  | "PREVIEW_ONLY"
   | "ACCOUNT_GONE"
   | "NOT_FOUND"
   | "CONFLICT"

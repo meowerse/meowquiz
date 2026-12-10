@@ -24,13 +24,42 @@ export interface BffDeps {
   waitUntil(promise: Promise<unknown>): void;
   /** `BFF_FORCE_REFRESH_BEFORE` (ms): sessions last refreshed before this must refresh at Auth first. */
   forceRefreshBefore: number;
+  /** Preview gate (`PREVIEW_MODE`/`PREVIEW_ALLOWLIST`). Fails closed: see `previewGate`. */
+  previewAllows(sub: string): boolean;
+}
+
+/**
+ * The one preview gate. `open` lets everyone in; `allowlist` only the listed subs; a missing,
+ * empty or unknown mode is `closed` (nobody), and an empty allowlist is nobody too.
+ */
+export function previewGate(mode: string | undefined, allowlist: string | undefined) {
+  const subs = new Set(
+    (allowlist ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+  return (sub: string): boolean => mode === "open" || (mode === "allowlist" && subs.has(sub));
 }
 
 export type Resolved =
-  | { ok: true; sub: string; authTime: number; createdAt: number; expiresAt: number }
+  | {
+      ok: true;
+      sub: string;
+      authTime: number;
+      createdAt: number;
+      expiresAt: number;
+      /** `id_hash` of the cookie id: one-way, handed only to the rooms Worker over the service binding. */
+      sref: string;
+    }
   | {
       ok: false;
-      code: Extract<ErrorCode, "UNAUTHORIZED" | "SESSION_ENDED" | "ACCOUNT_GONE" | "RETRY_LATER">;
+      code: Extract<
+        ErrorCode,
+        "UNAUTHORIZED" | "SESSION_ENDED" | "ACCOUNT_GONE" | "RETRY_LATER" | "PREVIEW_ONLY"
+      >;
+      /** RETRY_LATER only: a post-restore refresh was mandatory (no grace), so callers must fail closed. */
+      forced?: true;
     };
 
 export function readCookie(header: string | null, name: string): string | null {
@@ -86,7 +115,19 @@ export async function createSession(
 export async function resolveSession(d: BffDeps, cookieHeader: string | null): Promise<Resolved> {
   const id = readCookie(cookieHeader, COOKIE);
   if (!id || id.length > 64) return { ok: false, code: "UNAUTHORIZED" };
-  const idHash = await sha256Text(id);
+  return resolveById(d, await sha256Text(id));
+}
+
+/**
+ * The same resolution keyed by `sref` (= `id_hash`): the rooms `check` RPC has no cookie. A check
+ * is not user activity: `touch: false` leaves the idle timeout alone, so a socket-only game
+ * cannot keep an otherwise idle session alive forever.
+ */
+export async function resolveById(
+  d: BffDeps,
+  idHash: string,
+  { touch = true }: { touch?: boolean } = {},
+): Promise<Resolved> {
   let row = await d.store.get(idHash);
   if (!row) return { ok: false, code: "UNAUTHORIZED" };
   const now = d.now();
@@ -97,6 +138,8 @@ export async function resolveSession(d: BffDeps, cookieHeader: string | null): P
     };
   if (await d.store.isErased(row.sub)) return { ok: false, code: "ACCOUNT_GONE" };
   if (now > row.abs_exp || now > row.idle_exp) return { ok: false, code: "SESSION_ENDED" };
+  // Re-checked on every resolution so shrinking the list ends existing sessions, and before any refresh.
+  if (!d.previewAllows(row.sub)) return { ok: false, code: "PREVIEW_ONLY" };
 
   const forced = row.at_exp - ACCESS_MS < d.forceRefreshBefore;
   if (now > row.at_exp || forced) {
@@ -104,18 +147,20 @@ export async function resolveSession(d: BffDeps, cookieHeader: string | null): P
     if (outcome.kind === "ended") return { ok: false, code: "SESSION_ENDED" };
     if (outcome.kind === "retry") {
       // Auth unreachable or busy: serve within the grace window, unless a post-restore refresh is mandatory.
-      if (forced || now > row.at_exp + GRACE_MS) return { ok: false, code: "RETRY_LATER" };
+      if (forced) return { ok: false, code: "RETRY_LATER", forced: true };
+      if (now > row.at_exp + GRACE_MS) return { ok: false, code: "RETRY_LATER" };
     } else {
       row = outcome.row;
     }
   }
-  d.waitUntil(d.store.touch(idHash, now, IDLE_MS));
+  if (touch) d.waitUntil(d.store.touch(idHash, now, IDLE_MS));
   return {
     ok: true,
     sub: row.sub,
     authTime: row.auth_time,
     createdAt: row.created_at,
     expiresAt: row.abs_exp,
+    sref: idHash,
   };
 }
 
@@ -131,7 +176,10 @@ async function refreshSession(
     // Lost the lease: look again once. A moved `at_exp` means the holder already finished.
     const again = await d.store.get(idHash);
     if (!again || again.revoked_at !== null) return { kind: "ended" };
-    return again.at_exp > now ? { kind: "ok", row: again } : { kind: "retry" };
+    // After a restore the pre-restore row is not proof of anything: the loser serves only a row the
+    // holder has actually refreshed (past `forceRefreshBefore`), else it fails closed like the holder.
+    const refreshed = again.at_exp - ACCESS_MS >= d.forceRefreshBefore;
+    return again.at_exp > now && refreshed ? { kind: "ok", row: again } : { kind: "retry" };
   }
   const work = (async (): Promise<RefreshOutcome> => {
     const token = await d.keyring.decrypt(row.refresh_enc);

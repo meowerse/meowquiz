@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StorageAdapter } from "../../contracts/storage";
-import { postLogout } from "../../services/library-api";
 import type { SyncEngine, SyncStatus } from "../../services/library-sync";
 import {
   exportCloudLibrary,
   importToCloud,
   keepIndependentCopies,
   lockedSummary,
-  lockSpace,
+  finishSignOut,
   removeSpace,
-  setPendingLogout,
 } from "../../services/library-spaces";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { downloadBytes } from "../../services/shell";
@@ -365,11 +363,7 @@ export function SignOutDialog(props: {
   const finish = async (mode: "remove" | "lock"): Promise<void> => {
     setBusy(true);
     try {
-      await engine.stop();
-      // Locally first: the effect is immediate even offline; the server logout follows.
-      if (mode === "lock") await lockSpace(root, k);
-      else await removeSpace(root, k);
-      if (!(await postLogout())) await setPendingLogout(root, true);
+      await finishSignOut(root, engine, k, mode);
       props.onDone();
     } finally {
       setBusy(false);

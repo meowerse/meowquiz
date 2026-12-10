@@ -1,10 +1,10 @@
-import { createJwksSource, type JwksSource } from "../../rooms/verifier";
+import { createJwksSource, type JwksSource } from "./jwks";
 import { b64urlDecode } from "./crypto";
 
 export { createJwksSource };
 export type { JwksSource };
 
-/** Confidential-client OIDC (spec 2.3). The id_token verify mirrors `rooms/verifier.ts` (ES256 only). */
+/** Confidential-client OIDC (spec 2.3). The id_token verify is ES256 only. */
 export interface OidcCfg {
   issuer: string;
   clientId: string;
