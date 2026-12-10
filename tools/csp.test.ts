@@ -58,10 +58,6 @@ test("desktop CSP equals the web CSP, which e2e proves covers everything the app
   expect(Object.fromEntries(desktop)).toEqual(Object.fromEntries(expected));
 });
 
-test("web connect-src is exactly self + the room socket + Meowerse Auth (token endpoint)", () => {
-  expect(web.get("connect-src")).toEqual([
-    "'self'",
-    "wss://quiz.alxnko.dev",
-    "https://auth.alxnko.dev",
-  ]);
+test("web connect-src is exactly self + the room socket (Auth is reached by redirects and the BFF only)", () => {
+  expect(web.get("connect-src")).toEqual(["'self'", "wss://quiz.alxnko.dev"]);
 });

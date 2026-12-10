@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fmtDate, t } from "../../i18n";
 import { claimPairing, type DeviceCreds } from "../../sync/connected/api";
-import type { AuthSession } from "../../sync/connected/auth";
+import type { AuthSession } from "../../sync/connected/session";
 import { errorText } from "../../sync/connected/stored";
 import type { RemoteSession, RemoteSnapshot } from "../../sync/connected/remote-session";
 import { Button, Field, Notice } from "../components";

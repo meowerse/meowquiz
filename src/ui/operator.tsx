@@ -27,8 +27,7 @@ import {
   toggleViewer,
 } from "../services/shell";
 import { HostLink } from "../sync/host";
-import { isSignInReturn } from "../sync/connected/return";
-import type { SignInIntent } from "../sync/connected/auth";
+import { completeSignIn, isSignInReturn, type SignInIntent } from "../sync/connected/session";
 import { useHostLock } from "../sync/lock";
 import { holdVerdict, newVerdict } from "../core/verdict-timer";
 import { Notice } from "./components";
@@ -648,8 +647,7 @@ function HostApp({
   // started a sign-in ourselves) and reopen the connect screen.
   useEffect(() => {
     if (!__MQ_CONNECTED__ || !isSignInReturn()) return;
-    void import("../sync/connected/auth").then(async ({ completeSignIn }) => {
-      const outcome = await completeSignIn();
+    void completeSignIn().then(async (outcome) => {
       if (outcome) await openConnect(outcome);
     });
   }, []);

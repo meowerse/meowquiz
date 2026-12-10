@@ -7,7 +7,7 @@ import { autoReturnArg } from "../../core/verdict-timer";
 import { t } from "../../i18n";
 import { loadWorkspace } from "../../services/persistence";
 import { isTauri } from "../../services/shell";
-import { currentAuth, beginSignIn } from "../../sync/connected/auth";
+import { currentAuth, loadSession, login } from "../../sync/connected/session";
 import { hostAvailable, wsUrl } from "../../sync/connected/config";
 import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
 import { readStored, remoteError, writeStored, type Stored } from "../../sync/connected/stored";
@@ -66,8 +66,8 @@ function useFocusOnStage(stage: string | undefined): void {
   }, [stage]);
 }
 
-/** Pairing a screen by code needs the account (tokens live in memory): sign in, come back. */
-const signInAgain = (): void => void beginSignIn({ after: "connect" });
+/** Pairing a screen by code needs the account: sign in, come back to this page. */
+const signInAgain = (): void => login(location.pathname);
 
 // ---- entry ---------------------------------------------------------------------------------
 
@@ -148,7 +148,14 @@ function RemoteRoom({
   const [sheet, setSheet] = useState(false);
   const [note, setNote] = useState("");
   const wide = useMedia(WIDE);
-  const auth = currentAuth();
+  const [auth, setAuth] = useState(currentAuth);
+  useEffect(() => {
+    let live = true;
+    void loadSession().then((found) => live && setAuth(found));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     session.start();
@@ -201,9 +208,28 @@ function RemoteRoom({
             {t("connect.link.ended")}
           </h1>
           <p data-testid="connect-ended">
-            {snap.ended === "revoked" ? t("connect.ended.revoked") : t("connect.ended.closed")}
+            {snap.ended === "signin"
+              ? t("connect.err.auth")
+              : snap.ended === "revoked"
+                ? t("connect.ended.revoked")
+                : t("connect.ended.closed")}
           </p>
           <div className="rp-actions">
+            {snap.ended === "signin" ? (
+              <Button
+                variant="primary"
+                data-testid="connect-signin-again"
+                onClick={() =>
+                  // The owner seat only rebinds after a login from the last five minutes.
+                  login(
+                    location.pathname,
+                    snap.self?.role !== "operator" && snap.self?.role !== "co_host",
+                  )
+                }
+              >
+                {t("connect.signIn")}
+              </Button>
+            ) : null}
             <Button variant="primary" data-testid="connect-forget" onClick={onGone}>
               {t("rm.ended.go")}
             </Button>

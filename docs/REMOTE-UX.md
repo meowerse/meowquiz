@@ -1,7 +1,9 @@
 # Connected host UX: `/remote`, the Devices sheet and going online
 
-Connected builds only (`VITE_MQ_CONNECTED=1`). A normal build emits no `remote.html`, no
-`/remote` route and no Devices sheet; `tools/check-no-synthetic.ts --target production` proves it.
+Connected builds only (`VITE_MQ_CONNECTED=1`). The offline build (`bun run build`) emits no `remote.html`,
+no `/remote` route and no Devices sheet (`tools/check-no-synthetic.ts --target offline` proves it). The ONE
+production build (`bun run build:production`) ships `/remote` and the library UI; its guard
+(`--target production`) only forbids the synthetic identity.
 
 ## URLs
 
@@ -12,9 +14,8 @@ Connected builds only (`VITE_MQ_CONNECTED=1`). A normal build emits no `remote.h
 | `/viewer` | The audience display (local projector, or a connected display with a code).               |
 
 `remote.html` is a byte copy of `index.html`: the same bundle boots, and `App.tsx` routes on
-`location.pathname` with the History API (no hashes). Sign-in tokens live in memory only, so
-navigating inside the same page (setup -> `/remote`) keeps the account, which a second HTML
-bundle would lose. Static assets use `html_handling: drop-trailing-slash`, so `/remote` serves
+`location.pathname` with the History API (no hashes). The identity is the BFF session cookie
+(`GET /api/auth/session`; no token ever reaches JavaScript), so any page of the app knows the account. Static assets use `html_handling: drop-trailing-slash`, so `/remote` serves
 `remote.html`; `tools/gen-sw.ts` maps the navigation to the precached file.
 
 ## Control surface (`src/ui/screens/remote.tsx`)
@@ -71,6 +72,18 @@ Owner recovery (`POST /api/rooms/:id/devices`, needs a FRESH sign-in and the exp
 5 per hour) mints a new `owner` device and revokes EVERY other owner and operator device, so exactly
 one owner device is live afterwards. It ALSO revokes every co-host device joined by code and every unused invite code (in the same transaction, with the registry entries), because a thief holding the old owner device could otherwise keep a redeemed co-host seat or an invite code held for later. Legitimate co-hosts simply redeem a fresh code from the recovered owner. After a recovery `operators/self` answers 429 `RATE_LIMITED`
 for 15 minutes (`LIMITS.selfOperatorCooldownMs`), so a thief cannot re-mint at once.
+
+Auth for rooms is the library's BFF session. Every privileged device (owner, operator, co-host) is bound to
+the session that minted it (`sref`) and to the room's privileged generation (`priv_gen`, bumped by recovery,
+which also makes every older privileged device invalid by predicate). A WebSocket upgrade honours the cookie
+only with an exact `Origin`; the Worker strips every client `x-room-*` header and sets `x-room-sub`,
+`x-room-sref` and `x-room-auth-time` from `SESSION.resolve` alone. Each privileged command re-checks the
+session (`SESSION.check`, uncached); private fan-out re-checks at most every 60 s. A device without a live
+session of its own account is closed with `4401` ("Sign in again"); signing in again REBINDS the device (an
+owner device needs an Auth login from the last 300 s, so the owner's sign-in goes through `fresh=1`; an
+operator or co-host does not). `viewer` devices ignore the principal. If Auth is unreachable, bound devices
+keep working (owner decision O2); new binds, creates and recovery need Auth. Revocation timings: see the
+design table (`meowverse-design/2026-12-10-quiz-production-consolidation-design.md`, section 2.5).
 
 Residual risk, stated plainly: someone who holds a LIVE Meowerse session of the owner (a stolen
 unlocked browser profile) can still mint operator devices and run the game until the owner

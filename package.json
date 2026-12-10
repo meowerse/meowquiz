@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts",
+    "build:production": "VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts --target production",
     "preview": "vp preview",
     "tokens": "bun scripts/gen-tokens.mjs",
     "typecheck": "tsc --noEmit && tsc -p rooms/tsconfig.json && tsc -p rooms/tsconfig.test.json && tsc -p library/tsconfig.json && tsc -p library/tsconfig.test.json",
@@ -16,12 +17,9 @@
     "check": "bun run tokens && bun run typecheck && vp check --deny-warnings && bun run guards",
     "gate": "bun run check && bun run test && bun run build && playwright test",
     "e2e": "playwright test",
-    "deploy": "bash scripts/deploy.sh",
+    "deploy:production": "bash scripts/deploy-production.sh",
     "e2e:webkit": "bash scripts/e2e-webkit.sh",
     "build:connected": "bun tools/build-connected.ts",
-    "smoke:staging": "bun tools/smoke-staging.ts",
-    "build:staging": "bun tools/build-staging.ts",
-    "deploy:staging": "bash scripts/deploy-staging.sh",
     "e2e:connected": "bun run build:connected && playwright test -c playwright.connected.config.ts",
     "library:e2e": "bun tools/build-library.ts && playwright test -c playwright.library.config.ts"
   },

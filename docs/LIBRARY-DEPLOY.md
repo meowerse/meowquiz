@@ -1,120 +1,114 @@
-# Cloud library: deploy runbook (staging first)
+# MeowQuiz production deploy runbook (library, rooms, frontend on quiz.alxnko.dev)
 
-Spec: `meowverse-design/2026-12-08-cloud-library-contracts.md` (Review round 2 rules R1-R12 win).
-Nothing here is run by the builder. The orchestrator/owner runs it. The migration number `0001_init`
-is PROVISIONAL (renumber at integration). Library UI ships behind `VITE_MQ_LIBRARY` (staging build sets it).
+Specs: `meowverse-design/2026-12-10-quiz-production-consolidation-design.md` (wins) and
+`2026-12-08-cloud-library-contracts.md` (R1-R12). Nothing here is run by a builder: the owner/orchestrator runs
+`scripts/deploy-production.sh`. The migration number `0001_init` is PROVISIONAL (renumber at integration).
 
-Never put a secret on a command line, in a file in the repo, or in a log. Wrangler is pinned like
-`scripts/deploy-staging.sh`: `WR="bunx wrangler@4.171.1"`. `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` come from the environment.
+Never put a secret on a command line, in a file in the repo, or in a log. Wrangler is pinned
+(`WR="bunx wrangler@4.171.1"`). `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` come from the environment.
 
-## 0. Routing (why it is shaped this way)
+## 0. Topology (one origin, three Workers)
 
-Staging has ONE browser origin, the rooms-staging workers.dev origin (the only registered Auth redirect:
-`https://meowquiz-rooms-staging.alxnko.workers.dev/api/auth/callback`). workers.dev has no routes, so the
-library Worker (`meowquiz-library-staging`) is reached through a service binding `SESSION` from a
-staging-only rooms entry (`rooms/entry.staging.ts`) that forwards `/api/library/*` and `/api/auth/*`
-(`run_worker_first:["/api/*"]` makes every /api call hit it first; no route precedence involved).
-The same binding serves the `resolve(cookie, origin)` RPC for the flagged rooms cookie principal.
-The library Worker must therefore be deployed BEFORE rooms-staging.
+| Worker              | Serves                                        | Reached through                       |
+| ------------------- | --------------------------------------------- | ------------------------------------- |
+| `meowquiz` (static) | everything else                               | the Custom Domain `quiz.alxnko.dev`   |
+| `meowquiz-library`  | `/api/auth/*`, `/api/library/*`               | routes (`library/wrangler.jsonc`)     |
+| `meowquiz-rooms`    | `/api/rooms*`, `/api/join*`, `/api/pairings*` | three routes (`rooms/wrangler.jsonc`) |
 
-Production: the library Worker has no routes. At activation add routes `quiz.alxnko.dev/api/library/*`
-and `quiz.alxnko.dev/api/auth/*` (most specific wins over the rooms route) and add the `SESSION` service
-binding to `rooms/wrangler.jsonc`. Not done now: the prod redirect URI is not registered at Auth, and a
-missing service target may fail the rooms deploy (unverified).
+The patterns do not overlap, so no rule ranks library against rooms. Route over Custom Domain precedence on
+the same host is a DEPLOY-TIME CHECK (the script's first smoke: `GET /api/auth/session` must answer 401 with the
+library's JSON body, not the static site's 404). Rooms never fetch library paths: they call `SESSION.resolve`
+and `SESSION.check` over the service binding. The library Worker must therefore be deployed BEFORE rooms.
 
-## 1. Create resources (staging, then prod later)
+## 1. Owner actions before the first deploy (in order)
 
-```sh
-WR="bunx wrangler@4.171.1"
-$WR d1 create meowquiz-library-staging --jurisdiction=eu     # prints database_id
-$WR r2 bucket create meowquiz-library-staging --jurisdiction eu
-$WR r2 bucket list --jurisdiction eu                          # VERIFY the bucket is listed here
-```
+1. Enable R2.
+2. Create the resources with the jurisdiction, then paste the printed `database_id` into
+   `library/wrangler.jsonc` (replacing `REPLACE_WITH_D1_CREATE_OUTPUT`) and commit it:
 
-Paste the printed `database_id` into `library/wrangler.staging.jsonc` (replacing
-`REPLACE_WITH_D1_CREATE_OUTPUT`). Commit that one-line change. The R2 binding carries
-`jurisdiction: "eu"` in config (the wrangler dry run shows `(eu)`). For D1 the config `jurisdiction`
-only applies to auto-provisioning, so the D1 location comes ONLY from the `--jurisdiction=eu` flag above:
-confirm it in the create output / dashboard. UNVERIFIED: free-tier availability of jurisdictional D1/R2.
+   ```sh
+   WR="bunx wrangler@4.171.1"
+   $WR d1 create meowquiz-library --jurisdiction=eu
+   $WR r2 bucket create meowquiz-library --jurisdiction eu
+   $WR r2 bucket list --jurisdiction eu     # VERIFY the bucket is listed
+   ```
 
-Prod later: same with names `meowquiz-library` and `library/wrangler.jsonc`.
+   For D1 the config `jurisdiction` only applies to auto-provisioning: the location comes ONLY from the
+   `--jurisdiction=eu` flag (confirm it in the create output). UNVERIFIED: free-tier availability.
 
-## 2. Apply the schema
+3. Secrets on the library Worker (names are checked by the script, values never):
 
-```sh
-$WR d1 execute meowquiz-library-staging --remote -c library/wrangler.staging.jsonc --file library/schema.sql
-# or: $WR d1 migrations apply meowquiz-library-staging --remote -c library/wrangler.staging.jsonc
-$WR d1 execute meowquiz-library-staging --remote -c library/wrangler.staging.jsonc \
-  --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
-```
+   ```sh
+   sudo cat /var/tmp/meowquiz-web.secret | $WR secret put OIDC_CLIENT_SECRET -c library/wrangler.jsonc
+   printf 'k1:%s' "$(head -c 32 /dev/urandom | basenc --base64url -w0 | tr -d '=')" \
+     | $WR secret put BFF_TOKEN_KEY -c library/wrangler.jsonc
+   printf closed | $WR secret put PREVIEW_MODE -c library/wrangler.jsonc          # closed | allowlist | open
+   printf '' | $WR secret put PREVIEW_ALLOWLIST -c library/wrangler.jsonc         # comma-separated subs
+   ```
 
-Expect: accounts, erased_subjects, lifecycle_inbox, lifecycle_jobs, media, media_refs,
-pending_revocations, quizzes, revisions, sessions, state (all tables exist now, including the
-erasure ones; F2 fills them).
+   `PREVIEW_MODE` missing, empty or unknown = closed; `allowlist` with an empty list = nobody. Token-key
+   rotation: prepend a new `kid:key`, keep the old ones until a `BFF_FORCE_REFRESH_BEFORE` window has passed.
 
-## 3. Secrets
+4. Register the redirect URI `https://quiz.alxnko.dev/api/auth/callback` on `meowquiz-web` at Auth.
+5. Create production test accounts (named `test-*` in your notes) and put their subs in `PREVIEW_ALLOWLIST`.
 
-```sh
-# Client secret: piped from the root-only file, never echoed, never read into a shell variable.
-sudo cat /var/tmp/meowquiz-web.secret | $WR secret put OIDC_CLIENT_SECRET -c library/wrangler.staging.jsonc
-# Token-encryption keyring: kid:base64url(32 random bytes). One key to start.
-printf 'k1:%s' "$(head -c 32 /dev/urandom | basenc --base64url -w0 | tr -d '=')" \
-  | $WR secret put BFF_TOKEN_KEY -c library/wrangler.staging.jsonc
-```
-
-Rotation: prepend a new `kid:key`; old keys stay listed so old `refresh_enc` still decrypts; drop an old
-key only after a `BFF_FORCE_REFRESH_BEFORE` window. Optional vars: `LIBRARY_READONLY=1`,
-`BFF_FORCE_REFRESH_BEFORE=<ms epoch>` (set with `--var` at deploy; remove after).
-
-## 4. Deploy staging (library FIRST)
+## 2. Deploy
 
 ```sh
-$WR deploy -c library/wrangler.staging.jsonc
-# then, from a clean checkout equal to origin/main (script enforces it):
-VITE_MQ_OIDC_CLIENT_ID=<connected client id> scripts/deploy-staging.sh
+bun run deploy:production      # scripts/deploy-production.sh
 ```
 
-`scripts/deploy-staging.sh` builds with `build:staging` (sets `VITE_MQ_LIBRARY=1`) and deploys
-`rooms/wrangler.staging.jsonc` (entry `entry.staging.ts`, binding `SESSION` to
-`meowquiz-library-staging`). To exercise the cookie principal for rooms, add
-`--var ROOM_AUTH:oidc+bff` (the SESSION binding and `ALLOWED_ORIGINS` are already present); default is unchanged.
+Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the four secret names,
+frozen install, `bun run build:production`) -> library (`d1 migrations apply --remote`, deploy, smoke) -> rooms
+(deploy, smoke `/api/rooms/mine` 401 and `/api/join` 400) -> frontend (deploy, smoke `/`, `/remote`, `/viewer`)
+-> prints the SHA and the three version ids for the wave ledger. Each smoke retries 6 x 5 s; a failure stops
+the script and nothing later deploys. If the library is live but rooms or the frontend fail, the library is
+dark (`PREVIEW_MODE=closed`) and the old frontend never calls it: fix forward or roll the library back.
 
-## 5. Staging smoke checklist (ORIGIN=https://meowquiz-rooms-staging.alxnko.workers.dev)
+The first deploy runs with `PREVIEW_MODE=closed` (dark). Flipping it to `allowlist` is a separate, explicit
+owner step: `printf allowlist | $WR secret put PREVIEW_MODE -c library/wrangler.jsonc`.
 
-1. C25 routing: `curl -si $ORIGIN/api/auth/session` returns the library JSON (`401`/signed-out
-   body), NOT the rooms 404/401; `curl -si $ORIGIN/api/rooms/mine` still 401 (rooms); `/` 200.
-2. Login: open `$ORIGIN/`, library bar offers Sign in; redirect goes to `auth.alxnko.dev` with
-   `client_id=mw_1659b4776b90452887c1b7ee8992af02`, `code_challenge`, `state`; callback lands back signed in.
-3. Cookies (devtools): `__Host-mq_sid` is `HttpOnly; Secure; SameSite=Lax; Path=/` with no Domain;
-   the `__Host-mq_tx_*` transaction cookie is gone after callback; no token appears in JS, URLs or localStorage.
-4. CSRF: `curl -X POST $ORIGIN/api/library/quizzes/<uid>` with the cookie but no `x-mq-csrf` or a foreign
-   Origin gets 403.
-5. Journey: create a quiz, edit, see it sync (`/api/library/usage` shows count 1); second browser profile
-   signs in the same account and receives it; edit both offline then reconnect gives a conflict copy;
-   delete on one removes on the other; restore a revision from History.
-6. Sign out: choose "Remove from this device" and "Lock"; local data behaves per policy and the cloud space
-   is not left listed unlocked.
-7. Refresh: wait for access-token expiry (or set `BFF_FORCE_REFRESH_BEFORE`), next call still succeeds with a
-   single refresh (check `wrangler tail meowquiz-library-staging` for one refresh, no reuse revocation).
-8. 410 ACCOUNT_GONE: after an Auth deletion test account, the client shows the gone state and drops the space.
-9. Flag off: the same app built without `VITE_MQ_LIBRARY` shows no library UI and no `/api/library` string.
+Auth CORS: `quiz.alxnko.dev` is NOT added to Auth's credentialed CORS. Browsers reach Auth only by top-level
+redirects; the library Worker reaches it server to server.
 
-## 6. Restore and rollback
+## 3. Smoke checklist (non-destructive, production test accounts only)
 
-- Rollback of code: `wrangler rollback -c library/wrangler.staging.jsonc`; the schema is additive.
+1. Routing: `curl -si https://quiz.alxnko.dev/api/auth/session` is the library JSON (401), and
+   `/api/rooms/mine` is the rooms 401 `UNAUTHENTICATED`.
+2. Gate: with `PREVIEW_MODE=allowlist`, a non-listed account lands on `/?preview=denied` with NO cookie; a
+   listed one signs in. Removing a sub from the list turns its existing session 403 `PREVIEW_ONLY`.
+3. Cookies: `__Host-mq_sid` is `HttpOnly; Secure; SameSite=Lax; Path=/`, no Domain; no token in JS, URLs or storage.
+4. CSRF: a cookie non-GET without `x-mq-csrf`, or with a foreign Origin, is 403; a cookie WebSocket upgrade
+   without the exact Origin is not privileged.
+5. Rooms: create a room (2 active per account), pair a display, sign out in another tab (the privileged socket
+   closes `4401` within a minute, a command is refused at once), sign in again (the device rebinds).
+6. Library journey: create, edit, sync to a second profile, conflict copy, delete, restore.
+7. Request budget: measure 1, 5 and 20 viewers and record the numbers (the design leaves them UNVERIFIED).
+
+## 4. Restore and code rollback
+
+- Rollback of code: `wrangler rollback -c library/wrangler.jsonc`; the schema is additive.
 - D1 restore (Time Travel): first set `LIBRARY_READONLY=1`; restore; then run
   `UPDATE accounts SET gen = lower(hex(randomblob(16)));` (R6; gen is a random string: forces every client to re-scan, nothing replays stale cursors);
   set `BFF_FORCE_REFRESH_BEFORE=<now ms>` so sessions re-check Auth (erasures may have happened);
   clear `LIBRARY_READONLY`. F2 re-applies the erased-subject list from Auth after restore.
 
-## 7. Activation gate (production)
+## 5. Rollback (does not depend on `wrangler rollback` reverting routes)
 
-Staging smoke 1-9 green; Auth prod redirect URI registered for `https://quiz.alxnko.dev/api/auth/callback`;
-prod D1/R2 created with jurisdiction; secrets set; routes and prod `SESSION` binding added in one reviewed
-change; deploy library, then rooms, then app with `VITE_MQ_LIBRARY=1`.
+1. KILL SWITCH, no code deploy: `printf closed | $WR secret put PREVIEW_MODE -c library/wrangler.jsonc`. Run it
+   BEFORE and AFTER any library `wrangler rollback` (UNVERIFIED whether a rollback restores that version's
+   secret values, so the second `secret put`, which creates a new version on top, is mandatory). Every login,
+   library call and privileged room path is denied at once; viewers of running rooms keep only what they have.
+   `ROOMS_PAUSED=1` (a rooms var, redeployed) also stops room creation.
+2. Then `wrangler rollback` per Worker in REVERSE order: frontend, rooms, library. D1 changes are additive; DO
+   SQL schema changes are safe because no production room existed before the first deploy.
+3. A route that misbehaves: deploy the previous commit's config without it, confirm with
+   `GET /api/auth/session`. Record on the first deploy whether `wrangler rollback` also reverts triggers.
 
-## 8. UNVERIFIED (check before relying)
+After production acceptance (owner): delete `meowquiz-rooms-staging` and `meowquiz-library-staging`, the staging
+D1 (after confirming it is empty) and the staging R2, and set the public `meowquiz` client at Auth to disabled.
+
+## 6. UNVERIFIED (check before relying)
 
 Rate Limiting binding on the Free plan (none is used; no rate limiting is implemented), jurisdictional
 D1/R2 free-tier status, total cron-trigger count against the account budget (library adds one: `17 * * * *`),

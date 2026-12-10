@@ -1,4 +1,4 @@
-import type { AuthSession } from "./auth";
+import type { AuthSession } from "./session";
 import { apiBase } from "./config";
 
 export class ApiError extends Error {
@@ -21,6 +21,10 @@ async function call<T>(
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       headers: {
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+        // Every non-GET carries the CSRF header (it also forces a CORS preflight cross-site).
+        ...((init.method ?? (init.body === undefined ? "GET" : "POST")) === "GET"
+          ? {}
+          : { "x-mq-csrf": "1" }),
         ...init.headers,
       },
       body: init.body === undefined ? null : JSON.stringify(init.body),
@@ -59,16 +63,31 @@ export interface RoomSeed {
   pickedOption: number | null;
 }
 
+const b64url = (bytes: Uint8Array): string =>
+  btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
+/**
+ * Create contract: the owner device token is generated HERE (like a pairing claim) and `createKey`
+ * makes a retry safe: the same key and token return the same room. Pass `retry` to resend an
+ * earlier attempt whose answer was lost.
+ */
 export async function createRoom(
   auth: AuthSession,
   quiz: unknown,
   teams: string[],
   seed?: RoomSeed,
+  retry: { key: string; token: string } = {
+    key: b64url(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22),
+    token: b64url(crypto.getRandomValues(new Uint8Array(32))).slice(0, 43),
+  },
 ): Promise<DeviceCreds> {
   return (
     await call<DeviceCreds>("/api/rooms", {
-      headers: auth.headers(),
-      body: { quiz, teams, ...(seed ? { seed } : {}) },
+      headers: { ...auth.headers(), "x-device-token": retry.token },
+      body: { quiz, teams, createKey: retry.key, ...(seed ? { seed } : {}) },
     })
   ).body;
 }

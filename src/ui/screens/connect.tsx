@@ -15,11 +15,12 @@ import {
 import {
   beginSignIn,
   currentAuth,
+  loadSession,
   signInSynthetic,
   signOut,
   type AuthSession,
   type SignInIntent,
-} from "../../sync/connected/auth";
+} from "../../sync/connected/session";
 import { hostAvailable } from "../../sync/connected/config";
 import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
@@ -68,6 +69,16 @@ export function OnlinePanel({
   const [owned, setOwned] = useState<string[]>([]);
   const stored = readStored();
 
+  // The identity is the BFF cookie session: ask the server who is signed in (once).
+  useEffect(() => {
+    if (auth || !hostAvailable()) return;
+    let live = true;
+    void loadSession().then((found) => live && found && setAuth(found));
+    return () => {
+      live = false;
+    };
+  }, [auth]);
+
   const guard = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setError("");
@@ -105,7 +116,7 @@ export function OnlinePanel({
       if (next.after === "recover" && next.roomId) setRecoverRoom(next.roomId);
       return;
     }
-    void beginSignIn(next, fresh);
+    beginSignIn(next, fresh);
   };
 
   let body;
