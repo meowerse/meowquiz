@@ -64,6 +64,17 @@ describe("room pins: pinMedia", () => {
     expect(r).toEqual({ ok: false, code: "MEDIA_MISSING", missing: [a] });
   });
 
+  test("pins never move the account's media counters (they are not a second copy)", async () => {
+    const h = makeLibrary();
+    const [a, b] = [await upload(h, 1), await upload(h, 2)];
+    const before = await h.store.account(SUB);
+    expect(before?.media_count).toBe(2);
+    await h.lib.pinMedia(SUB, "room1", [a, b], 9e15);
+    expect(await h.store.account(SUB)).toEqual(before ?? null);
+    await h.lib.unpinMedia("room1");
+    expect(await h.store.account(SUB)).toEqual(before ?? null);
+  });
+
   test("an erased account is GONE and writes nothing", async () => {
     const h = makeLibrary();
     const a = await upload(h, 1);
