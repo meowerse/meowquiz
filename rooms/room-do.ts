@@ -1,4 +1,4 @@
-import type { Env } from "./env";
+import type { Env, SessionState } from "./env";
 import { CLOSE, LIMITS, SUBPROTOCOL, TOKEN_PREFIX } from "./protocol";
 import {
   OutboundError,
@@ -11,6 +11,7 @@ import {
 import { expireRoom, firstResume, spend, tryClose, trySend, type Budget } from "./sockets";
 import { metric } from "./metrics";
 import { TOKEN_PATTERN } from "./util";
+import { FRESH_AUTH_SECONDS, isSynthetic } from "./verifier";
 
 /** Socket attachment: small (well under 512 B) and re-validated on every frame. */
 interface Attachment {
@@ -24,6 +25,36 @@ interface Attachment {
 }
 
 const MAX_SOCKETS_PER_DEVICE = 3;
+/** A privileged device's session is re-proven alive at most this often during fan-out. */
+const CHECK_TTL_MS = 60_000;
+/** A failed `check` (library blip) keeps a privileged screen alive this long after the last success. */
+const CHECK_GRACE_MS = 5 * 60_000;
+const COMMAND_FRAMES = new Set(["cmd", "takeover", "release", "admin"]);
+
+type Verdict = SessionState["state"];
+interface Bound {
+  deviceId: string;
+  sub: string;
+  sref: string;
+  checkedAt: number;
+}
+interface PrivSend {
+  ws: WebSocket;
+  deviceId: string;
+  frame: string;
+}
+
+/** `{t, id}` of a client frame, `null` when it is not JSON (the core answers those). */
+function peek(message: string): { t: string; id: string } | null {
+  try {
+    const frame = JSON.parse(message) as { t?: unknown; id?: unknown };
+    return typeof frame.t === "string"
+      ? { t: frame.t, id: typeof frame.id === "string" ? frame.id : "" }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * One Room Durable Object (`newUniqueId()`). No `setTimeout`/`setInterval` (they block
@@ -96,18 +127,26 @@ export class Room {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // Set by the Worker from `SESSION.resolve` only; it strips every client-supplied `x-room-*`.
     const sub = request.headers.get("x-room-sub") ?? "";
+    const sref = request.headers.get("x-room-sref") ?? undefined;
     // Defence in depth: the Worker already gates these, the object must not rely on that.
     if (url.pathname.startsWith("/debug") && this.env.ENVIRONMENT !== "test") {
       return this.json({ error: "NOT_FOUND" }, 404);
     }
     switch (url.pathname) {
       case "/create": {
-        const created = this.core.createRoom(await request.text(), sub);
+        const created = this.core.createRoom(
+          await request.text(),
+          sub,
+          sref,
+          request.headers.get("x-device-token") ?? undefined,
+        );
         if (created.ok) {
-          await this.ctx.storage.setAlarm(created.alarmAt);
-          const { alarmAt: _alarmAt, ...rest } = created;
-          return this.result({ ...rest }, 201);
+          const { alarmAt, replay, ...rest } = created;
+          // A retry of the same create (same owner token) answers the existing room untouched.
+          if (!replay) await this.ctx.storage.setAlarm(alarmAt);
+          return this.result({ ...rest }, replay ? 200 : 201);
         }
         return this.json({ error: created.code });
       }
@@ -117,14 +156,14 @@ export class Room {
       }
       case "/redeem-privileged": {
         const { code } = (await request.json()) as { code: string };
-        return this.result(this.core.redeemPrivileged(code, sub));
+        return this.result(this.core.redeemPrivileged(code, sub, sref));
       }
       case "/operators": {
         // Same account, nothing revoked: no sockets to close, no seat change.
-        return this.result(this.core.addOperatorDevice(sub));
+        return this.result(this.core.addOperatorDevice(sub, sref));
       }
       case "/devices": {
-        const recovered = this.core.createOwnerDevice(sub);
+        const recovered = this.core.createOwnerDevice(sub, sref);
         if (recovered.ok) {
           // The lost or stolen owner devices lose their sockets at once.
           for (const deviceId of recovered.revoked) {
@@ -205,6 +244,18 @@ export class Room {
       server.close(CLOSE.revoked, "revoked");
       return new Response(null, { status: 101, webSocket: client, headers });
     }
+    // A privileged device is the credential, but the cookie principal is the authority: it must be
+    // presented by the Worker (exact Origin) for the same account, and binds the device to its
+    // session (rebind after a sign-in; an owner also needs a recent Auth login).
+    if (
+      device.role !== "viewer" &&
+      !isSynthetic(this.env) &&
+      !this.principalBinds(request, device.deviceId)
+    ) {
+      this.ctx.acceptWebSocket(server, ["rejected"]);
+      server.close(CLOSE.sessionRequired, "session");
+      return new Response(null, { status: 101, webSocket: client, headers });
+    }
     if (this.ctx.getWebSockets(`dev:${device.deviceId}`).length >= MAX_SOCKETS_PER_DEVICE) {
       this.ctx.acceptWebSocket(server, ["rejected"]);
       server.close(CLOSE.policy, "too many sockets");
@@ -223,6 +274,110 @@ export class Room {
     return new Response(null, { status: 101, webSocket: client, headers });
   }
 
+  private principalBinds(request: Request, deviceId: string): boolean {
+    const sub = request.headers.get("x-room-sub") ?? "";
+    const sref = request.headers.get("x-room-sref") ?? "";
+    const authTime = Number(request.headers.get("x-room-auth-time"));
+    return (
+      sub !== "" &&
+      sref !== "" &&
+      Number.isFinite(authTime) &&
+      this.core.rebind(
+        deviceId,
+        { sub, sref, authTime },
+        Math.floor(Date.now() / 1000),
+        FRESH_AUTH_SECONDS,
+      )
+    );
+  }
+
+  // ---- session liveness ----------------------------------------------------------------------
+
+  /**
+   * One `check` per call (<= 8 srefs, there are at most 4 privileged devices). A live session of
+   * ANOTHER account is not the device's session. Synthetic mode (dev/test) has no sessions.
+   * Throws when the library is unreachable: callers decide fail-closed (commands) or grace (fan-out).
+   */
+  private async verdicts(devices: Bound[]): Promise<Map<string, Verdict>> {
+    const out = new Map<string, Verdict>();
+    if (isSynthetic(this.env)) {
+      for (const d of devices) out.set(d.sref, "live");
+      return out;
+    }
+    const session = this.env.SESSION;
+    if (!session) throw new Error("no SESSION binding");
+    const states = await session.check([...new Set(devices.map((d) => d.sref))]);
+    for (const d of devices) {
+      const state = states[d.sref];
+      out.set(
+        d.sref,
+        state === undefined
+          ? "ended"
+          : state.state === "live"
+            ? state.sub === d.sub
+              ? "live"
+              : "ended"
+            : state.state,
+      );
+    }
+    return out;
+  }
+
+  /** Acts on a session that is not live: close its sockets, or end/revoke on an erased account. */
+  private async endSession(bound: Bound, verdict: Exclude<Verdict, "live">): Promise<void> {
+    if (verdict === "gone") {
+      if (bound.sub === this.core.ownerSub()) {
+        await this.destroy();
+        return;
+      }
+      // A co-host of another account: its device goes, the room stays.
+      this.core.revokeDevice(bound.deviceId);
+      for (const ws of this.sockets(`dev:${bound.deviceId}`))
+        tryClose(ws, CLOSE.revoked, "revoked");
+      return;
+    }
+    // ended / preview: the row stays (a sign-in rebinds it); every socket on that session closes.
+    for (const ws of this.sockets("role:priv")) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      if (att && this.core.bound(att.deviceId)?.sref === bound.sref) {
+        tryClose(ws, CLOSE.sessionRequired, "session");
+      }
+    }
+  }
+
+  /**
+   * Before a privileged frame runs. A command re-proves the session (uncached, so a signed-out
+   * session cannot issue one more); a `resume` accepts a check younger than 60 s. Returns false
+   * when the frame must not reach the core. Never sits between the core's read and write.
+   */
+  private async admit(ws: WebSocket, deviceId: string, message: string): Promise<boolean> {
+    const info = peek(message);
+    if (info?.t === "ping") return true;
+    const row = this.core.bound(deviceId);
+    if (!row) return true; // revoked or unknown: the core closes it
+    const bound: Bound = { deviceId, ...row };
+    const command = info !== null && COMMAND_FRAMES.has(info.t);
+    if (!command && Date.now() - bound.checkedAt <= CHECK_TTL_MS) return true;
+    let verdict: Verdict | undefined;
+    try {
+      verdict = (await this.verdicts([bound])).get(bound.sref);
+    } catch {
+      if (command) {
+        trySend(ws, this.core.refuse(info.id, "INTERNAL"));
+        return false;
+      }
+      if (Date.now() - bound.checkedAt <= CHECK_GRACE_MS) return true;
+      tryClose(ws, CLOSE.sessionRequired, "session");
+      return false;
+    }
+    if (verdict === "live") {
+      this.core.markChecked([bound.sref]);
+      return true;
+    }
+    await this.endSession(bound, verdict ?? "ended");
+    return false;
+  }
+
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const attachment = ws.deserializeAttachment() as Attachment | null;
     // Never default a role: a missing attachment ends the socket.
@@ -232,6 +387,9 @@ export class Room {
     }
     if (typeof message !== "string") {
       ws.close(CLOSE.policy, "text frames only");
+      return;
+    }
+    if (attachment.role !== "viewer" && !(await this.admit(ws, attachment.deviceId, message))) {
       return;
     }
     if (attachment.role === "viewer") {
@@ -259,11 +417,11 @@ export class Room {
         outcome = { reply: [nack] };
       }
     }
-    this.apply(ws, outcome);
+    await this.apply(ws, outcome);
     // Presence changes once per socket (its first resume): repeat resumes never rebuild host state.
     if (firstResume(attachment, message)) {
       ws.serializeAttachment({ ...(ws.deserializeAttachment() as Attachment), seen: true });
-      this.pushPriv();
+      await this.pushPriv();
     }
     if (outcome.alarmAt !== undefined) await this.ctx.storage.setAlarm(outcome.alarmAt);
     if (outcome.registry?.some((op) => op.op === "closeRoom")) {
@@ -274,20 +432,61 @@ export class Room {
   webSocketClose(ws: WebSocket, code: number): void {
     // Echo the close so the runtime releases the socket (1005/1006 are not valid to send).
     ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
-    if (ws.deserializeAttachment() !== null) this.pushPriv();
+    if (ws.deserializeAttachment() !== null) void this.pushPriv();
   }
 
   /** Fresh privileged state (device presence) to every host socket; per-socket guarded. */
-  private pushPriv(): void {
+  private async pushPriv(): Promise<void> {
     if (!this.core.isLive()) return;
+    const sends: PrivSend[] = [];
     for (const ws of this.sockets("role:priv")) {
       const att = ws.deserializeAttachment() as Attachment | null;
       if (!att) continue;
       try {
-        trySend(ws, this.core.privState(att.deviceId));
+        sends.push({ ws, deviceId: att.deviceId, frame: this.core.privState(att.deviceId) });
       } catch (error) {
         this.fail(ws, error);
       }
+    }
+    await this.sendPriv(sends);
+  }
+
+  /**
+   * Private frames are built synchronously at the committed revision, THEN this awaits one batch
+   * `check` for the recipients whose session was not proven alive in the last 60 s, then sends. A
+   * session that is not live gets no frame and its sockets close with 4401. A failed `check` keeps
+   * sending to a device checked within 5 minutes (a library blip must not blank the screen). A
+   * later command may commit while this awaits: clients drop a frame whose revision is not newer.
+   */
+  private async sendPriv(sends: PrivSend[]): Promise<void> {
+    if (sends.length === 0) return;
+    const now = Date.now();
+    const bounds = sends.flatMap((s) => {
+      const b = this.core.bound(s.deviceId);
+      return b ? [{ deviceId: s.deviceId, ...b }] : [];
+    });
+    const stale = bounds.filter((b) => now - b.checkedAt > CHECK_TTL_MS);
+    let verdicts = new Map<string, Verdict>();
+    let failed = false;
+    if (stale.length > 0) {
+      try {
+        verdicts = await this.verdicts(stale);
+      } catch {
+        failed = true;
+      }
+    }
+    const dead = new Map<string, Bound & { verdict: Exclude<Verdict, "live"> }>();
+    for (const b of stale) {
+      const v = failed ? undefined : (verdicts.get(b.sref) ?? "ended");
+      if (v === "live") this.core.markChecked([b.sref]);
+      else if (v !== undefined) dead.set(b.sref, { ...b, verdict: v });
+      else if (now - b.checkedAt > CHECK_GRACE_MS) dead.set(b.sref, { ...b, verdict: "ended" });
+    }
+    for (const b of dead.values()) await this.endSession(b, b.verdict);
+    for (const s of sends) {
+      const sref = this.core.bound(s.deviceId)?.sref;
+      if (sref !== undefined && dead.has(sref)) continue;
+      trySend(s.ws, s.frame);
     }
   }
 
@@ -308,9 +507,10 @@ export class Room {
     return this.ctx.getWebSockets(tag);
   }
 
-  private apply(sender: WebSocket, outcome: Outcome): void {
+  private async apply(sender: WebSocket, outcome: Outcome): Promise<void> {
     // Every send and close is per-socket guarded: the tag lists include sockets that were
     // already closed (rejected, kicked, policy), and one of them must not abort the fan-out.
+    const sends: PrivSend[] = [];
     try {
       for (const frame of outcome.reply) trySend(sender, frame);
       for (const kick of outcome.kick ?? []) {
@@ -330,7 +530,8 @@ export class Room {
       if (outcome.broadcast) {
         for (const ws of this.sockets("role:priv")) {
           const att = ws.deserializeAttachment() as Attachment | null;
-          if (att) trySend(ws, this.core.privState(att.deviceId));
+          if (att)
+            sends.push({ ws, deviceId: att.deviceId, frame: this.core.privState(att.deviceId) });
         }
       }
       if (outcome.closeAll) {
@@ -347,6 +548,7 @@ export class Room {
       this.fail(sender, error);
       for (const ws of this.sockets("role:viewer")) tryClose(ws, CLOSE.outbound, "internal");
     }
+    await this.sendPriv(sends);
   }
 
   /** Registry bookkeeping runs after the commit; a failure revokes the unroutable code. */
@@ -384,6 +586,11 @@ export class Room {
       return;
     }
     if (decision.action === "none") return;
+    await this.destroy();
+  }
+
+  /** Expiry, and the end of a room whose owner account was erased (no close delay). */
+  private async destroy(): Promise<void> {
     metric("room_expired", { sockets: this.ctx.getWebSockets().length });
     await expireRoom({
       markClosed: () => this.core.markClosed(),

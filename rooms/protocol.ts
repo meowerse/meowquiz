@@ -43,6 +43,8 @@ export const ERROR_CODES = [
   "QUIZ_HAS_MEDIA",
   "TOO_LARGE",
   "ROOM_TOO_OLD",
+  "CONFLICT",
+  "ROOM_LIMIT",
   "INTERNAL",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -51,6 +53,8 @@ export const CLOSE = {
   revoked: 4001,
   closed: 4002,
   roleChanged: 4003,
+  /** Privileged device without a live session of its own account: "Sign in again". */
+  sessionRequired: 4401,
   policy: 1008,
   outbound: 1011,
 } as const;
@@ -365,11 +369,14 @@ export const seedSchema = z.strictObject({
   pickedOption: int.min(0).nullable(),
 });
 
+export const createKeySchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const createRoomSchema = z.strictObject({
   quiz: z.unknown(),
   teams: z.array(z.string().max(40)).max(5).default([]),
   appearance: appearanceSchema.optional(),
   seed: seedSchema.optional(),
+  /** Idempotency key of the create contract (client random, 22 base64url chars). */
+  createKey: createKeySchema.optional(),
 });
 /** Owner recovery disconnects the owner's other devices: it must be asked for explicitly. */
 export const recoverBodySchema = z.strictObject({ confirmDisconnectOthers: z.literal(true) });

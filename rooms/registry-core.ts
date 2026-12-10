@@ -39,6 +39,13 @@ export function limitKey(value: string): string {
 }
 
 const OWNER_ROW_TTL_MS = LIMITS.hardMs + 3_600_000;
+const CREATE_TTL_MS = 24 * 3_600_000;
+/** Active rooms per account (owned rooms + claims whose room is not registered yet). */
+export const MAX_ACTIVE_ROOMS = 2;
+
+export type ClaimResult =
+  | { ok: true; roomId: string }
+  | { ok: false; code: "CONFLICT" | "ROOM_LIMIT" };
 
 export class RegistryCore {
   private readonly env: RegistryEnv;
@@ -52,6 +59,8 @@ export class RegistryCore {
       "CREATE TABLE IF NOT EXISTS hits(key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)",
       `CREATE TABLE IF NOT EXISTS owners(sub TEXT NOT NULL, room_id TEXT NOT NULL, created_at INTEGER NOT NULL,
         PRIMARY KEY(sub, room_id))`,
+      `CREATE TABLE IF NOT EXISTS creates(sub TEXT NOT NULL, key TEXT NOT NULL, room_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(sub, key))`,
     ]) {
       env.sql.exec(ddl);
     }
@@ -106,6 +115,7 @@ export class RegistryCore {
         roomId,
       );
       this.env.sql.exec("DELETE FROM owners WHERE room_id=?", roomId);
+      this.env.sql.exec("DELETE FROM creates WHERE room_id=?", roomId);
     });
   }
 
@@ -254,6 +264,42 @@ export class RegistryCore {
     this.env.sql.exec("INSERT OR REPLACE INTO owners VALUES(?,?,?)", sub, roomId, this.env.now());
   }
 
+  /**
+   * Create contract. The same key and token hash answers the room the first call allocated (a lost
+   * ack is retried safely); the same key with another token is a CONFLICT; a new key needs a free
+   * slot. Pending claims count (a room that is not in `owners` yet), so two keys cannot both pass
+   * while one waits for a media upload. `roomId` is what the caller will use if the claim is new.
+   */
+  claimCreate(sub: string, key: string, tokenHash: string, roomId: string): ClaimResult {
+    const now = this.env.now();
+    this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
+    const existing = this.rows<{ room_id: string; token_hash: string }>(
+      "SELECT room_id, token_hash FROM creates WHERE sub=? AND key=?",
+      sub,
+      key,
+    )[0];
+    if (existing) {
+      return ctEqual(existing.token_hash, tokenHash)
+        ? { ok: true, roomId: existing.room_id }
+        : { ok: false, code: "CONFLICT" };
+    }
+    const active =
+      this.rows<{ n: number }>(
+        `SELECT (SELECT COUNT(*) FROM owners WHERE sub=?1) +
+           (SELECT COUNT(*) FROM creates c WHERE c.sub=?1
+              AND NOT EXISTS(SELECT 1 FROM owners o WHERE o.sub=c.sub AND o.room_id=c.room_id)) AS n`,
+        sub,
+      )[0]?.n ?? 0;
+    if (active >= MAX_ACTIVE_ROOMS) return { ok: false, code: "ROOM_LIMIT" };
+    this.env.sql.exec("INSERT INTO creates VALUES(?,?,?,?,?)", sub, key, roomId, tokenHash, now);
+    return { ok: true, roomId };
+  }
+
+  /** The Room refused the create (definitive error): free the slot for another attempt. */
+  releaseCreate(sub: string, key: string): void {
+    this.env.sql.exec("DELETE FROM creates WHERE sub=? AND key=?", sub, key);
+  }
+
   owned(sub: string): string[] {
     return this.rows<{ room_id: string }>(
       "SELECT room_id FROM owners WHERE sub=? ORDER BY created_at",
@@ -269,9 +315,10 @@ export class RegistryCore {
     this.env.sql.exec("DELETE FROM routes WHERE expires_at<=?", now);
     this.env.sql.exec("DELETE FROM hits WHERE window_start<?", now - 3_600_000);
     this.env.sql.exec("DELETE FROM owners WHERE created_at<?", now - OWNER_ROW_TTL_MS);
+    this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
     return (
       this.rows<{ n: number }>(
-        "SELECT (SELECT COUNT(*) FROM routes)+(SELECT COUNT(*) FROM hits)+(SELECT COUNT(*) FROM owners) AS n",
+        "SELECT (SELECT COUNT(*) FROM routes)+(SELECT COUNT(*) FROM hits)+(SELECT COUNT(*) FROM owners)+(SELECT COUNT(*) FROM creates) AS n",
       )[0]?.n !== 0
     );
   }
@@ -279,7 +326,7 @@ export class RegistryCore {
   hasRows(): boolean {
     return (
       this.rows<{ n: number }>(
-        "SELECT (SELECT COUNT(*) FROM routes)+(SELECT COUNT(*) FROM hits)+(SELECT COUNT(*) FROM owners) AS n",
+        "SELECT (SELECT COUNT(*) FROM routes)+(SELECT COUNT(*) FROM hits)+(SELECT COUNT(*) FROM owners)+(SELECT COUNT(*) FROM creates) AS n",
       )[0]?.n !== 0
     );
   }

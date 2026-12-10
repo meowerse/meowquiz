@@ -6,14 +6,21 @@ import {
   SUBPROTOCOL,
   TOKEN_PREFIX,
   claimBodySchema,
+  createKeySchema,
   codeBodySchema,
   pairingBodySchema,
   recoverBodySchema,
 } from "./protocol";
 import type { ErrorCode } from "./protocol";
-import type { Gate } from "./registry-core";
-import { TOKEN_PATTERN } from "./util";
-import { AuthUnavailableError, resolveAuth, type AuthMode } from "./verifier";
+import type { ClaimResult, Gate } from "./registry-core";
+import { TOKEN_PATTERN, sha256Hex } from "./util";
+import {
+  AuthUnavailableError,
+  PreviewOnlyError,
+  resolveAuth,
+  type AuthMode,
+  type Principal,
+} from "./verifier";
 import { metric } from "./metrics";
 
 type Ctx = { Bindings: Env; Variables: { auth: Extract<AuthMode, { ok: true }> } };
@@ -33,6 +40,8 @@ const STATUS: Record<ErrorCode, ContentfulStatusCode> = {
   QUIZ_HAS_MEDIA: 422,
   TOO_LARGE: 413,
   ROOM_TOO_OLD: 409,
+  CONFLICT: 409,
+  ROOM_LIMIT: 409,
   INTERNAL: 500,
 };
 
@@ -91,10 +100,34 @@ function roomCall(
   return stub.fetch(`https://room.internal${path}`, { method: "POST", headers, body });
 }
 
+/** The ONLY source of `x-room-*`: the resolved principal, never a client header. */
+const asHeaders = (p: Principal): Record<string, string> => ({
+  "x-room-sub": p.sub,
+  "x-room-sref": p.sref,
+  "x-room-auth-time": String(p.authTime),
+});
+
+/**
+ * A NEW request for the Room Durable Object: every inbound `x-room-*`, the cookie and any
+ * Authorization are dropped, then the principal (if any) is set from `resolve` alone.
+ */
+function forwardUpgrade(request: Request, principal: Principal | null): Request {
+  const headers = new Headers(request.headers);
+  for (const name of Array.from(headers.keys()))
+    if (name.startsWith("x-room-")) headers.delete(name);
+  headers.delete("cookie");
+  headers.delete("authorization");
+  for (const [name, value] of Object.entries(principal ? asHeaders(principal) : {})) {
+    headers.set(name, value);
+  }
+  return new Request(request, { headers });
+}
+
 export const app = new Hono<Ctx>();
 
-/** A JWKS outage is "try later" (503), never a 401 that would sign the user out. */
+/** An outage is "try later" (503), never a 401 that would sign the user out. */
 app.onError((error, c) => {
+  if (error instanceof PreviewOnlyError) return c.json({ error: "PREVIEW_ONLY" }, 403);
   if (error instanceof AuthUnavailableError) {
     metric("auth_unavailable");
     return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
@@ -106,10 +139,10 @@ app.onError((error, c) => {
 });
 
 /**
- * Origin check. Auth is a bearer token or a device token (never a cookie), so this is defence
- * in depth: a browser always sends `Origin` on a WebSocket upgrade and on cross-origin POSTs,
- * and a page on any other origin must not be able to drive this API. Non-browser clients send
- * no `Origin` and are unaffected. `dev`/`test` also accept loopback origins.
+ * Origin check, a first line of defence next to the exact-origin rules the cookie principal
+ * applies itself (an upgrade or a non-GET with the cookie needs an exact `Origin`; a missing one
+ * passes HERE only because device-token clients send none). A browser always sends `Origin` on a
+ * WebSocket upgrade and on cross-origin POSTs. `dev`/`test` also accept loopback origins.
  */
 export function originAllowed(origin: string | undefined, env: Env): boolean {
   if (!origin) return true;
@@ -174,61 +207,84 @@ function retryAfter(c: Context<Ctx>, gate: Gate): Response | null {
 // ---- rooms ---------------------------------------------------------------------------------
 
 app.post("/api/rooms", async (c) => {
-  const sub = await c.var.auth.principal(c.req.raw);
-  if (!sub) return c.json(UNAUTHENTICATED, 401);
-  const blocked = retryAfter(c, await reg<Gate>(c.env, "createRoomGate", sub));
+  const principal = await c.var.auth.principal(c.req.raw);
+  if (!principal) return c.json(UNAUTHENTICATED, 401);
+  if (c.env.ROOMS_PAUSED === "1") return c.json({ error: "ROOMS_PAUSED" }, 503);
+  // Create contract: the owner device token is client-generated, `createKey` makes a retry safe.
+  const blocked = retryAfter(c, await reg<Gate>(c.env, "createRoomGate", principal.sub));
   if (blocked) return blocked;
   const body = await readLimited(c.req.raw, LIMITS.uploadBytes);
   if (body === null) return c.json({ error: "TOO_LARGE" }, 413);
-  const id = c.env.ROOM.newUniqueId();
-  const response = await roomCall(c.env.ROOM.get(id as never), "/create", body, {
-    "x-room-sub": sub,
+  const token = c.req.header("x-device-token") ?? "";
+  if (!TOKEN_PATTERN.test(token)) return c.json({ error: "BAD_MESSAGE" }, 400);
+  const key = createKeySchema.safeParse(
+    (safeJson(body) as { createKey?: unknown } | null)?.createKey,
+  );
+  if (!key.success) return c.json({ error: "BAD_MESSAGE" }, 400);
+  const claim = await reg<ClaimResult>(
+    c.env,
+    "claimCreate",
+    principal.sub,
+    key.data,
+    sha256Hex(token),
+    c.env.ROOM.newUniqueId().toString(),
+  );
+  if (!claim.ok) return c.json({ error: claim.code }, STATUS[claim.code]);
+  const stub = roomStub(c.env, claim.roomId);
+  if (!stub) return c.json({ error: "INTERNAL" }, 500);
+  const response = await roomCall(stub, "/create", body, {
+    ...asHeaders(principal),
+    "x-device-token": token,
   });
   const created = (await response.clone().json()) as { error?: ErrorCode };
-  if (!created.error) {
+  if (created.error) {
+    // A definitive refusal frees the slot (the same key may be retried with a corrected quiz).
+    await reg(c.env, "releaseCreate", principal.sub, key.data);
+  } else {
     metric("room_created");
-    await reg(c.env, "addOwner", sub, id.toString());
+    await reg(c.env, "addOwner", principal.sub, claim.roomId);
   }
   return relay(c, response);
 });
 
 app.get("/api/rooms/mine", async (c) => {
-  const sub = await c.var.auth.principal(c.req.raw);
-  if (!sub) return c.json(UNAUTHENTICATED, 401);
-  return c.json({ rooms: await reg<string[]>(c.env, "owned", sub) });
+  const principal = await c.var.auth.principal(c.req.raw);
+  if (!principal) return c.json(UNAUTHENTICATED, 401);
+  return c.json({ rooms: await reg<string[]>(c.env, "owned", principal.sub) });
 });
 
 // Owner recovery REVOKES the owner's other devices, so it needs (1) the account, (2) proof it
 // signed in again just now, (3) an explicit confirmation and (4) a per-account rate limit.
 // A normal reconnect is a WebSocket with a device token and never reaches this route.
 app.post("/api/rooms/:id/devices", async (c) => {
-  const sub = await c.var.auth.principal(c.req.raw);
-  if (!sub) return c.json(UNAUTHENTICATED, 401);
+  const principal = await c.var.auth.principal(c.req.raw);
+  if (!principal) return c.json(UNAUTHENTICATED, 401);
+  const { sub } = principal;
   const stub = roomStub(c.env, c.req.param("id"));
   if (!stub) return c.json(NOT_FOUND, 404);
   const raw = await readLimited(c.req.raw, 256);
   const confirmed = recoverBodySchema.safeParse(raw === null ? null : safeJson(raw));
   if (!confirmed.success) return c.json({ error: "BAD_MESSAGE" }, 400);
-  if ((await c.var.auth.fresh(c.req.raw)) !== sub) {
-    return c.json({ error: "FRESH_AUTH_REQUIRED" }, 401);
-  }
+  const fresh = await c.var.auth.fresh(c.req.raw);
+  if (fresh?.sub !== sub) return c.json({ error: "FRESH_AUTH_REQUIRED" }, 401);
   const blocked = retryAfter(c, await reg<Gate>(c.env, "recoveryGate", sub));
   if (blocked) return blocked;
   metric("owner_recovery");
-  return relay(c, await roomCall(stub, "/devices", "", { "x-room-sub": sub }));
+  return relay(c, await roomCall(stub, "/devices", "", asHeaders(fresh)));
 });
 
 // Same-account second operator: the account that owns the room adds another operator device with
 // just its access token (no code, no fresh sign-in). Nothing is revoked; a different account is 403.
 app.post("/api/rooms/:id/operators/self", async (c) => {
-  const sub = await c.var.auth.principal(c.req.raw);
-  if (!sub) return c.json(UNAUTHENTICATED, 401);
+  const principal = await c.var.auth.principal(c.req.raw);
+  if (!principal) return c.json(UNAUTHENTICATED, 401);
+  const { sub } = principal;
   const stub = roomStub(c.env, c.req.param("id"));
   if (!stub) return c.json(NOT_FOUND, 404);
   const blocked = retryAfter(c, await reg<Gate>(c.env, "selfOperatorGate", sub));
   if (blocked) return blocked;
   metric("operator_self");
-  return relay(c, await roomCall(stub, "/operators", "", { "x-room-sub": sub }));
+  return relay(c, await roomCall(stub, "/operators", "", asHeaders(principal)));
 });
 
 // ---- flow B: viewer / privileged codes -----------------------------------------------------
@@ -236,7 +292,7 @@ app.post("/api/rooms/:id/operators/self", async (c) => {
 async function join(
   c: Context<Ctx>,
   kind: "viewer" | "privileged",
-  sub: string | null,
+  principal: Principal | null,
 ): Promise<Response> {
   const address = addressOf(c);
   const blocked = retryAfter(c, await reg<Gate>(c.env, "redeemGate", address));
@@ -255,7 +311,7 @@ async function join(
     stub,
     `/redeem-${kind}`,
     JSON.stringify({ code: parsed.data.code }),
-    sub ? { "x-room-sub": sub } : {},
+    principal ? asHeaders(principal) : {},
   );
   const result = (await response.clone().json()) as { error?: ErrorCode };
   if (result.error === "CODE_INVALID") await reg(c.env, "redeemFailed", address);
@@ -269,9 +325,9 @@ async function join(
 app.post("/api/join", (c) => join(c, "viewer", null));
 
 app.post("/api/join/privileged", async (c) => {
-  const sub = await c.var.auth.principal(c.req.raw);
-  if (!sub) return c.json(UNAUTHENTICATED, 401);
-  return join(c, "privileged", sub);
+  const principal = await c.var.auth.principal(c.req.raw);
+  if (!principal) return c.json(UNAUTHENTICATED, 401);
+  return join(c, "privileged", principal);
 });
 
 function safeJson(text: string): unknown {
@@ -309,8 +365,8 @@ app.get("/api/pairings/:code", async (c) => {
 });
 
 app.post("/api/pairings/claim", async (c) => {
-  const sub = await c.var.auth.principal(c.req.raw);
-  if (!sub) return c.json(UNAUTHENTICATED, 401);
+  const principal = await c.var.auth.principal(c.req.raw);
+  if (!principal) return c.json(UNAUTHENTICATED, 401);
   const address = addressOf(c);
   const blocked = retryAfter(c, await reg<Gate>(c.env, "redeemGate", address));
   if (blocked) return blocked;
@@ -329,7 +385,7 @@ app.post("/api/pairings/claim", async (c) => {
   const tokenHash = stub ? await reg<string | null>(c.env, "pairingHash", code) : null;
   if (!stub || !tokenHash) return fail();
   const minted = await roomCall(stub, "/pair-viewer", JSON.stringify({ tokenHash }), {
-    "x-room-sub": sub,
+    ...asHeaders(principal),
     "x-device-token": deviceToken,
   });
   const device = (await minted.json()) as {
@@ -364,7 +420,16 @@ app.get("/api/rooms/:id/ws", async (c) => {
   if (!TOKEN_PATTERN.test(token)) return c.json({ error: "FORBIDDEN" }, 401);
   const stub = roomStub(c.env, c.req.param("id"));
   if (!stub) return c.json(NOT_FOUND, 404);
-  return stub.fetch(c.req.raw);
+  // The cookie principal binds PRIVILEGED devices to a live session; viewer devices ignore it.
+  // No principal (no cookie, absent or foreign Origin) = viewer only; the Room closes a privileged
+  // device with 4401. An account outside the preview gate is simply not a principal here.
+  let principal: Principal | null = null;
+  try {
+    principal = await c.var.auth.principal(c.req.raw, { upgrade: true });
+  } catch (error) {
+    if (!(error instanceof PreviewOnlyError)) throw error;
+  }
+  return stub.fetch(forwardUpgrade(c.req.raw, principal));
 });
 
 // ---- test-only introspection (ENVIRONMENT=test; the R-AUTH gate already ran) ----------------
