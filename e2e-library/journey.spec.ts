@@ -222,6 +222,8 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await openPanel(A.page);
     await A.page.getByTestId("library-signout").click();
     await A.page.getByTestId("signout-confirm").click();
+    // onDone runs after the logout request: navigating earlier aborts it and carol stays signed in
+    await expect(A.page.getByTestId("space-cloud")).toBeDisabled();
     await signIn(A.page, "alice");
     await cloudView(A.page);
     await expect.poll(() => titles(A.page)).toContain("Локальный один");
