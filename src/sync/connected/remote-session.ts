@@ -163,6 +163,7 @@ export class RemoteSession {
         return;
       }
       case "state": {
+        // shortcut: equal revisions are applied, so a presence frame that overtakes another at the SAME revision can show older presence until the next frame; add a sequence number if it matters.
         if ((f["rev"] as number) < this.snap.rev) return;
         const view = this.view(f);
         if (view) {

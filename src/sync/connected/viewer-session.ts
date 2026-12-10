@@ -99,6 +99,7 @@ export class ViewerSession {
     }
     if ((f["t"] !== "snapshot" && f["t"] !== "state") || typeof f["rev"] !== "number") return;
     // A reordered older frame must never regress the screen; a snapshot always wins.
+    // shortcut: equal revisions are applied, so a presence frame that overtakes another at the SAME revision can show older presence until the next frame; add a sequence number if it matters.
     if (f["t"] === "state" && f["rev"] < this.rev) return;
     if (f["t"] === "snapshot") {
       if (f["quiz"] !== undefined) this.quiz = f["quiz"] as AudienceQuiz;

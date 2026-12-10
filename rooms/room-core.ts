@@ -415,6 +415,12 @@ export class RoomCore {
     return row.role !== "viewer" && row.gen !== this.room().priv_gen;
   }
 
+  /** True while the device exists and is not revoked. */
+  isActive(deviceId: string): boolean {
+    const row = this.device(deviceId);
+    return row !== undefined && row.revoked_at === null;
+  }
+
   /** What the socket layer needs to bind a privileged device to a live session; `null` for viewers. */
   bound(deviceId: string): { sub: string; sref: string; checkedAt: number } | null {
     const row = this.device(deviceId);

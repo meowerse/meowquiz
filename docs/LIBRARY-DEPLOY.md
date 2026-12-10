@@ -117,3 +117,10 @@ service-binding RPC call counts as an extra billed request.
 
 R2 object keys are `lib/<sha256(sub)[0:32]>/m/<name>`: no key carries the account id.
 Under `LIBRARY_READONLY=1` `/changes` answers 503 `READ_ONLY` (clients back off, nothing is removed).
+
+## Frontend-only deploy script (`scripts/deploy.sh`)
+
+`scripts/deploy.sh` (build and deploy the frontend only) stays until the first production deploy
+(`scripts/deploy-production.sh`) is accepted, so `main` can still ship the frontend meanwhile. It is
+deleted after production acceptance (design Addendum 6). `deploy-production.sh` is additive and does
+not replace it before then.

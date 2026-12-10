@@ -69,6 +69,20 @@ const b64url = (bytes: Uint8Array): string =>
     .replaceAll("/", "_")
     .replaceAll("=", "");
 
+/** A fresh create attempt: the caller keeps it until success or a definitive refusal (see `createRoom`). */
+export const newCreateAttempt = (): { key: string; token: string } => ({
+  key: b64url(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22),
+  token: b64url(crypto.getRandomValues(new Uint8Array(32))).slice(0, 43),
+});
+
+/** A refusal that a retry cannot fix: the attempt is spent. Network errors, 5xx, 408 and 429 are retried. */
+export const definitiveRefusal = (error: unknown): boolean =>
+  error instanceof ApiError &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  error.status !== 408 &&
+  error.status !== 429;
+
 /**
  * Create contract: the owner device token is generated HERE (like a pairing claim) and `createKey`
  * makes a retry safe: the same key and token return the same room. Pass `retry` to resend an
@@ -79,10 +93,7 @@ export async function createRoom(
   quiz: unknown,
   teams: string[],
   seed?: RoomSeed,
-  retry: { key: string; token: string } = {
-    key: b64url(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22),
-    token: b64url(crypto.getRandomValues(new Uint8Array(32))).slice(0, 43),
-  },
+  retry: { key: string; token: string } = newCreateAttempt(),
 ): Promise<DeviceCreds> {
   return (
     await call<DeviceCreds>("/api/rooms", {

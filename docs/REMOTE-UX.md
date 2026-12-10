@@ -93,9 +93,13 @@ revoke the session at Auth first, then recover.
 
 A manual revoke of an operator does NOT start the cooldown (decision): whoever holds the owner device can already do everything an operator can and more, so a revoke-then-re-add loop gains nothing, while blocking a legitimate owner from re-adding a phone for 15 minutes in the middle of a game would hurt.
 
-Rollout: the `devices.role` CHECK gained `operator`. A room that was created before this deploy
-keeps the old constraint, so `operators/self` answers 409 `ROOM_TOO_OLD` ("restart the room to add an operator", not retryable, no sign-out); rooms live at most
-24 hours, so deploy at a quiet moment or accept that old rooms cannot add a second device.
+Rollout: the `devices.role` CHECK gained `operator`. A room created before that change keeps the old
+constraint: `operators/self` answers 409 `ROOM_TOO_OLD` ("restart the room to add an operator", not
+retryable, no sign-out), but the session-bound columns (`sref`, `gen`, `checked_at`) do not exist
+there either, so a rebind or a privileged `check` on such a room fails with a 500, not
+`ROOM_TOO_OLD`. No such room exists in production (the first production deploy creates the schema
+fresh, and rooms live at most 24 hours), so this is documented rather than handled. If an old-schema
+room ever has to be served, restart it.
 
 ## Not done / follow-ups
 

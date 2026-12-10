@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { sha256Text } from "./bff/crypto";
 import { authRoutes, safeReturn } from "./bff/routes";
 import {
   COOKIE,
   GRACE_MS,
   logout,
   readCookie,
+  resolveById,
   resolveSession,
   retryRevocations,
   txCookie,
@@ -214,7 +216,35 @@ describe("single-flight refresh (C18, C19, C22, C37)", () => {
     expect(m.auth.state.presentations).toBe(1);
     m.auth.state.mode = "down";
     m.deps.forceRefreshBefore = m.clock.now + 10 * 60_000; // another restore: mandatory, no grace
-    expect(await resolveSession(m.deps, cookie)).toEqual({ ok: false, code: "RETRY_LATER" });
+    expect(await resolveSession(m.deps, cookie)).toEqual({
+      ok: false,
+      code: "RETRY_LATER",
+      forced: true,
+    });
+  });
+
+  test("the rooms check path never extends the idle timeout, and flags a mandatory refresh as forced", async () => {
+    const m = await makeBff();
+    const cookie = await signIn(m);
+    const sref = await sha256Text(cookie.split("=")[1] ?? "");
+    const idle = () =>
+      (m.db.query("SELECT idle_exp FROM sessions").get() as { idle_exp: number }).idle_exp;
+    const before = idle();
+    m.clock.now += 2 * 3_600_000; // touch writes at most hourly
+    m.auth.state.mode = "up";
+    expect((await resolveById(m.deps, sref, { touch: false })).ok).toBe(true);
+    await m.settle();
+    expect(idle()).toBe(before); // a check is not activity
+    expect((await resolveById(m.deps, sref)).ok).toBe(true);
+    await m.settle();
+    expect(idle()).toBeGreaterThan(before); // a cookie request is
+    m.auth.state.mode = "down";
+    m.deps.forceRefreshBefore = m.clock.now + 10 * 60_000;
+    expect(await resolveById(m.deps, sref, { touch: false })).toEqual({
+      ok: false,
+      code: "RETRY_LATER",
+      forced: true,
+    });
   });
 });
 

@@ -21,6 +21,12 @@ git fetch -q origin
 [ -z "$(git status --porcelain)" ] || fail "working tree not clean"
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || fail "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set"
 ! grep -q "REPLACE_WITH" library/wrangler.jsonc || fail "library/wrangler.jsonc still has the D1 database_id placeholder (docs/LIBRARY-DEPLOY.md section 1)"
+# Committed-config invariants (a stray edit must not ship a test-mode or open-by-default release).
+grep -qE '"ENVIRONMENT":[[:space:]]*"production"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ENVIRONMENT is not production"
+grep -qE '"ROOM_AUTH":[[:space:]]*"bff"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ROOM_AUTH is not bff"
+if grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:' library/wrangler.jsonc; then
+  grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:[[:space:]]*"closed"' library/wrangler.jsonc || fail "library/wrangler.jsonc: committed PREVIEW_MODE is not closed"
+fi
 SECRETS="$($WR secret list --format json -c library/wrangler.jsonc)" || fail "cannot list library secrets"
 for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY PREVIEW_MODE PREVIEW_ALLOWLIST; do
   grep -q "\"$name\"" <<<"$SECRETS" || fail "library secret $name is not set (names only are checked)"
@@ -52,18 +58,21 @@ version() { grep -oE 'Current Version ID: [0-9a-f-]+' "$LOG" | tail -1 | cut -d'
 $WR d1 migrations apply meowquiz-library --remote -c library/wrangler.jsonc
 $WR deploy -c library/wrangler.jsonc | tee "$LOG"
 LIBRARY_VERSION="$(version)"
+[ -n "$LIBRARY_VERSION" ] || fail "library deploy printed no version id"
 # 401 with the LIBRARY's JSON body proves the route beat the static Worker's Custom Domain.
 smoke GET /api/auth/session 401 '"code"'
 
 # ---- 2. rooms ------------------------------------------------------------------------------------
 $WR deploy -c rooms/wrangler.jsonc | tee "$LOG"
 ROOMS_VERSION="$(version)"
+[ -n "$ROOMS_VERSION" ] || fail "rooms deploy printed no version id"
 smoke GET /api/rooms/mine 401 '"error":"UNAUTHENTICATED"'
 smoke POST /api/join 400 '"error"' '{}'
 
 # ---- 3. frontend (the single production build in dist/) ------------------------------------------
 $WR deploy | tee "$LOG"
 FRONTEND_VERSION="$(version)"
+[ -n "$FRONTEND_VERSION" ] || fail "frontend deploy printed no version id"
 smoke GET / 200 '<'
 smoke GET /remote 200 '<'
 smoke GET /viewer 200 '<'

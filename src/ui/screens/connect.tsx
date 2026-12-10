@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
 import type { GameSession } from "../../core/session";
 import { t, tn } from "../../i18n";
 import {
   createRoom,
+  definitiveRefusal,
+  newCreateAttempt,
   joinOwnRoom,
   joinPrivileged,
   ownedRooms,
@@ -25,6 +27,7 @@ import { hostAvailable } from "../../sync/connected/config";
 import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
 import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
+import { useServices } from "../services-context";
 
 const TEAM_NAME_MAX = 40;
 
@@ -60,6 +63,7 @@ export function OnlinePanel({
   intent: SignInIntent | "failed" | null;
   onOnline: () => void;
 }) {
+  const { storage, cloud } = useServices();
   const [auth, setAuth] = useState<AuthSession | null>(currentAuth);
   const [error, setError] = useState<string>(intent === "failed" ? t("connect.signInFailed") : "");
   const [busy, setBusy] = useState(false);
@@ -73,11 +77,16 @@ export function OnlinePanel({
   useEffect(() => {
     if (auth || !hostAvailable()) return;
     let live = true;
-    void loadSession().then((found) => live && found && setAuth(found));
+    void loadSession(storage).then((found) => live && found && setAuth(found));
     return () => {
       live = false;
     };
-  }, [auth]);
+  }, [auth, storage]);
+
+  // Kept until the room exists or the server refuses for good: a lost answer retries the SAME
+  // key and owner token, so it returns the same room instead of claiming a second one.
+  // shortcut: not keyed by quiz/teams; a changed body under a kept key is the server's call, tighten if it matters.
+  const attempt = useRef<{ key: string; token: string } | null>(null);
 
   const guard = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
@@ -158,7 +167,14 @@ export function OnlinePanel({
             guard(async () => {
               const source = game?.quiz ?? quiz;
               if (!source) return;
-              adopt(await createRoom(auth, serializeQuiz(source), names, seed));
+              attempt.current ??= newCreateAttempt();
+              try {
+                adopt(await createRoom(auth, serializeQuiz(source), names, seed, attempt.current));
+                attempt.current = null;
+              } catch (failure) {
+                if (definitiveRefusal(failure)) attempt.current = null;
+                throw failure;
+              }
             })
           }
         />
@@ -199,7 +215,10 @@ export function OnlinePanel({
           busy={busy}
           onJoin={(code) => guard(async () => adopt(await joinPrivileged(auth, code)))}
         />
-        <Button variant="ghost" onClick={() => (signOut(), setAuth(null))}>
+        <Button
+          variant="ghost"
+          onClick={() => void signOut(storage, cloud?.engine).then(() => setAuth(null))}
+        >
           {t("connect.signOut")}
         </Button>
       </>

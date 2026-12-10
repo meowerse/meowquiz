@@ -56,12 +56,19 @@ export interface Budget {
 
 export const VIEWER_BUDGET = { frames: 20, windowMs: 10_000 } as const;
 
-export function spend(prev: Budget | undefined, now: number): { budget: Budget; over: boolean } {
-  if (!prev || now - prev.start >= VIEWER_BUDGET.windowMs) {
+/** 20 frames/s per socket: far above a person (the e2e walk sends 150 in a burst), and it bounds the library `check` cost of valid commands. */
+export const PRIV_BUDGET = { frames: 200, windowMs: 10_000 } as const;
+
+export function spend(
+  prev: Budget | undefined,
+  now: number,
+  limit: { frames: number; windowMs: number } = VIEWER_BUDGET,
+): { budget: Budget; over: boolean } {
+  if (!prev || now - prev.start >= limit.windowMs) {
     return { budget: { start: now, n: 1 }, over: false };
   }
   const n = prev.n + 1;
-  return { budget: { start: prev.start, n }, over: n > VIEWER_BUDGET.frames };
+  return { budget: { start: prev.start, n }, over: n > limit.frames };
 }
 
 /** True only for the socket's first `resume` frame: the one that changes who is online. */

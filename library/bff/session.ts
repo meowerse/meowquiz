@@ -58,6 +58,8 @@ export type Resolved =
         ErrorCode,
         "UNAUTHORIZED" | "SESSION_ENDED" | "ACCOUNT_GONE" | "RETRY_LATER" | "PREVIEW_ONLY"
       >;
+      /** RETRY_LATER only: a post-restore refresh was mandatory (no grace), so callers must fail closed. */
+      forced?: true;
     };
 
 export function readCookie(header: string | null, name: string): string | null {
@@ -116,8 +118,16 @@ export async function resolveSession(d: BffDeps, cookieHeader: string | null): P
   return resolveById(d, await sha256Text(id));
 }
 
-/** The same resolution keyed by `sref` (= `id_hash`): the rooms `check` RPC has no cookie. */
-export async function resolveById(d: BffDeps, idHash: string): Promise<Resolved> {
+/**
+ * The same resolution keyed by `sref` (= `id_hash`): the rooms `check` RPC has no cookie. A check
+ * is not user activity: `touch: false` leaves the idle timeout alone, so a socket-only game
+ * cannot keep an otherwise idle session alive forever.
+ */
+export async function resolveById(
+  d: BffDeps,
+  idHash: string,
+  { touch = true }: { touch?: boolean } = {},
+): Promise<Resolved> {
   let row = await d.store.get(idHash);
   if (!row) return { ok: false, code: "UNAUTHORIZED" };
   const now = d.now();
@@ -137,12 +147,13 @@ export async function resolveById(d: BffDeps, idHash: string): Promise<Resolved>
     if (outcome.kind === "ended") return { ok: false, code: "SESSION_ENDED" };
     if (outcome.kind === "retry") {
       // Auth unreachable or busy: serve within the grace window, unless a post-restore refresh is mandatory.
-      if (forced || now > row.at_exp + GRACE_MS) return { ok: false, code: "RETRY_LATER" };
+      if (forced) return { ok: false, code: "RETRY_LATER", forced: true };
+      if (now > row.at_exp + GRACE_MS) return { ok: false, code: "RETRY_LATER" };
     } else {
       row = outcome.row;
     }
   }
-  d.waitUntil(d.store.touch(idHash, now, IDLE_MS));
+  if (touch) d.waitUntil(d.store.touch(idHash, now, IDLE_MS));
   return {
     ok: true,
     sub: row.sub,

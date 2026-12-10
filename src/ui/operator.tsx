@@ -647,7 +647,7 @@ function HostApp({
   // started a sign-in ourselves) and reopen the connect screen.
   useEffect(() => {
     if (!__MQ_CONNECTED__ || !isSignInReturn()) return;
-    void completeSignIn().then(async (outcome) => {
+    void completeSignIn(storage).then(async (outcome) => {
       if (outcome) await openConnect(outcome);
     });
   }, []);

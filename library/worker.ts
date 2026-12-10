@@ -321,7 +321,8 @@ const SREF = /^[0-9a-f]{64}$/;
  * `SESSION.check(srefs)`: is each bound session still alive? Runs the same resolution as a cookie
  * request (including the lease-guarded refresh), so an Auth-side revoke reaches a WebSocket-only
  * game. Auth unreachable (RETRY_LATER) answers `live`: a row that is unrevoked and unexpired keeps
- * bound devices working through an outage (owner decision O2).
+ * bound devices working through an outage (owner decision O2), EXCEPT after a post-restore
+ * mandatory refresh (`BFF_FORCE_REFRESH_BEFORE`), which fails closed. Never extends the idle timeout.
  */
 export async function checkSessions(
   env: Env,
@@ -338,9 +339,11 @@ export async function checkSessions(
       out[sref] = { state: "ended" };
       continue;
     }
-    const r = await resolveById(deps, sref);
+    const r = await resolveById(deps, sref, { touch: false });
     if (r.ok) out[sref] = { state: "live", sub: r.sub };
-    else if (r.code === "RETRY_LATER") {
+    else if (r.code === "RETRY_LATER" && r.forced) {
+      out[sref] = { state: "ended" }; // a mandatory post-restore refresh failed: fail closed
+    } else if (r.code === "RETRY_LATER") {
       const row = await deps.store.get(sref);
       out[sref] = row ? { state: "live", sub: row.sub } : { state: "ended" };
     } else {

@@ -290,6 +290,21 @@ describe("cookie WebSocket upgrade", () => {
   });
 });
 
+describe("library down at upgrade", () => {
+  test("the socket still reaches the Room with no principal (a viewer connects; a privileged device is closed there with 4401)", async () => {
+    const t = bff({
+      SESSION: { resolve: () => Promise.reject(new Error("down")), check: async () => ({}) },
+    });
+    const response = await app.request(
+      "/api/rooms/abc/ws",
+      upgrade({ ...COOKIE, origin: ORIGIN }),
+      t.env(),
+    );
+    expect(response.status).toBe(201);
+    expect(t.seen[0]?.headers.get("x-room-sub")).toBeNull();
+  });
+});
+
 describe("preview gate on HTTP", () => {
   test("rooms map `preview` to 403 PREVIEW_ONLY and an unreachable library to 503", async () => {
     const denied = bff({

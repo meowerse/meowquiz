@@ -278,6 +278,33 @@ describe("commands re-prove the session (uncached)", () => {
   });
 });
 
+describe("junk frames never cost a library check", () => {
+  test("malformed, oversize and unknown-shape command frames are answered by the core, `check` is not called", async () => {
+    const r = rig();
+    const owner = await r.create();
+    const ws = await r.connect(owner.token, principal("owner", "S1"));
+    r.session.calls.length = 0;
+    await r.room.webSocketMessage(ws, "{not json");
+    await r.send(ws, { t: "cmd", id: "x" }); // no rev/epoch/command
+    await r.send(ws, { ...select(0), c: { type: "no_such_command" } });
+    await r.send(ws, { t: "admin", id: "y", a: "x".repeat(5000) }); // over the frame limit
+    expect(r.session.calls).toEqual([]);
+    expect(r.revision()).toBe(0);
+  });
+
+  test("a privileged socket has a frame budget: a flood ends with policy 1008, a well-formed command still checks", async () => {
+    const r = rig();
+    const owner = await r.create();
+    const ws = await r.connect(owner.token, principal("owner", "S1"));
+    r.session.calls.length = 0;
+    await r.send(ws, select(0));
+    expect(r.session.calls.length).toBe(1);
+    for (let i = 0; i < 400 && ws.closed === null; i++) await r.room.webSocketMessage(ws, "junk");
+    expect(ws.closed).toBe(CLOSE.policy);
+    expect(r.session.calls.length).toBe(1); // the flood cost no check
+  });
+});
+
 describe("fan-out: private frames go only to live sessions", () => {
   test("an ended device is skipped and closed within 60 s on a fake clock", async () => {
     const r = rig();

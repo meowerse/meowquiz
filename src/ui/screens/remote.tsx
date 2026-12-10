@@ -7,7 +7,7 @@ import { autoReturnArg } from "../../core/verdict-timer";
 import { t } from "../../i18n";
 import { loadWorkspace } from "../../services/persistence";
 import { isTauri } from "../../services/shell";
-import { currentAuth, loadSession, login } from "../../sync/connected/session";
+import { currentAuth, loadSession, login, onSignOut } from "../../sync/connected/session";
 import { hostAvailable, wsUrl } from "../../sync/connected/config";
 import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
 import { readStored, remoteError, writeStored, type Stored } from "../../sync/connected/stored";
@@ -151,20 +151,22 @@ function RemoteRoom({
   const [auth, setAuth] = useState(currentAuth);
   useEffect(() => {
     let live = true;
-    void loadSession().then((found) => live && setAuth(found));
+    void loadSession(storage).then((found) => live && setAuth(found));
     return () => {
       live = false;
     };
-  }, []);
+  }, [storage]);
 
   useEffect(() => {
     session.start();
+    const offSignOut = onSignOut(() => session.stop());
     const nudge = (): void => session.nudge();
     globalThis.addEventListener("online", nudge);
     document.addEventListener("visibilitychange", nudge);
     return () => {
       globalThis.removeEventListener("online", nudge);
       document.removeEventListener("visibilitychange", nudge);
+      offSignOut();
       session.stop();
     };
   }, [session]);

@@ -427,7 +427,9 @@ app.get("/api/rooms/:id/ws", async (c) => {
   try {
     principal = await c.var.auth.principal(c.req.raw, { upgrade: true });
   } catch (error) {
-    if (!(error instanceof PreviewOnlyError)) throw error;
+    // Library down: a viewer (no account) must still connect; a privileged device then has no
+    // principal, so the Room closes it with 4401 (fail closed).
+    if (!(error instanceof PreviewOnlyError || error instanceof AuthUnavailableError)) throw error;
   }
   return stub.fetch(forwardUpgrade(c.req.raw, principal));
 });

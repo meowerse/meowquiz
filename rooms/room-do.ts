@@ -1,5 +1,5 @@
 import type { Env, SessionState } from "./env";
-import { CLOSE, LIMITS, SUBPROTOCOL, TOKEN_PREFIX } from "./protocol";
+import { CLOSE, LIMITS, SUBPROTOCOL, TOKEN_PREFIX, clientFrameSchema } from "./protocol";
 import {
   OutboundError,
   RoomCore,
@@ -8,7 +8,16 @@ import {
   type RegistryOp,
   type Result,
 } from "./room-core";
-import { expireRoom, firstResume, spend, tryClose, trySend, type Budget } from "./sockets";
+import {
+  PRIV_BUDGET,
+  VIEWER_BUDGET,
+  expireRoom,
+  firstResume,
+  spend,
+  tryClose,
+  trySend,
+  type Budget,
+} from "./sockets";
 import { metric } from "./metrics";
 import { TOKEN_PATTERN } from "./util";
 import { FRESH_AUTH_SECONDS, isSynthetic } from "./verifier";
@@ -18,7 +27,7 @@ interface Attachment {
   deviceId: string;
   role: "owner" | "operator" | "co_host" | "viewer";
   lastSeen: number;
-  /** Viewer frame budget (fixed window). */
+  /** Frame budget (fixed window): viewers and privileged sockets each have their own limit. */
   b?: Budget;
   /** This socket already announced itself with its first `resume` (presence pushed once). */
   seen?: true;
@@ -53,6 +62,21 @@ function peek(message: string): { t: string; id: string } | null {
       : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Cheap, I/O-free shape check done BEFORE a frame may cost a library `check`: a frame the core
+ * would refuse anyway (oversize, not JSON, wrong shape) never reaches the library. The core stays
+ * the authority and answers it.
+ */
+function wellFormed(message: string): boolean {
+  if (message.length > LIMITS.frameBytes) return false; // UTF-16 units <= bytes: a cheap upper bound first
+  if (new TextEncoder().encode(message).length > LIMITS.frameBytes) return false;
+  try {
+    return clientFrameSchema.safeParse(JSON.parse(message)).success;
+  } catch {
+    return false;
   }
 }
 
@@ -355,6 +379,7 @@ export class Room {
     if (info?.t === "ping") return true;
     const row = this.core.bound(deviceId);
     if (!row) return true; // revoked or unknown: the core closes it
+    if (!wellFormed(message)) return true; // junk: the core refuses it, the library never hears of it
     const bound: Bound = { deviceId, ...row };
     const command = info !== null && COMMAND_FRAMES.has(info.t);
     if (!command && Date.now() - bound.checkedAt <= CHECK_TTL_MS) return true;
@@ -389,17 +414,20 @@ export class Room {
       ws.close(CLOSE.policy, "text frames only");
       return;
     }
-    if (attachment.role !== "viewer" && !(await this.admit(ws, attachment.deviceId, message))) {
+    // A cheap frame budget per socket stops a reconnect-spam loop (viewers) and a junk flood that
+    // would otherwise cost one library `check` per frame (privileged).
+    const { budget, over } = spend(
+      attachment.b,
+      Date.now(),
+      attachment.role === "viewer" ? VIEWER_BUDGET : PRIV_BUDGET,
+    );
+    if (over) {
+      tryClose(ws, CLOSE.policy, "rate");
       return;
     }
-    if (attachment.role === "viewer") {
-      // Viewers send only `resume`: a cheap frame budget stops a reconnect-spam loop.
-      const { budget, over } = spend(attachment.b, Date.now());
-      if (over) {
-        tryClose(ws, CLOSE.policy, "rate");
-        return;
-      }
-      ws.serializeAttachment({ ...attachment, b: budget });
+    ws.serializeAttachment({ ...attachment, b: budget });
+    if (attachment.role !== "viewer" && !(await this.admit(ws, attachment.deviceId, message))) {
+      return;
     }
     let outcome: Outcome;
     try {
@@ -432,7 +460,8 @@ export class Room {
   webSocketClose(ws: WebSocket, code: number): void {
     // Echo the close so the runtime releases the socket (1005/1006 are not valid to send).
     ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
-    if (ws.deserializeAttachment() !== null) void this.pushPriv();
+    if (ws.deserializeAttachment() !== null)
+      this.pushPriv().catch(() => metric("push_priv_failed"));
   }
 
   /** Fresh privileged state (device presence) to every host socket; per-socket guarded. */
@@ -486,6 +515,7 @@ export class Room {
     for (const s of sends) {
       const sref = this.core.bound(s.deviceId)?.sref;
       if (sref !== undefined && dead.has(sref)) continue;
+      if (!this.core.isActive(s.deviceId)) continue; // revoked while this awaited
       trySend(s.ws, s.frame);
     }
   }
