@@ -42,6 +42,27 @@ test("two stored rooms live side by side; the picker switches between them", asy
   await ctx.close();
 });
 
+test("a slow session answer does not hide the account's own rooms: /remote waits, then opens the game", async ({
+  browser,
+}) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: "ru-RU" });
+  await signedInAs(ctx, `u${crypto.randomUUID()}`);
+  const page = await ctx.newPage();
+  await createRoom(page);
+  // The session resolves only after the page has rendered once (the late-session ordering).
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  await page.route("**/api/auth/session", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto("/remote");
+  await expect(page.getByTestId("remote-page")).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("remote-setup")).toHaveCount(0); // not the "no game" screen
+  release();
+  await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
+  await ctx.close();
+});
+
 test("the old single meowquiz:room key is read once and moved, and its room opens", async ({
   browser,
 }) => {

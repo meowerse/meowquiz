@@ -605,6 +605,7 @@ export const en: Record<MsgKey, string> = {
     "Your own phone with the same account: open MeowQuiz, sign in and pick the game. No code needed.",
   "rm.empty.title": "No game on this device",
   "rm.pickRoom": "Game",
+  "rm.loading": "Loading…",
   "rm.empty.body":
     "Start a game online, or open yours: sign in with the same account and it will be in the list.",
   "rm.empty.go": "Start or open a game",

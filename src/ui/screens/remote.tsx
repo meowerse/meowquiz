@@ -93,8 +93,29 @@ export default function RemotePage({
     () => new URLSearchParams(location.search).get("room") ?? undefined,
   );
   const [, rerender] = useState(0);
+  // Who is signed in is asked of the server: until it answers, decide NOTHING about the stored
+  // rooms (a filter on an unknown account would hide the user's own and never recover).
+  const { storage } = useServices();
+  const [identity, setIdentity] = useState<{ known: boolean; sub?: string }>(() => {
+    const now = currentAuth();
+    return now ? { known: true, sub: now.sub } : { known: false };
+  });
+  useEffect(() => {
+    if (identity.known) return;
+    let live = true;
+    const settle = (found: { sub: string } | null): void => {
+      // Test build only (folded away otherwise): there is no cookie, the harness names the account.
+      const synthetic = __MQ_SYNTHETIC__ ? localStorage.getItem("mq:synthetic-sub") : null;
+      const sub = found?.sub ?? synthetic ?? undefined;
+      if (live) setIdentity(sub === undefined ? { known: true } : { known: true, sub });
+    };
+    loadSession(storage).then(settle, () => settle(null));
+    return () => {
+      live = false;
+    };
+  }, [storage, identity.known]);
   // Only this account's records (and sub-less legacy ones) are offered; signed out, only the legacy ones.
-  const sub = currentAuth()?.sub;
+  const sub = identity.sub;
   const stored = readStored(roomId, sub);
   const rooms = listStored(sub);
   if (isTauri() || !hostAvailable()) {
@@ -104,6 +125,13 @@ export default function RemotePage({
         <Button variant="ghost" icon="back" onClick={onMenu}>
           {t("team.back")}
         </Button>
+      </main>
+    );
+  }
+  if (!identity.known) {
+    return (
+      <main className="app app-narrow remote-empty" data-testid="remote-page" aria-busy="true">
+        <Notice inline message={t("rm.loading")} />
       </main>
     );
   }
