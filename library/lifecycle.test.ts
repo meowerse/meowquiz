@@ -3,12 +3,12 @@ import { accountPrefix, MemoryBlob } from "./blob";
 import { randomB64, sha256Text } from "./bff/crypto";
 import { SessionStore } from "./bff/session-store";
 import type { Env } from "./env";
-import { SETTLE_MS, runLifecycleJobs } from "./lifecycle/jobs";
+import { Budget, SETTLE_MS, runLifecycleJobs, runPurge } from "./lifecycle/jobs";
 import type { RoomsLifecycle } from "./lifecycle-rooms";
 import { CLIENT_ID, ISSUER, fakeAuth } from "./test-auth";
 import { newTestDb } from "./test-d1";
 import { body, doc, gen, uidOf } from "./test-harness";
-import { buildLibrary, createApp, jobDeps } from "./worker";
+import { buildLibrary, createApp, jobDeps, runCron } from "./worker";
 
 const APP = "https://app.test";
 const LC = "https://lc.test";
@@ -46,7 +46,11 @@ async function setup(envOver: Partial<Env> = {}) {
   const blob = new MemoryBlob();
   const clock = { now: Date.now() };
   const auth = await fakeAuth(clock);
-  const faults = { authDown: false, r2Delete: false };
+  const faults = {
+    authDown: false,
+    r2Delete: false,
+    onList: null as (() => void) | null,
+  };
   const rooms = {
     calls: [] as Removed[],
     mode: "ok" as "ok" | "down" | "failed",
@@ -68,9 +72,12 @@ async function setup(envOver: Partial<Env> = {}) {
         const b = await blob.get(k);
         return b ? { arrayBuffer: async () => b.buffer as ArrayBuffer } : null;
       },
-      list: async ({ prefix, limit }) => ({
-        objects: (await blob.list(prefix, limit)).map((key) => ({ key })),
-      }),
+      list: async ({ prefix, limit }) => (
+        faults.onList?.(),
+        {
+          objects: (await blob.list(prefix, limit)).map((key) => ({ key })),
+        }
+      ),
       delete: async (keys) => {
         if (faults.r2Delete) throw new Error("r2 down");
         await blob.delete(keys);
@@ -179,6 +186,14 @@ async function setup(envOver: Partial<Env> = {}) {
   };
   const count = (table: string, sub: string): number =>
     (db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE sub = ?`).get(sub) as { n: number }).n;
+  const live = (sub: string): number =>
+    (
+      db
+        .query("SELECT COUNT(*) AS n FROM sessions WHERE sub = ? AND revoked_at IS NULL")
+        .get(sub) as {
+        n: number;
+      }
+    ).n;
   const objects = async (sub: string): Promise<number> => {
     const prefix = await accountPrefix(sub);
     return [...blob.objects.keys()].filter((k) => k.startsWith(prefix)).length;
@@ -204,6 +219,7 @@ async function setup(envOver: Partial<Env> = {}) {
     login,
     seed,
     count,
+    live,
     objects,
     job,
     cron,
@@ -423,7 +439,11 @@ describe("back-channel logout (revocation)", () => {
     expect(r.status).toBe(200);
     expect(await r.text()).toBe("");
     await s.settle();
-    expect(s.count("sessions", A)).toBe(1);
+    expect(s.live(A)).toBe(1);
+    expect(s.count("sessions", A)).toBe(3); // tombstoned, not deleted (R10 as amended)
+    expect(
+      s.db.query("SELECT COUNT(*) AS n FROM sessions WHERE sub = ? AND refresh_enc = ''").get(A),
+    ).toEqual({ n: 2 });
     expect((await s.usage(old)).status).toBe(401);
     expect((await s.usage(edge)).status).toBe(401);
     expect((await s.usage(newer)).status).toBe(200);
@@ -448,7 +468,7 @@ describe("back-channel logout (revocation)", () => {
     const later = await s.login(A, s.clock.now + 5 * 60_000); // created after the cutoff
     expect((await s.postLogout(token)).status).toBe(200); // replay inside the token's lifetime
     await s.settle();
-    expect(s.count("sessions", A)).toBe(1);
+    expect(s.live(A)).toBe(1);
     expect((await s.usage(later)).status).toBe(200);
     expect(s.rooms.calls).toHaveLength(1);
     expect(
@@ -492,7 +512,7 @@ describe("back-channel logout (revocation)", () => {
     s.rooms.mode = "down";
     expect((await s.postLogout(await s.t.logout(A))).status).toBe(200); // the session deletion is not waiting for rooms
     await s.settle();
-    expect(s.count("sessions", A)).toBe(0);
+    expect(s.live(A)).toBe(0);
     const open = () =>
       s.db
         .query("SELECT revoked_before, attempts, done_at FROM lifecycle_revokes WHERE sub = ?")
@@ -570,6 +590,110 @@ describe("account purge (erasure)", () => {
     await s.settle();
     expect(s.count("sessions", A)).toBe(1);
     expect((await s.usage(cookie)).status).toBe(410);
+  });
+
+  test("a logout BEFORE the purge: 401 SESSION_ENDED while only revoked, 410 ACCOUNT_GONE after the purge (R9 + amended R10)", async () => {
+    const s = await setup();
+    const cookie = await s.login(A, s.clock.now - HOUR);
+    await s.postLogout(await s.t.logout(A));
+    await s.settle();
+    const ended = await s.usage(cookie);
+    expect(ended.status).toBe(401);
+    expect(await ended.json()).toEqual({ code: "SESSION_ENDED" });
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect((await s.usage(cookie)).status).toBe(410);
+  });
+
+  test("M1: an accounts row recreated by a late /changes after the D1 sweep is removed by the settle sweep", async () => {
+    const s = await setup();
+    await s.seed(A);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("settle");
+    s.db.exec(`INSERT INTO accounts (sub, gen, created_at) VALUES ('${A}', 'late', 1)`); // ensureAccount past the gate
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.count("accounts", A)).toBe(0);
+    expect(s.job(A)?.phase).toBe("done");
+  });
+
+  test("M2: a runner holding stale progress cannot overwrite a purge reopened meanwhile (compare-and-set)", async () => {
+    const s = await setup();
+    await s.seed(A);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    s.clock.now += SETTLE_MS;
+    // the settle sweep lists R2; at that moment a restore-replayed purge reopens the job
+    s.faults.onList = () => {
+      s.faults.onList = null;
+      s.db.exec(`UPDATE lifecycle_jobs SET phase = 'r2', cursor = NULL WHERE sub = '${A}'`);
+    };
+    await s.cron();
+    expect(s.job(A)).toEqual({ phase: "r2", cursor: null }); // not overwritten with "done"
+    s.rooms.calls.length = 0;
+    await s.cron(); // and the reopened job then runs from the start
+    expect(s.rooms.calls).toEqual([{ sub: A, kind: "erase" }]);
+  });
+
+  test("M3: one budget is shared by every job of a run, and a failing bookkeeping write never throws", async () => {
+    const s = await setup();
+    s.rooms.mode = "down";
+    for (const sub of ["acct_stuck001", "acct_stuck002", "acct_stuck003"]) {
+      await s.login(sub, s.clock.now - HOUR);
+      await s.postEvent(await s.t.purge(sub));
+    }
+    await s.settle();
+    s.rooms.calls.length = 0;
+    // 1 select of the open list + (1 select + 2 rooms) of the first job = 4: nothing is left for the others
+    await runLifecycleJobs(
+      jobDeps(s.env, () => s.clock.now),
+      new Budget(4),
+    );
+    expect(s.rooms.calls).toHaveLength(1);
+    const deps = jobDeps(s.env, () => s.clock.now);
+    const flaky = {
+      ...deps,
+      db: {
+        ...deps.db,
+        prepare: (sql: string) => {
+          if (sql.includes("SET updated_at")) throw new Error("d1 down");
+          return deps.db.prepare(sql);
+        },
+      },
+    };
+    expect(await runPurge(flaky, "acct_stuck001")).toBe(false);
+  });
+
+  test("M4: lifecycle jobs run even when GC / the tombstone prune throws", async () => {
+    const s = await setup();
+    await s.seed(A);
+    s.faults.r2Delete = true;
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("r2");
+    s.faults.r2Delete = false;
+    const real = s.env.DB;
+    const broken: Env = {
+      ...s.env,
+      DB: {
+        ...real,
+        prepare: (sql: string) => {
+          if (sql.includes("tomb_floor_seq")) throw new Error("prune down");
+          return real.prepare(sql);
+        },
+      },
+    };
+    await expect(runCron(broken, { waitUntil: () => undefined })).rejects.toThrow("prune down");
+    expect(await s.objects(A)).toBe(0);
+    expect(s.job(A)?.phase).toBe("settle");
+  });
+
+  test("M6: an unparsable APP_ORIGIN is unconfigured (404 on the receiver), never a 500", async () => {
+    const s = await setup();
+    const env = { ...s.env, APP_ORIGIN: "not a url" };
+    expect((await s.postLogout(await s.t.logout(A), {}, env)).status).toBe(404);
+    expect((await s.app.request(`${APP}/nope`, {}, env)).status).toBe(404);
   });
 
   test("stuck accounts never starve the cron: three accounts whose rooms always fail do not block a healthy job's settle sweep", async () => {

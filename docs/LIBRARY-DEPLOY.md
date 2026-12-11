@@ -92,8 +92,15 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
    (`SELECT phase, cursor FROM lifecycle_jobs WHERE kind='purge' AND phase <> 'done'`: `cursor` NULL = rooms not
    confirmed) and the cron logs `lifecycle_job_failed purge rooms` (counts only, never a sub) every hour until the
    binding exists. A revoke behaves the same (`SELECT sub, attempts FROM lifecycle_revokes WHERE done_at IS NULL`).
-5. Retention: the inbox and finished revokes 8 d, finished purge jobs 30 d. `erased_subjects` is kept forever
-   (the contract's 90 d would let a deleted account sign in to the library again).
+5. Retention: the inbox and finished revokes 8 d, finished purge jobs 30 d. `erased_subjects` is kept PERMANENTLY
+   (owner decision: tiny rows, same as rooms' permanent erase rows; a prune would let a deleted account sign in to
+   the library again, so the contract's 90 d is amended).
+6. Logout tombstones sessions (`revoked_at` set, `refresh_enc` emptied; amended R10): 401 SESSION_ENDED until a
+   purge arrives, 410 ACCOUNT_GONE after it, in either order. The 20-session cap counts live rows only.
+7. Host rule (local dev): when `APP_ORIGIN` parses, `/oidc/*` answers only on a host OTHER than the app's and every
+   other path only on the app's host; an unparsable or missing `APP_ORIGIN` means no receiver and no host rule (never
+   a 500). `wrangler dev` on `localhost:8787` with the production `APP_ORIGIN` therefore answers 404 for `/api/*`:
+   pass `--var APP_ORIGIN:http://localhost:8787` locally.
 
 ## 3. Smoke checklist (non-destructive, production test accounts only)
 

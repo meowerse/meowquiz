@@ -15,7 +15,7 @@ import {
 import { SessionStore } from "./bff/session-store";
 import { Library, type Failure, type Outcome } from "./core";
 import type { Env } from "./env";
-import { runLifecycleJobs, runPurge, runRevoke, type JobDeps } from "./lifecycle/jobs";
+import { Budget, runLifecycleJobs, runPurge, runRevoke, type JobDeps } from "./lifecycle/jobs";
 import { handleEvent, handleLogout, type ReceiverDeps } from "./lifecycle/receiver";
 import { STATUS, Uid } from "./protocol";
 import { LibraryStore } from "./store-d1";
@@ -144,7 +144,13 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
   // so neither host exposes the other's surface. No APP_ORIGIN = unconfigured = no receiver.
   app.use("*", async (c, next) => {
     const url = new URL(c.req.url);
-    const appHost = c.env.APP_ORIGIN ? new URL(c.env.APP_ORIGIN).host : null;
+    // An unparsable APP_ORIGIN is "unconfigured" (no receiver, no host rule), never a 500.
+    let appHost: string | null = null;
+    try {
+      appHost = c.env.APP_ORIGIN ? new URL(c.env.APP_ORIGIN).host : null;
+    } catch {
+      appHost = null;
+    }
     const receiver = LIFECYCLE_PATHS.has(url.pathname);
     if (
       receiver ? appHost === null || url.host === appHost : appHost !== null && url.host !== appHost
@@ -452,23 +458,28 @@ export async function readRoomMedia(
   };
 }
 
-/** Hourly cron: media GC, tombstone prune (maintains `tomb_floor_seq`), lifecycle jobs, expired sessions, revocation retries. */
+/**
+ * Hourly cron: lifecycle jobs FIRST and in their own try (an erasure must never wait behind, or fail
+ * with, GC), then media GC, tombstone prune (maintains `tomb_floor_seq`), expired sessions, revocation
+ * retries. Free plan: 50 subrequests per invocation. Lifecycle shares ONE 15-operation budget across
+ * all its jobs and GC takes 10 media; the rest is a handful of single statements plus up to 10 revocation
+ * retries, so the worst case stays near the limit, and every part resumes on the next run.
+ */
 export async function runCron(env: Env, ctx: Ctx): Promise<void> {
+  try {
+    await runLifecycleJobs(jobDeps(env), new Budget(15));
+  } catch {
+    // oxlint-disable-next-line no-console -- visible in logs; class only
+    console.error("lifecycle_jobs_failed");
+  }
   const store = new LibraryStore(env.DB);
   const lib = buildLibrary(env);
-  await lib.gc(20);
+  await lib.gc(10);
   await store.pruneTombstones(Date.now());
   const deps = await buildBff(env, ctx);
   if (deps) {
     await deps.store.deleteExpired(Date.now());
     await retryRevocations(deps);
-  }
-  // Last, so a lifecycle failure never starves the duties above; the next run resumes the jobs.
-  try {
-    await runLifecycleJobs(jobDeps(env));
-  } catch {
-    // oxlint-disable-next-line no-console -- visible in logs; class only
-    console.error("lifecycle_jobs_failed");
   }
 }
 

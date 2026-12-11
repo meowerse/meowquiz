@@ -7,7 +7,7 @@ import { LifecycleTokenError, verifyLogoutToken, verifySecurityEvent } from "./t
  * Auth lifecycle receivers (WP3 spec 8.2, cloud-library contracts R7/R10/2.10), served only on the
  * dedicated lifecycle host while `LIBRARY_LIFECYCLE_RECEIVER=1` (worker.ts gates both).
  *
- * - `POST /oidc/backchannel-logout`: form `logout_token`. Deletes the account's sessions created at
+ * - `POST /oidc/backchannel-logout`: form `logout_token`. Tombstones the account's sessions created at
  *   or before `(toe + 60) s` (a newer login survives) and opens a durable rooms revoke.
  * - `POST /oidc/security-events`: `application/secevent+jwt`. `account-purged`: `erased_subjects` +
  *   tombstoned sessions + a durable purge job; endpoint verification echoes `state`.
@@ -120,12 +120,14 @@ export async function handleLogout(request: Request, d: ReceiverDeps): Promise<R
       cut,
       now,
     ),
-    // Never the tombstones of an erased account: they are what answers 410 ACCOUNT_GONE (R9) instead of 401.
+    // Tombstone, never delete (R10 as amended): the next request answers 401 SESSION_ENDED, and 410 once a
+    // purge arrives (before or after this event). A newer login (created after the cutoff) survives.
     stmt(
       d,
-      "DELETE FROM sessions WHERE sub = ?1 AND created_at <= ?2 AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?1)",
+      "UPDATE sessions SET revoked_at = ?3, refresh_enc = '' WHERE sub = ?1 AND created_at <= ?2 AND revoked_at IS NULL",
       event.sub,
       cut,
+      now,
     ),
     stmt(
       d,
