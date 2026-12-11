@@ -427,6 +427,48 @@ describe("create contract", () => {
     expect((await call("d".repeat(22))).status).toBe(409);
   });
 
+  test("N1: the create route stores the session's createdAt; a create that raced a revoke job is swept and answers 404, a newer session's is kept", async () => {
+    for (const [sessionCreatedAt, status] of [
+      [1, 404], // session created before revokedBefore (500_000): swept although registered at 1_000_000
+      [900_000, 201],
+    ] as const) {
+      let core: RegistryCore | undefined;
+      const urls: string[] = [];
+      let fired = false;
+      const t = bff({
+        ROOM: {
+          idFromName: () => "room",
+          idFromString: (id) => id,
+          newUniqueId: () => ({ toString: () => "room-n1" }),
+          get: () => ({
+            fetch: async (input) => {
+              urls.push(String(input));
+              // the revoke job appears AFTER this create passed the identity gate
+              if (!fired) core?.lifecycleEnqueue("acct_a", "revoke", 500_000);
+              fired = true;
+              return Response.json({ deviceId: "d", token: "t", roomId: "r" }, { status: 201 });
+            },
+          }),
+        },
+        SESSION: {
+          resolve: async () => ({
+            ok: true as const,
+            sub: "acct_a",
+            authTime: 1_800_000_000,
+            createdAt: sessionCreatedAt,
+            sref: "sref_real",
+          }),
+          check: async () => ({}),
+          ...NO_MEDIA,
+        },
+      });
+      core = t.core;
+      const r = await create(t, KEY);
+      expect(r.status).toBe(status);
+      expect(urls.some((u) => u.endsWith("/erase"))).toBe(status === 404);
+    }
+  });
+
   test("ROOMS_PAUSED=1 stops creation only", async () => {
     const t = bff({ ROOMS_PAUSED: "1" });
     const r = await create(t, KEY);
