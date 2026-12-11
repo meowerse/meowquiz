@@ -167,6 +167,23 @@ export interface RestoreResult {
 }
 
 /**
+ * A restored save replaces the one a `transferred` promotion record (sync/connected/promotion.ts,
+ * same file name) pointed at; left behind, the record would hide the restored game forever. A
+ * `pending` record is kept: it holds the create key, and the promotion run drops it itself when the
+ * save hash no longer matches.
+ */
+async function dropTransferredRecord(storage: StorageAdapter): Promise<void> {
+  try {
+    const record = JSON.parse((await storage.readText("promotion.json")) ?? "null") as {
+      state?: string;
+    } | null;
+    if (record?.state === "transferred") await storage.remove("promotion.json");
+  } catch {
+    // unreadable record: the host treats it as none
+  }
+}
+
+/**
  * Validates the whole archive before writing anything, then restores it as a
  * merge: existing quizzes with the same id are replaced, everything else stays.
  * Nothing is deleted, so a partial backup can never wipe the current library.
@@ -241,6 +258,7 @@ export async function restoreBackup(
     await storage.writeBytesAtomic(name, bytes);
     if (name.startsWith(`${DATA_LAYOUT.quizzes}/`) && name.endsWith(".json")) quizzes += 1;
   }
+  if (manifest.files.includes(DATA_LAYOUT.session)) await dropTransferredRecord(storage);
   clearMediaCache(storage);
   return {
     files: manifest.files.length,

@@ -281,7 +281,10 @@ test("a refused promotion keeps the original save: no banner, resume still offer
   const { ctx, page } = await phoneIn(browser, DESKTOP, `limit${Date.now()}`);
   for (let n = 0; n < 2; n += 1) {
     await createRoom(page);
-    await page.evaluate(() => localStorage.removeItem("meowquiz:room")); // this browser is free again
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("meowquiz:room")) localStorage.removeItem(key);
+    }); // this browser is free again
   }
   await page.goto("/");
   await startGame(page, { teams: ["Альфа", "Бета"], tile: "tile-0-0" });

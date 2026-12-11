@@ -5,6 +5,8 @@ import {
   activateSpace,
   finishSignOut,
   readDevice,
+  setPendingLogout,
+  settlePendingLogout,
 } from "../../services/library-spaces";
 import { fetchSession, postLogout } from "../../services/library-api";
 import { accountRoot, scoped } from "../../services/scoped-storage";
@@ -52,8 +54,9 @@ const engineFake = () => {
 describe("BFF session client", () => {
   test("login redirects to the library with a relative return path; fresh adds fresh=1", async () => {
     const { login } = await mod();
-    login("/remote");
-    login("/remote", true);
+    const root = new MemoryStorage();
+    await login(root, "/remote");
+    await login(root, "/remote", true);
     expect(assigned).toEqual([
       "/api/auth/login?return=%2Fremote",
       "/api/auth/login?return=%2Fremote&fresh=1",
@@ -145,6 +148,35 @@ describe("BFF session client", () => {
       expect(boot.dev.pendingLogout).toBeUndefined();
     });
 
+    test("the pending marker and the lock are durable BEFORE the logout request leaves; only a confirmed logout clears it", async () => {
+      const root = new MemoryStorage();
+      await activateSpace(root, "k1");
+      const seen: unknown[] = [];
+      respond = async () => {
+        seen.push(await readDevice(root));
+        return new Response(null, { status: 503 });
+      };
+      await finishSignOut(root, engineFake(), "k1", "lock");
+      expect(seen).toEqual([{ active: null, locked: ["k1"], pendingLogout: true }]);
+      expect((await readDevice(root)).pendingLogout).toBe(true); // 503 is not confirmation
+      respond = async () => new Response("{}", { status: 401 }); // no session left: goal reached
+      expect(await settlePendingLogout(root)).toBe(true);
+      expect((await readDevice(root)).pendingLogout).toBeUndefined();
+    });
+
+    test("sign-in is refused while a logout cannot be confirmed, and an in-flight session answer loses to a later marker", async () => {
+      const root = new MemoryStorage();
+      await setPendingLogout(root, true);
+      respond = () => Promise.reject(new Error("offline"));
+      expect(await settlePendingLogout(root)).toBe(false);
+      await setPendingLogout(root, false);
+      const boot = await bootSession(root, postLogout, async () => {
+        await setPendingLogout(root, true); // a sign-out lands while the session request is in flight
+        return { state: "in" };
+      });
+      expect(boot.session).toEqual({ state: "out" });
+    });
+
     test("viewing the device space (nothing active): the engine is still stopped and the account is still locked", async () => {
       const root = new MemoryStorage();
       const engine = engineFake();
@@ -172,13 +204,13 @@ describe("BFF session client", () => {
   test("the sign-in intent survives the redirect once; a denied or failed return is `failed`", async () => {
     const { beginSignIn, isSignInReturn, completeSignIn } = await mod();
     expect(isSignInReturn()).toBe(false);
-    beginSignIn({ after: "recover", roomId: "r1" }, true);
+    await beginSignIn(new MemoryStorage(), { after: "recover", roomId: "r1" }, true);
     expect(isSignInReturn()).toBe(true);
     expect(assigned[0]).toContain("fresh=1");
     search = "?preview=denied";
     expect(await completeSignIn(new MemoryStorage())).toBe("denied");
     expect(isSignInReturn()).toBe(false); // consumed: a reload never replays it
-    beginSignIn({ after: "connect" });
+    await beginSignIn(new MemoryStorage(), { after: "connect" });
     search = "";
     respond = async () => Response.json({ sub: "acct_a" });
     expect(await completeSignIn(new MemoryStorage())).toEqual({ after: "connect" });

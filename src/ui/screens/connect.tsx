@@ -80,7 +80,7 @@ export function OnlinePanel({
       : null,
   );
   const [owned, setOwned] = useState<string[]>([]);
-  const stored = readStored();
+  const stored = readStored(undefined, auth?.sub);
 
   // The identity is the BFF cookie session: ask the server who is signed in (once).
   useEffect(() => {
@@ -112,7 +112,7 @@ export function OnlinePanel({
   };
 
   const adopt = (creds: DeviceCreds): void => {
-    writeStored({ ...creds, createdAt: Date.now() });
+    writeStored({ ...creds, createdAt: Date.now(), ...(auth ? { sub: auth.sub } : {}) });
     onOnline();
   };
 
@@ -136,7 +136,9 @@ export function OnlinePanel({
       if (next.after === "recover" && next.roomId) setRecoverRoom(next.roomId);
       return;
     }
-    beginSignIn(next, fresh);
+    void beginSignIn(storage, next, fresh).then(
+      (ok) => !ok && setError(t("library.signOutPending")),
+    );
   };
 
   const promote = (running: GameSession): Promise<void> =>
@@ -148,7 +150,7 @@ export function OnlinePanel({
         const deps: PromotionDeps = {
           storage,
           create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
-          saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
+          saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now(), sub: auth.sub }),
           closeRoom: closeRoomWithToken,
           uploadMissing: (missing, source) =>
             uploadMissingMedia(createHttpApi(), storage, source, missing),
