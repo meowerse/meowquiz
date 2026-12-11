@@ -98,6 +98,23 @@ export const MAX_KNOWN_SCHEMA = 3;
 export const NEW_CONTENT_DISTRIBUTION: boolean = false;
 
 /**
+ * Server twin of NEW_CONTENT_DISTRIBUTION, shared by the public library (`PUBLIC_NEW_CONTENT`) and the rooms
+ * Worker (room creation). The Workers are compiled separately from the web build: flip this together with
+ * NEW_CONTENT_DISTRIBUTION, by hand, in the same release.
+ */
+export const SERVER_NEW_CONTENT: boolean = false;
+
+/**
+ * Writer capability declaration: only what this client can actually EDIT (schema >= 3 and unsupported questions
+ * are read-only here and never pushed, so they are never declared; schema_downgrade is unconditional).
+ * This client edits and preserves these kinds of content, so the library Worker
+ * lets its writes replace a head that uses them. Sent as CAPABILITY_HEADER on every library commit; absent or
+ * short on one (an older client) means the Worker refuses a write that would drop that capability.
+ */
+export const WRITER_CAPABILITIES: readonly string[] = ["options-variable"];
+export const CAPABILITY_HEADER = "x-mq-capabilities";
+
+/**
  * Capabilities this client understands. A schema >= 3 document may declare `requires: string[]`;
  * any entry not listed here makes the quiz read-only ("made with a newer version").
  */

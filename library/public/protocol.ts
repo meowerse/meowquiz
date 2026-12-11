@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SERVER_NEW_CONTENT } from "../../src/contracts/quiz";
 import { quizWireSchema } from "../../rooms/protocol";
 import { Hash, MediaName, STATUS as LIB_STATUS, Uid, type ErrorCode } from "../protocol";
 
@@ -103,7 +104,7 @@ export const PUB_STATUS: Record<PubCode, number> = {
  * choice question without exactly 4 options). The Worker is compiled separately from the web build, so the two
  * flags are flipped together in the release that follows the compatibility-guard deploy.
  */
-export const PUBLIC_NEW_CONTENT: boolean = false;
+export const PUBLIC_NEW_CONTENT: boolean = SERVER_NEW_CONTENT;
 
 export const PUB_LIMITS = {
   publishesPerDay: 20,

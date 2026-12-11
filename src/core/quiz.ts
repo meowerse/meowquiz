@@ -4,6 +4,7 @@ import {
   MAX_KNOWN_SCHEMA,
   NEW_CONTENT_DISTRIBUTION,
   QUIZ_LIMITS,
+  WRITER_CAPABILITIES,
   type ChoiceQuestion,
   type PlayableQuestion,
   type Question,
@@ -345,6 +346,38 @@ export function usesNewContent(quiz: {
         (q) => q.type === "unsupported" || (q.type === "choice" && q.options?.length !== 4),
       ),
     )
+  );
+}
+
+/**
+ * Capabilities a document REQUIRES, derived from its CONTENT (not only its declared schema): a writer that
+ * lacks one cannot represent the doc and must not overwrite it. Structural, so the server runs it on a stored
+ * wire doc. Schema >= 3 `requires` entries count as capabilities too (the writer's own declaration).
+ */
+export function requiredCapabilities(doc: unknown): Set<string> {
+  const quiz = parseQuiz(doc, "q");
+  const caps = new Set<string>();
+  if (quiz.schema > 2) {
+    caps.add("schema-3");
+    const declared = quiz.extra?.["requires"];
+    if (Array.isArray(declared)) for (const entry of declared) caps.add(String(entry));
+  }
+  for (const theme of quiz.themes)
+    for (const q of theme.questions) {
+      if (q.type === "unsupported") caps.add("question-unsupported");
+      else if (q.type === "choice" && q.options.length !== 4) caps.add("options-variable");
+    }
+  return caps;
+}
+
+/** Strict parse of CAPABILITY_HEADER: bounded length, known tokens only, everything else ignored. Used for the downgrade check alone. */
+export function parseCapabilityHeader(value: string | null | undefined): Set<string> {
+  if (!value || value.length > 256) return new Set();
+  return new Set(
+    value
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => WRITER_CAPABILITIES.includes(token)),
   );
 }
 

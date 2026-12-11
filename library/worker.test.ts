@@ -80,6 +80,25 @@ async function setup() {
   return { db, env, app, call, login };
 }
 
+const quiz = (n: number) => ({
+  schema: 2,
+  title: "T",
+  version: "1",
+  themes: [
+    {
+      name: "A",
+      questions: [
+        {
+          type: "choice",
+          text: "q",
+          options: ["a", "b", "c", "d", "e", "f"].slice(0, n),
+          correct: 0,
+        },
+      ],
+    },
+  ],
+});
+
 describe("worker HTTP (C10, C11, C17 W)", () => {
   test("no cookie is 401, every response is private no-store, unknown paths 404", async () => {
     const s = await setup();
@@ -148,6 +167,22 @@ describe("worker HTTP (C10, C11, C17 W)", () => {
     expect(got.headers.get("content-security-policy")).toBe("default-src 'none'");
     expect(got.headers.get("cross-origin-resource-policy")).toBe("same-origin");
     expect(got.headers.get("content-type")).toBe("image/png");
+  });
+
+  test("x-mq-capabilities lets a new client drop a 6-option question; no header or garbage is refused", async () => {
+    const s = await setup();
+    const alice = await s.login("acct_alice");
+    const gen = ((await (await s.call("/changes", alice)).json()) as { gen: string }).gen;
+    const send = async (rev: number, n: number, cap?: string) =>
+      s.call(`/quizzes/${uidOf(2)}?gen=${gen}`, alice, {
+        method: "PUT",
+        body: await body(quiz(n), rev),
+        ...(cap === undefined ? {} : { headers: { "x-mq-capabilities": cap } }),
+      });
+    expect((await send(0, 6)).status).toBe(200);
+    expect((await send(1, 4)).status).toBe(422);
+    expect((await send(1, 4, "garbage," + "x".repeat(500))).status).toBe(422);
+    expect((await send(1, 4, "options-variable")).status).toBe(200);
   });
 
   test("an erased account is 410 ACCOUNT_GONE on every route", async () => {

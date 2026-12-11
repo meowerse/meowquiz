@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import { CAPABILITY_HEADER } from "../src/contracts/quiz";
+import { parseCapabilityHeader } from "../src/core/quiz";
 import { readLimited } from "./body";
 import { r2Blob } from "./blob";
 import { createKeyring, type Keyring } from "./bff/crypto";
@@ -331,7 +333,15 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
     if (!uid || !gen) return bad();
     const bytes = await readLimited(c.req.raw, 512 * 1024);
     if (!bytes) return failure({ ok: false, code: "TOO_LARGE" });
-    return reply(await c.var.lib.put(c.var.sub, uid, gen, new TextDecoder().decode(bytes)));
+    return reply(
+      await c.var.lib.put(
+        c.var.sub,
+        uid,
+        gen,
+        new TextDecoder().decode(bytes),
+        parseCapabilityHeader(c.req.header(CAPABILITY_HEADER)),
+      ),
+    );
   });
 
   app.delete(`${v1}/quizzes/:uid`, async (c) => {

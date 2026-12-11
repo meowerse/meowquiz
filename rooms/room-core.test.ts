@@ -816,6 +816,21 @@ const create = (body: unknown): unknown => {
   return core.createRoom(typeof body === "string" ? body : JSON.stringify(body), "sub");
 };
 
+const held = (quiz: unknown, newContent: boolean) =>
+  new RoomCore(
+    testEnv(new Database(":memory:"), { now: 1 }, new FakePresence(), newContent),
+  ).createRoom(JSON.stringify({ quiz, teams: ["a", "b"] }), "sub");
+
+describe("distribution hold (server side)", () => {
+  test("while held a 6-option / 2-option quiz is QUIZ_INVALID, 4 options still create; released it is accepted", () => {
+    for (const n of [6, 2]) {
+      expect(held(markedQuiz(n), false)).toEqual({ ok: false, code: "QUIZ_INVALID" });
+      expect(held(markedQuiz(n), true).ok).toBe(true);
+    }
+    expect(held(markedQuiz(4), false).ok).toBe(true);
+  });
+});
+
 describe("limits (scenario 23)", () => {
   test("a 257 KB upload is TOO_LARGE, non-library images and bad quizzes are QUIZ_INVALID", () => {
     expect(create("x".repeat(257 * 1024))).toEqual({ ok: false, code: "TOO_LARGE" });
