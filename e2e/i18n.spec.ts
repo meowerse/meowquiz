@@ -70,8 +70,8 @@ for (const [locale, expected] of [
     test(`resolves to ${expected}`, async ({ page }) => {
       await openMenu(page);
       await expect(page.locator("html")).toHaveAttribute("lang", expected);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-        expected === "ru" ? "Игра" : "Game",
+      await expect(page.getByTestId("start-game")).toHaveText(
+        expected === "ru" ? "Начать игру" : "Start game",
       );
       await expect(page.getByTestId("quiz-select")).toHaveValue(
         expected === "ru" ? "Демо-набор" : "Demo quiz",
@@ -87,19 +87,19 @@ test.describe("English UI", () => {
     page,
   }) => {
     await openMenu(page);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Game");
+    await expect(page.getByTestId("start-game")).toHaveText("Start game");
     await setLanguage(page, "Русский");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     await expect(page.locator("html")).toHaveAttribute("lang", "ru");
 
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     await expect(page.locator("html")).toHaveAttribute("lang", "ru");
 
     await setLanguage(page, "Автоматически");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Game");
+    await expect(page.getByTestId("start-game")).toHaveText("Start game");
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Game");
+    await expect(page.getByTestId("start-game")).toHaveText("Start game");
   });
 
   test("the saved demo set is not duplicated or replaced by a language switch", async ({
@@ -108,7 +108,7 @@ test.describe("English UI", () => {
     await openMenu(page);
     await setLanguage(page, "Русский");
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     const values = await page
       .getByTestId("quiz-select")
       .locator("option")
@@ -299,7 +299,7 @@ test.describe("English offline", () => {
     await setLanguage(page, "Русский");
     await expect(page.getByTestId("offline-status")).toHaveText("Доступно офлайн");
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     await context.setOffline(false);
   });
 });

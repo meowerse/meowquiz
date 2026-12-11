@@ -5,7 +5,7 @@ test("menu renders with the seeded demo set and no remote requests", async ({ pa
   expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
   expect(response?.headers()["x-content-type-options"]).toBe("nosniff");
   await expect(page.getByTestId("start-game")).toBeEnabled();
-  await expect(page.getByRole("heading", { name: "Игра" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "MeowQuiz" })).toBeVisible();
   // The menu is the one screen besides the splash that carries the brand lockup.
   await expect(page.getByText("MeowQuiz")).toHaveCount(1);
   await expect(page.getByTestId("quiz-select")).toHaveValue("Демо-набор");

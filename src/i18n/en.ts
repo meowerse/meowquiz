@@ -274,7 +274,6 @@ export const en: Record<MsgKey, string> = {
     "Contrast of text, buttons and focus is checked automatically for any color.",
   "settings.dimHint": "Lower - the stage background shows more; text stays readable.",
   "settings.uiScaleHint": "Buttons and text on the host screen.",
-  "settings.game": "Game",
   "settings.timer": "Question timer",
   "settings.timerOff": "Off",
   "settings.timerHint":
