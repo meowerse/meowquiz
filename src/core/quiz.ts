@@ -4,6 +4,7 @@ import {
   MAX_KNOWN_SCHEMA,
   NEW_CONTENT_DISTRIBUTION,
   QUIZ_LIMITS,
+  WRITER_CAPABILITIES,
   type ChoiceQuestion,
   type PlayableQuestion,
   type Question,
@@ -367,6 +368,17 @@ export function requiredCapabilities(doc: unknown): Set<string> {
       else if (q.type === "choice" && q.options.length !== 4) caps.add("options-variable");
     }
   return caps;
+}
+
+/** Strict parse of CAPABILITY_HEADER: bounded length, known tokens only, everything else ignored. Used for the downgrade check alone. */
+export function parseCapabilityHeader(value: string | null | undefined): Set<string> {
+  if (!value || value.length > 256) return new Set();
+  return new Set(
+    value
+      .split(",")
+      .map((token) => token.trim())
+      .filter((token) => WRITER_CAPABILITIES.includes(token)),
+  );
 }
 
 /** True while distribution of new-format content is held (see NEW_CONTENT_DISTRIBUTION). Call before any publish or room creation. */

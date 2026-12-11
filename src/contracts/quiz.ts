@@ -105,6 +105,18 @@ export const NEW_CONTENT_DISTRIBUTION: boolean = false;
 export const SERVER_NEW_CONTENT: boolean = false;
 
 /**
+ * Writer capability declaration: this client edits and preserves these kinds of content, so the library Worker
+ * lets its writes replace a head that uses them. Sent as CAPABILITY_HEADER on every library commit; absent or
+ * short on one (an older client) means the Worker refuses a write that would drop that capability.
+ */
+export const WRITER_CAPABILITIES: readonly string[] = [
+  "options-variable",
+  "question-unsupported",
+  "schema-3",
+];
+export const CAPABILITY_HEADER = "x-mq-capabilities";
+
+/**
  * Capabilities this client understands. A schema >= 3 document may declare `requires: string[]`;
  * any entry not listed here makes the quiz read-only ("made with a newer version").
  */
