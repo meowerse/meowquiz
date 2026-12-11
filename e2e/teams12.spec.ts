@@ -23,8 +23,9 @@ const VIEWPORTS = [
 ];
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-// shortcut: axe skips boards with an answered tile (their faded value is 2.7:1, a pre-existing
-// finding outside this change); geometry is still checked there.
+// shortcut: axe is skipped on boards with an answered tile: the projector's faded answered value
+// (`.is-answered > .board-value`, 2.71:1) fails identically on origin/main 0e8c827; geometry still
+// runs. Revisit with the follow-up that fixes it.
 async function clean(page: Page, axe = true, fit = true): Promise<void> {
   await settled(page);
   await expectTouchClean(page);
@@ -103,7 +104,8 @@ for (const viewport of VIEWPORTS) {
       await page.getByRole("button", { name: "Передать ход: Команда 12" }).click();
       await page.getByTestId("tile-0-0").click();
       await expect(viewer.getByTestId("viewer-question")).toBeVisible();
-      // shortcut: the host question screen has a light-theme contrast finding outside this change.
+      // shortcut: light-theme `.button-success > span` contrast (4.17:1) with a projector connected
+      // also fails on origin/main 0e8c827; revisit with the follow-up that fixes it.
       await clean(page, theme === "dark");
       await clean(viewer);
       await page.getByTestId("reveal-answer").click();
@@ -137,3 +139,39 @@ for (const viewport of VIEWPORTS) {
     });
   }
 }
+
+test("the menu team stepper reaches 12, steps back and survives a reload", async ({ page }) => {
+  await seedQuiz(page);
+  const stepper = page.getByRole("group", { name: "Команды" });
+  const plus = stepper.getByRole("button").last();
+  for (let i = 0; i < 10; i += 1) await plus.click();
+  await expect(stepper.locator("output")).toHaveText("12");
+  await expect(plus).toBeDisabled();
+  await stepper.getByRole("button").first().click();
+  await expect(stepper.locator("output")).toHaveText("11");
+  await plus.click();
+  await expect(stepper.locator("output")).toHaveText("12");
+  await expect(plus).toBeDisabled();
+  // Completion signal: the stored settings file holds 12 before the reload.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<string>((resolve) => {
+            const open = indexedDB.open("meowquiz");
+            open.onsuccess = () => {
+              const get = open.result
+                .transaction("files")
+                .objectStore("files")
+                .get("settings.json");
+              get.onsuccess = () => resolve(JSON.stringify(get.result));
+            };
+          }),
+      ),
+    )
+    .toContain('teamCount\\":12');
+  await page.reload();
+  await expect(page.getByRole("group", { name: "Команды" }).locator("output")).toHaveText("12");
+  await page.getByTestId("start-game").click();
+  await expect(page.getByTestId("team-name-11")).toBeVisible();
+});
