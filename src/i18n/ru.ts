@@ -18,6 +18,10 @@ export const ru = {
   "val.optionCount": "{label}: нужно ровно {options} варианта ответа",
   "val.optionEmpty": "{label}: вариант {optionIndex} пуст",
   "val.optionDup": "{label}: вариант «{trimmed}» повторяется",
+  "val.unsupportedQuestion":
+    "{label}: вопрос из более новой версии MeowQuiz, здесь его нельзя играть. Обновите MeowQuiz",
+  "val.newerSchema":
+    "Квиз создан в более новой версии MeowQuiz: здесь он только для чтения. Обновите MeowQuiz, чтобы редактировать и играть",
   "val.correctMissing": "{label}: не выбран правильный вариант",
   // --- quiz
   "quiz.newTitle": "Новый набор",
@@ -361,6 +365,10 @@ export const ru = {
   "menu.teams": "Команды",
   "menu.newGame": "Новая игра",
   "menu.startGame": "Начать игру",
+  "menu.quizReadOnly":
+    "Квиз создан в более новой версии MeowQuiz: здесь его нельзя играть и редактировать. Обновите MeowQuiz.",
+  "editor.readOnly":
+    "Квиз создан в более новой версии MeowQuiz: здесь его нельзя редактировать. Обновите MeowQuiz.",
   "menu.quizNotReady": "Набор не готов. Заполните его в редакторе.",
   "menu.startNewTitle": "Начать новую игру?",
   "menu.startNewBody": "Сохранённая незавершённая игра будет заменена.",

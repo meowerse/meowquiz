@@ -19,6 +19,8 @@ export interface Deps {
 export type Failure = {
   ok: false;
   code: ErrorCode;
+  /** Extra reason; old clients ignore it and act on `code` only. */
+  detail?: string;
   head?: Head;
   recent?: { rev: number; hash: string }[];
   missing?: string[];
@@ -26,6 +28,10 @@ export type Failure = {
 export type Outcome<T> = { ok: true; value: T } | Failure;
 
 const fail = (code: ErrorCode): Failure => ({ ok: false, code });
+const schemaOf = (doc: unknown): number =>
+  typeof doc === "object" && doc !== null && "schema" in doc && typeof doc.schema === "number"
+    ? doc.schema
+    : 2;
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
@@ -129,7 +135,20 @@ export class Library {
     const refs = refsFromQuiz(parseQuiz(commit.doc, "q"));
     if (refs.length > LIMITS.refsPerQuiz || refs.some((r) => !MediaName.safeParse(r).success))
       return fail("QUIZ_INVALID");
+    if (await this.isDowngrade(sub, uid, commit.doc)) {
+      // The existing code on purpose: a pre-guard client retries an unknown code forever, but ends QUIZ_INVALID as not-synced.
+      return { ...fail("QUIZ_INVALID"), detail: "schema_downgrade" };
+    }
     return this.commit(sub, uid, gen, commit.baseRev, commit.hash, text, refs, bytes);
+  }
+
+  /** A schema-2 commit over a schema >= 3 head would drop what an old client could not represent. */
+  private async isDowngrade(sub: string, uid: string, doc: unknown): Promise<boolean> {
+    if (schemaOf(doc) >= 3) return false;
+    const head = await this.d.store.head(sub, uid);
+    if (!head || head.deleted) return false;
+    const row = await this.d.store.revisionDoc(sub, uid, head.rev);
+    return row !== null && schemaOf(JSON.parse(row.doc)) >= 3;
   }
 
   private async commit(

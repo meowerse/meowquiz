@@ -1,0 +1,24 @@
+{
+  "schema": 3,
+  "title": "Из будущего",
+  "version": "1.0.0",
+  "defaultMode": "arena",
+  "themes": [
+    {
+      "name": "Тема",
+      "accent": "#ff0000",
+      "questions": [
+        { "type": "text", "text": "Q1", "answer": "A1", "accepted": ["a1", "A-1"] },
+        {
+          "type": "choice",
+          "text": "Q2",
+          "options": ["a", "b", "c", "d", "e", "f"],
+          "correct": 5,
+          "shuffle": true
+        },
+        { "type": "multi", "text": "Q3", "options": ["x", "y", "z"], "correct": [0, 2] },
+        { "type": "number", "text": "Q4", "answer": 42, "tolerance": 1.5, "unit": "kg" }
+      ]
+    }
+  ]
+}

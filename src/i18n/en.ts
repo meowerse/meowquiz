@@ -19,6 +19,10 @@ export const en: Record<MsgKey, string> = {
   "val.optionCount": "{label}: exactly {options} answer options are required",
   "val.optionEmpty": "{label}: option {optionIndex} is empty",
   "val.optionDup": '{label}: option "{trimmed}" is repeated',
+  "val.unsupportedQuestion":
+    "{label}: made with a newer version of MeowQuiz and cannot be played here. Update MeowQuiz",
+  "val.newerSchema":
+    "Made with a newer version of MeowQuiz: read-only here. Update MeowQuiz to edit or play it",
   "val.correctMissing": "{label}: no correct option is selected",
   // --- quiz
   "quiz.newTitle": "New quiz",
@@ -362,6 +366,10 @@ export const en: Record<MsgKey, string> = {
   "menu.teams": "Teams",
   "menu.newGame": "New game",
   "menu.startGame": "Start game",
+  "menu.quizReadOnly":
+    "Made with a newer version of MeowQuiz: it cannot be played or edited here. Update MeowQuiz.",
+  "editor.readOnly":
+    "Made with a newer version of MeowQuiz: it cannot be opened for editing here. Update MeowQuiz.",
   "menu.quizNotReady": "The quiz is not ready. Complete it in the editor.",
   "menu.startNewTitle": "Start a new game?",
   "menu.startNewBody": "The saved unfinished game will be replaced.",

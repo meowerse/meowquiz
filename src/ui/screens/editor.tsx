@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import type { Question, Quiz } from "../../contracts/quiz";
+import type { PlayableQuestion, Question, Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import {
   cloneQuiz,
   createBlankQuiz,
   isPlayable,
+  isReadOnly,
   parseQuiz,
   summaryText,
   validateQuiz,
@@ -117,6 +118,11 @@ export function Editor({ onClose }: { onClose: () => void }) {
         await detach();
         return;
       }
+      if (isReadOnly(quiz)) {
+        await detach();
+        setNotice({ message: t("editor.readOnly"), tone: "danger" });
+        return;
+      }
       lastTarget.current = null;
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
@@ -146,7 +152,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
   const updateQuestion = (
     themeIndex: number,
     questionIndex: number,
-    updater: (question: Question) => Question,
+    updater: (question: PlayableQuestion) => PlayableQuestion,
   ): void => {
     setDraft((current) => {
       if (!current) return current;
@@ -158,7 +164,9 @@ export function Editor({ onClose }: { onClose: () => void }) {
             : {
                 ...theme,
                 questions: theme.questions.map((question, currentQuestion) =>
-                  currentQuestion !== questionIndex ? question : updater(question),
+                  currentQuestion !== questionIndex || question.type === "unsupported"
+                    ? question
+                    : updater(question),
                 ),
               },
         ),
@@ -754,6 +762,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
               <div className="question-list">
                 {theme.questions.map((question, questionIndex) => {
+                  if (question.type === "unsupported") return null; // read-only quizzes never open here
                   const label = t("editor.questionLabel", {
                     activeTheme: activeTheme + 1,
                     questionIndex: questionIndex + 1,

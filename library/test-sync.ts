@@ -26,6 +26,7 @@ function res<T>(o: Outcome<T>): Res<T> {
     ok: false,
     status: STATUS[f.code],
     code: f.code,
+    ...(f.detail ? { detail: f.detail } : {}),
     ...(f.head ? { head: f.head } : {}),
     ...(f.recent ? { recent: f.recent } : {}),
     ...(f.missing ? { missing: f.missing } : {}),

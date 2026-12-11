@@ -8,6 +8,8 @@ export interface TextQuestion {
   answer: string;
   /** Host-only note; never copied to the audience payload. */
   notes?: string;
+  /** Schema >= 3 only: keys this client does not know, re-emitted verbatim on save. */
+  extra?: Record<string, unknown>;
 }
 
 export interface ChoiceQuestion {
@@ -17,23 +19,38 @@ export interface ChoiceQuestion {
   correctIndex: number;
   /** Host-only note; never copied to the audience payload. */
   notes?: string;
+  /** Schema >= 3 only: keys this client does not know, re-emitted verbatim on save. */
+  extra?: Record<string, unknown>;
 }
 
-export type Question = TextQuestion | ChoiceQuestion;
+/** A question type this client cannot play (schema >= 3). Kept verbatim, never playable, never projected. */
+export interface UnsupportedQuestion {
+  type: "unsupported";
+  raw: Record<string, unknown>;
+}
+
+/** What this client can play, edit and project. */
+export type PlayableQuestion = TextQuestion | ChoiceQuestion;
+
+export type Question = PlayableQuestion | UnsupportedQuestion;
 
 export interface Theme {
   name: string;
   questions: Question[];
+  /** Schema >= 3 only: unknown theme keys, re-emitted verbatim. */
+  extra?: Record<string, unknown>;
 }
 
 export interface Quiz {
-  /** Schema 2, same value as the frozen Godot build. */
-  schema: 2;
+  /** 2 = frozen Godot-compatible shape; >= 3 = may hold content schema-2 readers cannot represent. Sticky. */
+  schema: number;
   /** Runtime only: derived from the file name, never written to disk. */
   id: string;
   title: string;
   version: string;
   themes: Theme[];
+  /** Schema >= 3 only: unknown quiz-level keys, re-emitted verbatim. */
+  extra?: Record<string, unknown>;
 }
 
 /**
@@ -50,7 +67,7 @@ export interface ThemeWire {
 }
 
 export interface QuizWire {
-  schema: 2;
+  schema: number;
   title: string;
   version: string;
   themes: ThemeWire[];
@@ -67,5 +84,8 @@ export const QUIZ_LIMITS = {
   minTeams: 2,
   maxTeams: 5,
 } as const;
+
+/** Highest schema this client reads and writes. Anything above is read-only ("made with a newer version"). */
+export const MAX_KNOWN_SCHEMA = 3;
 
 export const CURRENT_CONTENT_VERSION = "1.0.0";

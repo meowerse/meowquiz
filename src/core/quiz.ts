@@ -1,7 +1,9 @@
 import {
   CURRENT_CONTENT_VERSION,
+  MAX_KNOWN_SCHEMA,
   QUIZ_LIMITS,
   type ChoiceQuestion,
+  type PlayableQuestion,
   type Question,
   type QuestionWire,
   type Quiz,
@@ -27,6 +29,18 @@ function exactInt(value: unknown, fallback: number): number {
   return fallback;
 }
 
+/** Keys of `raw` outside `known`, or undefined when there are none (schema >= 3 passthrough). */
+function restOf(
+  raw: Record<string, unknown>,
+  known: readonly string[],
+): Record<string, unknown> | undefined {
+  const rest = Object.fromEntries(Object.entries(raw).filter(([key]) => !known.includes(key)));
+  return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
+const TEXT_KEYS = ["type", "text", "answer", "notes"] as const;
+const CHOICE_KEYS = ["type", "text", "options", "correct", "notes"] as const;
+
 function parseChoice(raw: Record<string, unknown>, legacyOptions: unknown[]): ChoiceQuestion {
   const options = (Array.isArray(raw.options) ? raw.options : legacyOptions).map((item) =>
     asString(item),
@@ -41,8 +55,18 @@ function parseChoice(raw: Record<string, unknown>, legacyOptions: unknown[]): Ch
   };
 }
 
-/** Accepts schema 2 and both legacy shapes (numeric type, options in `answer`). */
-export function parseQuestion(raw: unknown): Question | null {
+/**
+ * Accepts schema 2 and both legacy shapes (numeric type, options in `answer`).
+ * `keep` (quiz schema >= 3) preserves unknown question types and keys verbatim; schema 2
+ * parsing stays byte-for-byte what it always was, so no existing document changes its hash.
+ */
+export function parseQuestion(raw: unknown, keep = false): Question | null {
+  if (keep && isRecord(raw)) {
+    if (raw.type !== "text" && raw.type !== "choice") return { type: "unsupported", raw };
+    const base = parseQuestion(raw) as TextQuestion | ChoiceQuestion;
+    const extra = restOf(raw, raw.type === "text" ? TEXT_KEYS : CHOICE_KEYS);
+    return extra ? { ...base, extra } : base;
+  }
   if (Array.isArray(raw)) {
     const text = asString(raw[0]);
     const answer = raw[1];
@@ -78,19 +102,23 @@ export function parseQuestion(raw: unknown): Question | null {
   return text;
 }
 
-export function parseTheme(raw: unknown): Theme {
+export function parseTheme(raw: unknown, keep = false): Theme {
   if (Array.isArray(raw)) {
     const [name, ...questions] = raw;
     return {
       name: asString(name),
-      questions: questions.map(parseQuestion).filter((q): q is Question => q !== null),
+      questions: questions.map((q) => parseQuestion(q)).filter((q): q is Question => q !== null),
     };
   }
   if (!isRecord(raw)) return { name: "", questions: [] };
   const questions = Array.isArray(raw.questions) ? raw.questions : [];
+  const extra = keep ? restOf(raw, ["name", "questions"]) : undefined;
   return {
     name: asString(raw.name),
-    questions: questions.map(parseQuestion).filter((q): q is Question => q !== null),
+    questions: questions
+      .map((q) => parseQuestion(q, keep))
+      .filter((q): q is Question => q !== null),
+    ...(extra ? { extra } : {}),
   };
 }
 
@@ -112,14 +140,20 @@ export function parseQuiz(raw: unknown, idHint = ""): Quiz {
     quiz.title = asString(raw.title);
     quiz.version = asString(raw.version, CURRENT_CONTENT_VERSION) || CURRENT_CONTENT_VERSION;
     const themes = Array.isArray(raw.themes) ? raw.themes : [];
-    quiz.themes = themes.map(parseTheme);
+    const schema = typeof raw.schema === "number" && Number.isInteger(raw.schema) ? raw.schema : 2;
+    if (schema > 2) {
+      quiz.schema = schema;
+      const extra = restOf(raw, ["schema", "id", "title", "version", "themes"]);
+      if (extra) quiz.extra = extra;
+    }
+    quiz.themes = themes.map((theme) => parseTheme(theme, schema > 2));
   } else if (Array.isArray(raw)) {
     let start = 0;
     if (typeof raw[0] === "string") {
       quiz.version = raw[0];
       start = 1;
     }
-    quiz.themes = raw.slice(start).map(parseTheme);
+    quiz.themes = raw.slice(start).map((theme) => parseTheme(theme));
   }
 
   if (!cleanText(quiz.title)) quiz.title = idHint;
@@ -127,9 +161,11 @@ export function parseQuiz(raw: unknown, idHint = ""): Quiz {
 }
 
 export function serializeQuestion(question: Question): QuestionWire {
+  if (question.type === "unsupported") return question.raw as QuestionWire; // schema >= 3 passthrough: opaque by design
   const notes = question.notes ?? "";
   if (question.type === "choice") {
     return {
+      ...question.extra,
       type: "choice",
       text: question.text,
       options: [...question.options],
@@ -138,6 +174,7 @@ export function serializeQuestion(question: Question): QuestionWire {
     };
   }
   return {
+    ...question.extra,
     type: "text",
     text: question.text,
     answer: question.answer,
@@ -148,10 +185,12 @@ export function serializeQuestion(question: Question): QuestionWire {
 /** Deterministic wire copy without the runtime `id`. */
 export function serializeQuiz(quiz: Quiz): QuizWire {
   return {
-    schema: 2,
+    ...quiz.extra,
+    schema: quiz.schema,
     title: quiz.title,
     version: quiz.version || CURRENT_CONTENT_VERSION,
     themes: quiz.themes.map((theme) => ({
+      ...theme.extra,
       name: theme.name,
       questions: theme.questions.map(serializeQuestion),
     })),
@@ -179,10 +218,14 @@ export function maxQuestionsPerTheme(quiz: Quiz): number {
   return quiz.themes.reduce((max, theme) => Math.max(max, theme.questions.length), 0);
 }
 
-export function questionAt(quiz: Quiz, themeIndex: number, questionIndex: number): Question | null {
-  const theme = quiz.themes[themeIndex];
-  const question = theme?.questions[questionIndex];
-  return question ?? null;
+/** Unsupported questions are invisible to play: a session can never open one. */
+export function questionAt(
+  quiz: Quiz,
+  themeIndex: number,
+  questionIndex: number,
+): PlayableQuestion | null {
+  const question = quiz.themes[themeIndex]?.questions[questionIndex];
+  return question && question.type !== "unsupported" ? question : null;
 }
 
 export function isText(question: Question): question is TextQuestion {
@@ -197,7 +240,7 @@ export function cloneQuiz(quiz: Quiz): Quiz {
   return {
     ...quiz,
     themes: quiz.themes.map((theme) => ({
-      name: theme.name,
+      ...theme,
       questions: theme.questions.map((question) =>
         question.type === "choice"
           ? { ...question, options: [...question.options] }
@@ -232,6 +275,7 @@ export function validateStructure(quiz: Quiz): string[] {
 /** Full content validation: a playable quiz has every field filled in. */
 export function validateQuiz(quiz: Quiz): string[] {
   const errors = validateStructure(quiz);
+  if (quiz.schema > MAX_KNOWN_SCHEMA) errors.push(t("val.newerSchema"));
   const seenNames = new Set<string>();
   quiz.themes.forEach((theme, themeIndex) => {
     const name = cleanText(theme.name);
@@ -248,6 +292,10 @@ export function validateQuiz(quiz: Quiz): string[] {
         themeIndex: themeIndex + 1,
         questionIndex: questionIndex + 1,
       });
+      if (question.type === "unsupported") {
+        errors.push(t("val.unsupportedQuestion", { label }));
+        return;
+      }
       if (!hasMeaningfulContent(question.text))
         errors.push(t("val.questionTextMissing", { label }));
       if (question.type === "text") {
@@ -278,6 +326,14 @@ export function validateQuiz(quiz: Quiz): string[] {
     });
   });
   return errors;
+}
+
+/** True when this client cannot represent the whole quiz: it may be viewed and listed, never edited, played or pushed. */
+export function isReadOnly(quiz: Quiz): boolean {
+  return (
+    quiz.schema > MAX_KNOWN_SCHEMA ||
+    quiz.themes.some((theme) => theme.questions.some((q) => q.type === "unsupported"))
+  );
 }
 
 export function isPlayable(quiz: Quiz): boolean {
