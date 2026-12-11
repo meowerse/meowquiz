@@ -19,7 +19,8 @@ export interface LifecycleDeps {
 
 /**
  * Throws when anything is left undone so the caller's durable job retries: rooms unbound or
- * unreachable, a room that failed to close, or the pin delete failing. Both steps always run.
+ * unreachable, a room that failed to close, or the pin delete failing. Both steps always run
+ * (the pin delete only on an erase).
  * Idempotent: a retry re-closes nothing that is gone and re-deletes no pins.
  */
 export async function removeAccountRooms(
@@ -38,7 +39,8 @@ export async function removeAccountRooms(
     error = e;
   }
   try {
-    await store.deletePins(input.sub);
+    // A revoke keeps rooms of newer sessions: only an erase may drop every pin of the account.
+    if (input.kind === "erase") await store.deletePins(input.sub);
   } catch (e) {
     error ??= e;
   }

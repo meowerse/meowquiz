@@ -34,6 +34,26 @@ describe("removeAccountRooms (O3 delivery)", () => {
     }
   });
 
+  test("a revoke keeps the pins (rooms of newer sessions survive it)", async () => {
+    let pins = 0;
+    await removeAccountRooms(
+      mk(async () => ({ rooms: 1, closed: 1, failed: 0 })),
+      { deletePins: async () => void (pins += 1) },
+      { sub: "alice", kind: "revoke", revokedBefore: 5 },
+    );
+    expect(pins).toBe(0);
+  });
+
+  test("C2: nothing in the library calls removeAccountRooms and it has no ROOMS binding yet (BLOCKER before any connected flag; update docs/ROOMS-LIFECYCLE.md when wiring it)", async () => {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const dir = new URL(".", import.meta.url).pathname;
+    const callers = readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "lifecycle-rooms.ts")
+      .filter((f) => readFileSync(dir + f, "utf8").includes("removeAccountRooms"));
+    expect(callers).toEqual([]);
+    expect(readFileSync(`${dir}wrangler.jsonc`, "utf8")).not.toContain('"ROOMS"');
+  });
+
   test("a failing pin delete also throws", async () => {
     await expect(
       removeAccountRooms(

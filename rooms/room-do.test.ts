@@ -658,19 +658,14 @@ describe("account removal: /erase (O3)", () => {
     expect(m.session.unpinned).toEqual(["room-1"]); // nothing left to unpin
   });
 
-  test("a failing unpin keeps the data but ends the sockets and refuses commands; the retry finishes", async () => {
+  test("a failing unpin still deletes the private data (the failure is reported, pins expire / deletePins(sub))", async () => {
     const m = await mediaRoom();
-    let fail = true;
-    m.session.unpinMedia = async (id: string) => {
-      if (fail) throw new Error("library down");
-      m.session.unpinned.push(id);
+    m.session.unpinMedia = async () => {
+      throw new Error("library down");
     };
-    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: false });
+    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: true, unpinFailed: true });
     expect(m.ws.closed).toBe(CLOSE.closed);
-    expect(m.room.core.status()).toBe("closed"); // no command can run any more
-    fail = false;
-    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: true });
-    expect(m.session.unpinned).toEqual(["room-1"]);
     expect(tables(m)).toEqual([]);
+    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: true }); // replay: nothing left
   });
 });

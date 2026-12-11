@@ -98,18 +98,32 @@ export class LifecycleJobs {
     return job !== undefined && (job.kind === "erase" || sessionCreatedAt <= job.revoked_before);
   }
 
-  /** Must a room of this account be (re)swept now? Always for an erased account. */
+  /**
+   * Must a room created now be swept at once? Only for an erased account: a `revoke` voids sessions
+   * created at or before `revoked_before`, and a room created after it belongs to a newer session.
+   */
   open(sub: string): boolean {
-    const job = this.job(sub);
-    return job !== undefined && (job.kind === "erase" || job.done_at === null);
+    return this.job(sub)?.kind === "erase";
   }
 
-  /** Owned rooms plus rooms whose create is still pending (claimed, not yet registered). */
+  /**
+   * The room-creation cutoff of a sweep: `erase` takes every room, `revoke` only rooms registered
+   * at or before `revoked_before` (so `revoked_before = 0` erases nothing). A room an OLD session
+   * created after the cutoff is not swept here; its devices end through the per-device session check.
+   */
+  private cutoff(sub: string): number {
+    const job = this.job(sub);
+    return job?.kind === "revoke" ? job.revoked_before : Number.MAX_SAFE_INTEGER;
+  }
+
+  /** Owned rooms plus rooms whose create is still pending (claimed, not yet registered), within the cutoff. */
   rooms(sub: string): string[] {
     return rowsOf<{ room_id: string }>(
       this.env.sql,
-      "SELECT room_id FROM owners WHERE sub=?1 UNION SELECT room_id FROM creates WHERE sub=?1",
+      `SELECT room_id FROM owners WHERE sub=?1 AND created_at<=?2
+       UNION SELECT room_id FROM creates WHERE sub=?1 AND created_at<=?2`,
       sub,
+      this.cutoff(sub),
     ).map((r) => r.room_id);
   }
 
@@ -118,8 +132,9 @@ export class LifecycleJobs {
     const now = this.env.now();
     if (ok) {
       this.env.tx(() => {
-        this.env.sql.exec("DELETE FROM owners WHERE sub=?", sub);
-        this.env.sql.exec("DELETE FROM creates WHERE sub=?", sub);
+        const cut = this.cutoff(sub);
+        this.env.sql.exec("DELETE FROM owners WHERE sub=? AND created_at<=?", sub, cut);
+        this.env.sql.exec("DELETE FROM creates WHERE sub=? AND created_at<=?", sub, cut);
         this.env.sql.exec("UPDATE lifecycle SET done_at=? WHERE sub=?", now, sub);
       });
       return;

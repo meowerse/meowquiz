@@ -103,6 +103,39 @@ describe("account removal job (O3)", () => {
     expect(r.core.addOwner("bob", "fine")).toBe(false);
   });
 
+  test("a revoke sweep never erases a room of a newer session, even while the job is open or retried", async () => {
+    const r = rig();
+    r.core.addOwner("alice", "old"); // registered at 10_000_000, by a session <= revokedBefore
+    r.clock.now += 1_000;
+    const cut = r.clock.now;
+    r.failing.add("old");
+    expect(await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: cut })).toEqual(
+      { rooms: 1, closed: 0, failed: 1 },
+    );
+    r.clock.now += 1_000; // job still open (backoff): a post-revoke session creates a room
+    expect(r.core.addOwner("alice", "new")).toBe(false); // no re-sweep order
+    r.failing.clear();
+    r.clock.now += 2 * 60_000;
+    expect(await sweep(r.env)).toEqual({ rooms: 1, closed: 1, failed: 0 });
+    expect(r.erased).toEqual(["old"]);
+    expect(r.core.owned("alice")).toEqual(["new"]); // the settle did not drop the newer room's route
+    expect(r.core.lifecycleDue(10)).toEqual([]);
+  });
+
+  test("revokedBefore = 0 erases nothing; a later erase takes everything", async () => {
+    const r = rig();
+    r.core.addOwner("alice", "r1");
+    expect(await accountRemoved(r.env, { sub: "alice", kind: "revoke" })).toEqual({
+      rooms: 0,
+      closed: 0,
+      failed: 0,
+    });
+    expect(r.erased).toEqual([]);
+    expect(r.core.owned("alice")).toEqual(["r1"]);
+    await accountRemoved(r.env, { sub: "alice", kind: "erase" });
+    expect(r.erased).toEqual(["r1"]);
+  });
+
   test("bad input is refused before anything is recorded", async () => {
     const r = rig();
     for (const bad of [

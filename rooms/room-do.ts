@@ -390,8 +390,9 @@ export class Room {
   /**
    * Account removal (O3), called by the lifecycle sweep only. Immediate and idempotent: the room is
    * closed (every command and redeem refused, codes revoked) and all sockets end first; then the
-   * pins go (a failure keeps the data and answers `ok:false` so the sweep retries); then the
-   * Registry routes and the whole Durable Object state (quiz, notes, devices) are deleted.
+   * pins go best effort and the Registry routes and the whole Durable Object state (quiz, notes,
+   * devices) are deleted ALWAYS. A failed unpin is reported (`unpinFailed`) but never keeps the
+   * private data: the library's `deletePins(sub)` on an erase and the pin `until` cover the pins.
    */
   private async erase(): Promise<Response> {
     if (!this.core.isLive()) return this.json({ ok: true });
@@ -401,9 +402,9 @@ export class Room {
       trySend(ws, frame);
       tryClose(ws, CLOSE.closed, "closed");
     }
-    if (!(await this.unpinMedia())) return this.json({ ok: false });
+    const unpinned = await this.unpinMedia();
     await this.destroy(true);
-    return this.json({ ok: true });
+    return this.json(unpinned ? { ok: true } : { ok: true, unpinFailed: true });
   }
 
   // ---- session liveness ----------------------------------------------------------------------
