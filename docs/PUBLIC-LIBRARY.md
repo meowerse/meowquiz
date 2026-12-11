@@ -19,6 +19,10 @@ decisions (owner overrides win). Everything here is OFF until `PUBLIC_LIBRARY` i
 
 Moderation: reports are weighted (`REPORT_WEIGHT`); a listing moves to `review` (not served) only when the open weight reaches 100. There is no raw-count auto-hide and no automatic strike ban; strikes are recorded for the human moderator. Content and copyright notices: contact@alxnko.dev; privacy: privacy@alxnko.dev (returned in `BANNED` responses and the console).
 
+### Single-report rule (owner decision)
+
+One `sexual_minors` report weighs 100 and hides the listing (`review`, not served) pending the owner's review. Mitigations: a reporter whose library account is younger than 24 h (first library use; `pub_publishers`/`accounts` `created_at`) weighs at most 25 per report; one reporter can move at most 3 listings to `review` per rolling day (further reports are recorded with weight 0); reporters with 3 dismissed reports weigh 0; every automatic move writes a `pub_mod_log` row (`action='auto_review'`) and increments `state.pub_review_moved` as the owner alert metric. The hourly cron also moves any live row whose weight is already at 100 (a failed ledger put never skips the hide). A publisher can appeal a `review` listing; unpublishing a `review`/`quarantined`/reported listing keeps its content 30 d and it stays in the moderator queue, and `takedown` accepts `unpublished` (then `hold` works).
+
 ## Operator runbook
 
 - Seed a role: `wrangler d1 execute meowquiz-library --remote --command "INSERT INTO pub_roles (sub, role, added_at) VALUES ('<sub>', 'admin', <ms>)"`.
@@ -29,6 +33,13 @@ Moderation: reports are weighted (`REPORT_WEIGHT`); a listing moves to `review` 
 ## Lifecycle hooks
 
 `library/public/lifecycle.ts` exports `eraseStatements` / `wipeStatements` for the F2 receiver's Phase A batch. Until F2 lands, the hourly cron (`runPublicCron`, one line in `runCron`) re-applies both for every `erased_subjects` sub and open wipe job (idempotent).
+
+## Activation gates and known limits
+
+- **Worker-level limits cannot protect the 100k/day request budget** shared with Auth and Meowsenger: every anonymous request is a Worker request before any Worker code runs. The per-isolate limiter (120/min per IPv4 or IPv6 /64, oldest entry evicted on overflow) and the D1 caps only bound D1 work. The activation gate for `PUBLIC_LIBRARY=1` is the WAF rate-limiting extension on `quiz.alxnko.dev/api/library/public/*` (design Q3); `allowlist` mode does not need it.
+- **Images:** the re-encode codec (`Reencoder` in `media.ts`) has NO implementation: Workers Free offers no image decode. It is a prerequisite for `PUBLIC_MEDIA=1`, together with the media copy/serve routes. Public images stay disabled until both exist.
+- **Wipe jobs (P3 requirement):** an open wipe job is only reconciled by the hourly cron. The F2 wipe job must call `ledgerWipe` + `wipeStatements` in its own Phase A batch; the erasure job must call `eraseStatements` (with both `kh` values). Until then erasure and wipe converge within an hour (new erasures are walked by an `erased_at` watermark, `state.pub_erase_mark`, then a 5/hour backstop).
+- Bans are in the ledger (anchored on one pid, no sub) so a restore replay re-applies them; entries carry the from-state and each pid's `updated_at` and replay only when both still match.
 
 ## Not built here
 

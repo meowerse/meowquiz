@@ -5,8 +5,14 @@ export type LedgerTarget = "live" | "review" | "quarantined" | "removed" | "unpu
 export interface LedgerEntry {
   action: string;
   at: number;
-  to: LedgerTarget;
+  /** `null`: ban/unban only (no listing state change). */
+  to: LedgerTarget | null;
   pids: string[];
+  /** States the entry may be applied FROM, and each pid's `updated_at` when it was written (I3). */
+  from: string[];
+  base: Record<string, number>;
+  /** Ban/unban anchor: `until` (null = unban), applied through the first pid's publisher. */
+  ban?: { until: number | null };
   /** Target `purge_after` / `hold` so a replayed takedown is purged like the original. */
   pa?: number | null;
   hold?: 0 | 1;

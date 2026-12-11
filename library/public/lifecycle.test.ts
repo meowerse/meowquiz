@@ -21,6 +21,7 @@ describe("publisher erasure (PB15)", () => {
     const b = await t.publish(ALICE, quizDoc("Bravo", "b"), { visibility: "unlisted" });
     await t.pub.open(a.pid, "copy", "khBob");
     expect(t.state("pub_doc_bytes")).toBeGreaterThan(0);
+    t.db.exec(`UPDATE pub_listings SET has_media = 1 WHERE pid = '${a.pid}'`);
     await t.blob.put(`pub/${a.pid}/1/m/x`, new Uint8Array([1]), await sha(new Uint8Array([1])));
     const copyBefore = count(t, "revisions");
     await erase(t, ALICE);
@@ -134,6 +135,7 @@ describe("sweep order (PB11 PB15)", () => {
   test("R2 is deleted before any D1 row of the listing", async () => {
     const t = makePub();
     const a = await t.publish(ALICE, quizDoc("Alpha", "a"));
+    t.db.exec(`UPDATE pub_listings SET has_media = 1 WHERE pid = '${a.pid}'`);
     await t.blob.put(`pub/${a.pid}/1/m/x`, new Uint8Array([1]), await sha(new Uint8Array([1])));
     await t.pub.unpublish(ALICE, a.pid);
     const seen: number[] = [];
@@ -235,7 +237,15 @@ describe("restore and ledger (PB16)", () => {
     t.clock.now += 1000;
     await putLedger(
       t.blob,
-      { action: "takedown", at: t.clock.now, to: "removed", pids: [a.pid], pa: t.clock.now + 5 },
+      {
+        action: "takedown",
+        at: t.clock.now,
+        to: "removed",
+        pids: [a.pid],
+        from: ["live"],
+        base: { [a.pid]: t.listing(a.pid)?.updated_at as number },
+        pa: t.clock.now + 5,
+      },
       "deadbeef",
     );
     expect(t.listing(a.pid)?.state).toBe("live");

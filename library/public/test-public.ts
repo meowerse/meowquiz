@@ -87,6 +87,13 @@ export function makePub(over: { mediaOn?: boolean } = {}) {
         `terms invariant broken: state=${l?.state} vis=${l?.visibility} rows=${termRows(pid)}`,
       );
   };
+  /** Reporters weigh at most 25 until their account is 24 h old: make these subs old. */
+  const age = (...subs: string[]): void => {
+    for (const sub of subs)
+      h.db.exec(
+        `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) VALUES ('${sub}', 1, 0)`,
+      );
+  };
   const state = (k: string): number =>
     Number((h.db.query("SELECT v FROM state WHERE k = ?").get(k) as { v: string } | null)?.v ?? 0);
   return {
@@ -96,6 +103,7 @@ export function makePub(over: { mediaOn?: boolean } = {}) {
     input,
     publish,
     termRows,
+    age,
     listing,
     assertTerms,
     state,

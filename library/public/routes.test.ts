@@ -6,7 +6,7 @@ import type { Env } from "../env";
 import { body, doc, uidOf } from "../test-harness";
 import { newTestDb } from "../test-d1";
 import { createApp } from "../worker";
-import { resetIsolateState } from "./routes";
+import { gracedRefused, resetIsolateState } from "./routes";
 
 const APP = "https://app.test";
 const PUB = "/api/library/public/v1";
@@ -43,7 +43,7 @@ async function setup(over: Partial<Env> = {}) {
   resetIsolateState();
   const app = createApp(() => ({ waitUntil: () => undefined }));
   const store = new SessionStore(d1);
-  const login = async (sub: string, authTime = 1): Promise<string> => {
+  const login = async (sub: string, authTime = 1, atExpOffset = 600_000): Promise<string> => {
     const id = randomB64(32);
     const now = Date.now();
     await store.create({
@@ -57,7 +57,7 @@ async function setup(over: Partial<Env> = {}) {
       refresh_enc: "x",
       refresh_gen: 0,
       refresh_lease_until: null,
-      at_exp: now + 600_000,
+      at_exp: now + atExpOffset,
       revoked_at: null,
     });
     return `__Host-mq_sid=${id}`;
@@ -439,5 +439,50 @@ describe("user and mod routes (PB13 PB14)", () => {
     expect((await s.call(`${PUB}/mine`, alice)).status).toBe(410);
     expect((await s.call(`${PUB}/p/${item.pid}`, null)).status).toBe(404);
     expect(await (await s.call(`${PUB}/discover`, null)).json()).toMatchObject({ items: [] });
+  });
+});
+
+describe("review fixes at the HTTP edge (I1 M1 M7 M10)", () => {
+  test("report answers carry the content/privacy contact addresses (I1)", async () => {
+    const s = await setup();
+    const alice = await s.login("acct_alice");
+    const bob = await s.login("acct_bob");
+    const { item } = await s.publish(alice, 1, "Planet");
+    for (const status of [201, 200]) {
+      const r = await s.call(
+        `${PUB}/p/${item.pid}/reports`,
+        bob,
+        s.json({ category: "spam", ver: 1, detail: "" }),
+      );
+      expect(r.status).toBe(status);
+      expect(await r.json()).toMatchObject({
+        contact: { content: "contact@alxnko.dev", privacy: "privacy@alxnko.dev" },
+      });
+    }
+  });
+
+  test("a grace-served session cannot moderate or publish (M1)", () => {
+    expect(gracedRefused("mod", "GET", `${PUB}/mod/queue`)).toBe(true);
+    expect(gracedRefused("user", "POST", `${PUB}/mine`)).toBe(true);
+    expect(gracedRefused("user", "POST", `${PUB}/mine/p_${"a".repeat(32)}/versions`)).toBe(true);
+    expect(gracedRefused("user", "GET", `${PUB}/mine`)).toBe(false);
+    expect(gracedRefused("user", "POST", `${PUB}/p/p_${"a".repeat(32)}/reports`)).toBe(false);
+  });
+
+  test("anonymous JSON is nosniff with a locked-down CSP (M7)", async () => {
+    const s = await setup();
+    const r = await s.call(`${PUB}/discover`, null);
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("content-security-policy")).toBe("default-src 'none'");
+  });
+
+  test("a disabled feature answers exactly like an unknown path (M10)", async () => {
+    const off = await setup({ PUBLIC_LIBRARY: "0" });
+    const a = await off.call(`${PUB}/discover`, null);
+    const b = await off.call(`/api/library/nope`, null);
+    expect(a.status).toBe(404);
+    expect(await a.text()).toBe(await b.text());
+    expect(a.headers.get("cache-control")).toBe(b.headers.get("cache-control"));
+    expect([...a.headers.keys()].toSorted()).toEqual([...b.headers.keys()].toSorted());
   });
 });

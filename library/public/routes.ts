@@ -18,13 +18,22 @@ import {
   PublishBody,
   PUB_LIMITS as L,
   PUB_STATUS,
+  CONTACT,
   ReportBody,
   VersionBody,
 } from "./protocol";
 
 const P = "/api/library/public/v1";
-const NO_STORE = { "cache-control": "private, no-store", "x-robots-tag": "noindex" } as const;
-const ANON_CACHE = { "cache-control": "public, max-age=60", "x-robots-tag": "noindex" } as const;
+const HARDEN = {
+  "x-robots-tag": "noindex",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'",
+} as const;
+const NO_STORE = { "cache-control": "private, no-store", ...HARDEN } as const;
+const ANON_CACHE = { "cache-control": "public, max-age=60", ...HARDEN } as const;
+/** Same bytes as the library's own catch-all 404: a disabled feature is indistinguishable from an unknown path. */
+const plain404 = (): Response =>
+  new Response("Not found", { status: 404, headers: { "cache-control": "private, no-store" } });
 
 export type Mode = "off" | "allowlist" | "open";
 /** `PUBLIC_LIBRARY`: `0` (default, anything unknown) | `allowlist` | `1`. A missing PUB_KEY_SECRET fails closed. */
@@ -73,6 +82,7 @@ export function buildPublic(env: Env, now: () => number = () => Date.now()): Pub
       ).join(""),
     khOf: khOfSecret(env.PUB_KEY_SECRET ?? ""),
     mediaOn: env.PUBLIC_MEDIA === "1",
+    readOnly: env.LIBRARY_READONLY === "1",
   });
 }
 
@@ -88,14 +98,28 @@ export async function runPublicCron(env: Env): Promise<void> {
 // single free WAF rule is taken. Best effort per isolate, backed by the D1 daily caps and the breaker.
 const windows = new Map<string, { n: number; at: number }>();
 const PER_MINUTE = 120;
-function limited(key: string, now: number): boolean {
-  if (windows.size > 5000) windows.clear();
+export function limited(key: string, now: number): boolean {
   const w = windows.get(key);
   if (!w || now - w.at >= 60_000) {
+    windows.delete(key); // re-insert at the end: Map order is recency, so eviction drops the oldest
     windows.set(key, { n: 1, at: now });
+    // Evict the oldest entry, never everyone: a full reset would hand every abuser a fresh window.
+    if (windows.size > 5000) windows.delete(windows.keys().next().value as string);
     return false;
   }
   return ++w.n > PER_MINUTE;
+}
+
+/** IPv4 as is; IPv6 by its /64 (one subscriber owns the whole prefix). */
+export function ipKey(ip: string | undefined): string {
+  if (!ip) return "unknown";
+  if (!ip.includes(":")) return ip;
+  const [h = "", t = ""] = ip.split("::");
+  const head = h ? h.split(":") : [];
+  const tail = t ? t.split(":") : [];
+  const mid = ip.includes("::") ? Array(Math.max(0, 8 - head.length - tail.length)).fill("0") : [];
+  const groups = [...head, ...mid, ...tail].map((g) => g.toLowerCase().replace(/^0+(?=.)/, ""));
+  return `v6:${groups.slice(0, 4).join(":")}`;
 }
 let breakerCache = { at: 0, open: false };
 
@@ -167,7 +191,7 @@ async function anonJson(request: Request, body: unknown, etag?: string): Promise
   });
 }
 
-type Route = "anon" | "user" | "mod" | null;
+export type Route = "anon" | "user" | "mod" | null;
 function classify(method: string, path: string): Route {
   const rest = path.slice(P.length);
   if (method === "GET" && (rest === "/discover" || rest === "/search" || /^\/p\/[^/]+$/.test(rest)))
@@ -184,6 +208,11 @@ function classify(method: string, path: string): Route {
   return null;
 }
 
+/** Moderation and publishing need a verified session, like main's `principalWith` (Auth must have answered). */
+export function gracedRefused(route: Route, method: string, path: string): boolean {
+  return route === "mod" || (method !== "GET" && /\/mine(\/[^/]+\/versions)?$/.test(path));
+}
+
 export interface PublicHooks {
   bff(c: Context): Promise<BffDeps | null>;
   gate(env: Env, sub: string, mutating: boolean): Promise<LibFailure | null>;
@@ -196,7 +225,7 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
   app.use(`${P}/*`, async (c, next) => {
     const mode = modeOf(c.env);
     const route = classify(c.req.method, new URL(c.req.url).pathname);
-    if (mode === "off" || route === null) return notFound();
+    if (mode === "off" || route === null) return plain404();
     const pub = buildPublic(c.env);
     c.set("pub", pub);
     const now = Date.now();
@@ -211,7 +240,7 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
         if (c.req.header("origin") !== origin || c.req.header("x-mq-csrf") !== "1")
           return respond({ ok: false, code: "FORBIDDEN" });
       }
-      if (limited(c.req.header("cf-connecting-ip") ?? "unknown", now))
+      if (limited(ipKey(c.req.header("cf-connecting-ip")), now))
         return respond({ ok: false, code: "RATE_LIMITED", retryAfter: 60 });
       return next();
     }
@@ -229,6 +258,9 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
         .includes(s.sub)
     )
       return notFound();
+    // A grace-served session is not a fresh verification: no moderation, no publishing (M1).
+    if (s.graced && gracedRefused(route, c.req.method, new URL(c.req.url).pathname))
+      return respond({ ok: false, code: "RETRY_LATER" });
     // Open is a read of a doc, not a mutation, for the read-only gate (it just skips counting upstream).
     const gate = await h.gate(c.env, s.sub, mutating && route !== "anon");
     if (gate) return respond(gate);
@@ -283,7 +315,7 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
     const pub = c.var.pub;
     // Anonymous callers are keyed by an HMAC of the IP (never stored raw); a signed-in allowlist preview uses its sub.
     const kh = await pub.d.khOf(
-      c.var.sub ? `sub:${c.var.sub}` : `ip:${c.req.header("cf-connecting-ip") ?? "unknown"}`,
+      c.var.sub ? `sub:${c.var.sub}` : `ip:${ipKey(c.req.header("cf-connecting-ip"))}`,
     );
     return user(await pub.open(c.req.param("pid"), body.data.intent, kh));
   });
@@ -297,7 +329,7 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
     const r = await c.var.pub.report(c.var.sub, c.req.param("pid"), body.data);
     return r.ok
       ? Response.json(
-          { id: r.value.id },
+          { id: r.value.id, contact: CONTACT },
           { status: r.value.created ? 201 : 200, headers: NO_STORE },
         )
       : respond(r);

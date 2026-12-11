@@ -268,7 +268,7 @@ describe("open counters (PB09)", () => {
     expect(t.state("pub_opens_day")).toBe(1);
   });
 
-  test("per-caller daily cap and the global opens breaker", async () => {
+  test("per-caller daily cap and the global opens cap (serve, do not count)", async () => {
     const t = makePub();
     const item = await t.publish(ALICE, quizDoc("C", "c"));
     const day = Math.floor(t.clock.now / 86_400_000);
@@ -282,9 +282,14 @@ describe("open counters (PB09)", () => {
       code: "RATE_LIMITED",
     });
     t.db.exec(`UPDATE state SET v = '20000' WHERE k = 'pub_opens_day'`);
-    expect(await t.pub.open(item.pid, "play", "khY")).toMatchObject({
-      ok: false,
-      code: "RETRY_LATER",
+    // I4: at the global cap the doc is still served (download keeps working), nothing is counted.
+    const before = t.db.query("SELECT plays FROM pub_listings WHERE pid = ?").get(item.pid);
+    expect(await t.pub.open(item.pid, "play", "khY")).toMatchObject({ ok: true });
+    expect(t.db.query("SELECT plays FROM pub_listings WHERE pid = ?").get(item.pid)).toEqual(
+      before,
+    );
+    expect(t.db.query("SELECT COUNT(*) AS n FROM pub_usage WHERE kh = 'khY'").get()).toEqual({
+      n: 0,
     });
   });
 });
@@ -306,6 +311,7 @@ describe("weighted reports, moderation (PB10 PB11 PB14)", () => {
       ok: false,
       code: "BAD_REQUEST",
     });
+    t.age("serious", "serial");
     await rep(t, "serious", item.pid, "sexual_minors");
     expect(t.listing(item.pid)?.state).toBe("review");
     expect(await t.pub.previewOf(item.pid)).toMatchObject({ ok: false, code: "NOT_FOUND" });
@@ -328,6 +334,7 @@ describe("weighted reports, moderation (PB10 PB11 PB14)", () => {
   test("illegal reports from several people reach the weight; no automatic strike ban", async () => {
     const t = makePub();
     const item = await t.publish(ALICE, quizDoc("R", "r"));
+    t.age("a", "b", "c");
     for (const s of ["a", "b", "c"]) await rep(t, s, item.pid, "illegal");
     expect(t.listing(item.pid)?.state).toBe("review");
     const mod = { sub: MOD, role: "admin" as const };

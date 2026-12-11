@@ -2,6 +2,14 @@ import { dayOf, stmt, type PublicLibrary } from "./core";
 import { PUB_LIMITS as L } from "./protocol";
 import { pruneLedger, readLedger } from "./ledger";
 
+/** `bucket.delete([])` is unverified on real R2: never call it with nothing to delete. */
+const deleteKeys = async (
+  blob: { delete(keys: string[]): Promise<void> },
+  keys: string[],
+): Promise<void> => {
+  if (keys.length > 0) await blob.delete(keys);
+};
+
 const DOC_SUB = (where: string): string =>
   `UPDATE state SET v = CAST(MAX(0, CAST(v AS INTEGER) - (SELECT COALESCE(SUM(bytes), 0) FROM pub_versions WHERE ${where})) AS TEXT) WHERE k = 'pub_doc_bytes'`;
 const MEDIA_SUB = (where: string): string =>
@@ -27,19 +35,20 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
 
   const due = (
     await s(
-      "SELECT pid, state FROM pub_listings WHERE purge_after IS NOT NULL AND purge_after <= ? ORDER BY purge_after LIMIT ?",
+      "SELECT pid, state, has_media FROM pub_listings WHERE purge_after IS NOT NULL AND purge_after <= ? ORDER BY purge_after LIMIT ?",
       t,
       budget,
-    ).all<{ pid: string; state: string }>()
+    ).all<{ pid: string; state: string; has_media: number }>()
   ).results;
-  for (const { pid, state } of due) {
+  for (const { pid, state, has_media } of due) {
     if (state === "gone") {
       await s("DELETE FROM pub_listings WHERE pid = ? AND state = 'gone'", pid).run();
       done++;
       continue;
     }
     // Held evidence is never swept before its own purge_after, which `due` already respects.
-    await blob.delete(await blob.list(`pub/${pid}/`, 1000));
+    // Text-only listings own no R2 objects: no list, no delete (and never delete([]), unverified on R2).
+    if (has_media === 1) await deleteKeys(blob, await blob.list(`pub/${pid}/`, 1000));
     const tail =
       state === "erased"
         ? [s("DELETE FROM pub_listings WHERE pid = ? AND state = 'erased'", pid)]
@@ -77,12 +86,13 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
   // Retired (version swap) and failed versions of listings that stay.
   const old = (
     await s(
-      "SELECT pid, ver FROM pub_versions WHERE state IN ('retired','failed') LIMIT ?",
+      `SELECT v.pid, v.ver, COALESCE(l.has_media, 0) AS has_media FROM pub_versions v
+         LEFT JOIN pub_listings l ON l.pid = v.pid WHERE v.state IN ('retired','failed') LIMIT ?`,
       budget,
-    ).all<{ pid: string; ver: number }>()
+    ).all<{ pid: string; ver: number; has_media: number }>()
   ).results;
-  for (const { pid, ver } of old) {
-    await blob.delete(await blob.list(`pub/${pid}/${ver}/`, 1000));
+  for (const { pid, ver, has_media } of old) {
+    if (has_media === 1) await deleteKeys(blob, await blob.list(`pub/${pid}/${ver}/`, 1000));
     await d1.batch([
       s(DOC_SUB("pid = ? AND ver = ?"), pid, ver),
       s(MEDIA_SUB("pid = ? AND ver = ?"), pid, ver),
@@ -109,6 +119,13 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
 export async function publicCron(lib: PublicLibrary): Promise<void> {
   const t = lib.d.now();
   for (const e of await readLedger(lib.d.blob, t, 2)) await lib.applyLedger(e);
+  // M3: any live row at/over the report weight goes to review (a failed ledger put never skips it).
+  const heavy = await stmt(
+    lib.d.d1,
+    "SELECT pid FROM pub_listings WHERE state = 'live' AND report_weight >= ? LIMIT 20",
+    L.reviewWeight,
+  ).all<{ pid: string }>();
+  for (const { pid } of heavy.results) await lib.moveToReview(pid, "cron");
   await publicSweep(lib, 20);
   await pruneLedger(lib.d.blob, t);
   await stmt(lib.d.d1, "DELETE FROM pub_usage WHERE day < ?", dayOf(t) - 1).run();

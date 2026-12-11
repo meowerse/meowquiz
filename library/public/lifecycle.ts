@@ -1,5 +1,5 @@
 import type { D1Like, D1Stmt } from "../d1";
-import { stmt, dayOf, type PublicLibrary } from "./core";
+import { stmt, type PublicLibrary } from "./core";
 import { putLedger } from "./ledger";
 import { PUB_LIMITS as L } from "./protocol";
 
@@ -9,7 +9,14 @@ import { PUB_LIMITS as L } from "./protocol";
  * the same statements from the hourly cron for every erased/wiped subject, so a lost or late
  * receiver still converges (erased_subjects is the durable record).
  */
-export function eraseStatements(d1: D1Like, sub: string, kh: string, now: number): D1Stmt[] {
+export function eraseStatements(
+  d1: D1Like,
+  sub: string,
+  kh: string,
+  now: number,
+  /** kh of `sub:<sub>`: usage rows keyed by sub in allowlist mode (M4). */
+  subKh = kh,
+): D1Stmt[] {
   if (!sub) throw new Error("empty sub");
   const s = (sql: string, ...v: unknown[]) => stmt(d1, sql, ...v);
   return [
@@ -43,7 +50,7 @@ export function eraseStatements(d1: D1Like, sub: string, kh: string, now: number
       kh,
     ),
     s("DELETE FROM pub_reports WHERE reporter_kh = ?", kh),
-    s("DELETE FROM pub_usage WHERE kh = ?", kh),
+    s("DELETE FROM pub_usage WHERE kh IN (?, ?)", kh, subKh),
   ];
 }
 
@@ -58,7 +65,7 @@ export function wipeStatements(d1: D1Like, sub: string, now: number): D1Stmt[] {
     ),
     s(
       `UPDATE pub_listings SET state = 'unpublished',
-         purge_after = CASE WHEN open_reports > 0 OR hold = 1 THEN ? ELSE ? END, updated_at = ?
+         purge_after = CASE WHEN open_reports > 0 OR hold = 1 OR state IN ('review','quarantined') THEN ? ELSE ? END, updated_at = ?
        WHERE publisher_sub = ? AND state IN ('pending','review','live','quarantined')`,
       now + L.unpublishedKeepMs,
       now,
@@ -71,59 +78,93 @@ export function wipeStatements(d1: D1Like, sub: string, now: number): D1Stmt[] {
 
 /** Ledger entry for a wipe: one put listing every pid that will leave `live`/`review`/`quarantined`. */
 export async function ledgerWipe(lib: PublicLibrary, sub: string, now: number): Promise<void> {
-  const pids = (
+  const rows = (
     await stmt(
       lib.d.d1,
-      "SELECT pid FROM pub_listings WHERE publisher_sub = ? AND state IN ('pending','review','live','quarantined') LIMIT 50",
+      "SELECT pid, updated_at FROM pub_listings WHERE publisher_sub = ? AND state IN ('pending','review','live','quarantined') LIMIT 50",
       sub,
-    ).all<{ pid: string }>()
-  ).results.map((r) => r.pid);
-  if (pids.length)
+    ).all<{ pid: string; updated_at: number }>()
+  ).results;
+  if (rows.length)
     await putLedger(
       lib.d.blob,
-      { action: "wipe", at: now, to: "unpublished", pids, pa: now },
+      {
+        action: "wipe",
+        at: now,
+        to: "unpublished",
+        pids: rows.map((r) => r.pid),
+        from: ["pending", "review", "live", "quarantined"],
+        base: Object.fromEntries(rows.map((r) => [r.pid, r.updated_at])),
+        pa: now,
+      },
       lib.d.randomHex(4),
     );
 }
 
 /**
- * Cron reconcile (idempotent): re-apply Phase A for erased subjects (rotating cursor in `state`, 20 per
- * run) and the wipe unpublish for open wipe jobs. `ledgerWipe` is a no-op when nothing is left to unpublish.
+ * Cron reconcile (idempotent). NEW erasures first: a watermark on (erased_at, sub) walks forward, so a
+ * fresh erasure is applied by the next run however many old ones exist; a small rotating backstop
+ * (cursor by sub) re-applies old ones in case a row was inserted behind the watermark.
+ *
+ * GAP (P3 requirement): open WIPE jobs are only reconciled here, once an hour. The receiver's wipe
+ * job must call `wipeStatements` (and `ledgerWipe` first) in its own Phase A batch.
  */
 export async function reconcilePublic(lib: PublicLibrary, budget = 20): Promise<void> {
   const { d1, now } = lib.d;
   const t = now();
+  const apply = async (sub: string): Promise<void> => {
+    if (!sub) return;
+    await d1.batch(
+      eraseStatements(d1, sub, await lib.d.khOf(sub), t, await lib.d.khOf(`sub:${sub}`)),
+    );
+  };
+  const mark =
+    (await stmt(d1, "SELECT v FROM state WHERE k = 'pub_erase_mark'").first<{ v: string }>())?.v ??
+    "0:";
+  const at = Number(mark.split(":")[0]);
+  const after = mark.slice(mark.indexOf(":") + 1);
+  const fresh = (
+    await stmt(
+      d1,
+      "SELECT sub, erased_at FROM erased_subjects WHERE erased_at > ? OR (erased_at = ? AND sub > ?) ORDER BY erased_at, sub LIMIT ?",
+      at,
+      at,
+      after,
+      budget,
+    ).all<{ sub: string; erased_at: number }>()
+  ).results;
+  for (const r of fresh) await apply(r.sub);
+  const last = fresh.at(-1);
+  if (last)
+    await stmt(
+      d1,
+      "INSERT OR REPLACE INTO state (k, v) VALUES ('pub_erase_mark', ?)",
+      `${last.erased_at}:${last.sub}`,
+    ).run();
   const cur =
     (await stmt(d1, "SELECT v FROM state WHERE k = 'pub_erase_cursor'").first<{ v: string }>())
       ?.v ?? "";
-  let subs = (
-    await stmt(
-      d1,
-      "SELECT sub FROM erased_subjects WHERE sub > ? ORDER BY sub LIMIT ?",
-      cur,
-      budget,
-    ).all<{ sub: string }>()
+  const old = (
+    await stmt(d1, "SELECT sub FROM erased_subjects WHERE sub > ? ORDER BY sub LIMIT 5", cur).all<{
+      sub: string;
+    }>()
   ).results.map((r) => r.sub);
   await stmt(
     d1,
     "INSERT OR REPLACE INTO state (k, v) VALUES ('pub_erase_cursor', ?)",
-    subs.length < budget ? "" : (subs.at(-1) ?? ""),
+    old.length < 5 ? "" : (old.at(-1) ?? ""),
   ).run();
-  for (const sub of subs) {
-    if (!sub) continue;
-    await d1.batch(eraseStatements(d1, sub, await lib.d.khOf(sub), t));
-  }
-  subs = (
+  for (const sub of old) await apply(sub);
+  const wipes = (
     await stmt(
       d1,
       "SELECT DISTINCT sub FROM lifecycle_jobs WHERE kind = 'wipe' AND phase <> 'done' LIMIT ?",
       budget,
     ).all<{ sub: string }>()
   ).results.map((r) => r.sub);
-  for (const sub of subs) {
+  for (const sub of wipes) {
     if (!sub) continue;
     await ledgerWipe(lib, sub, t);
     await d1.batch(wipeStatements(d1, sub, t));
   }
-  void dayOf;
 }

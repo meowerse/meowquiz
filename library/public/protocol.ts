@@ -119,6 +119,11 @@ export const PUB_LIMITS = {
   unpublishedKeepMs: 30 * 86_400_000,
   /** Weighted reports: a listing leaves public view (to `review`) only when the weight reaches this. */
   reviewWeight: 100,
+  /** One reporter can move at most this many listings to review per rolling day (further reports weigh 0). */
+  reviewMovesPerReporterDay: 3,
+  /** Accounts younger than this (first library use) weigh at most `youngReporterWeightCap` per report. */
+  reporterMinAgeMs: 86_400_000,
+  youngReporterWeightCap: 25,
 } as const;
 
 /** Report weight by category (Addendum 7: weighted reports, no raw-count auto-hide). */

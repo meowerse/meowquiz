@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS pub_publishers (
   publishes_today INTEGER NOT NULL DEFAULT 0, opens_today INTEGER NOT NULL DEFAULT 0,
   reports_today INTEGER NOT NULL DEFAULT 0,
   live_count INTEGER NOT NULL DEFAULT 0, doc_bytes INTEGER NOT NULL DEFAULT 0, media_bytes INTEGER NOT NULL DEFAULT 0,
-  strikes INTEGER NOT NULL DEFAULT 0, last_strike_at INTEGER, banned_until INTEGER
+  strikes INTEGER NOT NULL DEFAULT 0, last_strike_at INTEGER, banned_until INTEGER, ban_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS pub_listings (
   pid TEXT PRIMARY KEY,
