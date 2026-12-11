@@ -295,7 +295,9 @@ test("a refused promotion keeps the original save: no banner, resume still offer
     .getByRole("dialog", { name: "Продолжить эту игру онлайн?" })
     .getByRole("button", { name: "Продолжить онлайн" })
     .click();
-  await expect(page.getByText("уже открыто две игры")).toBeVisible(); // ROOM_LIMIT, localized
+  // ROOM_LIMIT, localized. Scoped to the panel: the menu banner behind the sheet can join the same
+  // in-flight promotion (single-flight runPromotion) and show the identical note.
+  await expect(page.getByTestId("online-panel").getByText("уже открыто две игры")).toBeVisible();
   await page.goto("/");
   await expect(page.getByTestId("promotion-retry")).toHaveCount(0);
   await expect(page.getByTestId("resume-game")).toBeVisible(); // the save survived and is editable
