@@ -248,7 +248,14 @@ export function LibraryPanel(props: {
     });
 
   return (
-    <PanelDialog open={props.open} locked={busy || picked.size > 0} onClose={props.onClose}>
+    <PanelDialog
+      open={props.open}
+      locked={busy || picked.size > 0}
+      onClose={() => {
+        setPicked(new Set()); // a dropped selection must not keep the reopened panel locked
+        props.onClose();
+      }}
+    >
       {engine ? (
         <section className="library-section">
           <Button onClick={() => void engine.syncNow()}>{t("library.syncNow")}</Button>
@@ -442,9 +449,12 @@ export function SignOutDialog(props: {
 
   const syncAgain = async (): Promise<void> => {
     setBusy(true);
-    await engine.syncNow();
-    setUnsynced(await engine.unsynced());
-    setBusy(false);
+    try {
+      await engine.syncNow();
+      setUnsynced(await engine.unsynced());
+    } finally {
+      setBusy(false);
+    }
   };
 
   const keepCopy = async (): Promise<void> => {

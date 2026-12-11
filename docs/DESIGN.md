@@ -115,24 +115,24 @@ Switches are real `role="switch"` buttons; theme choice is a segmented control.
 
 - 120–240 ms ease-out; every animation is disabled by «Меньше движения» and
   `prefers-reduced-motion`.
-- Dialogs are native `<dialog>` (focus trap, inert and scroll-locked background, focus back to
+- Dialogs are native `<dialog>` (focus trap, inert background, focus back to
   the opener). Every one spreads `useDialogDismiss` (`src/ui/components.tsx`): Esc and a backdrop
   click dismiss it, the backdrop only when press and release both land on it (selecting text in a
   field and releasing outside keeps it open). Only the top dialog receives either. A locked dialog
   ignores both and nudges its panel (flattened by reduced motion); destructive confirms are
   `role="alertdialog"` and focus «Отмена» first. No swipe gesture exists, none is added.
 
-| Dialog                                                                            | Where                       | Esc / backdrop                                       | Locked while                            | Close control   |
-| --------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------- | --------------------------------------- | --------------- |
-| Settings                                                                          | `screens/settings.tsx`      | closes                                               | backup / restore running                | «Готово»        |
-| Shortcuts sheet                                                                   | settings (nested)           | closes only itself                                   | never                                   | «Закрыть»       |
-| Confirm (`ConfirmDialog`: reset, finish, delete, leave, fork, promotion, recover) | `components.tsx`            | cancels (never confirms)                             | never; closes on every action           | «Отмена»        |
-| Scores                                                                            | `score-dialog.tsx`          | closes                                               | never                                   | «Готово»        |
-| Sheet (devices, remote panel)                                                     | `sheet.tsx`                 | closes                                               | never                                   | × in the header |
-| Image lightbox                                                                    | `components.tsx`            | closes                                               | never                                   | ×               |
-| Library panel                                                                     | `library/library-panel.tsx` | closes                                               | sync running or import selection chosen | «Закрыть»       |
-| Sign-out                                                                          | `library/library-panel.tsx` | cancels                                              | sign-out / sync running                 | «Отмена»        |
-| Verdict overlay                                                                   | `screens/verdict.tsx`       | not a `<dialog>`: timed screen with its own «Дальше» | —                                       | «Дальше»        |
+| Dialog                                                                            | Where                       | Esc / backdrop                                       | Locked while                                                        | Close control   |
+| --------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------- | --------------- |
+| Settings                                                                          | `screens/settings.tsx`      | closes                                               | backup / restore running (Esc/backdrop only; «Готово» still closes) | «Готово»        |
+| Shortcuts sheet                                                                   | settings (nested)           | closes only itself                                   | never                                                               | «Закрыть»       |
+| Confirm (`ConfirmDialog`: reset, finish, delete, leave, fork, promotion, recover) | `components.tsx`            | cancels (never confirms)                             | never; closes on every action                                       | «Отмена»        |
+| Scores                                                                            | `score-dialog.tsx`          | closes                                               | never                                                               | «Готово»        |
+| Sheet (devices, remote panel)                                                     | `sheet.tsx`                 | closes                                               | never                                                               | × in the header |
+| Image lightbox                                                                    | `components.tsx`            | closes                                               | never                                                               | ×               |
+| Library panel                                                                     | `library/library-panel.tsx` | closes                                               | sync running or import selection chosen                             | «Закрыть»       |
+| Sign-out                                                                          | `library/library-panel.tsx` | cancels                                              | sign-out / sync running                                             | «Отмена»        |
+| Verdict overlay                                                                   | `screens/verdict.tsx`       | not a `<dialog>`: timed screen with its own «Дальше» | —                                                                   | «Дальше»        |
 
 The editor has no text-input dialog (its fields are inline and guarded by the existing confirms),
 so no dialog holds unsaved text today; a new one must pass its dirty state as `locked`.
