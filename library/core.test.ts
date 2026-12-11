@@ -268,7 +268,9 @@ describe("tenant isolation, quotas, read-only, erased (C10, C12, C16)", () => {
   test("an open wipe job blocks mutations with RETRY_LATER", async () => {
     const { lib, db } = makeLibrary();
     const g = await gen(lib);
-    db.exec(`INSERT INTO lifecycle_jobs VALUES ('j', 'wipe', '${SUB}', 'a', NULL, 1, 1)`);
+    db.exec(
+      `INSERT INTO lifecycle_jobs (id, kind, sub, phase, cursor, created_at, updated_at) VALUES ('j', 'wipe', '${SUB}', 'a', NULL, 1, 1)`,
+    );
     const r = await lib.put(SUB, uidOf(1), g, await body(doc(), 0));
     expect(!r.ok && r.code).toBe("RETRY_LATER");
   });

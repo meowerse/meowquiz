@@ -146,6 +146,49 @@ describe("account removal job (O3)", () => {
     expect(r.erased).toEqual(["r1"]);
   });
 
+  test("N1: a revoke sweeps a room an OLD (stolen) session created after revokedBefore, and spares a newer session's room", async () => {
+    const r = rig();
+    // revokedBefore = 5_000. The stolen session was created at 4_000; the room registers at 10_000_000,
+    // long after the cutoff, and before any job exists (the window N1 closes).
+    r.core.addOwner("alice", "stolen", 4_000);
+    r.core.addOwner("alice", "newer", 6_000); // a genuinely newer session
+    const counts = await accountRemoved(r.env, {
+      sub: "alice",
+      kind: "revoke",
+      revokedBefore: 5_000,
+    });
+    expect(counts).toEqual({ rooms: 1, closed: 1, failed: 0 });
+    expect(r.erased).toEqual(["stolen"]);
+    expect(r.core.owned("alice")).toEqual(["newer"]);
+  });
+
+  test("N1: a pending create claim of an old session is swept, one of a newer session is not", async () => {
+    const r = rig();
+    r.core.claimCreate("alice", "k1", "h".repeat(64), "pending-old", 4_500);
+    r.core.claimCreate("alice", "k2", "h".repeat(64), "pending-new", 6_000);
+    await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: 5_000 });
+    expect(r.erased).toEqual(["pending-old"]);
+  });
+
+  test("N1 race: a stolen session's create reaching addOwner AFTER the sweep settled is told to sweep again", async () => {
+    const r = rig();
+    await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: 5_000 }); // job done
+    expect(r.core.addOwner("alice", "late-stolen", 4_000)).toBe(true); // old session: sweep it now
+    expect(r.core.addOwner("alice", "late-newer", 6_000)).toBe(false); // newer session: keep
+    await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: 5_000 }); // the worker's re-sweep
+    expect(r.erased).toEqual(["late-stolen"]);
+    expect(r.core.owned("alice")).toEqual(["late-newer"]);
+  });
+
+  test("N1: legacy rows without session_created_at fall back to their registration time", async () => {
+    const r = rig();
+    r.core.addOwner("alice", "legacy"); // registered at 10_000_000, no session time
+    await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: 9_999_999 });
+    expect(r.erased).toEqual([]);
+    await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: 10_000_000 });
+    expect(r.erased).toEqual(["legacy"]);
+  });
+
   test("bad input is refused before anything is recorded", async () => {
     const r = rig();
     for (const bad of [

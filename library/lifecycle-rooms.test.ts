@@ -44,14 +44,18 @@ describe("removeAccountRooms (O3 delivery)", () => {
     expect(pins).toBe(0);
   });
 
-  test("C2: nothing in the library calls removeAccountRooms and it has no ROOMS binding yet (BLOCKER before any connected flag; update docs/ROOMS-LIFECYCLE.md when wiring it)", async () => {
-    const { readdirSync, readFileSync } = await import("node:fs");
+  test("C2 wired: the receiver's jobs call removeAccountRooms; the ROOMS binding is NOT active in wrangler.jsonc until the documented second deploy", async () => {
+    const { readFileSync } = await import("node:fs");
     const dir = new URL(".", import.meta.url).pathname;
-    const callers = readdirSync(dir, { recursive: true, encoding: "utf8" })
-      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts") && f !== "lifecycle-rooms.ts")
-      .filter((f) => readFileSync(dir + f, "utf8").includes("removeAccountRooms"));
-    expect(callers).toEqual([]);
-    expect(readFileSync(`${dir}wrangler.jsonc`, "utf8")).not.toContain('"ROOMS"');
+    expect(readFileSync(`${dir}lifecycle/jobs.ts`, "utf8")).toContain("removeAccountRooms(");
+    // The first library deploy cannot bind a Worker that does not exist yet (rooms is deployed AFTER
+    // the library): the binding lives only in a comment until docs/LIBRARY-DEPLOY.md step "second deploy".
+    const active = readFileSync(`${dir}wrangler.jsonc`, "utf8")
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("//"))
+      .join("\n");
+    expect(active).not.toContain('"ROOMS"');
+    expect(active).not.toContain('"services"');
   });
 
   test("a failing pin delete also throws", async () => {

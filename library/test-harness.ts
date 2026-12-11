@@ -1,3 +1,4 @@
+import { rawErasure } from "./erasure";
 import { contentHash } from "../src/core/content-hash";
 import { MemoryBlob } from "./blob";
 import { Library, type Deps } from "./core";
@@ -11,7 +12,7 @@ export function makeLibrary(over: Partial<Deps> = {}) {
   const { db, d1 } = newTestDb();
   const clock = { now: 1_800_000_000_000 };
   let counter = 0;
-  const store = new LibraryStore(d1);
+  const store = new LibraryStore(d1, rawErasure);
   const blob = new MemoryBlob();
   const lib = new Library({
     store,
