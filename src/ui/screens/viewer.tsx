@@ -9,10 +9,11 @@ import { useServices } from "../services-context";
 import { isViewerFullscreen, toggleViewerFullscreen } from "../../services/shell";
 import { useStagedView } from "../motion";
 import { Verdict } from "./verdict";
+import { OPTION_LETTERS } from "../../core/text";
 import { t } from "../../i18n";
 import { useLanguage } from "../../i18n/react";
 
-const LETTERS = ["A", "B", "C", "D", "E", "F"];
+const LETTERS = OPTION_LETTERS;
 
 function clockLabel(remainingMs: number): string {
   const total = Math.ceil(Math.max(0, remainingMs) / 1000);
@@ -93,7 +94,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
       </h1>
 
       {isChoice ? (
-        <div className="options-grid">
+        <div className="options-grid" data-dense={question.options.length >= 5 ? "" : undefined}>
           {question.options.map((option, index) => {
             const state =
               view.reveal && view.correctOption === index

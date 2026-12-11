@@ -403,11 +403,13 @@ export function Notice({
   message,
   tone = "info",
   onDismiss,
+  action,
   inline = false,
 }: {
   message: string;
   tone?: "info" | "success" | "danger";
   onDismiss?: () => void;
+  action?: { label: string; onClick: () => void };
   /** Inline notices flow with content; toasts float above the current screen. */
   inline?: boolean;
 }) {
@@ -417,6 +419,11 @@ export function Notice({
       role="status"
     >
       <span>{message}</span>
+      {action ? (
+        <button type="button" className="button button-ghost" onClick={action.onClick}>
+          {action.label}
+        </button>
+      ) : null}
       {onDismiss ? (
         <button
           type="button"

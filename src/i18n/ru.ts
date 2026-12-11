@@ -15,9 +15,13 @@ export const ru = {
   "val.questionLabel": "Тема {themeIndex}, вопрос {questionIndex}",
   "val.questionTextMissing": "{label}: пустой текст вопроса",
   "val.answerMissing": "{label}: нет ответа",
-  "val.optionCount": "{label}: нужно ровно {options} варианта ответа",
+  "val.optionRange": "{label}: нужно от {min} до {max} вариантов ответа",
   "val.optionEmpty": "{label}: вариант {optionIndex} пуст",
   "val.optionDup": "{label}: вариант «{trimmed}» повторяется",
+  "val.unsupportedQuestion":
+    "{label}: вопрос из более новой версии MeowQuiz, здесь его нельзя играть. Обновите MeowQuiz",
+  "val.newerSchema":
+    "Квиз создан в более новой версии MeowQuiz: здесь он только для чтения. Обновите MeowQuiz, чтобы редактировать и играть",
   "val.correctMissing": "{label}: не выбран правильный вариант",
   // --- quiz
   "quiz.newTitle": "Новый набор",
@@ -154,6 +158,10 @@ export const ru = {
   "editor.duplicateTitle": "Дублировать сохранённую версию?",
   "editor.duplicateBody": "Несохранённые изменения текущего набора будут потеряны.",
   "editor.exportedFile": "Набор сохранён: {filename}",
+  "editor.exportGodot":
+    "Godot-версия играет только текстовые вопросы и вопросы ровно с 4 вариантами.",
+  "editor.importedReadOnly":
+    "Импортирован «{title}», но он создан в более новой версии MeowQuiz: он сохранён без изменений и здесь только для чтения. Обновите MeowQuiz, чтобы редактировать и играть.",
   "editor.exported": "Набор экспортирован в .justquiz",
   "editor.fileEmpty8": "Файл набора пустой или больше 8 МБ",
   "editor.fileEmpty64": "Файл набора пустой или больше 64 МБ",
@@ -215,6 +223,20 @@ export const ru = {
   "editor.answerPreview": "Предпросмотр ответа",
   "editor.options": "Варианты",
   "editor.correctOptionN": "Верный вариант {optionIndex}",
+  "editor.optionAdd": "Добавить вариант",
+  "editor.optionsMax": "Не больше 6 вариантов",
+  "editor.optionRemove": "Удалить вариант {letter}",
+  "editor.optionUp": "Вариант {letter} выше",
+  "editor.optionDown": "Вариант {letter} ниже",
+  "editor.optionsShuffle": "Перемешать варианты",
+  "editor.tfPreset": "Верно / Неверно",
+  "editor.tfTrue": "Верно",
+  "editor.tfFalse": "Неверно",
+  "editor.tfReplace":
+    "Текущие варианты будут заменены на «Верно» и «Неверно». Затем отметьте правильный.",
+  "editor.optionLong": "Длинные варианты плохо читаются на проекторе",
+  "editor.optionRemoved": "Вариант {letter} удалён",
+  "editor.restore": "Вернуть",
   "editor.optionN": "Вариант {optionIndex}",
   "editor.optionImageN": "Картинка в вариант {optionIndex}",
   "editor.optionPreviewN": "Предпросмотр варианта {optionIndex}",
@@ -361,6 +383,10 @@ export const ru = {
   "menu.teams": "Команды",
   "menu.newGame": "Новая игра",
   "menu.startGame": "Начать игру",
+  "menu.quizReadOnly":
+    "Квиз создан в более новой версии MeowQuiz: здесь его нельзя играть и редактировать. Обновите MeowQuiz.",
+  "editor.readOnly":
+    "Квиз создан в более новой версии MeowQuiz: здесь его нельзя редактировать. Обновите MeowQuiz.",
   "menu.quizNotReady": "Набор не готов. Заполните его в редакторе.",
   "menu.startNewTitle": "Начать новую игру?",
   "menu.startNewBody": "Сохранённая незавершённая игра будет заменена.",

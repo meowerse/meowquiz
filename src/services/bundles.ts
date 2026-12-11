@@ -24,7 +24,7 @@ interface Manifest {
   format_version: 1;
   id: string;
   media: string[];
-  schema: 2;
+  schema: number;
   title: string;
 }
 
@@ -62,7 +62,12 @@ function parseManifest(bytes: Uint8Array): Manifest {
     throw new Error(t("err.manifestCorrupt"));
   }
   if (!isRecord(raw)) throw new Error(t("err.manifestCorrupt"));
-  if (raw.format !== "justgame.quiz" || raw.format_version !== 1 || raw.schema !== 2) {
+  if (
+    raw.format !== "justgame.quiz" ||
+    raw.format_version !== 1 ||
+    !Number.isInteger(raw.schema) ||
+    (raw.schema as number) < 2
+  ) {
     throw new Error(t("err.bundleIncompatible"));
   }
   if (typeof raw.title !== "string" || typeof raw.id !== "string") {
@@ -72,6 +77,13 @@ function parseManifest(bytes: Uint8Array): Manifest {
     throw new Error(t("err.manifestImagesCorrupt"));
   }
   return raw as unknown as Manifest;
+}
+
+/** The Godot build plays only text and exactly-4-option questions; it loads anything else as invalid. */
+export function godotCannotPlay(quiz: Quiz): boolean {
+  return quiz.themes.some((theme) =>
+    theme.questions.some((q) => q.type === "choice" && q.options.length !== 4),
+  );
 }
 
 /** Builds a Godot-compatible `.justquiz` ZIP with manifest, quiz and media. */
@@ -91,7 +103,7 @@ export async function exportQuizBundle(
           format_version: 1,
           id: quiz.id || quiz.title,
           media: refs,
-          schema: 2,
+          schema: quiz.schema,
           title: quiz.title,
         } satisfies Manifest),
       ),

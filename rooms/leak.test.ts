@@ -3,8 +3,10 @@ import {
   allMediaNames,
   cmdFrame,
   createHarness,
+  drive,
   first,
   leakViolations,
+  markedQuiz,
   mediaName,
   mediaQuiz,
   position,
@@ -29,7 +31,8 @@ function rng(seed: number): () => number {
 
 type Cmd = { type: string; theme?: number; question?: number };
 
-function randomCommand(next: () => number): Cmd {
+/** `pickMax` = options + 1, so every walk also tries one out-of-range pick. */
+function randomCommand(next: () => number, pickMax = 5): Cmd {
   const pick = <T>(items: (() => T)[]): T =>
     (items[Math.floor(next() * items.length)] as () => T)();
   const select = (): Cmd => ({
@@ -55,7 +58,7 @@ function randomCommand(next: () => number): Cmd {
     select,
     select,
     () => ({ type: "reveal_answer" }),
-    () => ({ type: "pick_option", option: Math.floor(next() * 5) }) as Cmd,
+    () => ({ type: "pick_option", option: Math.floor(next() * pickMax) }) as Cmd,
     () => ({ type: "award_points", correct: next() < 0.5 }) as Cmd,
     () => ({ type: "award_points", correct: next() < 0.5 }) as Cmd,
     () => ({ type: "continue" }),
@@ -171,12 +174,13 @@ function walk(
   steps: number,
   tamper?: Tamper,
   media?: Access,
+  optionCount = 4,
 ): { accepted: number; revealed: number } {
   let accepted = 0;
   let revealed = 0;
   for (let seed = 1; seed <= seeds; seed += 1) {
     const next = rng(seed);
-    const h = media ? createHarness(mediaQuiz()) : createHarness();
+    const h = media ? createHarness(mediaQuiz()) : createHarness(markedQuiz(optionCount));
     const v = viewer(h);
     const model: LeakModel = { revealed: false, open: null };
     for (let step = 0; step < steps; step += 1) {
@@ -184,7 +188,7 @@ function walk(
       const { rev, epoch } = position(h);
       // 10% of the time use a stale rev, to exercise the rejection paths too
       const useRev = next() < 0.1 ? rev + 1 : rev;
-      const cmd = randomCommand(next);
+      const cmd = randomCommand(next, optionCount + 1);
       const ok =
         first(sendFrame(h.core, h.owner.deviceId, cmdFrame(useRev, epoch, cmd))).t === "ack";
       if (ok) accepted += 1;
@@ -206,6 +210,57 @@ const early: Tamper = (text, model) => {
   frame.view["correctOption"] = null;
   return JSON.stringify(frame);
 };
+
+// The correct INDEX of an open, unrevealed choice question, handed to the audience.
+const leakIndex: Tamper = (text, model) => {
+  if (!model.open || model.revealed) return text;
+  const frame = JSON.parse(text) as { view: Record<string, unknown> };
+  frame.view["correctOption"] = 5;
+  return JSON.stringify(frame);
+};
+
+describe("variable options: the answer never reaches the audience for 2, 3, 5, 6 options and true/false", () => {
+  // 2 options is also the true/false shape: a preset, not a type
+  test.each([2, 3, 5, 6])(
+    "%i options: 6 seeds x 600 commands never leak",
+    (n) => {
+      const { accepted, revealed } = walk(6, 600, undefined, undefined, n);
+      expect(accepted).toBeGreaterThan(600);
+      expect(revealed).toBeGreaterThan(100);
+    },
+    120_000,
+  );
+
+  test("planted defect: leaking correctOption before reveal for 6 options turns the walk red", () => {
+    expect(() => walk(1, 300, leakIndex, undefined, 6)).toThrow(
+      /answer field on an unrevealed view/,
+    );
+    expect(() => walk(1, 300, undefined, undefined, 6)).not.toThrow();
+  });
+
+  test("a 6-option question accepts picks 0-5 and refuses 6; 2 options refuse 2", () => {
+    for (const [n, last] of [
+      [6, 5],
+      [2, 1],
+    ] as const) {
+      const h = createHarness(markedQuiz(n));
+      const odd = { theme: 0, question: 1 }; // (t + q) odd => choice
+      expect(drive(h, { type: "select_question", ...odd }).t).toBe("ack");
+      expect(drive(h, { type: "pick_option", option: last + 1 }).t).toBe("nack");
+      expect(drive(h, { type: "pick_option", option: last }).t).toBe("ack");
+    }
+  });
+
+  test("every viewer frame for a 6-option question carries all options and no answer index", () => {
+    const h = createHarness(markedQuiz(6));
+    const v = viewer(h);
+    expect(drive(h, { type: "select_question", theme: 0, question: 1 }).t).toBe("ack");
+    const snap = h.core.snapshot(v.deviceId);
+    expect(snap).toContain("teal 01");
+    expect(leakViolations(snap, { revealed: false, open: { t: 0, q: 1 } })).toEqual([]);
+    expect(snap).not.toContain('"correct');
+  });
+});
 
 describe("L1: property walk over the room core (scenario 18)", () => {
   test("the checker itself catches planted leaks", () => {

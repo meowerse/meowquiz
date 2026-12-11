@@ -49,4 +49,12 @@ describe("rich text", () => {
     });
     expect(refs).toEqual(["n.webp"]);
   });
+
+  test("an unsupported (schema 3) question still pins its images", () => {
+    const raw = { type: "future", text: "[[img:u.webp]]", options: ["[[img:v.png]]"] };
+    expect(refsFromQuiz({ themes: [{ questions: [{ type: "unsupported", raw }] }] })).toEqual([
+      "u.webp",
+      "v.png",
+    ]);
+  });
 });

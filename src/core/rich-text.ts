@@ -94,7 +94,11 @@ export function refsFromQuiz(quiz: { themes: { questions: unknown[] }[] }): stri
   for (const theme of quiz.themes) {
     for (const raw of theme.questions) {
       if (typeof raw !== "object" || raw === null) continue;
-      const question = raw as {
+      // schema >= 3 questions of an unknown type are opaque but may still hold images
+      const wrapped = raw as { type?: unknown; raw?: unknown };
+      const inner = wrapped.type === "unsupported" ? wrapped.raw : raw;
+      if (typeof inner !== "object" || inner === null) continue;
+      const question = inner as {
         text?: unknown;
         notes?: unknown;
         answer?: unknown;

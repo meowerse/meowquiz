@@ -895,6 +895,17 @@ select.input {
   max-width: 920px;
 }
 
+/* 5-6 options: three rows must still fit the 960x540 projector under the prompt and the scores. */
+.viewer .options-grid[data-dense] .option-card {
+  min-height: calc(56px * var(--presenter-scale, 1));
+  padding-block: 8px;
+}
+
+/* An odd last card spans both columns: 3 options, 5 options, no per-count branches. */
+.options-grid > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .option-card {
   display: flex;
   align-items: center;
@@ -2003,8 +2014,23 @@ html[data-verdict-bar="true"] .app {
 
 .option-editor-row {
   display: flex;
+  flex-wrap: wrap; /* on a phone the field keeps a usable width and the buttons wrap under it */
   align-items: center;
   gap: 10px;
+}
+
+.option-letter {
+  flex: 0 0 auto;
+  min-width: 1.5ch;
+  color: var(--muted);
+  font-weight: 600;
+  text-align: center;
+}
+
+.option-editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
 }
 
 .option-editor-row input[type="radio"] {
@@ -2018,6 +2044,10 @@ html[data-verdict-bar="true"] .app {
 .answer-row .input {
   flex: 1;
   min-width: 0;
+}
+
+.option-editor-row .input {
+  flex: 1 1 calc(var(--space-xxxl) * 3);
 }
 
 .error-list ul {

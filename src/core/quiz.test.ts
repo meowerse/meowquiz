@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import legacyArray from "../../fixtures/legacy-array.json";
 import schema2 from "../../fixtures/schema2-media.json";
-import type { Question, Quiz, Theme } from "../contracts/quiz";
+import type { PlayableQuestion, Quiz, Theme } from "../contracts/quiz";
 import { toAudienceQuiz } from "../contracts/session";
 import { makeId, safeId } from "./ids";
 import {
@@ -25,7 +25,11 @@ function themeAt(quiz: Quiz, index: number): Theme {
   return theme;
 }
 
-function questionAtOrThrow(quiz: Quiz, themeIndex: number, questionIndex: number): Question {
+function questionAtOrThrow(
+  quiz: Quiz,
+  themeIndex: number,
+  questionIndex: number,
+): PlayableQuestion {
   const question = questionAt(quiz, themeIndex, questionIndex);
   if (!question) throw new Error("нет вопроса");
   return question;

@@ -49,13 +49,13 @@ Two modes, chosen automatically:
 
 ## 4. Stage hierarchy (projector)
 
-| Stage    | Top                             | Body                                              | Bottom             |
-| -------- | ------------------------------- | ------------------------------------------------- | ------------------ |
-| waiting  | —                               | «Ожидание игры» + one hint line                   | —                  |
-| board    | quiz title + `answered / total` | full-bleed grid                                   | turn chip + scores |
-| question | —                               | `Тема · 200` eyebrow, prompt + media, 2×2 options | turn chip + scores |
-| verdict  | —                               | full-screen green/red, thumb, `+N`, team          | —                  |
-| results  | —                               | quiz title eyebrow, winner spotlight, standings   | scores             |
+| Stage    | Top                             | Body                                                         | Bottom             |
+| -------- | ------------------------------- | ------------------------------------------------------------ | ------------------ |
+| waiting  | —                               | «Ожидание игры» + one hint line                              | —                  |
+| board    | quiz title + `answered / total` | full-bleed grid                                              | turn chip + scores |
+| question | —                               | `Тема · 200` eyebrow, prompt + media, 2-column options (2-6) | turn chip + scores |
+| verdict  | —                               | full-screen green/red, thumb, `+N`, team                     | —                  |
+| results  | —                               | quiz title eyebrow, winner spotlight, standings              | scores             |
 
 No role label («Экран зрителей»), no quiz title and no brand on a live question.
 The fullscreen toggle is a floating corner button that fades out unless the
@@ -69,6 +69,7 @@ Shown when a projector is connected (`viewerConnected`):
 - Right card «Только для ведущего» always contains the correct answer. Its state
   pill reads «Не видно зрителям» or «Открыто зрителям».
 - Choice options carry a host-only «верный» tag.
+- Options (2-6): always a 2-column grid on the projector and the operator screen; an odd last card spans both columns (`.options-grid > :last-child:nth-child(odd)`), the narrow breakpoint and the cockpit stay one column. Text wraps and is never clamped. Phone remote: one full-width list. Labels are Latin A-F in both languages (`OPTION_LETTERS`), keys 1-6.
 - Controls live in the host card: «Показать ответ», «Верно +N», «Неверно».
 - The host card shows optional per-question notes («Заметка»), written in the
   editor and never included in the audience payload.

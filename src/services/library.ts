@@ -5,6 +5,7 @@ import {
   cloneQuiz,
   createDemoQuiz,
   isPlayable,
+  isReadOnly,
   parseQuiz,
   serializeQuizText,
   summaryText,
@@ -20,6 +21,8 @@ export interface QuizSummary {
   title: string;
   summary: string;
   playable: boolean;
+  /** Made with a newer MeowQuiz: listed, never edited, played or pushed. */
+  readOnly: boolean;
   errors: string[];
 }
 
@@ -112,6 +115,7 @@ export class QuizLibrary {
               title: quiz.title,
               summary: summaryText(quiz),
               playable: isPlayable(quiz),
+              readOnly: isReadOnly(quiz),
               errors,
             } satisfies QuizSummary;
           } catch {

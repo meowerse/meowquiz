@@ -839,6 +839,11 @@ describe("limits (scenario 23)", () => {
     const target = broken.themes[0]?.questions[1];
     if (target?.type === "choice") target.correct = 9;
     expect(create({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
+    // content this build cannot play (schema >= 3) is refused, never silently reduced
+    expect(create({ quiz: { ...markedQuiz(), schema: 3 } })).toEqual({
+      ok: false,
+      code: "QUIZ_INVALID",
+    });
     expect(create({ quiz: { schema: 2, extra: 1 } })).toEqual({
       ok: false,
       code: "QUIZ_INVALID",

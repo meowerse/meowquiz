@@ -96,11 +96,13 @@ export function toAudienceQuiz(quiz: Quiz): AudienceQuiz {
     title: quiz.title,
     themes: quiz.themes.map((theme) => ({
       name: theme.name,
-      questions: theme.questions.map((question) =>
-        question.type === "choice"
+      questions: theme.questions.map((question) => {
+        // Unsupported content is never playable, so it can never be projected.
+        if (question.type === "unsupported") throw new Error("unsupported question projected");
+        return question.type === "choice"
           ? { type: "choice", text: question.text, options: [...question.options] }
-          : { type: "text", text: question.text, options: [] },
-      ),
+          : { type: "text", text: question.text, options: [] };
+      }),
     })),
   };
 }
