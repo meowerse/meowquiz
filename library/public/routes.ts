@@ -99,6 +99,12 @@ function limited(key: string, now: number): boolean {
 }
 let breakerCache = { at: 0, open: false };
 
+/** Tests only: the breaker and rate-limit state are per isolate. */
+export function resetIsolateState(): void {
+  breakerCache = { at: 0, open: false };
+  windows.clear();
+}
+
 const respond = (f: Failure | LibFailure): Response => {
   const x = f as Failure;
   const headers: Record<string, string> = { ...NO_STORE };
