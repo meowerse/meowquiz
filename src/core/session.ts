@@ -347,7 +347,11 @@ export class GameSession {
     const state = raw as Partial<SessionState>;
     if (state.schema !== 1) return null;
     if (typeof state.sessionId !== "string" || typeof state.quizId !== "string") return null;
-    if (!Array.isArray(state.teams) || state.teams.length < 2 || state.teams.length > 5) {
+    if (
+      !Array.isArray(state.teams) ||
+      state.teams.length < QUIZ_LIMITS.minTeams ||
+      state.teams.length > QUIZ_LIMITS.maxTeams
+    ) {
       return null;
     }
     const teams: Team[] = [];

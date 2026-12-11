@@ -424,6 +424,7 @@ export const ru = {
   "results.mainMenu": "Главное меню",
   "results.playAgain": "Сыграть ещё раз",
   // --- team
+  "team.count": "Количество команд",
   "team.back": "Назад",
   "team.start": "Начать",
   // --- verdict

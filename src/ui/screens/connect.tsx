@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Quiz } from "../../contracts/quiz";
+import { QUIZ_LIMITS, type Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
 import type { GameSession } from "../../core/session";
 import { t, tn } from "../../i18n";
@@ -32,7 +32,7 @@ import { hostAvailable } from "../../sync/connected/config";
 import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
 import { beginPromotion, runPromotion } from "../../sync/connected/promotion";
-import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
+import { Button, Card, ConfirmDialog, Field, Notice, Stepper } from "../components";
 import { useServices } from "../services-context";
 
 const TEAM_NAME_MAX = 40;
@@ -349,7 +349,9 @@ function GoOnline({
 }) {
   const [confirm, setConfirm] = useState(false);
   const [names, setNames] = useState(() =>
-    Array.from({ length: Math.max(2, teamCount) }, (_, i) => t("team.default", { index: i + 1 })),
+    Array.from({ length: Math.max(QUIZ_LIMITS.minTeams, teamCount) }, (_, i) =>
+      t("team.default", { index: i + 1 }),
+    ),
   );
   const source = game?.quiz ?? quiz;
   const wire = useMemo(() => (source ? serializeQuiz(source) : null), [source]);
@@ -401,6 +403,20 @@ function GoOnline({
       <p data-testid="connect-upload-body">
         {t("connect.uploadBody", { title: source.title, count: tn("plural.questions", count) })}
       </p>
+      <Stepper
+        label={t("team.count")}
+        value={names.length}
+        min={QUIZ_LIMITS.minTeams}
+        max={QUIZ_LIMITS.maxTeams}
+        onChange={(next) =>
+          setNames((current) =>
+            Array.from(
+              { length: next },
+              (_, i) => current[i] ?? t("team.default", { index: i + 1 }),
+            ),
+          )
+        }
+      />
       <div className="connect-teams">
         {names.map((name, index) => (
           <Field key={index} label={t("connect.teamLabel", { index: index + 1 })}>

@@ -426,6 +426,7 @@ export const en: Record<MsgKey, string> = {
   "results.playAgain": "Play again",
   // --- team
   "team.back": "Back",
+  "team.count": "Number of teams",
   "team.start": "Start",
   // --- verdict
   "verdict.correct": "Correct",

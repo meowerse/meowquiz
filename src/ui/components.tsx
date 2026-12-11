@@ -13,6 +13,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { StorageAdapter } from "../contracts/storage";
+import { QUIZ_LIMITS } from "../contracts/quiz";
 import type { Team } from "../contracts/session";
 import { parseRichText } from "../core/rich-text";
 import { readMediaBlob } from "../services/media";
@@ -120,7 +121,13 @@ export function Stepper({
 }
 
 export function TeamDot({ colorIndex }: { colorIndex: number }) {
-  return <span className={`team-dot team-dot-${(colorIndex % 5) + 1}`} aria-hidden="true" />;
+  // The number is the non-colour cue (WCAG 1.4.1): 12 hues cannot all stay distinct for everyone.
+  const slot = colorIndex % QUIZ_LIMITS.maxTeams;
+  return (
+    <span className={`team-dot team-dot-${slot + 1}`} aria-hidden="true">
+      {slot + 1}
+    </span>
+  );
 }
 
 export function Scoreboard({

@@ -10,17 +10,35 @@ function teamAt(session: GameSession, index: number): Team {
 }
 
 describe("team setup", () => {
-  test("clamps to 2-5 teams and disambiguates duplicate names", () => {
+  test("clamps to 2-12 teams and disambiguates duplicate names", () => {
     const one = GameSession.create(createDemoQuiz(), ["A"]);
     expect(one.teams).toHaveLength(2);
     expect(one.teams[1]?.name).toBe("Команда 2");
 
     const many = GameSession.create(createDemoQuiz(), ["A", "a", "", "B", "C", "D"]);
-    expect(many.teams).toHaveLength(5);
+    expect(many.teams).toHaveLength(6);
     expect(many.teams[0]?.name).toBe("A");
     expect(many.teams[1]?.name).toBe("a (2)");
     expect(many.teams[2]?.name).toBe("Команда 3");
-    expect(many.teams.map((team) => team.colorIndex)).toEqual([0, 1, 2, 3, 4]);
+    expect(many.teams.map((team) => team.colorIndex)).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  test("creates and restores 2, 5, 6 and 12 teams, rejects 1 and 13", () => {
+    for (const count of [2, 5, 6, 12]) {
+      const names = Array.from({ length: count }, (_, i) => `T${i}`);
+      const session = GameSession.create(createDemoQuiz(), names);
+      expect(session.teams).toHaveLength(count);
+      expect(new Set(session.teams.map((team) => team.colorIndex)).size).toBe(count);
+      expect(GameSession.fromState(session.toState())?.teams).toHaveLength(count);
+    }
+    const state = GameSession.create(createDemoQuiz(), ["A", "B"]).toState();
+    const withTeams = (n: number) => ({
+      ...state,
+      teams: Array.from({ length: n }, (_, i) => ({ name: `T${i}`, score: 0, colorIndex: i })),
+    });
+    expect(GameSession.fromState(withTeams(1))).toBeNull();
+    expect(GameSession.fromState(withTeams(13))).toBeNull();
+    expect(GameSession.create(createDemoQuiz(), Array(20).fill("x")).teams).toHaveLength(12);
   });
 
   test("invisible characters in a team name fall back to a default", () => {

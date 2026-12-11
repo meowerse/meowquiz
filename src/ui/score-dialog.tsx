@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GameSession } from "../core/session";
-import { Button, ConfirmDialog, IconButton, useDialogDismiss } from "./components";
+import { Button, ConfirmDialog, IconButton, TeamDot, useDialogDismiss } from "./components";
 import { t } from "../i18n";
 
 /**
@@ -52,10 +52,7 @@ export function ScoreDialog({
           <ul className="score-edit-list">
             {session.teams.map((team, index) => (
               <li key={`${team.name}-${index}`} className="score-edit-row">
-                <span
-                  className={`team-dot team-dot-${(team.colorIndex % 5) + 1}`}
-                  aria-hidden="true"
-                />
+                <TeamDot colorIndex={team.colorIndex} />
                 <span className="score-edit-name">{team.name}</span>
                 <IconButton
                   name="minus"

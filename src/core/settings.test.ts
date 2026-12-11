@@ -17,8 +17,9 @@ describe("settings", () => {
     expect(normalizeSettings(null)).toEqual({ ...DEFAULT_SETTINGS, verdictAutoReturn: 0 });
     expect(normalizeSettings({ themeMode: "light", teamCount: 9 })).toMatchObject({
       themeMode: "light",
-      teamCount: 5,
+      teamCount: 9,
     });
+    expect(normalizeSettings({ teamCount: 40 }).teamCount).toBe(12);
     expect(normalizeSettings({ themeMode: "neon", teamCount: 1 })).toMatchObject({
       themeMode: "dark",
       teamCount: 2,

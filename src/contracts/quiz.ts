@@ -83,7 +83,7 @@ export const QUIZ_LIMITS = {
   maxOptions: 6,
   pointsPerStep: 100,
   minTeams: 2,
-  maxTeams: 5,
+  maxTeams: 12,
 } as const;
 
 /** Highest schema this client reads and writes. Anything above is read-only ("made with a newer version"). */

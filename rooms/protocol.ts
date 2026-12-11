@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { GameCommand } from "../src/core/commands";
+import { QUIZ_LIMITS } from "../src/contracts/quiz";
 import type { SessionView } from "../src/contracts/session";
 
 /** `meowquiz.room.v1`: the WebSocket subprotocol IS the version (mismatch -> 426). */
@@ -368,9 +369,11 @@ export type PrivFrame = z.infer<typeof privFrameSchema>;
  * Timers and undo history are deliberately not seeded (they live on a different clock).
  */
 export const seedSchema = z.strictObject({
-  scores: z.array(z.number().finite().min(-1_000_000_000).max(1_000_000_000)).max(5),
+  scores: z
+    .array(z.number().finite().min(-1_000_000_000).max(1_000_000_000))
+    .max(QUIZ_LIMITS.maxTeams),
   answered: z.array(z.string().max(16)).max(500),
-  currentTeamIndex: int.min(0).max(4),
+  currentTeamIndex: int.min(0).max(QUIZ_LIMITS.maxTeams - 1),
   open: z.strictObject({ themeIndex: int.min(0), questionIndex: int.min(0) }).nullable(),
   reveal: z.boolean(),
   pickedOption: int.min(0).nullable(),
@@ -379,7 +382,7 @@ export const seedSchema = z.strictObject({
 export const createKeySchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const createRoomSchema = z.strictObject({
   quiz: z.unknown(),
-  teams: z.array(z.string().max(40)).max(5).default([]),
+  teams: z.array(z.string().max(40)).max(QUIZ_LIMITS.maxTeams).default([]),
   appearance: appearanceSchema.optional(),
   seed: seedSchema.optional(),
   /** Idempotency key of the create contract (client random, 22 base64url chars). */

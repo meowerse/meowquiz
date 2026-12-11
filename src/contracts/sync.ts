@@ -1,3 +1,4 @@
+import { QUIZ_LIMITS } from "./quiz";
 import type { SessionView } from "./session";
 
 /** Host -> audience protocol. The host is authoritative; viewers only apply. */
@@ -51,6 +52,7 @@ function isStage(value: unknown): boolean {
 function isTeamList(value: unknown): boolean {
   return (
     Array.isArray(value) &&
+    value.length <= QUIZ_LIMITS.maxTeams &&
     value.every(
       (team) =>
         isRecord(team) &&
