@@ -27,7 +27,7 @@ import {
   loadStorageStats,
   type StorageStats,
 } from "../../services/stats";
-import { Button, ConfirmDialog } from "../components";
+import { Button, ConfirmDialog, useDialogDismiss } from "../components";
 import { useServices } from "../services-context";
 import { t, tn, type LanguagePref } from "../../i18n";
 
@@ -204,6 +204,9 @@ export function SettingsDialog({
   const [message, setMessage] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "export" | "import">("");
+  // A backup or restore in flight must finish; every other change applies instantly.
+  const dismiss = useDialogDismiss(onClose, busy !== "");
+  const keysDismiss = useDialogDismiss(() => setKeysOpen(false));
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [stats, setStats] = useState<StorageStats | null>(null);
@@ -488,7 +491,7 @@ export function SettingsDialog({
         ref={ref}
         className="dialog settings-dialog"
         aria-labelledby="settings-title"
-        onCancel={onClose}
+        {...dismiss}
       >
         <div className="dialog-panel settings-panel">
           <header className="settings-header">
@@ -1041,6 +1044,7 @@ export function SettingsDialog({
         ref={keysRef}
         className="dialog settings-keys"
         aria-labelledby="settings-keys-title"
+        {...keysDismiss}
         onClose={() => setKeysOpen(false)}
       >
         <div className="dialog-panel">
