@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS room_pins (
 );
 CREATE INDEX IF NOT EXISTS rp_name ON room_pins (sub, name);
 
--- Public quiz library (migrations/0003_public.sql, appended verbatim).
+-- Public quiz library (migrations/0004_public.sql, appended verbatim; the lifecycle receiver 0003 block from PR 49 goes ABOVE this block, between 0002 and 0004).
 -- pub_listings.report_weight + pub_reports.weight (weighted reports, no raw-count auto-hide),
 CREATE TABLE IF NOT EXISTS pub_publishers (
   sub TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
