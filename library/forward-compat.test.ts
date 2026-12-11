@@ -163,7 +163,7 @@ describe("content-derived capability guard (schema 2 stays schema 2)", () => {
     val(await server.lib.put(SUB, uidOf(9), g, await body(withQ(choice(6), "six"), 1)));
     // a 4-option writer still on rev 1 (before the 6-option head): not the guard's code, the CAS answers
     const stale = await server.lib.put(SUB, uidOf(9), g, await body(withQ(choice(4), "x"), 1));
-    expect(stale.ok).toBe(false);
+    expect(!stale.ok && stale.code).toBe("CONFLICT");
   });
 
   test("an old client engine overwriting a 6-option schema 2 head ends not-synced, no retry loop", async () => {
@@ -196,15 +196,29 @@ describe("content-derived capability guard (schema 2 stays schema 2)", () => {
       server.lib.put(SUB, uidOf(10), g, await body(four, rev), new Set(caps));
     const none = await put(1, []);
     expect(!none.ok && none.detail).toBe("capability_downgrade");
-    const lacking = await put(1, ["schema-3", "question-unsupported"]);
+    const lacking = await put(1, ["schema-3", "question-unsupported"]); // tokens this client does not declare
     expect(!lacking.ok && lacking.detail).toBe("capability_downgrade");
     val(await put(1, WRITER_CAPABILITIES as string[])); // new client: 6 -> 4 is a deliberate edit
+  });
+
+  test("declaring the full current header never lets a schema-2 write over a schema-3 head", async () => {
+    const server = makeLibrary();
+    const g = val(
+      await server.lib.changes(SUB, { since: 0, full: false, after: "", gen: "x" }),
+    ).gen;
+    const all = new Set(WRITER_CAPABILITIES);
+    val(await server.lib.put(SUB, uidOf(11), g, await body(future, 0))); // unsupported questions, no `requires`
+    const refused = await server.lib.put(SUB, uidOf(11), g, await body(withQ(choice(4)), 1), all);
+    expect(!refused.ok && refused.code).toBe("QUIZ_INVALID");
+    expect(!refused.ok && refused.detail).toBe("schema_downgrade");
+    const six = await server.lib.put(SUB, uidOf(11), g, await body(withQ(choice(6)), 1), all);
+    expect(!six.ok && six.detail).toBe("schema_downgrade");
+    expect((await server.store.revisions(SUB, uidOf(11))).length).toBe(1);
   });
 
   test("the header parser keeps known tokens only and shrugs off garbage", () => {
     expect([...parseCapabilityHeader(" options-variable, bogus ,schema-3")]).toEqual([
       "options-variable",
-      "schema-3",
     ]);
     expect(parseCapabilityHeader("options-variable," + "x".repeat(300)).size).toBe(0);
     expect(parseCapabilityHeader(null).size).toBe(0);

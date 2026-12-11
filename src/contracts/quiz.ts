@@ -105,15 +105,13 @@ export const NEW_CONTENT_DISTRIBUTION: boolean = false;
 export const SERVER_NEW_CONTENT: boolean = false;
 
 /**
- * Writer capability declaration: this client edits and preserves these kinds of content, so the library Worker
+ * Writer capability declaration: only what this client can actually EDIT (schema >= 3 and unsupported questions
+ * are read-only here and never pushed, so they are never declared; schema_downgrade is unconditional).
+ * This client edits and preserves these kinds of content, so the library Worker
  * lets its writes replace a head that uses them. Sent as CAPABILITY_HEADER on every library commit; absent or
  * short on one (an older client) means the Worker refuses a write that would drop that capability.
  */
-export const WRITER_CAPABILITIES: readonly string[] = [
-  "options-variable",
-  "question-unsupported",
-  "schema-3",
-];
+export const WRITER_CAPABILITIES: readonly string[] = ["options-variable"];
 export const CAPABILITY_HEADER = "x-mq-capabilities";
 
 /**

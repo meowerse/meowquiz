@@ -132,7 +132,7 @@ export class Library {
     const refs = refsFromQuiz(parseQuiz(commit.doc, "q"));
     if (refs.length > LIMITS.refsPerQuiz || refs.some((r) => !MediaName.safeParse(r).success))
       return fail("QUIZ_INVALID");
-    const downgrade = await this.downgradeOf(sub, uid, commit.doc, writerCaps);
+    const downgrade = await this.downgradeOf(sub, uid, commit.doc, writerCaps, commit.baseRev);
     // The existing code on purpose: a pre-guard client retries an unknown code forever, but ends QUIZ_INVALID as not-synced.
     if (downgrade) return { ...fail("QUIZ_INVALID"), detail: downgrade };
     return this.commit(sub, uid, gen, commit.baseRev, commit.hash, text, refs, bytes);
@@ -149,16 +149,20 @@ export class Library {
     uid: string,
     doc: unknown,
     writerCaps: ReadonlySet<string>,
+    baseRev: number,
   ): Promise<string | null> {
     const head = await this.d.store.head(sub, uid);
     if (!head || head.deleted) return null;
+    if (head.rev !== baseRev) return null; // a stale writer: the store's CAS answers CONFLICT
     const row = await this.d.store.revisionDoc(sub, uid, head.rev);
     if (!row) return null;
     const old = requiredCapabilities(JSON.parse(row.doc));
     if (old.size === 0) return null;
     // A capability the writer declares is satisfied: that client knows how to preserve and edit it.
-    const kept = new Set([...requiredCapabilities(doc), ...writerCaps]);
-    if (old.has("schema-3") && !kept.has("schema-3")) return "schema_downgrade";
+    const own = requiredCapabilities(doc);
+    // schema 3 is never satisfied by a header: a schema-2 commit over a schema >= 3 head is always refused.
+    if (old.has("schema-3") && !own.has("schema-3")) return "schema_downgrade";
+    const kept = new Set([...own, ...writerCaps]);
     return [...old].every((c) => kept.has(c)) ? null : "capability_downgrade";
   }
 
