@@ -1,6 +1,6 @@
 import { canonicalQuizText, contentHash } from "../src/core/content-hash";
 import { headerSizeAllowed } from "../src/core/image-size";
-import { parseQuiz } from "../src/core/quiz";
+import { parseQuiz, requiredCapabilities } from "../src/core/quiz";
 import { refsFromQuiz } from "../src/core/rich-text";
 import { mediaKey, type BlobStore } from "./blob";
 import { Commit, LIMITS, MediaName, RestoreBody, type ErrorCode } from "./protocol";
@@ -28,16 +28,6 @@ export type Failure = {
 export type Outcome<T> = { ok: true; value: T } | Failure;
 
 const fail = (code: ErrorCode): Failure => ({ ok: false, code });
-const schemaOf = (doc: unknown): number =>
-  typeof doc === "object" && doc !== null && "schema" in doc && typeof doc.schema === "number"
-    ? doc.schema
-    : 2;
-/** Declared capabilities of a schema >= 3 document (opaque strings; the server never interprets them). */
-const requiresOf = (doc: unknown): string[] => {
-  const declared =
-    typeof doc === "object" && doc !== null && "requires" in doc ? doc.requires : undefined;
-  return Array.isArray(declared) ? declared.map(String) : [];
-};
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
@@ -123,6 +113,7 @@ export class Library {
     uid: string,
     gen: string,
     bodyText: string,
+    writerCaps: ReadonlySet<string> = new Set(),
   ): Promise<Outcome<{ head: Head }>> {
     if (bodyText.length > LIMITS.docBytes * 2) return fail("TOO_LARGE"); // before any parse (CPU budget)
     let raw: unknown;
@@ -141,28 +132,38 @@ export class Library {
     const refs = refsFromQuiz(parseQuiz(commit.doc, "q"));
     if (refs.length > LIMITS.refsPerQuiz || refs.some((r) => !MediaName.safeParse(r).success))
       return fail("QUIZ_INVALID");
-    const downgrade = await this.downgradeOf(sub, uid, commit.doc);
+    const downgrade = await this.downgradeOf(sub, uid, commit.doc, writerCaps, commit.baseRev);
     // The existing code on purpose: a pre-guard client retries an unknown code forever, but ends QUIZ_INVALID as not-synced.
     if (downgrade) return { ...fail("QUIZ_INVALID"), detail: downgrade };
     return this.commit(sub, uid, gen, commit.baseRev, commit.hash, text, refs, bytes);
   }
 
   /**
-   * What a commit would drop from the head: a schema-2 write over schema >= 3, or a write that no
-   * longer declares a capability the head requires. null = nothing is lost.
+   * What a commit would drop from the head: any capability the head's CONTENT requires (variable options, an
+   * unsupported question, schema >= 3, declared `requires`) that the new doc no longer carries. Race-free: a commit
+   * only lands when the head is still `baseRev` (CAS in the store), and this reads that same head. null = nothing lost.
+   * `writerCaps` = the parsed CAPABILITY_HEADER of the request; a client without it (older) keeps the full guard.
    */
-  private async downgradeOf(sub: string, uid: string, doc: unknown): Promise<string | null> {
+  private async downgradeOf(
+    sub: string,
+    uid: string,
+    doc: unknown,
+    writerCaps: ReadonlySet<string>,
+    baseRev: number,
+  ): Promise<string | null> {
     const head = await this.d.store.head(sub, uid);
     if (!head || head.deleted) return null;
+    if (head.rev !== baseRev) return null; // a stale writer: the store's CAS answers CONFLICT
     const row = await this.d.store.revisionDoc(sub, uid, head.rev);
     if (!row) return null;
-    const old: unknown = JSON.parse(row.doc);
-    if (schemaOf(old) < 3) return null;
-    if (schemaOf(doc) < 3) return "schema_downgrade";
-    const kept = requiresOf(doc);
-    return requiresOf(old).every((capability) => kept.includes(capability))
-      ? null
-      : "capability_downgrade";
+    const old = requiredCapabilities(JSON.parse(row.doc));
+    if (old.size === 0) return null;
+    // A capability the writer declares is satisfied: that client knows how to preserve and edit it.
+    const own = requiredCapabilities(doc);
+    // schema 3 is never satisfied by a header: a schema-2 commit over a schema >= 3 head is always refused.
+    if (old.has("schema-3") && !own.has("schema-3")) return "schema_downgrade";
+    const kept = new Set([...own, ...writerCaps]);
+    return [...old].every((c) => kept.has(c)) ? null : "capability_downgrade";
   }
 
   private async commit(

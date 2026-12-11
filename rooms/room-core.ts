@@ -6,7 +6,8 @@ import {
   type RoomGame,
 } from "../src/core/commands";
 import { MEDIA_NAME, publicRefs, quizRefs, refsValid } from "./media";
-import { parseQuiz, serializeQuizText, validateQuiz } from "../src/core/quiz";
+import { SERVER_NEW_CONTENT } from "../src/contracts/quiz";
+import { distributionHeld, parseQuiz, serializeQuizText, validateQuiz } from "../src/core/quiz";
 import { GameSession, questionKey } from "../src/core/session";
 import { createSessionView } from "../src/sync/protocol";
 import {
@@ -60,6 +61,8 @@ export interface RoomEnv {
   tx<T>(fn: () => T): T;
   now(): number;
   presence: Presence;
+  /** Test seam; production leaves it unset, so SERVER_NEW_CONTENT decides. */
+  newContent?: boolean;
 }
 
 export type RegistryOp =
@@ -282,6 +285,9 @@ export class RoomCore {
     const quiz = parseQuiz(wire.data, "room");
     quiz.id = "room";
     if (validateQuiz(quiz).length > 0) return fail("QUIZ_INVALID");
+    // Distribution hold (Addendum 8), enforced here as well as in the client: a held quiz never becomes a room.
+    if (distributionHeld(quiz, this.env.newContent ?? SERVER_NEW_CONTENT))
+      return fail("QUIZ_INVALID");
     // Images are the owner's library media: a ref that is not a library name can never be served.
     if (!refsValid(quizRefs(quiz))) return fail("QUIZ_INVALID");
 

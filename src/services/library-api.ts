@@ -1,3 +1,4 @@
+import { CAPABILITY_HEADER, WRITER_CAPABILITIES } from "../contracts/quiz";
 import type { ChangesPage, ErrorCode, Head, Res, SyncApi } from "../contracts/library";
 
 const BASE = "/api/library/v1";
@@ -155,7 +156,14 @@ export function createHttpApi(fetchFn: Fetch = timedFetch): SyncApi {
       call<Val<"put">>(
         fetchFn,
         `/quizzes/${uid}?gen=${enc(gen)}`,
-        { method: "PUT", ...body(b) },
+        {
+          method: "PUT",
+          ...body(b),
+          headers: {
+            "content-type": "application/json",
+            [CAPABILITY_HEADER]: WRITER_CAPABILITIES.join(","),
+          },
+        },
         json,
       ),
     del: (uid, baseRev, gen) =>
