@@ -181,7 +181,7 @@ Back/Forward never change game progress: opening a question, reveal, scoring and
 the single `/play` entry; Undo stays the only reversal. Forward never re-enters a game that is not
 in memory (stale `/play` and `/setup` entries go home). Reload on `/play` restores the saved game
 (home if none); an unknown `/editor/<ref>` opens `/library` with a notice. The app's own Menu/Back
-buttons are the same history step as the browser's, minus the leave question (an explicit click).
+buttons are the same history step as the browser's, and the in-game Menu asks the same leave question.
 
 ## 9. Do not
 

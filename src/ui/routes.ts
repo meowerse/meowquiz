@@ -35,7 +35,8 @@ export function parsePath(pathname: string): Route | null {
     const prefix = pattern.slice(0, pattern.indexOf(":"));
     if (clean.startsWith(prefix)) {
       const ref = clean.slice(prefix.length);
-      if (ref && !ref.includes("/")) return { name, ref: decodeURIComponent(ref) };
+      // quizRef is base36: anything else (including malformed %-escapes) is not a route, never decoded
+      if (/^[0-9a-z]+$/.test(ref)) return { name, ref };
     }
   }
   return null;

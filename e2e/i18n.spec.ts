@@ -217,6 +217,7 @@ test.describe("English UI", () => {
     await startGame(page, { teams: ["Alpha", "Beta"], tile: "tile-0-1" });
     await page.getByRole("button", { name: "To the board" }).click();
     await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("button", { name: "Save and leave" }).click();
     await expectEnglishOnly(page);
     await page.getByRole("button", { name: /^Delete the game/ }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();
@@ -278,6 +279,7 @@ test.describe("language switch at runtime", () => {
     await expect(page.getByTestId("tile-0-1")).toBeDisabled();
     // The quiz summary is built as text when the library is listed; it must follow the switch.
     await page.getByRole("button", { name: "Menu" }).click();
+    await page.getByRole("button", { name: "Save and leave" }).click();
     await expect(page.getByText("5 categories · 25 questions")).toBeVisible();
     await expectEnglishOnly(page);
   });

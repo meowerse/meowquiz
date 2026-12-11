@@ -84,6 +84,7 @@ async function leaveGameUnfinished(page: Page): Promise<void> {
   await page.getByTestId("verdict-correct").click();
   await page.getByRole("button", { name: "Дальше" }).click();
   await page.getByRole("button", { name: "Меню" }).click();
+  await page.getByRole("button", { name: "Сохранить и выйти" }).click();
   await expect(page.getByTestId("resume-game")).toBeVisible();
 }
 

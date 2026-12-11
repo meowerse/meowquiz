@@ -141,6 +141,7 @@ test("build B installs during a game, waits, and applies from the menu with one 
   // Back to the menu: the notice appears, and a lazy screen of A still opens.
   await page.getByRole("button", { name: "К полю" }).click();
   await page.getByRole("button", { name: "Меню" }).click();
+  await page.getByRole("button", { name: "Сохранить и выйти" }).click();
   await expect(page.getByTestId("update-notice")).toContainText("Доступна новая версия");
   await page.getByTestId("open-editor").click();
   await expect(page.getByTestId("editor-title")).toBeVisible();

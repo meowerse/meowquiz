@@ -130,7 +130,7 @@ function PanelDialog({
           {t("library.title")}
         </h2>
         {open ? children : null}
-        {hint ? <LockedHint message={hint} /> : null}
+        <LockedHint message={hint} />
         <div className="dialog-actions">
           <Button variant="ghost" onClick={onClose}>
             {t("library.close")}
@@ -525,7 +525,7 @@ export function SignOutDialog(props: {
           </p>
         )}
         {discard ? <p className="dialog-message">{t("library.signOutDiscardConfirm")}</p> : null}
-        {hint ? <LockedHint message={hint} /> : null}
+        <LockedHint message={hint} />
         <div className="dialog-actions">
           <Button variant="ghost" disabled={busy} onClick={props.onCancel}>
             {t("library.cancel")}

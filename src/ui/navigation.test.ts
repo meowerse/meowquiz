@@ -74,6 +74,8 @@ describe("routes", () => {
       "/assets/missing.js",
       "/editor",
       "/editor/a/b",
+      "/editor/%",
+      "/editor/%E0%A4%A",
       "/sw.js",
     ])
       expect(parsePath(path)).toBeNull();

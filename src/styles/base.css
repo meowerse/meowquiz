@@ -2996,7 +2996,6 @@ input[type="range"] {
     border-width: 2px;
   }
 
-  .board-tile.is-answered,
   .option-card.is-dim {
     opacity: 0.7;
   }
@@ -5128,6 +5127,10 @@ button.rs-pick {
 
 /* Why a locked dialog ignored Esc / the backdrop / Back (also the answer to a reduced-motion user
    who cannot see the nudge). */
+.dialog-locked:empty {
+  margin: 0;
+}
+
 .dialog-locked {
   margin: var(--space-sm) 0 0;
   color: var(--text);

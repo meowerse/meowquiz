@@ -693,11 +693,6 @@ function HostApp({
     bump();
   };
 
-  const toMenu = (): void => {
-    leaveGame();
-    nav.back(HOME);
-  };
-
   const toMenuAndClear = (): void => {
     setSession(null);
     setSavedSession(null);
@@ -835,7 +830,8 @@ function HostApp({
               setNotice({ message: t("nav.unknownQuiz"), tone: "info" });
             }}
             onClose={() => {
-              nav.back(HOME);
+              // a deep-linked quiz closes to the library list; the list itself closes home
+              nav.back(route.name === "editor" ? { name: "library" } : HOME);
               void refreshQuizzes();
             }}
           />
@@ -954,7 +950,7 @@ function HostApp({
               session.adjustTeamScore(index, delta);
               bump();
             }}
-            onMenu={toMenu}
+            onMenu={() => setLeaveAsk(true)}
             onOpenViewer={devicesEntry}
             onSettings={() => setSettingsOpen(true)}
             onScores={() => setScoresOpen(true)}

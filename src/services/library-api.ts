@@ -6,8 +6,14 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** A stuck request must never trap the user in a locked dialog: every call times out. */
 export const REQUEST_TIMEOUT_MS = 30_000;
-const timedFetch: Fetch = (input, init) =>
-  fetch(input, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...init });
+/** Uploads get extra time by size (assumes at least 32 KiB/s), so a slow link never aborts a good upload. */
+const timedFetch: Fetch = (input, init) => {
+  const size = init?.body instanceof Uint8Array ? init.body.byteLength : 0;
+  return fetch(input, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS + (size / 32_768) * 1000),
+    ...init,
+  });
+};
 
 /** Network failure and 5xx without a body are `NETWORK`/`INTERNAL`: the engine backs off, never signs out. */
 async function call<T>(

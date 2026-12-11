@@ -273,8 +273,8 @@ export function useDialogDismiss(
   };
 }
 
-/** The visible, announced reason a locked dialog ignored Esc / the backdrop / Back. */
-export function LockedHint({ message }: { message: string }) {
+/** The visible, announced reason a locked dialog ignored Esc / the backdrop / Back. Always mounted: screen readers skip a live region inserted together with its text. */
+export function LockedHint({ message }: { message: string | null }) {
   return (
     <p className="dialog-locked" role="status" aria-live="polite">
       {message}

@@ -509,7 +509,7 @@ export function SettingsDialog({
             <h2 id="settings-title" className="dialog-title">
               {t("ui.settings")}
             </h2>
-            {hint ? <LockedHint message={hint} /> : null}
+            <LockedHint message={hint} />
             <div className="settings-header-actions">
               <Button
                 variant="ghost"

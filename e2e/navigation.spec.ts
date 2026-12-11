@@ -190,6 +190,7 @@ test.describe("running game", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("board-grid")).toBeVisible();
     await page.getByRole("button", { name: "Меню" }).click();
+    await page.getByRole("button", { name: "Сохранить и выйти" }).click();
     await expect(page.getByTestId("start-game")).toBeVisible();
     expect(path(page)).toBe("/");
     await expect(page.getByTestId("resume-game")).toBeVisible();
