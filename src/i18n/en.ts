@@ -452,13 +452,12 @@ export const en: Record<MsgKey, string> = {
   "connect.signInFailed": "Sign-in failed. Please try again.",
   "connect.signOut": "Sign out",
   "connect.uploadBody":
-    'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it. Images are not supported in connected mode yet.',
+    'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it. Its images are sent to your library so displays can show them.',
   "connect.teamLabel": "Team {index} name",
   "connect.uploading": "Uploading…",
-  "connect.hasMedia": "This quiz has images, which connected mode does not support yet.",
   "connect.noQuiz": "Pick a quiz in the menu first.",
   "connect.err.media":
-    "This quiz has images, which cannot go online yet. Playing it locally is not affected.",
+    "The quiz images could not be uploaded to your cloud library (a file is missing on this device, a limit was hit, or an error). Try again. Playing locally is not affected.",
   "promo.startBlocked": "A game is moving online. Finish or cancel that first.",
   "promo.newConfirm.title": "Start a new game?",
   "promo.newConfirm.message":
@@ -604,6 +603,8 @@ export const en: Record<MsgKey, string> = {
   "rm.sameAccountHint":
     "Your own phone with the same account: open MeowQuiz, sign in and pick the game. No code needed.",
   "rm.empty.title": "No game on this device",
+  "rm.pickRoom": "Game",
+  "rm.loading": "Loading…",
   "rm.empty.body":
     "Start a game online, or open yours: sign in with the same account and it will be in the list.",
   "rm.empty.go": "Start or open a game",
@@ -643,6 +644,8 @@ export const en: Record<MsgKey, string> = {
   "library.offline": "Offline: changes are kept on this device",
   "library.signinNeeded": "Sign in to continue syncing",
   "library.gone": "This account was deleted. Its cloud quizzes on this device are locked.",
+  "library.signOutPending":
+    "Sign-out is not confirmed by the server yet. Go online and try signing in again.",
   "library.syncNow": "Sync now",
   "library.open": "Library",
   "library.close": "Close",

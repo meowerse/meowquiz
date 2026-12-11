@@ -24,6 +24,7 @@ import {
   type AuthMode,
   type Principal,
 } from "./verifier";
+import { guarded, processAccount } from "./lifecycle-worker";
 import { metric } from "./metrics";
 
 type Ctx = { Bindings: Env; Variables: { auth: Extract<AuthMode, { ok: true }> } };
@@ -187,7 +188,7 @@ app.use("*", async (c, next) => {
     console.error(`rooms: ${auth.reason}`);
     return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
   }
-  c.set("auth", auth);
+  c.set("auth", guarded(c.env, auth));
   return next();
 });
 
@@ -264,6 +265,7 @@ app.post("/api/rooms", async (c) => {
       return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
     }
     if (!pinned.ok && pinned.code === "MEDIA_MISSING") {
+      await reg(c.env, "markMediaWait", principal.sub, key.data); // expires fast if never continued
       return c.json({ error: "MEDIA_MISSING", missing: pinned.missing }, 409);
     }
     if (!pinned.ok) return c.json({ error: "FORBIDDEN" }, 403); // the account is gone
@@ -280,7 +282,11 @@ app.post("/api/rooms", async (c) => {
       await c.env.SESSION?.unpinMedia(claim.roomId).catch(() => undefined);
   } else {
     metric("room_created");
-    await reg(c.env, "addOwner", principal.sub, claim.roomId);
+    // `true`: the account is being removed (create raced the sweep): sweep it again, now.
+    if ((await reg<unknown>(c.env, "addOwner", principal.sub, claim.roomId)) === true) {
+      await processAccount(c.env, principal.sub);
+      return c.json(NOT_FOUND, 404);
+    }
   }
   return relay(c, response);
 });

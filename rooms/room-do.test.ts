@@ -6,6 +6,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { Env, SessionResolver, SessionState } from "./env";
+import { AUTH_OUTAGE_GRACE_MS, withinOutageGrace } from "./lifecycle";
 import { CLOSE, SUBPROTOCOL } from "./protocol";
 import type { RoomCore } from "./room-core";
 import { markedQuiz, mediaName, mediaQuiz } from "./test-fixtures";
@@ -279,15 +280,63 @@ describe("commands re-prove the session (uncached)", () => {
     expect(ws.frames().some((f) => f.t === "ack" && f.rev === 2)).toBe(false);
   });
 
-  test("a library outage refuses the command (fail closed) without ending the socket", async () => {
+  test("O2: an outage lets a previously authorized device continue for AUTH_OUTAGE_GRACE_MS from its last successful check, then commands PAUSE (retryable) and recover by themselves", async () => {
     const r = rig();
     const owner = await r.create();
     const ws = await r.connect(owner.token, principal("owner", "S1"));
     r.session.fail = true;
+    await r.send(ws, select(0)); // checked_at = T0: inside the grace
+    expect(r.revision()).toBe(1);
+    // the failed check did NOT renew checked_at: the grace ends 5 min after T0, not after the last command
+    setSystemTime(new Date(T0 + AUTH_OUTAGE_GRACE_MS));
+    await r.send(ws, select(1));
+    expect(r.revision()).toBe(2); // exactly at the limit still continues
+    setSystemTime(new Date(T0 + AUTH_OUTAGE_GRACE_MS + 1));
+    await r.send(ws, select(2));
+    expect(r.revision()).toBe(2);
+    expect(ws.closed).toBeNull(); // paused, not terminal
+    expect(ws.frames().at(-1)).toMatchObject({ t: "nack", code: "INTERNAL" });
+    r.session.fail = false; // verification returns: the very next command works
+    await r.send(ws, select(2));
+    expect(r.revision()).toBe(3);
+  });
+
+  test("O2: Auth down but library up (`check` answers live+unverified): the unverified answer never renews checked_at, so commands pause 5 min after the last REAL verification; media too; recovers when a verified check returns", async () => {
+    const r = rig();
+    const owner = await r.create();
+    const ws = await r.connect(owner.token, principal("owner", "S1"));
+    r.session.live.set("S1", { state: "live", sub: "owner", unverified: true });
+    setSystemTime(new Date(T0 + 60_000));
+    await r.send(ws, select(0)); // inside the grace of the T0 verification
+    expect(r.revision()).toBe(1);
+    setSystemTime(new Date(T0 + AUTH_OUTAGE_GRACE_MS)); // asking again did not renew it
+    await r.send(ws, select(1));
+    expect(r.revision()).toBe(2);
+    setSystemTime(new Date(T0 + AUTH_OUTAGE_GRACE_MS + 1));
+    await r.send(ws, select(2));
+    expect(r.revision()).toBe(2);
+    expect(ws.closed).toBeNull();
+    expect(ws.frames().at(-1)).toMatchObject({ t: "nack", code: "INTERNAL" });
+    r.session.live.set("S1", { state: "live", sub: "owner" }); // verification returns
+    await r.send(ws, select(2));
+    expect(r.revision()).toBe(3);
+  });
+
+  test("O2: a KNOWN revoked session is denied at once, grace or not", async () => {
+    const r = rig();
+    const owner = await r.create();
+    const ws = await r.connect(owner.token, principal("owner", "S1"));
+    r.session.live.set("S1", { state: "ended" });
     await r.send(ws, select(0));
     expect(r.revision()).toBe(0);
-    expect(ws.closed).toBeNull();
-    expect(ws.frames().at(-1)).toMatchObject({ t: "nack" });
+    expect(ws.closed).toBe(CLOSE.sessionRequired);
+  });
+
+  test("O2: clock skew: a checked_at in the future beyond 60 s earns no grace", () => {
+    expect(withinOutageGrace(T0 + 30_000, T0)).toBe(true);
+    expect(withinOutageGrace(T0 + 61_000, T0)).toBe(false);
+    expect(withinOutageGrace(T0, T0 + AUTH_OUTAGE_GRACE_MS)).toBe(true);
+    expect(withinOutageGrace(T0, T0 + AUTH_OUTAGE_GRACE_MS + 1)).toBe(false);
   });
 });
 
@@ -344,7 +393,7 @@ describe("fan-out: private frames go only to live sessions", () => {
     expect(ownerWs.closed).toBeNull();
   });
 
-  test("a library blip keeps sending within 5 minutes of the last check, then ends the socket", async () => {
+  test("a library blip keeps sending within 5 minutes of the last check, then closes it RETRYABLY (1013, not 4401)", async () => {
     const r = rig();
     const owner = await r.create();
     const operator = (await (await r.post("/operators", principal("owner", "S1"))).json()) as {
@@ -364,7 +413,7 @@ describe("fan-out: private frames go only to live sessions", () => {
     expect(opWs.sent.length).toBe(before + 1);
     setSystemTime(new Date(T0 + 70_000 + 6 * 60_000));
     await (r.room as unknown as { pushPriv(): Promise<void> }).pushPriv();
-    expect(opWs.closed).toBe(CLOSE.sessionRequired);
+    expect(opWs.closed).toBe(CLOSE.unavailable);
   });
 
   test("a late `check` while a second command commits: no lost update; the frames carry their own revisions", async () => {
@@ -529,6 +578,15 @@ describe("room media: /media-auth", () => {
     expect(await m.auth(m.owner.token, Q)).toEqual({ error: "INTERNAL" });
   });
 
+  test("an unverified (library-grace) answer keeps images only inside the 5 min grace and never renews it", async () => {
+    const m = await mediaRoom();
+    m.session.live.set("S1", { state: "live", sub: "owner", unverified: true });
+    setSystemTime(new Date(T0 + 61_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" });
+    setSystemTime(new Date(T0 + 6 * 60_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ error: "INTERNAL" });
+  });
+
   test("120 reads per device per minute, then 429; the window resets", async () => {
     const m = await mediaRoom();
     await m.command({ type: "select_question", theme: 0, question: 0 });
@@ -582,5 +640,32 @@ describe("room media: /media-auth", () => {
     };
     await m.send(m.ws, { t: "admin", id: crypto.randomUUID(), a: { type: "close" } });
     expect(m.room.core.status()).toBe("closed");
+  });
+});
+
+const tables = (r: ReturnType<typeof rig>) =>
+  r.ctx.db.query("SELECT name FROM sqlite_master WHERE type='table'").all();
+
+describe("account removal: /erase (O3)", () => {
+  test("closes every socket, unpins, and deletes the quiz, notes and devices at once; a second call is a no-op", async () => {
+    const m = await mediaRoom();
+    const res = await m.post("/erase", {});
+    expect(await res.json()).toEqual({ ok: true });
+    expect(m.ws.closed).toBe(CLOSE.closed);
+    expect(m.session.unpinned).toEqual(["room-1"]);
+    expect(tables(m)).toEqual([]);
+    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: true });
+    expect(m.session.unpinned).toEqual(["room-1"]); // nothing left to unpin
+  });
+
+  test("a failing unpin still deletes the private data (the failure is reported, pins expire / deletePins(sub))", async () => {
+    const m = await mediaRoom();
+    m.session.unpinMedia = async () => {
+      throw new Error("library down");
+    };
+    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: true, unpinFailed: true });
+    expect(m.ws.closed).toBe(CLOSE.closed);
+    expect(tables(m)).toEqual([]);
+    expect(await (await m.post("/erase", {})).json()).toEqual({ ok: true }); // replay: nothing left
   });
 });

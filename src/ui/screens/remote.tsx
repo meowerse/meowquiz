@@ -10,7 +10,13 @@ import { isTauri } from "../../services/shell";
 import { currentAuth, loadSession, login, onSignOut } from "../../sync/connected/session";
 import { hostAvailable, wsUrl } from "../../sync/connected/config";
 import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
-import { readStored, remoteError, writeStored, type Stored } from "../../sync/connected/stored";
+import {
+  forgetStored,
+  listStored,
+  readStored,
+  remoteError,
+  type Stored,
+} from "../../sync/connected/stored";
 import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
 import { Button, Card, ConfirmDialog, IconButton, Notice, RichText, TeamDot } from "../components";
 import { Icon } from "../icons";
@@ -68,7 +74,6 @@ function useFocusOnStage(stage: string | undefined): void {
 }
 
 /** Pairing a screen by code needs the account: sign in, come back to this page. */
-const signInAgain = (): void => login(location.pathname);
 
 // ---- entry ---------------------------------------------------------------------------------
 
@@ -83,7 +88,36 @@ export default function RemotePage({
   onMenu: () => void;
   onSetup: () => void;
 }) {
-  const [stored, setStored] = useState<Stored | null>(readStored);
+  // Two rooms may be stored (one record each); `?room=` or the picker chooses, else the newest.
+  const [roomId, setRoomId] = useState(
+    () => new URLSearchParams(location.search).get("room") ?? undefined,
+  );
+  const [, rerender] = useState(0);
+  // Who is signed in is asked of the server: until it answers, decide NOTHING about the stored
+  // rooms (a filter on an unknown account would hide the user's own and never recover).
+  const { storage } = useServices();
+  const [identity, setIdentity] = useState<{ known: boolean; sub?: string }>(() => {
+    const now = currentAuth();
+    return now ? { known: true, sub: now.sub } : { known: false };
+  });
+  useEffect(() => {
+    if (identity.known) return;
+    let live = true;
+    const settle = (found: { sub: string } | null): void => {
+      // Test build only (folded away otherwise): there is no cookie, the harness names the account.
+      const synthetic = __MQ_SYNTHETIC__ ? localStorage.getItem("mq:synthetic-sub") : null;
+      const sub = found?.sub ?? synthetic ?? undefined;
+      if (live) setIdentity(sub === undefined ? { known: true } : { known: true, sub });
+    };
+    loadSession(storage).then(settle, () => settle(null));
+    return () => {
+      live = false;
+    };
+  }, [storage, identity.known]);
+  // Only this account's records (and sub-less legacy ones) are offered; signed out, only the legacy ones.
+  const sub = identity.sub;
+  const stored = readStored(roomId, sub);
+  const rooms = listStored(sub);
   if (isTauri() || !hostAvailable()) {
     return (
       <main className="app app-narrow remote-empty" data-testid="remote-page">
@@ -91,6 +125,13 @@ export default function RemotePage({
         <Button variant="ghost" icon="back" onClick={onMenu}>
           {t("team.back")}
         </Button>
+      </main>
+    );
+  }
+  if (!identity.known) {
+    return (
+      <main className="app app-narrow remote-empty" data-testid="remote-page" aria-busy="true">
+        <Notice inline message={t("rm.loading")} />
       </main>
     );
   }
@@ -115,15 +156,33 @@ export default function RemotePage({
     );
   }
   return (
-    <RemoteRoom
-      key={stored.roomId + stored.deviceId}
-      stored={stored}
-      onMenu={onMenu}
-      onGone={() => {
-        writeStored(null);
-        setStored(null);
-      }}
-    />
+    <>
+      {rooms.length > 1 ? (
+        <select
+          className="input remote-pick"
+          data-testid="remote-room-pick"
+          aria-label={t("rm.pickRoom")}
+          value={stored.roomId}
+          onChange={(event) => setRoomId(event.target.value)}
+        >
+          {rooms.map((room, i) => (
+            <option key={room.roomId} value={room.roomId}>
+              {t("rm.pickRoom")} {i + 1} · {room.roomId.slice(0, 6)}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <RemoteRoom
+        key={stored.roomId + stored.deviceId}
+        stored={stored}
+        onMenu={onMenu}
+        onGone={() => {
+          forgetStored(stored.roomId);
+          setRoomId(undefined);
+          rerender((n) => n + 1);
+        }}
+      />
+    </>
   );
 }
 
@@ -153,6 +212,10 @@ function RemoteRoom({
   const [ask, setAsk] = useState<RoomAsk | null>(null);
   const [sheet, setSheet] = useState(false);
   const [note, setNote] = useState("");
+  const signInAgain = (fresh = false): Promise<void> =>
+    login(storage, location.pathname, fresh).then((ok) => {
+      if (!ok) setNote(t("library.signOutPending"));
+    });
   const wide = useMedia(WIDE);
   const [auth, setAuth] = useState(currentAuth);
   useEffect(() => {
@@ -229,10 +292,7 @@ function RemoteRoom({
                 data-testid="connect-signin-again"
                 onClick={() =>
                   // The owner seat only rebinds after a login from the last five minutes.
-                  login(
-                    location.pathname,
-                    snap.self?.role !== "operator" && snap.self?.role !== "co_host",
-                  )
+                  void signInAgain(snap.self?.role !== "operator" && snap.self?.role !== "co_host")
                 }
               >
                 {t("connect.signIn")}
@@ -257,7 +317,7 @@ function RemoteRoom({
       session={session}
       stored={stored}
       auth={auth}
-      onSignIn={signInAgain}
+      onSignIn={() => void signInAgain()}
       onAsk={setAsk}
       canUndo={Boolean(snap.priv?.canUndo)}
       isOwner={isOwner}

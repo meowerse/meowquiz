@@ -167,8 +167,9 @@ export async function postLogout(
       method: "POST",
       headers: { "x-mq-csrf": "1" },
       credentials: "same-origin",
+      keepalive: true, // survives a tab closed right after the confirm
     });
-    return r.ok;
+    return r.ok || r.status === 401; // no session left is the goal already reached
   } catch {
     return false;
   }

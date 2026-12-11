@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DATA_LAYOUT } from "../../contracts/storage";
 import { createBlankQuiz } from "../../core/quiz";
 import { GameSession } from "../../core/session";
+import { exportBackup, restoreBackup } from "../../services/backup";
 import { MemoryStorage } from "../../services/memory";
 import { ApiError, type DeviceCreds } from "./api";
 import {
@@ -13,6 +14,7 @@ import {
   runPromotion,
   type PromotionDeps,
 } from "./promotion";
+import { promotionDeps } from "./promotion-deps";
 
 function game(): GameSession {
   const g = GameSession.create(createBlankQuiz("Q"), ["A", "B"]);
@@ -205,16 +207,85 @@ describe("promotion (design 5.2)", () => {
     expect((await readPromotion(s))?.state).toBe("pending");
   });
 
-  test("media quizzes are a definitive refusal that clears the record (I2)", async () => {
-    for (const code of ["MEDIA_MISSING", "QUIZ_HAS_MEDIA"]) {
-      const s = new MemoryStorage();
-      await beginPromotion(s, game());
-      const f = fake(s);
-      f.script.push(new ApiError(409, code));
-      expect((await runPromotion(f.deps)).kind).toBe("refused");
-      expect(await readPromotion(s)).toBeNull();
-      expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
-    }
+  test("QUIZ_HAS_MEDIA is still a definitive refusal that clears the record", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "QUIZ_HAS_MEDIA"));
+    expect((await runPromotion(f.deps)).kind).toBe("refused");
+    expect(await readPromotion(s)).toBeNull();
+    expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+  });
+
+  test("MEDIA_MISSING: upload the missing names, retry the SAME key and token, one room", async () => {
+    const s = new MemoryStorage();
+    const rec = await beginPromotion(s, game());
+    const f = fake(s);
+    const uploads: string[][] = [];
+    f.script.push(new ApiError(409, "MEDIA_MISSING", ["a".repeat(24) + ".webp"]));
+    f.deps.uploadMissing = async (missing) => {
+      uploads.push(missing);
+      return true;
+    };
+    const r = await runPromotion(f.deps);
+    expect(r.kind).toBe("transferred");
+    expect(uploads).toEqual([["a".repeat(24) + ".webp"]]);
+    expect([...f.rooms.keys()]).toEqual([rec.key]);
+    expect(f.rooms.get(rec.key)).toBe(rec.ownerToken);
+  });
+
+  test("the shared deps (used by the moved-online banner retry) upload missing media from this device, then the SAME key completes", async () => {
+    const s = new MemoryStorage();
+    const g = GameSession.create({ ...createBlankQuiz("Q"), id: "q1" }, ["A", "B"]);
+    const rec = await beginPromotion(s, g);
+    const name = "a".repeat(24) + ".webp";
+    await s.writeBytesAtomic(`${DATA_LAYOUT.media}/q1/${name}`, new Uint8Array([1, 2, 3]));
+    const puts: string[] = [];
+    const f = fake(s);
+    const real = promotionDeps({ sub: "u", headers: () => ({}) } as never, s, {
+      putMedia: async (n) => (puts.push(n), { ok: true, value: { created: true } }) as never,
+    });
+    const uploadMissing = real.uploadMissing;
+    if (!uploadMissing) throw new Error("promotionDeps must supply uploadMissing");
+    f.script.push(new ApiError(409, "MEDIA_MISSING", [name]));
+    const r = await runPromotion({ ...f.deps, uploadMissing });
+    expect(r.kind).toBe("transferred");
+    expect(puts).toEqual([name]);
+    expect([...f.rooms.keys()]).toEqual([rec.key]);
+  });
+
+  test("MEDIA_MISSING with a failed upload stays pending with the same key (never refused)", async () => {
+    const s = new MemoryStorage();
+    const rec = await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "MEDIA_MISSING", ["x.webp"]));
+    f.deps.uploadMissing = async () => false;
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect((await readPromotion(s))?.key).toBe(rec.key);
+    expect(f.rooms.size).toBe(0);
+  });
+
+  test("MEDIA_MISSING is uploaded once per run: a second miss is pending, not a loop", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(
+      new ApiError(409, "MEDIA_MISSING", ["x.webp"]),
+      new ApiError(409, "MEDIA_MISSING", ["x.webp"]),
+    );
+    let calls = 0;
+    f.deps.uploadMissing = async () => ++calls > 0;
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect(calls).toBe(1);
+  });
+
+  test("cancel after MEDIA_MISSING reports no orphan (no room was made)", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "MEDIA_MISSING", ["x.webp"]));
+    expect(await cancelPromotion(f.deps)).toEqual({ orphan: false });
+    expect(await readPromotion(s)).toBeNull();
   });
 
   test("cancel waits for an in-flight run and leaves no orphan note after a definitive refusal", async () => {
@@ -235,5 +306,23 @@ describe("promotion (design 5.2)", () => {
     const f2 = fake(s2);
     f2.script.push(new ApiError(409, "ROOM_LIMIT"));
     expect(await cancelPromotion(f2.deps)).toEqual({ orphan: false });
+  });
+});
+
+describe("backup restore and the promotion record", () => {
+  test("a restored save drops a stale transferred record (it would hide the save) but keeps a pending one", async () => {
+    const storage = new MemoryStorage();
+    await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(game().toState(0)));
+    const archive = (await exportBackup(storage)).bytes;
+    const record = { v: 1, key: "k", ownerToken: "o", sessionHash: "h", at: 1 };
+    await storage.writeTextAtomic(
+      PROMOTION_FILE,
+      JSON.stringify({ ...record, state: "transferred" }),
+    );
+    await restoreBackup(storage, archive);
+    expect(await readPromotion(storage)).toBeNull();
+    await storage.writeTextAtomic(PROMOTION_FILE, JSON.stringify({ ...record, state: "pending" }));
+    await restoreBackup(storage, archive);
+    expect((await readPromotion(storage))?.state).toBe("pending");
   });
 });

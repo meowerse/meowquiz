@@ -428,6 +428,8 @@ export class LibraryStore {
   async gcMedia(now: number, budget: number): Promise<{ sub: string; name: string }[]> {
     const cut = now - LIMITS.gcAfterMs;
     await this.stmt("DELETE FROM room_pins WHERE until < ?", now).run();
+    // Safety net for a lost Phase B call: an erased account's pins never outlive the next cron.
+    await this.stmt("DELETE FROM room_pins WHERE sub IN (SELECT sub FROM erased_subjects)").run();
     await this.stmt(
       `UPDATE media SET gc_at = ?1 WHERE gc_at IS NULL AND created_at < ?2
          AND NOT EXISTS(SELECT 1 FROM media_refs r WHERE r.sub = media.sub AND r.name = media.name)
@@ -522,7 +524,7 @@ export class LibraryStore {
     await this.stmt("DELETE FROM room_pins WHERE room_id = ?", roomId).run();
   }
 
-  /** Purge Phase B of an erased account (the lifecycle receiver calls this; not wired here). */
+  /** Purge Phase B of an erased account (`Library.deletePins` and the entry RPC call this; the cron GC repeats it for erased subs). */
   async deletePins(sub: string): Promise<void> {
     await this.stmt("DELETE FROM room_pins WHERE sub = ?", sub).run();
   }

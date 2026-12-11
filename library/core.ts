@@ -304,6 +304,12 @@ export class Library {
     await this.d.store.unpinMedia(roomId);
   }
 
+  /** Purge Phase B of an erased account: its pins go at once (the lifecycle receiver calls this). */
+  async deletePins(sub: string): Promise<void> {
+    if (this.d.readOnly) throw new Error("library read-only");
+    await this.d.store.deletePins(sub);
+  }
+
   /** Cron: media GC, deleting R2 objects of the rows the store reports as claimed. */
   async gc(budget = 20): Promise<number> {
     const gone = await this.d.store.gcMedia(this.d.now(), budget);
