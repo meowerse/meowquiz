@@ -1,16 +1,16 @@
-import { expect, test } from "./fixtures";
+import { expect, openSettings, test } from "./fixtures";
 
 test("a portable backup restores quizzes and settings in a fresh profile", async ({ browser }) => {
   const source = await browser.newContext();
   const page = await source.newPage();
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "general");
   await page.getByRole("button", { name: "Светлая" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByRole("button", { name: "Готово" }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "data");
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByTestId("export-backup").click();
@@ -26,7 +26,7 @@ test("a portable backup restores quizzes and settings in a fresh profile", async
   const fresh = await target.newPage();
   await fresh.goto("/");
   await expect(fresh.getByTestId("start-game")).toBeEnabled();
-  await fresh.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(fresh, "data");
   await fresh.getByTestId("restore-input").setInputFiles(path);
   await expect(fresh.getByText(/Восстановлено: 1 набор/)).toBeVisible();
   await fresh.getByRole("button", { name: "Готово" }).click();
@@ -44,7 +44,7 @@ test("a portable backup restores quizzes and settings in a fresh profile", async
 
 test("restoring a random zip is rejected without touching the library", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "data");
   await page.getByTestId("restore-input").setInputFiles({
     name: "broken.mquiz",
     mimeType: "application/zip",
