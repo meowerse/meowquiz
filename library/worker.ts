@@ -144,12 +144,13 @@ export function buildLibrary(env: Env): Library {
 }
 
 function failure(f: Failure): Response {
-  const { code, head, recent, missing } = f;
+  const { code, detail, head, recent, missing } = f;
   const headers: Record<string, string> = { ...NO_STORE };
   if (code === "RETRY_LATER" || code === "RATE_LIMITED") headers["retry-after"] = "5";
   return Response.json(
     {
       code,
+      ...(detail ? { detail } : {}),
       ...(head ? { head } : {}),
       ...(recent ? { recent } : {}),
       ...(missing ? { missing } : {}),

@@ -1,0 +1,17 @@
+{
+  "schema": 2,
+  "title": "Options 2 to 6",
+  "version": "1.0.0",
+  "themes": [
+    {
+      "name": "Counts",
+      "questions": [
+        { "type": "choice", "text": "Two", "options": ["Yes", "No"], "correct": 0 },
+        { "type": "choice", "text": "Three", "options": ["a", "b", "c"], "correct": 1 },
+        { "type": "choice", "text": "Four", "options": ["a", "b", "c", "d"], "correct": 3 },
+        { "type": "choice", "text": "Five", "options": ["a", "b", "c", "d", "e"], "correct": 4 },
+        { "type": "choice", "text": "Six", "options": ["a", "b", "c", "d", "e", "f"], "correct": 5 }
+      ]
+    }
+  ]
+}

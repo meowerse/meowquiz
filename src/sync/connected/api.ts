@@ -1,4 +1,5 @@
 import type { AuthSession } from "./session";
+import { distributionHeld } from "../../core/quiz";
 import { apiBase } from "./config";
 
 export class ApiError extends Error {
@@ -109,6 +110,11 @@ export async function createRoom(
   seed?: RoomSeed,
   retry: { key: string; token: string } = newCreateAttempt(),
 ): Promise<DeviceCreds> {
+  // Held until the compatibility guard is deployed (Addendum 8): a definitive local refusal, no request.
+  const doc = quiz as Parameters<typeof distributionHeld>[0];
+  if (Array.isArray(doc.themes) && distributionHeld(doc)) {
+    throw new ApiError(422, "QUIZ_INVALID");
+  }
   return (
     await call<DeviceCreds>("/api/rooms", {
       headers: { ...auth.headers(), "x-device-token": retry.token },

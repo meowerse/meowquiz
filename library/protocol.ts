@@ -16,10 +16,20 @@ export const Head = z.strictObject({
   seq: z.number().int(),
 });
 
+/** Schema >= 3: unknown types and keys must be stored verbatim, so only the frame is checked. */
+const quizWireNewer = z.looseObject({
+  schema: z.number().int().min(3),
+  title: z.string(),
+  version: z.string(),
+  themes: z.array(
+    z.looseObject({ name: z.string(), questions: z.array(z.record(z.string(), z.unknown())) }),
+  ),
+});
+
 export const Commit = z.strictObject({
   baseRev: z.number().int().min(0),
   hash: Hash,
-  doc: quizWireSchema,
+  doc: z.union([quizWireSchema, quizWireNewer]),
 });
 export const RestoreBody = z.strictObject({
   rev: z.number().int().min(1),

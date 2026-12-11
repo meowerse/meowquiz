@@ -4,6 +4,7 @@ import type { SessionView } from "../../contracts/session";
 import type { GameCommand } from "../../core/commands";
 import { DEFAULT_SETTINGS, type Settings } from "../../core/settings";
 import { autoReturnArg } from "../../core/verdict-timer";
+import { OPTION_LETTERS } from "../../core/text";
 import { t } from "../../i18n";
 import { loadWorkspace } from "../../services/persistence";
 import { isTauri } from "../../services/shell";
@@ -26,7 +27,7 @@ import { createMediaSource } from "../../sync/connected/media";
 import { Sheet } from "../sheet";
 import { RoomPanel, type RoomAsk } from "./remote-room";
 
-const LETTERS = ["A", "B", "C", "D", "E", "F"];
+const LETTERS = OPTION_LETTERS;
 const WIDE = "(min-width: 900px)";
 
 function useMedia(query: string): boolean {

@@ -23,6 +23,7 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | Manual host score correction                        | yes   | yes — native dialog, ±100 per team                                |
 | Finish the game early                               | yes   | yes — confirmed dialog, closes remaining cells                    |
 | Text and 4-option choice questions                  | yes   | yes                                                               |
+| 2-6 option choice questions, True/False preset      | no    | **better** — Godot loads such a quiz as invalid (plays only 4)    |
 | Reveal gate; answer only after host action          | yes   | **better** — enforced by discriminated types and E2E              |
 | Host verdict (correct / wrong)                      | yes   | **better** — full-screen on the projector, docked bar on the host |
 | Split operator cockpit when a projector is open     | no    | **better** — private answer card, compact prompt, host rail       |

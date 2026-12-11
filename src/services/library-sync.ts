@@ -10,7 +10,7 @@ import {
   type SyncState,
 } from "../contracts/library";
 import { contentHash } from "../core/content-hash";
-import { parseQuiz, serializeQuizText } from "../core/quiz";
+import { isReadOnly, parseQuiz, serializeQuizText } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
 import { QuizLibrary } from "./library";
@@ -657,6 +657,7 @@ export class SyncEngine {
   ): Promise<boolean> {
     const doc = JSON.parse(f.text) as unknown;
     const quiz = parseQuiz(doc, uid);
+    if (isReadOnly(quiz)) return false; // newer-format content: this client downloads it, never pushes it
     const names = refsFromQuiz(quiz);
     if (names.some((n) => !MEDIA_NAME.test(n))) {
       if (this.open.has(uid)) return false; // normalising writes the file: not while it is open (R1)

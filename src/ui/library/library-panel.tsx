@@ -17,7 +17,7 @@ import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { downloadBytes } from "../../services/shell";
 import { formatBytes } from "../../services/stats";
 import { t, tn } from "../../i18n";
-import { Button, ConfirmDialog } from "../components";
+import { Button, ConfirmDialog, useDialogDismiss } from "../components";
 
 type Notify = (n: { message: string; tone: "info" | "success" | "danger" } | null) => void;
 
@@ -88,15 +88,19 @@ export function LibraryBar(props: {
 
 function PanelDialog({
   open,
+  locked,
   onClose,
   children,
 }: {
   open: boolean;
+  /** Work in flight or an import selection: Esc and the backdrop must not discard it. */
+  locked: boolean;
   onClose: () => void;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const dismiss = useDialogDismiss(onClose, locked);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -108,6 +112,7 @@ function PanelDialog({
       ref={ref}
       className="dialog"
       aria-labelledby={titleId}
+      {...dismiss}
       onClose={onClose}
       data-testid="library-panel"
     >
@@ -243,7 +248,14 @@ export function LibraryPanel(props: {
     });
 
   return (
-    <PanelDialog open={props.open} onClose={props.onClose}>
+    <PanelDialog
+      open={props.open}
+      locked={busy || picked.size > 0}
+      onClose={() => {
+        setPicked(new Set()); // a dropped selection must not keep the reopened panel locked
+        props.onClose();
+      }}
+    >
       {engine ? (
         <section className="library-section">
           <Button onClick={() => void engine.syncNow()}>{t("library.syncNow")}</Button>
@@ -411,6 +423,8 @@ export function SignOutDialog(props: {
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const messageId = useId();
+  const dismiss = useDialogDismiss(props.onCancel, busy);
 
   useEffect(() => {
     const d = ref.current;
@@ -435,9 +449,12 @@ export function SignOutDialog(props: {
 
   const syncAgain = async (): Promise<void> => {
     setBusy(true);
-    await engine.syncNow();
-    setUnsynced(await engine.unsynced());
-    setBusy(false);
+    try {
+      await engine.syncNow();
+      setUnsynced(await engine.unsynced());
+    } finally {
+      setBusy(false);
+    }
   };
 
   const keepCopy = async (): Promise<void> => {
@@ -464,9 +481,10 @@ export function SignOutDialog(props: {
     <dialog
       ref={ref}
       className="dialog"
+      role="alertdialog"
       aria-labelledby={titleId}
-      // Escape is the dialog's `cancel` event: mid sign-out it must not close the dialog.
-      onCancel={(event) => busy && event.preventDefault()}
+      aria-describedby={messageId}
+      {...dismiss}
       onClose={props.onCancel}
       data-testid="signout-dialog"
     >
@@ -475,11 +493,15 @@ export function SignOutDialog(props: {
           {t("library.signOutTitle")}
         </h2>
         {unsynced === null ? (
-          <p className="dialog-message">{t("library.syncing")}</p>
+          <p id={messageId} className="dialog-message">
+            {t("library.syncing")}
+          </p>
         ) : clean ? (
-          <p className="dialog-message">{t("library.signOutSynced")}</p>
+          <p id={messageId} className="dialog-message">
+            {t("library.signOutSynced")}
+          </p>
         ) : (
-          <p className="dialog-message" data-testid="signout-unsynced">
+          <p id={messageId} className="dialog-message" data-testid="signout-unsynced">
             {t("library.signOutUnsynced", { n: unsynced.length })}
           </p>
         )}

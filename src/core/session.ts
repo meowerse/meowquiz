@@ -1,4 +1,4 @@
-import { QUIZ_LIMITS, type Question, type Quiz, type QuizWire } from "../contracts/quiz";
+import { QUIZ_LIMITS, type PlayableQuestion, type Quiz, type QuizWire } from "../contracts/quiz";
 import type { Stage, Team } from "../contracts/session";
 import { newSessionId } from "./ids";
 import { cleanText } from "./text";
@@ -133,7 +133,7 @@ export class GameSession {
     return this.teams[this.currentTeamIndex] ?? null;
   }
 
-  get currentQuestion(): Question | null {
+  get currentQuestion(): PlayableQuestion | null {
     if (!this.open) return null;
     return questionAt(this.quiz, this.open.themeIndex, this.open.questionIndex);
   }

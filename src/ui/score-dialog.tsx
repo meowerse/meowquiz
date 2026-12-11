@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { GameSession } from "../core/session";
-import { Button, ConfirmDialog, IconButton } from "./components";
+import { Button, ConfirmDialog, IconButton, useDialogDismiss } from "./components";
 import { t } from "../i18n";
 
 /**
@@ -20,6 +20,7 @@ export function ScoreDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [confirmFinish, setConfirmFinish] = useState(false);
+  const dismiss = useDialogDismiss(onClose);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -41,7 +42,7 @@ export function ScoreDialog({
         ref={ref}
         className="dialog"
         aria-labelledby="scores-title"
-        onCancel={onClose}
+        {...dismiss}
         onClose={onClose}
       >
         <div className="dialog-panel">

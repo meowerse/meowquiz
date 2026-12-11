@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { t } from "../i18n";
-import { IconButton } from "./components";
+import { IconButton, useDialogDismiss } from "./components";
 
 /**
  * Bottom sheet on a phone, side drawer on a desktop. A native modal <dialog>: the browser supplies
@@ -22,6 +22,7 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const dismiss = useDialogDismiss(onClose);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -31,20 +32,7 @@ export function Sheet({
   }, [open]);
 
   return (
-    <dialog
-      ref={ref}
-      className="sheet"
-      aria-labelledby={titleId}
-      data-testid={testid}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        // A click on the backdrop lands on the dialog element itself.
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <dialog ref={ref} className="sheet" aria-labelledby={titleId} data-testid={testid} {...dismiss}>
       <div className="sheet-panel">
         <header className="sheet-head">
           <span className="sheet-grip" aria-hidden="true" />

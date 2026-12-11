@@ -234,7 +234,11 @@ export function Menu({
               </Button>
             </div>
             {selected && !selected.playable ? (
-              <Notice inline tone="danger" message={t("menu.quizNotReady")} />
+              <Notice
+                inline
+                tone="danger"
+                message={t(selected.readOnly ? "menu.quizReadOnly" : "menu.quizNotReady")}
+              />
             ) : null}
           </section>
         </Card>
