@@ -168,7 +168,7 @@ describe("review fixes: anonymous open and limits (I4 M2)", () => {
   test("the limiter evicts the oldest entry on overflow instead of resetting everyone (I4)", () => {
     resetIsolateState();
     const now = 1_800_000_000_000;
-    for (let i = 0; i < 5000; i++) limited(`filler${i}`, now);
+    for (let i = 0; i < 4990; i++) limited(`filler${i}`, now);
     for (let i = 0; i < 121; i++) limited("abuser", now);
     expect(limited("abuser", now)).toBe(true);
     for (let i = 0; i < 50; i++) limited(`late${i}`, now); // overflow: oldest fillers go, not the abuser
