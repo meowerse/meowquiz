@@ -22,6 +22,10 @@
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {
     "APP_ORIGIN": "https://quiz.alxnko.dev",
+    // The Auth lifecycle receiver host (owner decision, Addendum 8): ONLY the two receiver paths are
+    // served there, ONLY the app API on APP_ORIGIN. Production fails closed (503) when this or any other
+    // required setting is missing or invalid; ENVIRONMENT is deliberately NOT set here (absent = production).
+    "LIFECYCLE_ORIGIN": "https://quiz-lc.alxnko.dev",
     "AUTH_ISSUER": "https://auth.alxnko.dev",
     // Public id of the confidential client `meowquiz-web`. Its redirect URI
     // https://quiz.alxnko.dev/api/auth/callback must be registered at Auth before the first deploy.

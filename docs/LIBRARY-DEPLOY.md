@@ -42,6 +42,8 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
    sudo cat /var/tmp/meowquiz-web.secret | $WR secret put OIDC_CLIENT_SECRET -c library/wrangler.jsonc
    printf 'k1:%s' "$(head -c 32 /dev/urandom | basenc --base64url -w0 | tr -d '=')" \
      | $WR secret put BFF_TOKEN_KEY -c library/wrangler.jsonc
+   printf 'v1:%s' "$(head -c 32 /dev/urandom | basenc --base64url -w0 | tr -d '=')" \
+     | $WR secret put ERASURE_PEPPER -c library/wrangler.jsonc                      # keys the erasure records, see 2a.5
    printf closed | $WR secret put PREVIEW_MODE -c library/wrangler.jsonc          # closed | allowlist | open
    printf '' | $WR secret put PREVIEW_ALLOWLIST -c library/wrangler.jsonc         # comma-separated subs
    ```
@@ -92,15 +94,44 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
    (`SELECT phase, cursor FROM lifecycle_jobs WHERE kind='purge' AND phase <> 'done'`: `cursor` NULL = rooms not
    confirmed) and the cron logs `lifecycle_job_failed purge rooms` (counts only, never a sub) every hour until the
    binding exists. A revoke behaves the same (`SELECT sub, attempts FROM lifecycle_revokes WHERE done_at IS NULL`).
-5. Retention: the inbox and finished revokes 8 d, finished purge jobs 30 d. `erased_subjects` is kept PERMANENTLY
-   (owner decision: tiny rows, same as rooms' permanent erase rows; a prune would let a deleted account sign in to
-   the library again, so the contract's 90 d is amended).
+5. Retention and what is stored (for the privacy policy). The inbox and finished revokes are kept 8 d, finished
+   purge jobs 30 d. `erased_subjects` holds ONE minimal, non-reversible, keyed record per erased account:
+   `v1:<hex>` = HMAC-SHA256(`ERASURE_PEPPER` key `v1`, `"meowquiz-erased\0" + sub`) and the erase time. It is not the
+   account id and cannot be reversed without the secret; its only purpose is to stop a deleted account from being
+   recreated by an older recoverable database (D1 Time Travel restore). Retention: as long as an older database
+   could resurrect the account, i.e. the documented recovery horizon = D1 Time Travel window (7 d on the Free plan,
+   30 d paid) so **35 d** from the erase, and never pruned sooner. No code prunes it today (tiny rows); a future
+   prune must use `erased_at < now - 35 d` at the earliest. The pepper has the same horizon: keep every key a record
+   was written under (`ERASURE_PEPPER` = `v2:...,v1:...`, newest first, lookups try all); dropping a key forgets those
+   records. A raw `sub` is still required, and only for the duration of the work, in: `sessions`/`accounts`/content rows
+   until the purge removes them, `lifecycle_jobs.sub` and `lifecycle_revokes.sub` (the job's own key; pruned 30 d / 8 d),
+   and the rooms RPC (`accountRemoved`), because rooms owns its own raw-sub rows (`owners`, `creates`) and permanent
+   `erase` rows (see ROOMS-LIFECYCLE.md). Those cannot use a keyed id: a lookup by account must find them.
 6. Logout tombstones sessions (`revoked_at` set, `refresh_enc` emptied; amended R10): 401 SESSION_ENDED until a
    purge arrives, 410 ACCOUNT_GONE after it, in either order. The 20-session cap counts live rows only.
-7. Host rule (local dev): when `APP_ORIGIN` parses, `/oidc/*` answers only on a host OTHER than the app's and every
-   other path only on the app's host; an unparsable or missing `APP_ORIGIN` means no receiver and no host rule (never
-   a 500). `wrangler dev` on `localhost:8787` with the production `APP_ORIGIN` therefore answers 404 for `/api/*`:
-   pass `--var APP_ORIGIN:http://localhost:8787` locally.
+7. Host rule and fail-closed configuration (owner decisions, Addendum 8). Hosts are matched exactly: `APP_ORIGIN`
+   (`quiz.alxnko.dev`) serves ONLY the app API (`/api/*`); `LIFECYCLE_ORIGIN` (`quiz-lc.alxnko.dev`) serves ONLY the two
+   receiver paths; every other host, and every other path on either, is 404. Production (any `ENVIRONMENT` other than
+   `test` / `development`; `wrangler.jsonc` deliberately does not set it) FAILS CLOSED: when `APP_ORIGIN`,
+   `LIFECYCLE_ORIGIN` (valid https, a different host), `AUTH_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`,
+   `BFF_TOKEN_KEY` or `ERASURE_PEPPER` is missing or malformed, every path answers 503 `{"code":"MISCONFIGURED"}` and
+   logs `config_invalid <NAMES>` (names only, never values); the cron then runs only the lifecycle jobs. So the
+   `ERASURE_PEPPER` secret MUST exist before the deploy (the script's preflight checks the name). Local dev is the only
+   exception: `ENVIRONMENT=test|development` relaxes missing values (no host rule without `APP_ORIGIN`, raw-sub erasure
+   ids without a pepper, an unparsable `APP_ORIGIN` is 404 never 500). `wrangler dev` on `localhost:8787` needs
+   `--var ENVIRONMENT:development --var APP_ORIGIN:http://localhost:8787`.
+8. Cron budget (Workers Free: 50 subrequests per invocation). ONE shared budget of 48 per scheduled run: lifecycle jobs
+   first (ceiling 20), then session-token revocation retries (ceiling 21 = 1 select + 10 x fetch+write), then the
+   housekeeping (tombstone prune, expired sessions, media GC) from what is left, so deletion/revocation capacity is
+   reserved and GC only uses the remainder.
+9. Operating the jobs. A failing job backs off exponentially (1 min doubling to 6 h), after 14 failures it is
+   escalated (`lifecycle_job_escalated purge <phase>` / `revoke rooms` in the logs: alert on it) and parked: it keeps
+   retrying, daily. Every cron run that has open work logs
+   `lifecycle_status purge_pending=.. purge_failing=.. purge_parked=.. purge_oldest_s=.. revoke_pending=.. ...`
+   (counts and ages only). An account is erased only when its purge job is `done`; until then it is pending, never
+   reported complete. Owner-only operator tools (they use your Cloudflare credentials; output is counts only):
+   `bun tools/lifecycle-ops.ts status` and `bun tools/lifecycle-ops.ts requeue` (every open job due now, streak reset;
+   add `--local` for the local D1).
 
 ## 3. Smoke checklist (non-destructive, production test accounts only)
 

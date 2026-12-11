@@ -53,6 +53,7 @@ async function rig() {
   };
 
   const libraryEnv = {
+    ENVIRONMENT: "test",
     DB: h.d1,
     BLOB: {
       put: async () => undefined,
@@ -386,6 +387,7 @@ describe("room media races", () => {
     r.h.db.exec(`INSERT INTO erased_subjects VALUES ('${SUB}', 1)`);
     expect(await readRoomMedia(r.libraryEnv, SUB, r.q.name)).toBeNull();
     expect((await r.read(roomId, TOKEN, r.q.name)).status).toBe(404); // denied, no bytes
+    r.h.db.exec(`DELETE FROM accounts WHERE sub = '${SUB}'`); // what the purge's D1 sweep does
     // Phase B lost: the cron repairs it
     expect(r.h.db.query("SELECT COUNT(*) AS n FROM room_pins").get()).toEqual({ n: 3 });
     await r.h.lib.gc();

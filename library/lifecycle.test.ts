@@ -1,3 +1,4 @@
+import { rawErasure } from "./erasure";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { accountPrefix, MemoryBlob } from "./blob";
 import { randomB64, sha256Text } from "./bff/crypto";
@@ -85,6 +86,7 @@ async function setup(envOver: Partial<Env> = {}) {
     },
     ENVIRONMENT: "test",
     APP_ORIGIN: APP,
+    LIFECYCLE_ORIGIN: LC,
     AUTH_ISSUER: ISSUER,
     OIDC_CLIENT_ID: CLIENT_ID,
     OIDC_CLIENT_SECRET: "x",
@@ -153,7 +155,7 @@ async function setup(envOver: Partial<Env> = {}) {
       },
       e,
     );
-  const sessions = new SessionStore(d1);
+  const sessions = new SessionStore(d1, rawErasure);
   const login = async (sub: string, createdAt: number): Promise<string> => {
     const id = randomB64(32);
     await sessions.create({
@@ -529,6 +531,7 @@ describe("back-channel logout (revocation)", () => {
     await s.settle();
     expect(open().revoked_before).toBe(first + 30_000);
     s.rooms.mode = "ok";
+    s.clock.now += 120_000; // past the backoff
     await s.cron();
     expect(open().done_at).not.toBeNull();
     expect(s.rooms.calls.at(-1)).toEqual({ sub: A, kind: "revoke", revokedBefore: first + 30_000 });
@@ -645,6 +648,7 @@ describe("account purge (erasure)", () => {
     }
     await s.settle();
     s.rooms.calls.length = 0;
+    s.db.exec("UPDATE lifecycle_jobs SET next_at = 0"); // past the backoff
     // 1 select of the open list + (1 select + 2 rooms) of the first job = 4: nothing is left for the others
     await runLifecycleJobs(
       jobDeps(s.env, () => s.clock.now),
@@ -673,6 +677,7 @@ describe("account purge (erasure)", () => {
     await s.settle();
     expect(s.job(A)?.phase).toBe("r2");
     s.faults.r2Delete = false;
+    s.db.exec("UPDATE lifecycle_jobs SET next_at = 0"); // past the backoff (runCron reads the real clock)
     const real = s.env.DB;
     const broken: Env = {
       ...s.env,
@@ -715,7 +720,8 @@ describe("account purge (erasure)", () => {
     for (const sub of stuck) await s.postLogout(await s.t.logout(sub)); // ignored: erased
     s.rooms.calls.length = 0;
     s.clock.now += SETTLE_MS;
-    for (let run = 0; run < 2; run += 1) await s.cron();
+    // each stuck job backs off after its failure, so the healthy one is reached within a few runs
+    for (let run = 0; run < 4; run += 1) await s.cron();
     expect(s.job(A)?.phase).toBe("done");
     for (const sub of stuck) expect(s.job(sub)?.cursor).toBeNull();
   });
@@ -742,6 +748,7 @@ describe("account purge (erasure)", () => {
     expect(s.job(A)).toEqual({ phase: "r2", cursor: "rooms" }); // rooms did not wait for it
     expect(errors).toHaveBeenCalledWith("lifecycle_job_failed purge r2");
     s.faults.r2Delete = false;
+    s.clock.now += 120_000; // past the backoff
     await s.cron();
     expect(await s.objects(A)).toBe(0);
     for (const table of ["quizzes", "revisions", "media", "accounts"])
@@ -766,6 +773,7 @@ describe("account purge (erasure)", () => {
       for (const call of errors.mock.calls) expect(String(call[0])).not.toContain(A); // no sub in logs (I8)
       // the second deploy / recovery: rooms answers, the next cron finishes
       s.rooms.mode = "ok";
+      s.clock.now += 120_000; // past the backoff
       (s.env as { ROOMS?: RoomsLifecycle }).ROOMS = {
         accountRemoved: async (i) => (s.rooms.calls.push(i), { rooms: 1, closed: 1, failed: 0 }),
       };
@@ -830,5 +838,366 @@ describe("account purge (erasure)", () => {
     );
     expect(put.status).toBe(410);
     expect(s.count("accounts", A)).toBe(0);
+  });
+});
+
+const PEPPER = `v1:${Buffer.alloc(32, 1).toString("base64url")}`;
+const PEPPER_V2 = `v2:${Buffer.alloc(32, 2).toString("base64url")}`;
+const prod = (e: Env, over: Partial<Env> = {}): Env => ({
+  ...e,
+  ENVIRONMENT: "production",
+  ERASURE_PEPPER: PEPPER,
+  ...over,
+});
+
+describe("R7 host rule (exact)", () => {
+  const RECEIVER = ["/oidc/backchannel-logout", "/oidc/security-events"];
+  const APPLIKE = ["/api/library/v1/usage", "/api/auth/session", "/nope"];
+
+  test("every host x path combination: app host = app paths only, lifecycle host = the two receiver paths only, anything else 404", async () => {
+    const s = await setup();
+    const status = async (host: string, path: string): Promise<number> =>
+      (await s.app.request(`${host}${path}`, { method: "POST", body: "x" }, s.env)).status;
+    for (const path of RECEIVER) {
+      expect(await status(APP, path)).toBe(404); // receiver path on the app host
+      expect(await status(LC, path)).not.toBe(404); // the one allowed place
+      expect(await status("https://other.test", path)).toBe(404); // unknown host
+    }
+    for (const path of APPLIKE) {
+      expect(await status(LC, path)).toBe(404); // app paths on the lifecycle host
+      expect(await status("https://other.test", path)).toBe(404);
+    }
+    expect(await status(APP, "/api/library/v1/usage")).not.toBe(404);
+    // host comparison is exact: a look-alike or a port-suffixed host is another host
+    expect(await status("https://lc.test.evil.test", RECEIVER[0] ?? "")).toBe(404);
+    expect(await status("https://app.test:8443", "/api/library/v1/usage")).toBe(404);
+  });
+
+  test("the lifecycle host equal to the app host is a configuration error in production (503), never a shared host", async () => {
+    const s = await setup();
+    const env = prod(s.env, { LIFECYCLE_ORIGIN: APP });
+    expect((await s.postLogout(await s.t.logout(A), {}, env)).status).toBe(503);
+    expect(errors).toHaveBeenCalledWith("config_invalid LIFECYCLE_ORIGIN");
+  });
+});
+
+describe("production fails closed on invalid or missing required config", () => {
+  const BREAK: [string, Partial<Env>][] = [
+    ["APP_ORIGIN", { APP_ORIGIN: "not a url" }],
+    ["APP_ORIGIN", { APP_ORIGIN: "http://app.test" }],
+    ["LIFECYCLE_ORIGIN", { LIFECYCLE_ORIGIN: "nonsense" }],
+    ["AUTH_ISSUER", { AUTH_ISSUER: "" }],
+    ["OIDC_CLIENT_SECRET", { OIDC_CLIENT_SECRET: "" }],
+    ["BFF_TOKEN_KEY", { BFF_TOKEN_KEY: "" }],
+    ["ERASURE_PEPPER", { ERASURE_PEPPER: "" }],
+    ["ERASURE_PEPPER", { ERASURE_PEPPER: "v1:tooshort" }],
+  ];
+
+  test.each(BREAK)(
+    "%s invalid: /api/* and both receivers answer 503 MISCONFIGURED and the log names the variable",
+    async (name, over) => {
+      const s = await setup();
+      const env = prod(s.env, over);
+      for (const [host, path] of [
+        [APP, "/api/library/v1/usage"],
+        [APP, "/api/auth/session"],
+        [LC, "/oidc/backchannel-logout"],
+        [LC, "/oidc/security-events"],
+      ] as const) {
+        errors.mockClear();
+        const r = await s.app.request(`${host}${path}`, { method: "POST", body: "x" }, env);
+        expect(r.status).toBe(503);
+        expect(await r.json()).toEqual({ code: "MISCONFIGURED" });
+        expect(String(errors.mock.calls[0]?.[0])).toContain(`config_invalid`);
+        expect(String(errors.mock.calls[0]?.[0])).toContain(name);
+      }
+    },
+  );
+
+  test("a missing ERASURE_PEPPER is never papered over with raw subs in production", async () => {
+    const s = await setup();
+    const { ERASURE_PEPPER: _drop, ...rest } = prod(s.env);
+    const r = await s.postEvent(await s.t.purge(A), {}, rest as Env);
+    expect(r.status).toBe(503);
+    expect(s.count("erased_subjects", A)).toBe(0);
+  });
+
+  test("the log never carries a value", async () => {
+    const s = await setup();
+    await s.app.request(`${APP}/api/x`, {}, prod(s.env, { APP_ORIGIN: "SECRET-looking value" }));
+    for (const call of errors.mock.calls) expect(String(call[0])).not.toContain("SECRET");
+  });
+
+  test("a fully valid production config serves normally", async () => {
+    const s = await setup();
+    const r = await s.postLogout(await s.t.logout(A), {}, prod(s.env));
+    expect(r.status).toBe(200);
+  });
+
+  test("local dev (ENVIRONMENT test or development) keeps the relaxed behaviour", async () => {
+    const s = await setup();
+    for (const environment of ["test", "development"]) {
+      // no ERASURE_PEPPER, no LIFECYCLE_ORIGIN, unparsable APP_ORIGIN: still never a 503
+      const env = { ...s.env, ENVIRONMENT: environment, APP_ORIGIN: "not a url" };
+      delete (env as { LIFECYCLE_ORIGIN?: string }).LIFECYCLE_ORIGIN;
+      const r = await s.app.request(`${APP}/nope`, {}, env);
+      expect(r.status).toBe(404);
+    }
+    const dev = { ...s.env, ENVIRONMENT: "development" };
+    expect((await s.postLogout(await s.t.logout(A), {}, dev)).status).toBe(200);
+  });
+
+  test("an unknown ENVIRONMENT value is production, not dev", async () => {
+    const s = await setup();
+    const r = await s.app.request(
+      `${APP}/api/library/v1/usage`,
+      {},
+      prod(s.env, { ENVIRONMENT: "staging", APP_ORIGIN: "x" }),
+    );
+    expect(r.status).toBe(503);
+  });
+});
+
+describe("erased_subjects holds a keyed, non-reversible id", () => {
+  test("a purge records HMAC(sub), never the raw sub; the account stays gone; lookups survive pepper rotation", async () => {
+    const s = await setup({ ERASURE_PEPPER: PEPPER });
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    const rows = s.db.query("SELECT sub FROM erased_subjects").all() as { sub: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.sub).toMatch(/^v1:[0-9a-f]{64}$/);
+    expect(rows[0]?.sub).not.toContain("alice");
+    // erased: the library refuses the account (410), looked up by recomputing the id
+    const cookie = await s.login(A, s.clock.now - HOUR);
+    expect((await s.usage(cookie)).status).toBe(410);
+    // rotation: v2 is newest, v1 still recognised; the id is per-sub and per-key
+    const rotated = { ...s.env, ERASURE_PEPPER: `${PEPPER_V2},${PEPPER}` };
+    expect((await s.usage(cookie)).status).toBe(410);
+    expect(
+      (await s.app.request(`${APP}/api/library/v1/usage`, { headers: { cookie } }, rotated)).status,
+    ).toBe(410);
+    const { hmacErasure } = await import("./erasure");
+    const e1 = hmacErasure(PEPPER);
+    const e2 = hmacErasure(`${PEPPER_V2},${PEPPER}`);
+    expect(await e1?.record(A)).toBe(rows[0]?.sub ?? "");
+    expect(await e1?.record(A)).not.toBe(await e1?.record(B));
+    expect(JSON.parse((await e2?.lookup(A)) ?? "[]")).toContain(rows[0]?.sub);
+    expect(await e2?.record(A)).toMatch(/^v2:/);
+    expect(hmacErasure("v1:short")).toBeNull();
+    expect(hmacErasure(undefined)).toBeNull();
+  });
+
+  test("a different pepper does NOT recognise the record (the id is keyed, not a plain hash)", async () => {
+    const { hmacErasure } = await import("./erasure");
+    const a = hmacErasure(PEPPER);
+    const b = hmacErasure(PEPPER_V2);
+    expect(JSON.parse((await b?.lookup(A)) ?? "[]")).not.toContain(await a?.record(A));
+  });
+});
+
+const jobRow = (s: Awaited<ReturnType<typeof setup>>) =>
+  s.db
+    .query("SELECT attempts, next_at, parked_at FROM lifecycle_jobs WHERE kind = 'purge'")
+    .get() as { attempts: number; next_at: number; parked_at: number | null };
+
+describe("operating behaviour: backoff, escalation, counts, requeue, honest status", () => {
+  test("a failing job backs off exponentially (bounded), is skipped until due, then parks after N failures and still retries (slower)", async () => {
+    const s = await setup();
+    s.rooms.mode = "down";
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    const delays: number[] = [];
+    let prevAt = s.clock.now;
+    for (let i = 1; i <= 16; i += 1) {
+      const row = jobRow(s);
+      expect(row.attempts).toBe(i);
+      delays.push(row.next_at - s.clock.now);
+      // not due: a cron run now changes nothing
+      s.rooms.calls.length = 0;
+      await s.cron();
+      expect(s.rooms.calls).toHaveLength(0);
+      prevAt = row.next_at;
+      s.clock.now = row.next_at;
+      await s.cron();
+    }
+    expect(prevAt).toBeGreaterThan(0);
+    expect(delays[0]).toBe(60_000);
+    expect(delays[1]).toBe(120_000);
+    expect(Math.max(...delays.slice(0, 13))).toBeLessThanOrEqual(6 * HOUR); // bounded
+    expect(delays[9]).toBe(6 * HOUR);
+    expect(jobRow(s).parked_at).not.toBeNull(); // parked after PARK_AFTER failures...
+    expect(delays[15]).toBe(24 * HOUR); // ...retrying daily, never given up
+    expect(
+      errors.mock.calls.some((c: unknown[]) =>
+        String(c[0]).startsWith("lifecycle_job_escalated purge"),
+      ),
+    ).toBe(true);
+    // recovery: rooms back, the parked job finishes and the park state clears
+    s.rooms.mode = "ok";
+    s.clock.now = jobRow(s).next_at + SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.cursor).toBe("rooms");
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+  });
+
+  test("lifecycle_status logs counts by state and the oldest age only, never a sub or id", async () => {
+    const s = await setup();
+    s.rooms.mode = "down";
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.login(B, s.clock.now - HOUR);
+    await s.postLogout(await s.t.logout(B));
+    await s.settle();
+    const log = spyOn(console, "log").mockImplementation(() => undefined);
+    log.mockClear();
+    s.clock.now += 5 * 60_000;
+    s.db.exec("UPDATE lifecycle_jobs SET next_at = 0; UPDATE lifecycle_revokes SET next_at = 0");
+    await s.cron();
+    const line = String(
+      log.mock.calls.find((c) => String(c[0]).startsWith("lifecycle_status"))?.[0],
+    );
+    expect(line).toContain("purge_pending=1");
+    expect(line).toContain("purge_failing=1");
+    expect(line).toContain("revoke_pending=1");
+    expect(line).toMatch(/purge_oldest_s=\d+/);
+    expect(line).not.toContain("alice");
+    expect(line).not.toContain("bobby");
+    expect(line).not.toContain("job_");
+  });
+
+  test("operator requeue makes every open job due now and restarts the streak; it touches no finished job", async () => {
+    const { REQUEUE_SQL } = await import("./lifecycle/jobs");
+    const s = await setup();
+    s.rooms.mode = "down";
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.login(B, s.clock.now - HOUR);
+    await s.postLogout(await s.t.logout(B));
+    await s.settle();
+    s.db.exec("UPDATE lifecycle_jobs SET attempts = 14, parked_at = 1, next_at = 9e15");
+    s.db.exec("UPDATE lifecycle_revokes SET attempts = 14, parked_at = 1, next_at = 9e15");
+    for (const q of REQUEUE_SQL) s.db.exec(q);
+    expect(jobRow(s)).toEqual({ attempts: 0, next_at: 0, parked_at: null });
+    expect(s.db.query("SELECT attempts, next_at, parked_at FROM lifecycle_revokes").get()).toEqual({
+      attempts: 0,
+      next_at: 0,
+      parked_at: null,
+    });
+    s.db.exec("UPDATE lifecycle_jobs SET phase = 'done', attempts = 3");
+    for (const q of REQUEUE_SQL) s.db.exec(q);
+    expect(jobRow(s).attempts).toBe(3); // done jobs are left alone
+  });
+
+  test("an account is never reported erased while cleanup is unfinished", async () => {
+    const { erasureStatus } = await import("./lifecycle/jobs");
+    const s = await setup();
+    const d = jobDeps(s.env, () => s.clock.now);
+    expect(await erasureStatus(d.db, rawErasure, A)).toBe("none");
+    s.rooms.mode = "down";
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect(await erasureStatus(d.db, rawErasure, A)).toBe("pending"); // recorded, rooms unconfirmed
+    s.rooms.mode = "ok";
+    s.clock.now += SETTLE_MS + 120_000;
+    await s.cron();
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+    expect(await erasureStatus(d.db, rawErasure, A)).toBe("complete");
+    expect(await erasureStatus(d.db, rawErasure, B)).toBe("none");
+  });
+});
+
+describe("one shared cron budget stays under the 50-subrequest limit in the worst case", () => {
+  test("ceilings add up: lifecycle + revocation + housekeeping never exceed the budget, and the budget leaves headroom", async () => {
+    const { CRON_BUDGET, CRON_LIFECYCLE_CAP, CRON_REVOKE_CAP } = await import("./worker");
+    expect(CRON_BUDGET).toBeLessThanOrEqual(48);
+    expect(CRON_LIFECYCLE_CAP + CRON_REVOKE_CAP).toBeLessThanOrEqual(CRON_BUDGET);
+    // deletion/revocation is reserved first: housekeeping never takes from their ceilings
+    const b = new Budget(CRON_BUDGET);
+    const life = b.scope(CRON_LIFECYCLE_CAP);
+    while (life.take());
+    const rev = b.scope(CRON_REVOKE_CAP);
+    while (rev.take());
+    expect(b.remaining()).toBe(CRON_BUDGET - CRON_LIFECYCLE_CAP - CRON_REVOKE_CAP);
+  });
+
+  test("measured: a maximally loaded cron (many due jobs, 12 failing revocations, GC backlog) performs <= 50 D1/R2/rooms/fetch calls", async () => {
+    const s = await setup();
+    s.rooms.mode = "down";
+    const subs = Array.from({ length: 6 }, (_, i) => `acct_load0${i}xx`);
+    for (const sub of subs) {
+      await s.login(sub, s.clock.now - HOUR);
+      await s.postEvent(await s.t.purge(sub));
+      await s.postLogout(await s.t.logout(sub));
+    }
+    await s.settle();
+    s.db.exec(`UPDATE lifecycle_jobs SET next_at = 0, created_at = created_at - ${SETTLE_MS * 2}`);
+    s.db.exec("UPDATE lifecycle_revokes SET next_at = 0");
+    const { createKeyring } = await import("./bff/crypto");
+    const ring = await createKeyring(s.env.BFF_TOKEN_KEY ?? "");
+    const enc = (await ring?.encrypt("rt")) ?? "";
+    for (let i = 0; i < 12; i += 1)
+      s.db.exec(
+        `INSERT INTO pending_revocations (id, refresh_enc, attempts, next_at) VALUES ('r${i}', '${enc}', 0, 0)`,
+      );
+    await s.seed(B);
+    s.db.exec("UPDATE media SET created_at = 1");
+    s.db.exec("DELETE FROM media_refs");
+    let ops = 0;
+    const count = <T extends object>(o: T, names: string[]): T =>
+      new Proxy(o, {
+        get(t, k, r) {
+          const v = Reflect.get(t, k, r) as unknown;
+          return typeof v === "function"
+            ? (...a: unknown[]) => {
+                if (names.includes(String(k))) ops += 1;
+                return (v as (...x: unknown[]) => unknown).apply(t, a);
+              }
+            : v;
+        },
+      });
+    const realDb = s.env.DB;
+    const db = {
+      prepare: (sql: string) => {
+        const wrap = (st: ReturnType<typeof realDb.prepare>): typeof st => {
+          const c = count(st, ["run", "first", "all"]);
+          return new Proxy(c, {
+            get(t, k, r) {
+              if (k === "bind") return (...a: unknown[]) => wrap(st.bind(...a));
+              return Reflect.get(t, k, r) as unknown;
+            },
+          });
+        };
+        return wrap(realDb.prepare(sql));
+      },
+      batch: (stmts: Parameters<typeof realDb.batch>[0]) => {
+        ops += 1;
+        return realDb.batch(stmts);
+      },
+    };
+    const env: Env = {
+      ...s.env,
+      DB: db as Env["DB"],
+      BLOB: count(s.env.BLOB, ["put", "get", "list", "delete"]),
+      ROOMS: count(s.env.ROOMS as RoomsLifecycle, ["accountRemoved"]),
+    };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      ops += 1;
+      return new Response("no", { status: 503 });
+    }) as unknown as typeof fetch;
+    try {
+      await runCron(env, { waitUntil: () => undefined });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    expect(ops).toBeGreaterThan(30); // the load really was heavy
+    expect(ops).toBeLessThanOrEqual(50);
   });
 });

@@ -21,7 +21,7 @@ Owner decisions: roadmap Addendum 7. Code: `rooms/lifecycle.ts` (policy + durabl
 - `sub -> rooms`: the Registry `owners` table plus pending `creates` claims. A create racing the sweep: `addOwner`
   answers `true` for an ERASED account and the Worker sweeps again and answers 404.
 - R11 at the identity seam (`guarded`): an erased account, or a session created at or before `revoked_before`, is
-  no principal on any rooms route (create, join, recovery, WebSocket upgrade). `erase` rows are permanent,
+  no principal on any rooms route (create, join, recovery, WebSocket upgrade). `erase` rows are permanent (rooms keeps the raw sub: its lookups are by account),
   `revoke` rows are pruned after 90 days.
 - Library delivery: `removeAccountRooms(env, store, input)` calls `ROOMS.accountRemoved` then
   `store.deletePins(sub)`; it throws unless both succeeded (the caller's durable job retries).

@@ -17,6 +17,7 @@ import { Library, type Failure, type Outcome } from "./core";
 import type { Env } from "./env";
 import { Budget, runLifecycleJobs, runPurge, runRevoke, type JobDeps } from "./lifecycle/jobs";
 import { handleEvent, handleLogout, type ReceiverDeps } from "./lifecycle/receiver";
+import { hmacErasure, rawErasure, type Erasure } from "./erasure";
 import { STATUS, Uid } from "./protocol";
 import { LibraryStore } from "./store-d1";
 
@@ -27,6 +28,49 @@ export interface Ctx {
 const NO_STORE = { "cache-control": "private, no-store" } as const;
 const keyrings = new Map<string, Promise<Keyring | null>>();
 const jwksSources = new Map<string, JwksSource>();
+
+/** Only these environments may relax configuration checks (local dev, tests); everything else is production. */
+const DEV_ENVIRONMENTS = new Set(["test", "development"]);
+export const isDev = (env: Env): boolean => DEV_ENVIRONMENTS.has(env.ENVIRONMENT ?? "");
+
+const httpsOrigin = (v: string | undefined, dev: boolean): URL | null => {
+  try {
+    const url = v ? new URL(v) : null;
+    return url &&
+      (url.protocol === "https:" || (dev && url.protocol === "http:")) &&
+      url.pathname === "/"
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/** The erasure keying: the pepper when set; the raw sub ONLY in an explicit dev environment; else null (fail closed). */
+export function erasureFor(env: Env): Erasure | null {
+  if (env.ERASURE_PEPPER) return hmacErasure(env.ERASURE_PEPPER);
+  return isDev(env) ? rawErasure : null;
+}
+
+/**
+ * Names (never values) of required configuration that is missing or invalid. Production (anything but an
+ * explicit dev environment) refuses `/api/*` and the receivers with 503 while this is non-empty; dev only
+ * relaxes what is absent, a present-but-malformed value is a problem everywhere.
+ */
+export function configProblems(env: Env): string[] {
+  const dev = isDev(env);
+  const out: string[] = [];
+  const app = httpsOrigin(env.APP_ORIGIN, dev);
+  if (!app) out.push("APP_ORIGIN");
+  const lc = httpsOrigin(env.LIFECYCLE_ORIGIN, dev);
+  if ((!lc && (!dev || env.LIFECYCLE_ORIGIN)) || (app && lc && app.host === lc.host))
+    out.push("LIFECYCLE_ORIGIN");
+  if (!httpsOrigin(env.AUTH_ISSUER, false)) out.push("AUTH_ISSUER");
+  for (const name of ["OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "BFF_TOKEN_KEY"] as const)
+    if (!env[name]) out.push(name);
+  if (!erasureFor(env)) out.push("ERASURE_PEPPER");
+  return out;
+}
 
 /** Everything a request needs, or null when the Worker is not configured (fail closed, 503). */
 export async function buildBff(env: Env, ctx: Ctx): Promise<BffDeps | null> {
@@ -49,8 +93,10 @@ export async function buildBff(env: Env, ctx: Ctx): Promise<BffDeps | null> {
     jwks = createJwksSource(issuer);
     jwksSources.set(issuer, jwks);
   }
+  const erasure = erasureFor(env);
+  if (!erasure) return null;
   return {
-    store: new SessionStore(env.DB),
+    store: new SessionStore(env.DB, erasure),
     cfg: {
       issuer,
       clientId: env.OIDC_CLIENT_ID,
@@ -72,8 +118,10 @@ export async function buildBff(env: Env, ctx: Ctx): Promise<BffDeps | null> {
 }
 
 export function buildLibrary(env: Env): Library {
+  const erasure = erasureFor(env);
+  if (!erasure) throw new Error("erasure not configured");
   return new Library({
-    store: new LibraryStore(env.DB),
+    store: new LibraryStore(env.DB, erasure),
     blob: r2Blob(env.BLOB),
     now: () => Date.now(),
     randomHex: (n) =>
@@ -119,12 +167,14 @@ const LIFECYCLE_PATHS = new Set(["/oidc/backchannel-logout", "/oidc/security-eve
 
 /** Everything the lifecycle jobs touch, built from the bindings (`ROOMS` is optional until the second deploy). */
 export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
-  const store = new LibraryStore(env.DB);
   return {
     db: env.DB,
     blob: r2Blob(env.BLOB),
     ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
-    deletePins: (sub) => store.deletePins(sub),
+    // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
+    deletePins: async (sub) => {
+      await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
+    },
     now,
   };
 }
@@ -140,22 +190,28 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
   const lifecycleJwks = new Map<string, JwksSource>();
   const now = opts.now ?? Date.now;
 
-  // R7: `/oidc/*` answers only OFF the app host (the lifecycle Custom Domain) and `/api/*` only ON it,
-  // so neither host exposes the other's surface. No APP_ORIGIN = unconfigured = no receiver.
+  // Fail closed: in production (anything but an explicit dev environment) invalid or missing required
+  // configuration makes the Worker answer 503 on EVERY path and log the variable NAMES.
+  // R7 host rule, exact: the app host serves the app API and never a receiver path; the lifecycle host
+  // serves ONLY the two receiver paths; any other host is rejected. Dev without an APP_ORIGIN has no host rule.
   app.use("*", async (c, next) => {
-    const url = new URL(c.req.url);
-    // An unparsable APP_ORIGIN is "unconfigured" (no receiver, no host rule), never a 500.
-    let appHost: string | null = null;
-    try {
-      appHost = c.env.APP_ORIGIN ? new URL(c.env.APP_ORIGIN).host : null;
-    } catch {
-      appHost = null;
+    const dev = isDev(c.env);
+    const problems = dev ? [] : configProblems(c.env);
+    if (problems.length > 0) {
+      // oxlint-disable-next-line no-console -- an operator must see WHICH setting is wrong (names only, never values)
+      console.error(`config_invalid ${problems.join(",")}`);
+      return Response.json({ code: "MISCONFIGURED" }, { status: 503, headers: NO_STORE });
     }
+    const url = new URL(c.req.url);
     const receiver = LIFECYCLE_PATHS.has(url.pathname);
-    if (
-      receiver ? appHost === null || url.host === appHost : appHost !== null && url.host !== appHost
-    )
-      return new Response("Not found", { status: 404, headers: NO_STORE });
+    const appUrl = httpsOrigin(c.env.APP_ORIGIN, dev);
+    const lcUrl = httpsOrigin(c.env.LIFECYCLE_ORIGIN, dev);
+    const allowed = appUrl
+      ? url.host === appUrl.host
+        ? !receiver
+        : lcUrl !== null && url.host === lcUrl.host && receiver
+      : dev && !receiver;
+    if (!allowed) return new Response("Not found", { status: 404, headers: NO_STORE });
     await next();
     return undefined;
   });
@@ -166,7 +222,8 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
     if (env.LIBRARY_LIFECYCLE_RECEIVER !== "1")
       return new Response("Not found", { status: 404, headers: NO_STORE });
     const issuer = (env.AUTH_ISSUER ?? "").replace(/\/$/, "");
-    if (!issuer.startsWith("https://") || !env.OIDC_CLIENT_ID)
+    const erasure = erasureFor(env);
+    if (!issuer.startsWith("https://") || !env.OIDC_CLIENT_ID || !erasure)
       return new Response(null, { status: 503, headers: NO_STORE });
     let jwks = lifecycleJwks.get(issuer);
     if (!jwks) {
@@ -176,6 +233,7 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
     const jobs = jobDeps(env, now);
     const deps: ReceiverDeps = {
       db: env.DB,
+      erasure,
       issuer,
       clientId: env.OIDC_CLIENT_ID,
       jwks,
@@ -458,29 +516,46 @@ export async function readRoomMedia(
   };
 }
 
+/** Subrequest ceiling for one scheduled run (Workers Free allows 50; 2 spare). */
+export const CRON_BUDGET = 48;
+export const CRON_LIFECYCLE_CAP = 20;
+/** 1 select + 10 items x (fetch + write). */
+export const CRON_REVOKE_CAP = 21;
+const GC_MAX = 10;
+/** gc fixed cost: pin prune + mark + select + one R2 delete; each claimed row adds one batch. */
+const GC_FIXED = 4;
+
 /**
- * Hourly cron: lifecycle jobs FIRST and in their own try (an erasure must never wait behind, or fail
- * with, GC), then media GC, tombstone prune (maintains `tomb_floor_seq`), expired sessions, revocation
- * retries. Free plan: 50 subrequests per invocation. Lifecycle shares ONE 15-operation budget across
- * all its jobs and GC takes 10 media; the rest is a handful of single statements plus up to 10 revocation
- * retries, so the worst case stays near the limit, and every part resumes on the next run.
+ * Hourly cron under ONE shared budget (Workers Free: 50 subrequests per invocation). Order is the
+ * priority: lifecycle jobs first (own try; erasure never waits behind or fails with housekeeping), then
+ * session-token revocation retries, then housekeeping (tombstone prune, expired sessions, media GC) from
+ * whatever is left. Each phase has its own ceiling so one cannot starve the next; every part resumes next run.
  */
 export async function runCron(env: Env, ctx: Ctx): Promise<void> {
+  const budget = new Budget(CRON_BUDGET);
   try {
-    await runLifecycleJobs(jobDeps(env), new Budget(15));
+    await runLifecycleJobs(jobDeps(env), budget.scope(CRON_LIFECYCLE_CAP));
   } catch {
     // oxlint-disable-next-line no-console -- visible in logs; class only
     console.error("lifecycle_jobs_failed");
   }
-  const store = new LibraryStore(env.DB);
-  const lib = buildLibrary(env);
-  await lib.gc(10);
-  await store.pruneTombstones(Date.now());
+  if (!isDev(env) && configProblems(env).length > 0) return; // the fetch path already logs `config_invalid`
   const deps = await buildBff(env, ctx);
   if (deps) {
-    await deps.store.deleteExpired(Date.now());
-    await retryRevocations(deps);
+    try {
+      await retryRevocations(deps, budget.scope(CRON_REVOKE_CAP));
+    } catch {
+      // oxlint-disable-next-line no-console -- visible in logs; class only
+      console.error("revocation_retry_failed");
+    }
   }
+  const erasure = erasureFor(env);
+  if (!erasure) return;
+  const lib = buildLibrary(env);
+  if (budget.take()) await new LibraryStore(env.DB, erasure).pruneTombstones(Date.now());
+  if (deps && budget.take()) await deps.store.deleteExpired(Date.now());
+  const rows = Math.min(GC_MAX, budget.remaining() - GC_FIXED);
+  if (rows >= 1 && budget.take(GC_FIXED + rows)) await lib.gc(rows);
 }
 
 export const app = createApp((c) => c.executionCtx);

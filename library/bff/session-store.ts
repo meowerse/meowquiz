@@ -1,4 +1,5 @@
 import type { D1Like, D1Stmt } from "../d1";
+import type { Erasure } from "../erasure";
 import { LIMITS } from "../protocol";
 
 export interface SessionRow {
@@ -19,8 +20,10 @@ export interface SessionRow {
 /** Session rows (spec 2.2). Dialect file like store-d1.ts: every statement is keyed by `id_hash` or `sub`. */
 export class SessionStore {
   private readonly d1: D1Like;
-  constructor(d1: D1Like) {
+  private readonly erasure: Erasure;
+  constructor(d1: D1Like, erasure: Erasure) {
     this.d1 = d1;
+    this.erasure = erasure;
   }
 
   private stmt(sql: string, ...values: unknown[]): D1Stmt {
@@ -179,7 +182,10 @@ export class SessionStore {
 
   async isErased(sub: string): Promise<boolean> {
     return (
-      (await this.stmt("SELECT 1 AS x FROM erased_subjects WHERE sub = ?", sub).first()) !== null
+      (await this.stmt(
+        "SELECT 1 AS x FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?))",
+        await this.erasure.lookup(sub),
+      ).first()) !== null
     );
   }
 }

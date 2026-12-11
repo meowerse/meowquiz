@@ -20,6 +20,10 @@ export interface Env {
   /** Secrets, `closed` | `allowlist` | `open`; missing, empty or unknown = closed. `PREVIEW_ALLOWLIST` = comma-separated subs. */
   PREVIEW_MODE?: string;
   PREVIEW_ALLOWLIST?: string;
+  /** The lifecycle receiver origin, exactly `https://quiz-lc.alxnko.dev` in production (R7, owner-approved host). */
+  LIFECYCLE_ORIGIN?: string;
+  /** Secret: `v1:<base64url 32+ bytes>[,v2:...]` newest first. Keys the non-reversible erasure records. */
+  ERASURE_PEPPER?: string;
   /** `1`: serve the Auth lifecycle receivers (`/oidc/*` on the lifecycle host); anything else = 404. */
   LIBRARY_LIFECYCLE_RECEIVER?: string;
   /** `1`: mutations answer READ_ONLY (restore runbook, rollback). */

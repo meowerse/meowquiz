@@ -54,9 +54,12 @@ CREATE TABLE IF NOT EXISTS room_pins (
 );
 CREATE INDEX IF NOT EXISTS rp_name ON room_pins (sub, name);
 
--- Lifecycle receiver (migration 0003, provisional number). See library/migrations/0003_lifecycle_receiver.sql.
+-- Lifecycle receiver (migration 0003, final number). See library/migrations/0003_lifecycle_receiver.sql.
 CREATE UNIQUE INDEX IF NOT EXISTS lj_one_purge ON lifecycle_jobs (sub) WHERE kind = 'purge';
 CREATE TABLE IF NOT EXISTS lifecycle_revokes (
   sub TEXT PRIMARY KEY, revoked_before INTEGER NOT NULL, created_at INTEGER NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0, done_at INTEGER
+  attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, parked_at INTEGER, done_at INTEGER
 );
+ALTER TABLE lifecycle_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lifecycle_jobs ADD COLUMN next_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lifecycle_jobs ADD COLUMN parked_at INTEGER;

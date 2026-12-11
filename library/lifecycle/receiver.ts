@@ -1,5 +1,6 @@
 import { readLimited } from "../body";
 import type { D1Like, D1Stmt } from "../d1";
+import type { Erasure } from "../erasure";
 import { JwksUnavailableError, type JwksSource } from "../bff/jwks";
 import { LifecycleTokenError, verifyLogoutToken, verifySecurityEvent } from "./token";
 
@@ -21,6 +22,7 @@ import { LifecycleTokenError, verifyLogoutToken, verifySecurityEvent } from "./t
  */
 export interface ReceiverDeps {
   db: D1Like;
+  erasure: Erasure;
   issuer: string;
   clientId: string;
   jwks: JwksSource;
@@ -113,12 +115,14 @@ export async function handleLogout(request: Request, d: ReceiverDeps): Promise<R
     stmt(
       d,
       `INSERT INTO lifecycle_revokes (sub, revoked_before, created_at) SELECT ?1, ?2, ?3
-         WHERE ${KNOWN_OR_OPEN} AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?1)
-       ON CONFLICT(sub) DO UPDATE SET revoked_before = excluded.revoked_before, done_at = NULL, attempts = 0
+         WHERE ${KNOWN_OR_OPEN} AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?4)))
+       ON CONFLICT(sub) DO UPDATE SET revoked_before = excluded.revoked_before, done_at = NULL, attempts = 0,
+           next_at = 0, parked_at = NULL
          WHERE excluded.revoked_before > lifecycle_revokes.revoked_before`,
       event.sub,
       cut,
       now,
+      await d.erasure.lookup(event.sub),
     ),
     // Tombstone, never delete (R10 as amended): the next request answers 401 SESSION_ENDED, and 410 once a
     // purge arrives (before or after this event). A newer login (created after the cutoff) survives.
@@ -170,7 +174,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     // A purge for an account whose job finished reopens it (a D1 restore may have brought data back).
     stmt(
       d,
-      "UPDATE lifecycle_jobs SET phase = 'r2', cursor = NULL, created_at = ?2, updated_at = ?2 WHERE sub = ?1 AND kind = 'purge' AND phase = 'done'",
+      "UPDATE lifecycle_jobs SET phase = 'r2', cursor = NULL, created_at = ?2, updated_at = ?2, attempts = 0, next_at = 0, parked_at = NULL WHERE sub = ?1 AND kind = 'purge' AND phase = 'done'",
       sub,
       now,
     ),
@@ -182,7 +186,12 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
       `job_${d.randomHex(16)}`,
       now,
     ),
-    stmt(d, "INSERT OR IGNORE INTO erased_subjects (sub, erased_at) VALUES (?, ?)", sub, now),
+    stmt(
+      d,
+      "INSERT OR IGNORE INTO erased_subjects (sub, erased_at) VALUES (?, ?)",
+      await d.erasure.record(sub),
+      now,
+    ),
     // R9: tombstone, never delete, so the next request answers 410 ACCOUNT_GONE.
     stmt(d, "UPDATE sessions SET revoked_at = ?, refresh_enc = '' WHERE sub = ?", now, sub),
     stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub),
