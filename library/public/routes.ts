@@ -114,6 +114,14 @@ export function limited(key: string, now: number): boolean {
 export function ipKey(ip: string | undefined): string {
   if (!ip) return "unknown";
   if (!ip.includes(":")) return ip;
+  const mapped =
+    /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip) ??
+    /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(ip);
+  if (mapped) {
+    if (mapped[2] === undefined) return mapped[1] ?? ip;
+    const [hi, lo] = [parseInt(mapped[1] ?? "0", 16), parseInt(mapped[2], 16)];
+    return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
   const [h = "", t = ""] = ip.split("::");
   const head = h ? h.split(":") : [];
   const tail = t ? t.split(":") : [];
@@ -210,7 +218,12 @@ function classify(method: string, path: string): Route {
 
 /** Moderation and publishing need a verified session, like main's `principalWith` (Auth must have answered). */
 export function gracedRefused(route: Route, method: string, path: string): boolean {
-  return route === "mod" || (method !== "GET" && /\/mine(\/[^/]+\/versions)?$/.test(path));
+  // Publishing and every edit of a published listing (POST /mine, POST /mine/:pid/versions, PATCH
+  // /mine/:pid) need a verified session; withdrawing (DELETE) and appealing stay available (N4).
+  return (
+    route === "mod" ||
+    (method !== "GET" && method !== "DELETE" && /\/mine(\/[^/]+(\/versions)?)?$/.test(path))
+  );
 }
 
 export interface PublicHooks {
@@ -249,7 +262,7 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
     if (mutating && !csrfOk(c.req.raw, deps.appOrigin))
       return respond({ ok: false, code: "FORBIDDEN" });
     const s = await resolveSession(deps, c.req.header("cookie") ?? null);
-    if (!s.ok) return mode === "allowlist" && route === "anon" ? notFound() : respond(s);
+    if (!s.ok) return mode === "allowlist" ? plain404() : respond(s);
     if (
       mode === "allowlist" &&
       !(c.env.PUBLIC_ALLOWLIST ?? "")
@@ -257,7 +270,7 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
         .map((x) => x.trim())
         .includes(s.sub)
     )
-      return notFound();
+      return plain404();
     // A grace-served session is not a fresh verification: no moderation, no publishing (M1).
     if (s.graced && gracedRefused(route, c.req.method, new URL(c.req.url).pathname))
       return respond({ ok: false, code: "RETRY_LATER" });

@@ -51,6 +51,8 @@ export function eraseStatements(
     ),
     s("DELETE FROM pub_reports WHERE reporter_kh = ?", kh),
     s("DELETE FROM pub_usage WHERE kh IN (?, ?)", kh, subKh),
+    // Pseudonymous alert rows (auto_review) must not outlive the account (m4).
+    s("UPDATE pub_mod_log SET actor_kh = 'erased' WHERE actor_kh = ?", kh),
   ];
 }
 

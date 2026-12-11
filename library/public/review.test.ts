@@ -275,3 +275,168 @@ describe("review fixes: single-report mitigations (owner decision)", () => {
     expect(t.listing(again.pid)?.state).toBe("review");
   });
 });
+
+describe("delta review fixes (N1 N2 N3 N5 m2 m4 m6 m7)", () => {
+  test("reinstate goes back to the state before the takedown; withdrawn stays withdrawn (N1)", async () => {
+    const t = makePub();
+    const a = await t.publish(ALICE, quizDoc("A", "a"));
+    t.age("r1");
+    await rep(t, "r1", a.pid, "illegal");
+    await t.pub.unpublish(ALICE, a.pid);
+    await t.pub.act(admin, a.pid, { action: "takedown", reason: "illegal" });
+    expect(t.listing(a.pid)?.prev_state).toBe("unpublished");
+    expect(await t.pub.act(admin, a.pid, { action: "reinstate", reason: "other" })).toMatchObject({
+      ok: true,
+      value: { state: "unpublished" },
+    });
+    expect(await t.pub.previewOf(a.pid)).toMatchObject({ ok: false, code: "PUBLICATION_GONE" });
+    t.assertTerms(a.pid);
+    expect(t.listing(a.pid)?.purge_after).toBe(t.clock.now); // reports were closed by the takedown: purge now
+  });
+
+  test("reinstate to live respects the live cap and re-indexes only live+public (N1)", async () => {
+    const t = makePub();
+    const a = await t.publish(ALICE, quizDoc("A", "a"));
+    await t.pub.act(admin, a.pid, { action: "takedown", reason: "other" });
+    t.db.exec(`UPDATE pub_publishers SET live_count = 50 WHERE sub = '${ALICE}'`);
+    expect(await t.pub.act(admin, a.pid, { action: "reinstate", reason: "other" })).toMatchObject({
+      ok: false,
+    });
+    expect(t.listing(a.pid)?.state).toBe("removed");
+    t.db.exec(`UPDATE pub_publishers SET live_count = 0 WHERE sub = '${ALICE}'`);
+    await t.pub.act(admin, a.pid, { action: "reinstate", reason: "other" });
+    expect(t.listing(a.pid)?.state).toBe("live");
+    t.assertTerms(a.pid);
+    // an unlisted listing returns to live without terms
+    const u = await t.publish(ALICE, quizDoc("U", "u"), { visibility: "unlisted" });
+    await t.pub.act(admin, u.pid, { action: "takedown", reason: "other" });
+    await t.pub.act(admin, u.pid, { action: "reinstate", reason: "other" });
+    t.assertTerms(u.pid);
+    expect(t.termRows(u.pid)).toBe(0);
+  });
+
+  test("a ban quarantines ALL live and review rows (50 live + 1 review) in several ledger entries (N2)", async () => {
+    const t = makePub();
+    const pids: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      if (i % 20 === 0) t.clock.now += 86_400_000;
+      pids.push((await t.publish(ALICE, quizDoc(`Q${i}`, `m${i}`))).pid);
+    }
+    await t.pub.moveToReview(pids[7] ?? "", "x");
+    expect(t.listing(pids[7] ?? "")?.state).toBe("review");
+    pids.push((await t.publish(ALICE, quizDoc("extra", "extra"))).pid); // 50 live + 1 review
+    expect(n(t, "pub_listings WHERE state = 'live'")).toBe(50);
+    await t.pub.act(admin, pids[0] ?? "", { action: "ban_publisher", reason: "spam" });
+    expect(n(t, "pub_listings WHERE state IN ('live','review')")).toBe(0);
+    expect(n(t, "pub_listings WHERE state = 'quarantined'")).toBe(51);
+    expect(n(t, "pub_terms")).toBe(0);
+    expect(t.db.query("SELECT live_count FROM pub_publishers").get()).toEqual({ live_count: 0 });
+    const entries = await readLedgerSince(t.blob, t.clock.now - 3_600_000, t.clock.now);
+    const bans = entries.filter((e) => e.action === "ban_publisher");
+    expect(bans.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...bans.map((e) => e.pids.length))).toBeLessThanOrEqual(50);
+    expect(new Set(bans.flatMap((e) => e.pids)).size).toBe(51);
+  });
+
+  test("rows of a banned publisher are not served even if still live (N2)", async () => {
+    const t = makePub();
+    const a = await t.publish(ALICE, quizDoc("Banned elka", "a"));
+    t.db.exec(`UPDATE pub_publishers SET banned_until = ${t.clock.now + 1_000_000}`);
+    expect(await t.pub.previewOf(a.pid)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(await t.pub.open(a.pid, "play", "k")).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect((await t.pub.discover({ cursor: null, limit: 24 })).items).toEqual([]);
+    expect((await t.pub.search({ q: "elka", cursor: null, limit: 24 })).items).toEqual([]);
+  });
+
+  test("the same source cannot be re-published past a takedown or a kept withdrawal (N3)", async () => {
+    const t = makePub();
+    const src = await t.save(ALICE, quizDoc("A", "a"));
+    const first = await t.pub.publish(ALICE, t.input(src));
+    if (!first.ok) throw new Error();
+    await t.pub.act(admin, first.value.item.pid, { action: "takedown", reason: "other" });
+    expect(await t.pub.publish(ALICE, t.input(src))).toMatchObject({ ok: false, code: "CONFLICT" });
+    // withdrawn with an open report: kept for review, so still blocked
+    const src2 = await t.save(ALICE, quizDoc("B", "b"));
+    const second = await t.pub.publish(ALICE, t.input(src2));
+    if (!second.ok) throw new Error();
+    t.age("r1");
+    await rep(t, "r1", second.value.item.pid, "illegal");
+    await t.pub.unpublish(ALICE, second.value.item.pid);
+    expect(await t.pub.publish(ALICE, t.input(src2))).toMatchObject({
+      ok: false,
+      code: "CONFLICT",
+    });
+    // an ordinary withdrawal (purged at once) may be republished under a new pid
+    const src3 = await t.save(ALICE, quizDoc("C", "c"));
+    const third = await t.pub.publish(ALICE, t.input(src3));
+    if (!third.ok) throw new Error();
+    await t.pub.unpublish(ALICE, third.value.item.pid);
+    t.clock.now += 1;
+    expect(await t.pub.publish(ALICE, t.input(src3))).toMatchObject({ ok: true });
+  });
+
+  test("a takedown is replayed after a restore even when the auto-review ledger put had failed (N5)", async () => {
+    const t = makePub();
+    const a = await t.publish(ALICE, quizDoc("A", "a"));
+    const snapshot = t.db.serialize(); // the row is live here
+    t.clock.now += 1000;
+    const put = t.blob.put.bind(t.blob);
+    t.blob.put = async () => {
+      throw new Error("r2 down");
+    };
+    await t.pub.moveToReview(a.pid, "x"); // hides without a ledger entry
+    t.blob.put = put;
+    expect(t.listing(a.pid)?.state).toBe("review");
+    t.clock.now += 1000;
+    await t.pub.act(admin, a.pid, { action: "takedown", reason: "illegal" });
+    const db = Database.deserialize(snapshot);
+    const restored = new PublicLibrary({ ...t.pub.d, d1: d1FromBun(db) });
+    for (const e of await readLedgerSince(t.blob, t.clock.now - 3_600_000, t.clock.now))
+      await restored.applyLedger(e);
+    expect(db.query("SELECT state FROM pub_listings").get()).toEqual({ state: "removed" });
+  });
+
+  test("dismiss on an unpublished listing closes the reports and ends the hold on content (m2)", async () => {
+    const t = makePub();
+    const a = await t.publish(ALICE, quizDoc("A", "a"));
+    t.age("r1");
+    await rep(t, "r1", a.pid, "illegal");
+    await t.pub.unpublish(ALICE, a.pid);
+    expect(await t.pub.act(admin, a.pid, { action: "dismiss", reason: "other" })).toMatchObject({
+      ok: true,
+      value: { state: "unpublished" },
+    });
+    expect(t.listing(a.pid)).toMatchObject({ open_reports: 0, purge_after: t.clock.now });
+    expect((await t.pub.queue()).items.map((i) => i.pid)).not.toContain(a.pid);
+  });
+
+  test("erasure tombstones the reporter's alert rows (m4)", async () => {
+    const t = makePub();
+    const a = await t.publish(ALICE, quizDoc("A", "a"));
+    t.age("old");
+    await rep(t, "old", a.pid, "sexual_minors");
+    expect(n(t, "pub_mod_log WHERE action = 'auto_review'")).toBe(1);
+    t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('old', 1)`);
+    await reconcilePublic(t.pub);
+    expect(n(t, "pub_mod_log WHERE actor_kh = 'erased'")).toBe(1);
+    expect(
+      t.db.query("SELECT actor_kh FROM pub_mod_log WHERE action = 'auto_review'").get(),
+    ).toEqual({
+      actor_kh: "erased",
+    });
+  });
+
+  test("the per-reporter cap holds under parallel reports (m6)", async () => {
+    const t = makePub();
+    t.age("old");
+    const ps = [];
+    for (let i = 0; i < 5; i++) ps.push(await t.publish(ALICE, quizDoc(`Q${i}`, `m${i}`)));
+    await Promise.all(ps.map((p) => rep(t, "old", p.pid, "sexual_minors")));
+    expect(n(t, "pub_listings WHERE state = 'review'")).toBe(3);
+  });
+
+  test("an IPv4-mapped IPv6 address is the IPv4 key (m7)", () => {
+    expect(ipKey("::ffff:203.0.113.9")).toBe("203.0.113.9");
+    expect(ipKey("::FFFF:cb00:7109")).toBe("203.0.113.9");
+  });
+});

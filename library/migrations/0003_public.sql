@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS pub_listings (
   open_reports INTEGER NOT NULL DEFAULT 0, report_weight INTEGER NOT NULL DEFAULT 0, hold INTEGER NOT NULL DEFAULT 0,
   reason TEXT,
   appeal TEXT, appeal_at INTEGER,
-  purge_after INTEGER,
+  purge_after INTEGER, prev_state TEXT,
   created_at INTEGER NOT NULL, published_at INTEGER, updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pl_sub ON pub_listings (publisher_sub);

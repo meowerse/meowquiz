@@ -121,6 +121,8 @@ export const PUB_LIMITS = {
   reviewWeight: 100,
   /** One reporter can move at most this many listings to review per rolling day (further reports weigh 0). */
   reviewMovesPerReporterDay: 3,
+  /** Reports of at least this weight count toward that cap (spam/other never do). */
+  heavyReportWeight: 25,
   /** Accounts younger than this (first library use) weigh at most `youngReporterWeightCap` per report. */
   reporterMinAgeMs: 86_400_000,
   youngReporterWeightCap: 25,

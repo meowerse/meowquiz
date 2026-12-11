@@ -149,8 +149,13 @@ describe("flags (PB17)", () => {
     const s = await setup({ PUBLIC_LIBRARY: "allowlist", PUBLIC_ALLOWLIST: "acct_alice, acct_x" });
     const alice = await s.login("acct_alice");
     const bob = await s.login("acct_bob");
-    expect((await s.call(`${PUB}/discover`, null)).status).toBe(404);
-    expect((await s.call(`${PUB}/discover`, bob)).status).toBe(404);
+    const anon = await s.call(`${PUB}/discover`, null);
+    const other = await s.call(`${PUB}/discover`, bob);
+    const unknown = await s.call(`/api/library/nope`, null);
+    expect(anon.status).toBe(404);
+    expect(other.status).toBe(404);
+    expect(await anon.text()).toBe("Not found"); // m5: same body as an unknown path
+    expect(await other.text()).toBe(await unknown.text());
     const ok = await s.call(`${PUB}/discover`, alice);
     expect(ok.status).toBe(200);
     expect(ok.headers.get("cache-control")).toBe("private, no-store");
@@ -465,6 +470,9 @@ describe("review fixes at the HTTP edge (I1 M1 M7 M10)", () => {
     expect(gracedRefused("mod", "GET", `${PUB}/mod/queue`)).toBe(true);
     expect(gracedRefused("user", "POST", `${PUB}/mine`)).toBe(true);
     expect(gracedRefused("user", "POST", `${PUB}/mine/p_${"a".repeat(32)}/versions`)).toBe(true);
+    expect(gracedRefused("user", "PATCH", `${PUB}/mine/p_${"a".repeat(32)}`)).toBe(true);
+    expect(gracedRefused("user", "DELETE", `${PUB}/mine/p_${"a".repeat(32)}`)).toBe(false);
+    expect(gracedRefused("user", "POST", `${PUB}/mine/p_${"a".repeat(32)}/appeal`)).toBe(false);
     expect(gracedRefused("user", "GET", `${PUB}/mine`)).toBe(false);
     expect(gracedRefused("user", "POST", `${PUB}/p/p_${"a".repeat(32)}/reports`)).toBe(false);
   });

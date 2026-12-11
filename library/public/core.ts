@@ -60,6 +60,8 @@ export interface Row {
   appeal: string | null;
   appeal_at: number | null;
   purge_after: number | null;
+  /** State before a takedown: `reinstate` goes back there, never to `live` by default (N1). */
+  prev_state: string | null;
   created_at: number;
   published_at: number | null;
   updated_at: number;
@@ -109,6 +111,10 @@ const cutWord = (s: string, max: number): string => {
 /** Visible on Discover and in search. An erased publisher's rows are invisible the moment erasure is recorded. */
 const LIVE_PUBLIC = `l.state = 'live' AND l.visibility = 'public'
   AND NOT EXISTS (SELECT 1 FROM erased_subjects e WHERE e.sub = l.publisher_sub)`;
+
+/** A banned publisher's rows are not served even before (or without) the quarantine sweep (N2). */
+const NOT_BANNED = `AND NOT EXISTS (SELECT 1 FROM pub_publishers bp WHERE bp.sub = l.publisher_sub
+  AND bp.banned_until IS NOT NULL AND bp.banned_until > ?)`;
 
 export const card = (r: Row) => ({
   pid: r.pid,
@@ -281,8 +287,8 @@ export class PublicLibrary {
     cursor: string | null;
     limit: number;
   }): Promise<Page> {
-    const vals: unknown[] = [];
-    let where = "";
+    const vals: unknown[] = [this.d.now()];
+    let where = NOT_BANNED;
     where += this.filters(f, vals);
     const rows = await this.many<Row>(
       `SELECT l.* FROM pub_listings l WHERE ${LIVE_PUBLIC}${where}
@@ -303,8 +309,8 @@ export class PublicLibrary {
       0,
     );
     const longest = terms[at] ?? "";
-    const vals: unknown[] = [...range(longest), L.driverCap];
-    let where = "";
+    const vals: unknown[] = [...range(longest), L.driverCap, this.d.now()];
+    let where = NOT_BANNED;
     for (const t of terms.filter((_, i) => i !== at)) {
       where +=
         " AND EXISTS (SELECT 1 FROM pub_terms t WHERE t.pid = l.pid AND t.term >= ? AND t.term < ?)";
@@ -347,6 +353,15 @@ export class PublicLibrary {
     if (
       r.publisher_sub &&
       (await this.one("SELECT 1 AS x FROM erased_subjects WHERE sub = ?", r.publisher_sub))
+    )
+      return fail("NOT_FOUND");
+    if (
+      r.publisher_sub &&
+      (await this.one(
+        "SELECT 1 AS x FROM pub_publishers WHERE sub = ? AND banned_until IS NOT NULL AND banned_until > ?",
+        r.publisher_sub,
+        this.d.now(),
+      ))
     )
       return fail("NOT_FOUND");
     return ok(r);
@@ -530,11 +545,18 @@ export class PublicLibrary {
     const snap = src.value;
     const title = cleanText(b.title ?? "") || cleanText(parseQuiz(JSON.parse(snap.text)).title);
     if (!title) return fail("BAD_REQUEST");
+    // A taken-down row, or an unpublished one still kept for moderation, blocks a fresh pid for the same
+    // source: re-publishing must not be a way around a takedown or a pending report (N3).
     const existing = await this.one<Row>(
-      "SELECT * FROM pub_listings WHERE publisher_sub = ? AND src_uid = ? AND state IN ('pending','review','live','quarantined')",
+      `SELECT * FROM pub_listings WHERE publisher_sub = ? AND src_uid = ?
+         AND (state IN ('pending','review','live','quarantined','removed')
+           OR (state = 'unpublished' AND purge_after IS NOT NULL AND purge_after > ?))`,
       sub,
       b.uid,
+      now,
     );
+    if (existing && (existing.state === "removed" || existing.state === "unpublished"))
+      return fail("CONFLICT");
     if (existing) return this.sameOrConflict(sub, existing, snap.hash);
     const pid = `p_${this.d.randomHex(16)}`;
     const description = cleanText(b.description ?? "", true);
@@ -924,7 +946,9 @@ export class PublicLibrary {
           at,
           to: target,
           pids: [pid],
-          from: [row.state],
+          // The ALLOWED from-set, not just today's state: after a restore the row may be in any of them,
+          // and a takedown must still be replayed (N5).
+          from: o.from,
           base: { [pid]: row.updated_at },
           pa: o.purgeAfter ?? null,
           hold: o.hold ?? (row.hold as 0 | 1),
@@ -947,16 +971,21 @@ export class PublicLibrary {
     const sub = row.publisher_sub;
     const statements: D1Stmt[] = [
       this.s(
-        `UPDATE pub_listings SET state = ?, reason = COALESCE(?, reason), purge_after = ?, hold = ?, updated_at = ?
-         WHERE pid = ? AND state = ? AND updated_at = ?`,
+        `UPDATE pub_listings SET state = ?, reason = COALESCE(?, reason), purge_after = ?, hold = ?, prev_state = ?, updated_at = ?
+         WHERE pid = ? AND state = ? AND updated_at = ?
+           AND (? = 0 OR COALESCE((SELECT live_count FROM pub_publishers WHERE sub = ?), 0) < ${L.livePublications})`,
         o.to,
         o.reason ?? null,
         purge,
         hold,
+        o.to === "removed" && row.state !== "removed" ? row.state : row.prev_state,
         at,
         pid,
         row.state,
         row.updated_at,
+        // Returning to live counts against the publisher's live cap like a publish does (N1).
+        !o.force && o.to === "live" && row.state !== "live" && sub ? 1 : 0,
+        sub,
       ),
       ...(delta !== 0 && sub
         ? [
@@ -993,7 +1022,10 @@ export class PublicLibrary {
         try {
           await this.d.blob.delete([key]); // the write-ahead entry describes something that did not happen
         } catch {
-          // A leftover entry is harmless: replay checks the from-state and the base updated_at (I3).
+          // RISK: the entry stays behind. Replay applies it only while the row is still in the entry's
+          // from-set AND unchanged since `base`, so it is inert for a row that moved on, but a restore to
+          // a state that satisfies both could apply an action that never happened. Rare (R2 delete failing
+          // right after a lost CAS); not tombstoned because a failed delete means a failed overwrite too.
         }
       }
       return "conflict";
@@ -1026,8 +1058,7 @@ export class PublicLibrary {
       "SELECT COUNT(*) AS n FROM pub_reports WHERE reporter_kh = ? AND status = 'dismissed'",
       kh,
     );
-    // Reporter weight (still recorded when 0): repeatedly dismissed reporters, reporters who already moved
-    // 3 listings to review today, and accounts younger than 24 h (first use of the library) are limited.
+    // Reporter weight (still recorded when 0): repeatedly dismissed reporters, and accounts younger than 24 h (first use of the library) are limited.
     const born = await this.one<{ t: number | null }>(
       `SELECT MIN(t) AS t FROM (SELECT created_at AS t FROM accounts WHERE sub = ?
          UNION ALL SELECT created_at FROM pub_publishers WHERE sub = ?) x`,
@@ -1035,18 +1066,9 @@ export class PublicLibrary {
       sub,
     );
     const young = !born?.t || now - born.t < L.reporterMinAgeMs;
-    const moved = await this.one<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM pub_mod_log WHERE action = 'auto_review' AND actor_kh = ? AND at >= ?",
-      kh,
-      now - 86_400_000,
-    );
     const base = REPORT_WEIGHT[b.category];
     const weight =
-      (dismissed?.n ?? 0) >= 3 || (moved?.n ?? 0) >= L.reviewMovesPerReporterDay
-        ? 0
-        : young
-          ? Math.min(base, L.youngReporterWeightCap)
-          : base;
+      (dismissed?.n ?? 0) >= 3 ? 0 : young ? Math.min(base, L.youngReporterWeightCap) : base;
     const id = `r_${this.d.randomHex(16)}`;
     const exists = "EXISTS (SELECT 1 FROM pub_reports WHERE id = ?)";
     try {
@@ -1060,7 +1082,11 @@ export class PublicLibrary {
         ),
         this.s(
           `INSERT INTO pub_reports (id, pid, ver, reporter_kh, category, detail, weight, status, created_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, 'open', ? WHERE
+           SELECT ?, ?, ?, ?, ?, ?,
+             -- per-day cap on serious weighted reports, counted INSIDE the statement so parallel reports serialise (m6)
+             CASE WHEN ? >= ${L.heavyReportWeight} AND (SELECT COUNT(*) FROM pub_reports WHERE reporter_kh = ?
+               AND weight >= ${L.heavyReportWeight} AND created_at >= ?) >= ${L.reviewMovesPerReporterDay} THEN 0 ELSE ? END,
+             'open', ? WHERE
              NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)
              AND COALESCE((SELECT CASE WHEN day = ? THEN reports_today ELSE 0 END FROM pub_publishers WHERE sub = ?), ${L.reportsPerDay}) < ${L.reportsPerDay}
              AND EXISTS (SELECT 1 FROM pub_listings WHERE pid = ? AND state = 'live')`,
@@ -1071,6 +1097,9 @@ export class PublicLibrary {
           b.category,
           detail,
           weight,
+          kh,
+          now - 86_400_000,
+          weight,
           now,
           sub,
           day,
@@ -1078,8 +1107,9 @@ export class PublicLibrary {
           pid,
         ),
         this.s(
-          `UPDATE pub_listings SET open_reports = open_reports + 1, report_weight = report_weight + ? WHERE pid = ? AND ${exists}`,
-          weight,
+          `UPDATE pub_listings SET open_reports = open_reports + 1,
+             report_weight = report_weight + (SELECT weight FROM pub_reports WHERE id = ?) WHERE pid = ? AND ${exists}`,
+          id,
           pid,
           id,
         ),
@@ -1251,13 +1281,18 @@ export class PublicLibrary {
       case "restore": {
         // Dismissed reports lower the reporters' future weight; nothing else about the listing changes.
         const to: State = a.action === "restore" || r.state === "review" ? "live" : r.state;
-        if (a.action === "dismiss" && !["live", "review", "quarantined"].includes(r.state))
-          return fail("CONFLICT");
+        const okFrom =
+          a.action === "dismiss"
+            ? ["live", "review", "quarantined", "unpublished"]
+            : ["live", "review", "quarantined"];
+        if (!okFrom.includes(r.state)) return fail("CONFLICT");
         t = await this.transition(pid, {
-          from: ["live", "review", "quarantined"],
+          from: okFrom as State[],
           to,
           action: a.action,
           reason: a.reason,
+          // A withdrawn listing stays withdrawn: dismissing its reports ends the moderation hold on content (m2).
+          ...(r.state === "unpublished" ? { purgeAfter: now } : {}),
           extra: closeReports("dismissed"),
         });
         break;
@@ -1294,9 +1329,15 @@ export class PublicLibrary {
       case "reinstate":
         if (r.hold === 1 || (r.purge_after !== null && r.purge_after <= now))
           return fail("CONFLICT");
+        // Back to what it was before the takedown; a publisher-withdrawn listing never becomes public (N1).
         t = await this.transition(pid, {
           from: ["removed"],
-          to: "live",
+          to: (["live", "review", "quarantined", "unpublished"].includes(r.prev_state ?? "")
+            ? r.prev_state
+            : "live") as State,
+          ...(r.prev_state === "unpublished"
+            ? { purgeAfter: r.open_reports > 0 ? now + L.unpublishedKeepMs : now }
+            : {}),
           action: a.action,
           reason: a.reason,
           extra: (at) => [log(at)],
@@ -1345,68 +1386,82 @@ export class PublicLibrary {
     if (!sub) return fail("CONFLICT");
     const now = this.d.now();
     const actorKh = await this.d.khOf(actor.sub);
-    const rows = await this.many<{ pid: string; updated_at: number }>(
-      "SELECT pid, updated_at FROM pub_listings WHERE publisher_sub = ? AND state IN ('live','review') LIMIT 49",
-      sub,
-    );
-    const live = rows.map((x) => x.pid);
     const until = on ? now + 365 * 86_400_000 : null;
-    // The ban itself is in the ledger (anchored on the first pid, no sub): a restore replay keeps it (M5).
-    const anchored = [r.pid, ...live.filter((p) => p !== r.pid)];
-    try {
-      await putLedger(
-        this.d.blob,
-        {
-          action: a.action,
-          at: now,
-          to: on ? "quarantined" : null,
-          pids: anchored,
+    const seen = new Set<string>();
+    // Pages of 49 (+ the anchor = at most 50 pids per ledger entry) until no live/review row is left (N2).
+    // The ban itself rides in every entry, anchored on its first pid (no sub): a restore replay keeps it (M5).
+    for (let first = true; ; first = false) {
+      const rows = on
+        ? (
+            await this.many<{ pid: string; updated_at: number }>(
+              "SELECT pid, updated_at FROM pub_listings WHERE publisher_sub = ? AND state IN ('live','review') ORDER BY pid LIMIT 49",
+              sub,
+            )
+          ).filter((x) => !seen.has(x.pid))
+        : [];
+      if (!first && rows.length === 0) break;
+      const pids = first
+        ? [r.pid, ...rows.map((x) => x.pid).filter((p) => p !== r.pid)]
+        : rows.map((x) => x.pid);
+      try {
+        await putLedger(
+          this.d.blob,
+          {
+            action: a.action,
+            at: now,
+            to: on ? "quarantined" : null,
+            pids,
+            from: ["live", "review"],
+            base: Object.fromEntries([
+              ...(first ? [[r.pid, r.updated_at]] : []),
+              ...rows.map((x) => [x.pid, x.updated_at]),
+            ]),
+            ban: { until },
+          },
+          this.d.randomHex(4),
+        );
+      } catch {
+        return fail("RETRY_LATER");
+      }
+      if (first)
+        await this.d.d1.batch([
+          this.s(
+            `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)`,
+            sub,
+            now,
+            dayOf(now),
+            sub,
+          ),
+          this.s(
+            "UPDATE pub_publishers SET banned_until = ?, ban_at = ? WHERE sub = ?",
+            until,
+            now,
+            sub,
+          ),
+          this.s(
+            "INSERT INTO pub_mod_log (id, pid, action, reason, ref, actor_kh, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            `m_${this.d.randomHex(12)}`,
+            r.pid,
+            a.action,
+            a.reason,
+            a.ref ?? null,
+            actorKh,
+            now,
+          ),
+        ]);
+      for (const x of rows) {
+        seen.add(x.pid);
+        await this.transition(x.pid, {
           from: ["live", "review"],
-          base: Object.fromEntries([
-            [r.pid, r.updated_at],
-            ...rows.map((x) => [x.pid, x.updated_at]),
-          ]),
-          ban: { until },
-        },
-        this.d.randomHex(4),
-      );
-    } catch {
-      return fail("RETRY_LATER");
+          to: "quarantined",
+          action: a.action,
+          reason: a.reason,
+          ledger: false,
+          at: now,
+        });
+      }
+      if (!on || rows.length < 49) break;
     }
-    await this.d.d1.batch([
-      this.s(
-        `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)`,
-        sub,
-        now,
-        dayOf(now),
-        sub,
-      ),
-      this.s(
-        "UPDATE pub_publishers SET banned_until = ?, ban_at = ? WHERE sub = ?",
-        until,
-        now,
-        sub,
-      ),
-      this.s(
-        "INSERT INTO pub_mod_log (id, pid, action, reason, ref, actor_kh, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        `m_${this.d.randomHex(12)}`,
-        r.pid,
-        a.action,
-        a.reason,
-        a.ref ?? null,
-        actorKh,
-        now,
-      ),
-    ]);
-    for (const pid of on ? live : [])
-      await this.transition(pid, {
-        from: ["live", "review"],
-        to: "quarantined",
-        action: a.action,
-        reason: a.reason,
-        ledger: false,
-        at: now,
-      });
     return ok({ state: (await this.byPid(r.pid))?.state ?? r.state });
   }
 
