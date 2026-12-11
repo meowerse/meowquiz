@@ -13,6 +13,8 @@ function rig() {
   const core = new RegistryCore(testEnv(db, clock));
   const erased: string[] = [];
   const failing = new Set<string>();
+  /** Rooms whose Durable Object is already empty: `/erase` is a no-op and never calls the Registry. */
+  const ghosts = new Set<string>();
   const call = core as unknown as Record<string, (...a: unknown[]) => unknown>;
   const registry: Namespace = {
     idFromName: () => "reg",
@@ -34,13 +36,13 @@ function rig() {
         if (!url.endsWith("/erase")) throw new Error("only /erase");
         if (failing.has(id)) return Response.json({ ok: false });
         erased.push(id);
-        core.closeRoom(id); // what the Room does through its Registry call
+        if (!ghosts.has(id)) core.closeRoom(id); // what a live Room does through its Registry call
         return Response.json({ ok: true });
       },
     })) as never,
   };
   const env = { ROOM: rooms, REGISTRY: registry } as Env;
-  return { core, clock, env, erased, failing };
+  return { core, clock, env, erased, failing, ghosts };
 }
 
 describe("account removal job (O3)", () => {
@@ -55,6 +57,19 @@ describe("account removal job (O3)", () => {
     expect(r.core.owned("alice")).toEqual([]);
     expect(r.core.owned("bob")).toEqual(["r3"]); // other accounts untouched
     expect(r.core.lifecycleDue(10)).toEqual([]);
+  });
+
+  test("registry rows of rooms whose Durable Object is already gone are cleared when the job settles", async () => {
+    const r = rig();
+    r.ghosts.add("r1").add("r2");
+    r.core.addOwner("alice", "r1");
+    r.core.claimCreate("alice", "k", "h".repeat(64), "r2");
+    expect(await accountRemoved(r.env, { sub: "alice", kind: "erase" })).toEqual({
+      rooms: 2,
+      closed: 2,
+      failed: 0,
+    });
+    expect(r.core.lifecycleRooms("alice")).toEqual([]);
   });
 
   test("a replay is idempotent: nothing is erased twice", async () => {
