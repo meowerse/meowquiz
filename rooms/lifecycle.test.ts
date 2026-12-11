@@ -152,7 +152,11 @@ describe("account removal job (O3)", () => {
     // long after the cutoff, and before any job exists (the window N1 closes).
     r.core.addOwner("alice", "stolen", 4_000);
     r.core.addOwner("alice", "newer", 6_000); // a genuinely newer session
-    const counts = await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: 5_000 });
+    const counts = await accountRemoved(r.env, {
+      sub: "alice",
+      kind: "revoke",
+      revokedBefore: 5_000,
+    });
     expect(counts).toEqual({ rooms: 1, closed: 1, failed: 0 });
     expect(r.erased).toEqual(["stolen"]);
     expect(r.core.owned("alice")).toEqual(["newer"]);

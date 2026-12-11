@@ -36,4 +36,12 @@
     },
   ],
   "r2_buckets": [{ "binding": "BLOB", "bucket_name": "meowquiz-library", "jurisdiction": "eu" }],
+  // ACTIVATION, NOT FIRST DEPLOY (docs/LIBRARY-DEPLOY.md "Lifecycle receiver"): both entries below are added by
+  // a SECOND library deploy, after the rooms Worker exists and the owner chose the lifecycle host (owner
+  // question 10; default quiz-lc.alxnko.dev). A service binding to a Worker that does not exist fails
+  // the deploy, so it must not be here on the first one. Until then the code tolerates its absence: erasure
+  // proceeds and the purge job stays open (and logged) until rooms confirms.
+  //   "services": [{ "binding": "ROOMS", "service": "meowquiz-rooms" }],
+  //   routes += { "pattern": "quiz-lc.alxnko.dev", "custom_domain": true }
+  //   vars   += "LIBRARY_LIFECYCLE_RECEIVER": "1"   (only after Auth LIFECYCLE_RECIPIENT_HOSTS + recipient row)
 }

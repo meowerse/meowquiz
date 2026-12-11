@@ -71,6 +71,30 @@ owner step: `printf allowlist | $WR secret put PREVIEW_MODE -c library/wrangler.
 Auth CORS: `quiz.alxnko.dev` is NOT added to Auth's credentialed CORS. Browsers reach Auth only by top-level
 redirects; the library Worker reaches it server to server.
 
+### 2a. Lifecycle receiver (activation, after the first deploy; NOT part of `deploy:production`)
+
+Code: `library/lifecycle/{token,receiver,jobs}.ts`. The first deploy ships the receivers dark: they answer 404
+until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker (the routes cover only
+`/api/auth/*` and `/api/library/*`). Activation is ordered; every step is owner or Auth-side:
+
+1. Migration `0003_lifecycle_receiver.sql` (provisional number, additive) is applied by the normal
+   `d1 migrations apply`. The purge/revoke jobs need it: without it a received event fails with a 5xx and Auth retries.
+2. Rooms exists (deployed after the library). Then a SECOND library deploy adds the three entries documented as
+   comments at the end of `library/wrangler.jsonc`: the `ROOMS` service binding (`meowquiz-rooms`, default
+   entrypoint), the Custom Domain of the lifecycle host (owner question 10, default `quiz-lc.alxnko.dev`; a
+   Custom Domain, not a route: Auth's same-zone `fetch` cannot reach a Worker route) and the flag var. On that host
+   the Worker answers ONLY `POST /oidc/backchannel-logout` and `POST /oidc/security-events`; `/api/*` is 404 there.
+3. Auth side (not code in this repo): append the host to `LIFECYCLE_RECIPIENT_HOSTS`, insert the `lifecycle_recipients`
+   row for the `meowquiz-web` client as `pending` with the two URIs (workers/auth runbook "Register a recipient"), and
+   flip Auth `LIFECYCLE_EVENTS` only after the Meowsenger receiver's own acceptance. Auth then sends the verification
+   event; this receiver echoes `state` (202) and the recipient becomes `verified`.
+4. Without the `ROOMS` binding the code still erases the library data; the purge job stays open
+   (`SELECT phase, cursor FROM lifecycle_jobs WHERE kind='purge' AND phase <> 'done'`: `cursor` NULL = rooms not
+   confirmed) and the cron logs `lifecycle_job_failed purge rooms` (counts only, never a sub) every hour until the
+   binding exists. A revoke behaves the same (`SELECT sub, attempts FROM lifecycle_revokes WHERE done_at IS NULL`).
+5. Retention: the inbox and finished revokes 8 d, finished purge jobs 30 d. `erased_subjects` is kept forever
+   (the contract's 90 d would let a deleted account sign in to the library again).
+
 ## 3. Smoke checklist (non-destructive, production test accounts only)
 
 1. Routing: `curl -si https://quiz.alxnko.dev/api/auth/session` is the library JSON (401), and

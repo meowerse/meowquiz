@@ -284,7 +284,10 @@ app.post("/api/rooms", async (c) => {
   } else {
     metric("room_created");
     // `true`: the account is erased or a revoke voids this session (create raced the sweep): sweep again, now.
-    if ((await reg<unknown>(c.env, "addOwner", principal.sub, claim.roomId, principal.createdAt)) === true) {
+    if (
+      (await reg<unknown>(c.env, "addOwner", principal.sub, claim.roomId, principal.createdAt)) ===
+      true
+    ) {
       await processAccount(c.env, principal.sub);
       return c.json(NOT_FOUND, 404);
     }

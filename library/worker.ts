@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { readLimited } from "./body";
 import { r2Blob } from "./blob";
 import { createKeyring, type Keyring } from "./bff/crypto";
 import { createJwksSource, type JwksSource } from "./bff/oidc";
@@ -14,6 +15,8 @@ import {
 import { SessionStore } from "./bff/session-store";
 import { Library, type Failure, type Outcome } from "./core";
 import type { Env } from "./env";
+import { runLifecycleJobs, runPurge, runRevoke, type JobDeps } from "./lifecycle/jobs";
+import { handleEvent, handleLogout, type ReceiverDeps } from "./lifecycle/receiver";
 import { STATUS, Uid } from "./protocol";
 import { LibraryStore } from "./store-d1";
 
@@ -99,31 +102,6 @@ function failure(f: Failure): Response {
 const reply = <T>(o: Outcome<T>, status: 200 | 201 = 200): Response =>
   o.ok ? Response.json(o.value, { status, headers: NO_STORE }) : failure(o);
 
-/** Reads at most `max` bytes; a chunked body has no trustworthy Content-Length, so count as it streams. */
-async function readLimited(request: Request, max: number): Promise<Uint8Array | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return new Uint8Array(0);
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return out;
-}
-
 const bad = (): Response => failure({ ok: false, code: "BAD_REQUEST" });
 const num = (v: string | undefined): number | null =>
   v !== undefined && /^\d{1,15}$/.test(v) ? Number(v) : null;
@@ -136,8 +114,77 @@ const uidOf = (c: Context): string | null => {
 type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } };
 type App = Hono<Vars>;
 
-export function createApp(ctxOf: (c: Context) => Ctx): App {
+/** The two receiver paths of the dedicated lifecycle host (R7): nothing else answers there. */
+const LIFECYCLE_PATHS = new Set(["/oidc/backchannel-logout", "/oidc/security-events"]);
+
+/** Everything the lifecycle jobs touch, built from the bindings (`ROOMS` is optional until the second deploy). */
+export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
+  const store = new LibraryStore(env.DB);
+  return {
+    db: env.DB,
+    blob: r2Blob(env.BLOB),
+    ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
+    deletePins: (sub) => store.deletePins(sub),
+    now,
+  };
+}
+
+export interface AppOptions {
+  /** Auth JWKS fetch for the lifecycle receivers (tests inject a fake Auth). */
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): App {
   const app: App = new Hono();
+  const lifecycleJwks = new Map<string, JwksSource>();
+  const now = opts.now ?? Date.now;
+
+  // R7: `/oidc/*` answers only OFF the app host (the lifecycle Custom Domain) and `/api/*` only ON it,
+  // so neither host exposes the other's surface. No APP_ORIGIN = unconfigured = no receiver.
+  app.use("*", async (c, next) => {
+    const url = new URL(c.req.url);
+    const appHost = c.env.APP_ORIGIN ? new URL(c.env.APP_ORIGIN).host : null;
+    const receiver = LIFECYCLE_PATHS.has(url.pathname);
+    if (
+      receiver ? appHost === null || url.host === appHost : appHost !== null && url.host !== appHost
+    )
+      return new Response("Not found", { status: 404, headers: NO_STORE });
+    await next();
+    return undefined;
+  });
+
+  /** 404 while `LIBRARY_LIFECYCLE_RECEIVER` is not `1` (a Custom Domain is live from the deploy); 503 when unconfigured. */
+  const receive = (handler: typeof handleLogout) => (c: Context<Vars>) => {
+    const { env } = c;
+    if (env.LIBRARY_LIFECYCLE_RECEIVER !== "1")
+      return new Response("Not found", { status: 404, headers: NO_STORE });
+    const issuer = (env.AUTH_ISSUER ?? "").replace(/\/$/, "");
+    if (!issuer.startsWith("https://") || !env.OIDC_CLIENT_ID)
+      return new Response(null, { status: 503, headers: NO_STORE });
+    let jwks = lifecycleJwks.get(issuer);
+    if (!jwks) {
+      jwks = createJwksSource(issuer, opts.fetch ? { fetch: opts.fetch, now } : {});
+      lifecycleJwks.set(issuer, jwks);
+    }
+    const jobs = jobDeps(env, now);
+    const deps: ReceiverDeps = {
+      db: env.DB,
+      issuer,
+      clientId: env.OIDC_CLIENT_ID,
+      jwks,
+      now,
+      randomHex: (n) =>
+        Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join(""),
+      kick: (sub, kind) =>
+        ctxOf(c).waitUntil(kind === "purge" ? runPurge(jobs, sub) : runRevoke(jobs, sub)),
+    };
+    return handler(c.req.raw, deps);
+  };
+  app.post("/oidc/backchannel-logout", receive(handleLogout));
+  app.post("/oidc/security-events", receive(handleEvent));
 
   app.onError(() => {
     // Class only: error text could echo quiz content.
@@ -405,12 +452,13 @@ export async function readRoomMedia(
   };
 }
 
-/** Hourly cron: media GC, tombstone prune (maintains `tomb_floor_seq`), expired sessions, revocation retries. */
+/** Hourly cron: media GC, tombstone prune (maintains `tomb_floor_seq`), lifecycle jobs, expired sessions, revocation retries. */
 export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   const store = new LibraryStore(env.DB);
   const lib = buildLibrary(env);
   await lib.gc(20);
   await store.pruneTombstones(Date.now());
+  await runLifecycleJobs(jobDeps(env));
   const deps = await buildBff(env, ctx);
   if (deps) {
     await deps.store.deleteExpired(Date.now());

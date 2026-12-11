@@ -20,6 +20,8 @@ export interface Env {
   /** Secrets, `closed` | `allowlist` | `open`; missing, empty or unknown = closed. `PREVIEW_ALLOWLIST` = comma-separated subs. */
   PREVIEW_MODE?: string;
   PREVIEW_ALLOWLIST?: string;
+  /** `1`: serve the Auth lifecycle receivers (`/oidc/*` on the lifecycle host); anything else = 404. */
+  LIBRARY_LIFECYCLE_RECEIVER?: string;
   /** `1`: mutations answer READ_ONLY (restore runbook, rollback). */
   LIBRARY_READONLY?: string;
   /** ms epoch after which every session must have refreshed at Auth (post-restore gate). */

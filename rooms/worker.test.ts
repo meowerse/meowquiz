@@ -432,7 +432,7 @@ describe("create contract", () => {
       [1, 404], // session created before revokedBefore (500_000): swept although registered at 1_000_000
       [900_000, 201],
     ] as const) {
-      let core: RegistryCore | undefined;
+      const ref: { core?: RegistryCore } = {};
       const urls: string[] = [];
       let fired = false;
       const t = bff({
@@ -444,7 +444,7 @@ describe("create contract", () => {
             fetch: async (input) => {
               urls.push(String(input));
               // the revoke job appears AFTER this create passed the identity gate
-              if (!fired) core?.lifecycleEnqueue("acct_a", "revoke", 500_000);
+              if (!fired) ref.core?.lifecycleEnqueue("acct_a", "revoke", 500_000);
               fired = true;
               return Response.json({ deviceId: "d", token: "t", roomId: "r" }, { status: 201 });
             },
@@ -462,7 +462,7 @@ describe("create contract", () => {
           ...NO_MEDIA,
         },
       });
-      core = t.core;
+      ref.core = t.core;
       const r = await create(t, KEY);
       expect(r.status).toBe(status);
       expect(urls.some((u) => u.endsWith("/erase"))).toBe(status === 404);
