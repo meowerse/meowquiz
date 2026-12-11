@@ -52,7 +52,7 @@ test("release flow: play one question, then reload offline and resume", async ({
     .toBe(true);
 
   await context.setOffline(true);
-  await page.reload();
+  await page.goto("/");
   await expect(page.getByTestId("offline-status")).toHaveText("Доступно офлайн");
   await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByTestId("tile-0-1")).toBeDisabled();

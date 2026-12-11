@@ -201,18 +201,22 @@ export function Editor({
 
   // The URL decides which quiz opens, once; later route changes come from here, not from outside.
   const startRef = useRef(initialRef);
+  // openQuiz changes identity whenever the cloud handle does (every parent render): the opener
+  // must run once, or an unrelated re-render would reopen the quiz over the user's edits.
+  const openRef = useRef(openQuiz);
+  openRef.current = openQuiz;
   useEffect(() => {
     let active = true;
     void refresh().then((list) => {
       if (!active || startRef.current === null) return;
       const wanted = list.find((item) => quizRef(item.id) === startRef.current);
-      if (wanted) void openQuiz(wanted.id);
+      if (wanted) void openRef.current(wanted.id);
       else unknownRef.current();
     });
     return () => {
       active = false;
     };
-  }, [refresh, openQuiz]);
+  }, [refresh]);
 
   const updateDraft = (next: Quiz): void => {
     setDraft(next);
@@ -343,8 +347,14 @@ export function Editor({
     return { ...target, start: remembered.start, end: remembered.end };
   };
 
-  const save = async (): Promise<boolean> => {
-    if (!draft || saving) return false;
+  // One save at a time: a second request (Ctrl+S, Back) joins the one in flight.
+  const saveRun = useRef<Promise<boolean> | null>(null);
+  const save = (): Promise<boolean> =>
+    (saveRun.current ??= runSave().finally(() => {
+      saveRun.current = null;
+    }));
+  const runSave = async (): Promise<boolean> => {
+    if (!draft) return false;
     setSaving(true);
     try {
       let saved: { quiz: Quiz; id: string };
@@ -380,8 +390,14 @@ export function Editor({
 
   /** Back, in the app or in the browser: save pending changes, then return; a failed save stays. */
   const leave = async (): Promise<void> => {
-    if (saving) return;
-    if (!dirty || (await save())) return onClose();
+    const joined = saveRun.current !== null;
+    let saved = joined ? await saveRun.current : !dirtyRef.current;
+    if (!saved && !joined) saved = await save();
+    // Release the cloud handle before the page changes: the engine may push as soon as it is free.
+    if (saved) {
+      await detach();
+      return onClose();
+    }
     setConfirm({ title: t("editor.leaveTitle"), message: t("editor.unsavedLost"), run: onClose });
   };
   const leaveRef = useRef(leave);

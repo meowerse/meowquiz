@@ -202,6 +202,11 @@ function HostApp({
     () => Promise.all([queues.settings.flush(), queues.session.flush()]).then(() => undefined),
     [queues],
   );
+  // A page change drains the queues too (nothing waits for an unload).
+  const pageName = route.name;
+  useEffect(() => {
+    void flushSaves();
+  }, [pageName, flushSaves]);
   // A hidden or closing page drains the queues (the settings journal covers a write that dies).
   useEffect(() => {
     const onHide = (): void => {
@@ -705,7 +710,8 @@ function HostApp({
   // The route is the source of truth for the page: keep state consistent with it once settled.
   useEffect(() => {
     if (!ready || !navIdle) return;
-    if (route.name === "setup" && !pendingQuiz) nav.replace(HOME);
+    if (route.name !== "setup" && pendingQuiz) setPendingQuiz(null);
+    else if (route.name === "setup" && !pendingQuiz) nav.replace(HOME);
     else if (route.name === "play" && !session) nav.replace(HOME);
     else if (route.name !== "play" && session) leaveGame();
     else if (route.name === "remote" && !__MQ_CONNECTED__) nav.replace(HOME);
@@ -979,11 +985,13 @@ function HostApp({
             teamCount={settings.teamCount}
             onTeamCount={(count) => updateSettings({ ...settings, teamCount: count })}
             onStart={() => void startGame()}
-            onEditor={() =>
-              nav.push(
-                selectedId ? { name: "editor", ref: quizRef(selectedId) } : { name: "library" },
-              )
-            }
+            onEditor={() => {
+              // The menu shows the first quiz while nothing is selected yet (cloud lists fill late).
+              const target = quizzes.some((quiz) => quiz.id === selectedId)
+                ? selectedId
+                : (quizzes[0]?.id ?? "");
+              nav.push(target ? { name: "editor", ref: quizRef(target) } : { name: "library" });
+            }}
             onOpenViewer={devicesEntry}
             viewerConnected={viewerConnected}
             resume={

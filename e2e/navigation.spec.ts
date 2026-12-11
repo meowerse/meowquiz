@@ -6,7 +6,7 @@ const layers = (page: Page): Promise<number> =>
   page.evaluate(() => (history.state as { layers: number } | null)?.layers ?? 0);
 const settings = (page: Page) => page.getByRole("dialog", { name: "Настройки" });
 const leave = (page: Page) => page.getByRole("dialog", { name: "Выйти из игры?" });
-const gameState = (page: Page) =>
+const savedText = (page: Page) =>
   page.evaluate(
     () =>
       new Promise<string>((resolve) => {
@@ -14,14 +14,16 @@ const gameState = (page: Page) =>
         open.onsuccess = () => {
           const get = open.result.transaction("files").objectStore("files").get("session.json");
           get.onsuccess = () => {
-            const text = (get.result as { text?: string } | undefined)?.text ?? "{}";
-            const { stage, answered, teams, current } = JSON.parse(text) as Record<string, unknown>;
-            resolve(JSON.stringify({ stage, answered, teams, current }));
+            resolve((get.result as { text?: string } | undefined)?.text ?? "{}");
             open.result.close();
           };
         };
       }),
   );
+
+/** The saved game without its stamps (they move on every write). */
+const gameState = async (page: Page): Promise<string> =>
+  (await savedText(page)).replace(/,"(savedAt|updatedAt)":\d+/g, "");
 
 test.describe("modal Back", () => {
   test("Back closes Settings only; Esc leaves no stray history entry", async ({ page }) => {
@@ -60,6 +62,26 @@ test.describe("modal Back", () => {
     await expect(settings(page)).toBeHidden();
     await expect.poll(() => layers(page)).toBe(0);
   });
+});
+
+test("a locked dialog says why it ignored Esc, in a live region (the shake is invisible when reduced)", async ({
+  page,
+}) => {
+  await openMenu(page);
+  await openSettings(page, "data");
+  // Same task as the click: the backup is still running when Esc arrives.
+  const hint = await page.evaluate(async () => {
+    const button = document.querySelector<HTMLButtonElement>("[data-testid=export-backup]");
+    const dialog = button?.closest("dialog");
+    button?.click();
+    await Promise.resolve(); // React commits the busy state in a microtask
+    dialog?.dispatchEvent(new Event("cancel", { cancelable: true }));
+    await Promise.resolve();
+    const line = document.querySelector(".dialog-locked");
+    return { text: line?.textContent ?? "", live: line?.getAttribute("aria-live") ?? "" };
+  });
+  expect(hint).toEqual({ text: "Сохраняем резервную копию. Подождите.", live: "polite" });
+  await expect(settings(page)).toBeVisible();
 });
 
 test.describe("pages", () => {
@@ -124,6 +146,7 @@ test.describe("running game", () => {
   }) => {
     await startGame(page);
     expect(path(page)).toBe("/play");
+    await expect.poll(() => savedText(page)).toContain('"open":{');
     const before = await gameState(page);
     await page.goBack();
     await expect(leave(page)).toBeVisible();
@@ -156,7 +179,7 @@ test.describe("running game", () => {
   test("reload on /play restores the saved game", async ({ page }) => {
     await startGame(page);
     await page.getByTestId("reveal-answer").click();
-    await expect.poll(() => gameState(page)).toContain('"stage":"question"');
+    await expect.poll(() => savedText(page)).toContain('"reveal":true');
     await page.reload();
     await expect(page.getByTestId("question-stage")).toBeVisible();
     expect(path(page)).toBe("/play");
