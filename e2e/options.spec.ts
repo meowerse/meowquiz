@@ -223,3 +223,14 @@ test("the editor authors 2..6 options with the keyboard: add, reorder, remove, r
     expect(box.height).toBeGreaterThanOrEqual(TOUCH_MIN);
   }
 });
+
+test("Restore never carries a removed option into another quiz", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await page.getByTestId("editor-new").click();
+  await page.getByRole("button", { name: "Выбор" }).first().click();
+  await page.getByTestId("editor-option-0-0").fill("only in A");
+  await page.getByRole("button", { name: "Удалить вариант A" }).click();
+  await page.getByTestId("editor-new").click(); // another quiz, same question position
+  await expect(page.getByRole("button", { name: "Вернуть" })).toHaveCount(0);
+});

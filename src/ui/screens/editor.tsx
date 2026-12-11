@@ -136,6 +136,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     // A target from another theme must not receive a drop after switching.
     lastTarget.current = null;
+    setRemoved(null); // the remembered option belongs to one quiz position
   }, [activeTheme]);
 
   const refresh = useCallback(async (): Promise<QuizSummary[]> => {
@@ -167,6 +168,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
         return;
       }
       lastTarget.current = null;
+      setRemoved(null); // the remembered option belongs to one quiz position
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
       setMediaId(id);
@@ -263,6 +265,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!removed) return;
     const { index, text, wasCorrect, theme: themeIndex, question: questionIndex } = removed;
     setRemoved(null);
+    selection.current = null; // the insert shifts option positions
+    lastTarget.current = null;
     updateQuestion(themeIndex, questionIndex, (current) =>
       current.type !== "choice" || current.options.length >= QUIZ_LIMITS.maxOptions
         ? current
@@ -361,6 +365,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
 
   const runNewQuiz = (): void => {
     lastTarget.current = null;
+    setRemoved(null); // the remembered option belongs to one quiz position
     void detach();
     setDraft(createBlankQuiz());
     setPreviousId("");
@@ -846,6 +851,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   disabled={activeTheme === 0}
                   onClick={() => {
                     lastTarget.current = null;
+                    setRemoved(null); // the remembered option belongs to one quiz position
                     const themes = moveItem(draft.themes, activeTheme, -1);
                     updateDraft({ ...draft, themes });
                     setActiveTheme(Math.max(0, activeTheme - 1));
@@ -859,6 +865,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                   disabled={activeTheme >= draft.themes.length - 1}
                   onClick={() => {
                     lastTarget.current = null;
+                    setRemoved(null); // the remembered option belongs to one quiz position
                     const themes = moveItem(draft.themes, activeTheme, 1);
                     updateDraft({ ...draft, themes });
                     setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
@@ -879,6 +886,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                           ...draft,
                           themes: draft.themes.filter((_, index) => index !== activeTheme),
                         });
+                        setRemoved(null);
                         setActiveTheme(0);
                       },
                     })
@@ -948,6 +956,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             disabled={questionIndex === 0}
                             onClick={() => {
                               lastTarget.current = null;
+                              setRemoved(null); // the remembered option belongs to one quiz position
                               setDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
@@ -968,6 +977,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                             disabled={questionIndex >= theme.questions.length - 1}
                             onClick={() => {
                               lastTarget.current = null;
+                              setRemoved(null); // the remembered option belongs to one quiz position
                               setDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
@@ -994,6 +1004,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                 message: t("editor.deleteQuestionBody", { label }),
                                 run: () => {
                                   lastTarget.current = null;
+                                  setRemoved(null); // the remembered option belongs to one quiz position
                                   updateDraft({
                                     ...draft,
                                     themes: draft.themes.map((item, index) =>
