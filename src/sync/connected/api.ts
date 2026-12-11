@@ -33,6 +33,8 @@ async function call<T>(
       },
       body: init.body === undefined ? null : JSON.stringify(init.body),
       cache: "no-store",
+      // A stuck request must never trap the user in a locked dialog.
+      signal: AbortSignal.timeout(30_000),
     });
   } catch {
     throw new ApiError(0, "NETWORK");

@@ -48,7 +48,8 @@ test("an operator reload resumes the question and the projector recovers", async
     )
     .toContain('"reveal":true');
 
-  await page.reload();
+  // The menu is the start of a fresh host (a reload on /play restores the game: e2e/navigation.spec.ts).
+  await page.goto("/");
   // New host ready (idle snapshot published): the dead host's question must be
   // gone well before the 10 s lease, and no snapshot of the old epoch remains.
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();

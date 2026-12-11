@@ -47,9 +47,8 @@ test("timer autostart: visible read-delay, then it runs on its own; nothing is r
   await expect(viewer.getByTestId("viewer-answer")).toHaveCount(0);
   await expect(page.getByTestId("host-answer-state")).toHaveText("Не видно зрителям");
 
-  // A reload resumes the same running timer.
+  // A reload on /play restores the game with the same running timer.
   await page.reload();
-  await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByTestId("operator-timer")).toContainText(/0:(2\d)/);
 });
 

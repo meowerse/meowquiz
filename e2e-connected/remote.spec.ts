@@ -150,12 +150,17 @@ test("a reload on /remote restores the live game", async ({ browser }) => {
   expect(new URL(page.url()).pathname).toBe("/remote");
   await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
   await expect(page.getByTestId("remote-question")).toHaveText("Кто был первым космонавтом?");
-  // The back button returns to the menu and forward to the game: real URLs, no hash.
+  // Leaving the controller asks first and says the room stays open; real URLs, no hash.
   await page.getByTestId("remote-menu").click();
+  await expect(page.getByRole("alertdialog").or(page.getByRole("dialog"))).toContainText(
+    "Комната не закроется",
+  );
+  await page.getByRole("button", { name: "Остаться" }).click();
+  await expect(page.getByTestId("remote-question")).toBeVisible();
+  await page.getByTestId("remote-menu").click();
+  await page.getByRole("button", { name: "Выйти из пульта" }).click();
   await expect(page.getByTestId("start-game")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/");
-  await page.goBack();
-  await expect(page.getByTestId("remote-question")).toBeVisible();
   await ctx.close();
 });
 

@@ -4,6 +4,11 @@ const BASE = "/api/library/v1";
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** A stuck request must never trap the user in a locked dialog: every call times out. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+const timedFetch: Fetch = (input, init) =>
+  fetch(input, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...init });
+
 /** Network failure and 5xx without a body are `NETWORK`/`INTERNAL`: the engine backs off, never signs out. */
 async function call<T>(
   fetchFn: Fetch,
@@ -73,7 +78,7 @@ const body = (value: unknown): RequestInit => ({
   headers: { "content-type": "application/json" },
 });
 
-export function createHttpApi(fetchFn: Fetch = (input, init) => fetch(input, init)): SyncApi {
+export function createHttpApi(fetchFn: Fetch = timedFetch): SyncApi {
   return {
     changes: (q) =>
       call<ChangesPage>(
@@ -140,9 +145,7 @@ export type SessionInfo =
   | { state: "offline" };
 
 /** The client's only identity source (spec 2.3). 5xx and network errors are `offline`, never `out`. */
-export async function fetchSession(
-  fetchFn: Fetch = (input, init) => fetch(input, init),
-): Promise<SessionInfo> {
+export async function fetchSession(fetchFn: Fetch = timedFetch): Promise<SessionInfo> {
   try {
     const r = await fetchFn("/api/auth/session", { credentials: "same-origin" });
     if (r.status === 410) return { state: "gone" };
@@ -159,9 +162,7 @@ export async function fetchSession(
 }
 
 /** Server-side logout. False when it could not be sent (offline): the caller queues `pendingLogout`. */
-export async function postLogout(
-  fetchFn: Fetch = (input, init) => fetch(input, init),
-): Promise<boolean> {
+export async function postLogout(fetchFn: Fetch = timedFetch): Promise<boolean> {
   try {
     const r = await fetchFn("/api/auth/logout", {
       method: "POST",

@@ -27,7 +27,7 @@ import {
   loadStorageStats,
   type StorageStats,
 } from "../../services/stats";
-import { Button, ConfirmDialog, useDialogDismiss } from "../components";
+import { Button, ConfirmDialog, LockedHint, useDialogDismiss } from "../components";
 import { useServices } from "../services-context";
 import { t, tn, type LanguagePref } from "../../i18n";
 
@@ -205,8 +205,19 @@ export function SettingsDialog({
   const [resetOpen, setResetOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "export" | "import">("");
   // A backup or restore in flight must finish; every other change applies instantly.
-  const dismiss = useDialogDismiss(onClose, busy !== "");
-  const keysDismiss = useDialogDismiss(() => setKeysOpen(false));
+  const [hint, setHint] = useState("");
+  const dismiss = useDialogDismiss(
+    onClose,
+    busy === ""
+      ? false
+      : t(busy === "export" ? "settings.lockedSaving" : "settings.lockedRestoring"),
+    open,
+    setHint,
+  );
+  const keysDismiss = useDialogDismiss(() => setKeysOpen(false), false, keysOpen);
+  useEffect(() => {
+    if (busy === "") setHint("");
+  }, [busy]);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [stats, setStats] = useState<StorageStats | null>(null);
@@ -498,6 +509,7 @@ export function SettingsDialog({
             <h2 id="settings-title" className="dialog-title">
               {t("ui.settings")}
             </h2>
+            {hint ? <LockedHint message={hint} /> : null}
             <div className="settings-header-actions">
               <Button
                 variant="ghost"

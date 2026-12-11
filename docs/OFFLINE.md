@@ -13,6 +13,16 @@ projector (`/viewer`), the editor and settings.
 - Requests are answered cache-first. `/`, `/index`, `/viewer`, `/viewer/` and
   `/viewer` map to the precached HTML. Unknown paths, non-GET and cross-origin
   requests go to the network.
+- In-app routes (`/library`, `/editor/<ref>`, `/setup`, `/play`; table in `src/ui/routes.ts`) are
+  navigations answered with the cached `index.html` shell, offline included. `/remote` keeps its own
+  HTML. The worker never answers `/api/**` or a missing asset.
+- Production (Cloudflare Workers Assets, `not_found_handling: "none"`): `public/_redirects` holds the
+  same routes as `200` rewrites to `/`, so a reload or deep link online gets the shell. It is an
+  explicit list, never a catch-all: `/api/auth/*`, `/api/rooms*` and missing assets still 404
+  (`tools/routes.test.ts`, `e2e/navigation.spec.ts`). The rewrite target `/` and the
+  `drop-trailing-slash` interaction can only be confirmed on a real deploy (not verified here).
+- Tauri serves the same `index.html` for every route through its asset protocol (SPA fallback); the
+  desktop build was not run for this change. History API navigation is the same in WebView2.
 - Registered only in production web builds (not `vite dev`, not Tauri).
 
 ## Updates

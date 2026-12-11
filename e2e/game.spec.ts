@@ -204,7 +204,7 @@ test("Esc after a reveal asks, then closes the question as played", async ({ pag
 
 test("a new game asks before replacing an unfinished saved game", async ({ page }) => {
   await startGame(page);
-  await page.reload();
+  await page.goto("/");
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();
   await page.getByTestId("start-game").click();
   await expect(page.getByRole("dialog")).toContainText("заменена");

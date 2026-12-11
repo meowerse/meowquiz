@@ -37,6 +37,8 @@ import {
 import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
+import { nav } from "../navigation-react";
+import { quizRef } from "../routes";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("op.actionFailed");
@@ -54,7 +56,25 @@ function fieldKey(
 /** Soft readability hint for a projector; the document size cap stays the only hard bound. */
 const LONG_OPTION_CHARS = 60;
 
-export function Editor({ onClose }: { onClose: () => void }) {
+export function Editor({
+  onClose,
+  initialRef,
+  onRoute,
+  onUnknown,
+}: {
+  onClose: () => void;
+  /** Opaque ref of the quiz named by the URL (`/editor/:ref`); null on `/library`. */
+  initialRef: string | null;
+  /** The open quiz changed: keep the URL in step (null = none / a new draft). */
+  onRoute: (id: string | null) => void;
+  /** The URL names a quiz that does not exist. */
+  onUnknown: () => void;
+}) {
+  // Callbacks by ref: the host re-renders on every route change and must not re-run the opener.
+  const routeRef = useRef(onRoute);
+  routeRef.current = onRoute;
+  const unknownRef = useRef(onUnknown);
+  unknownRef.current = onUnknown;
   const { storage, cloud } = useServices();
   // Cloud space: stable uid file names; every save schedules a sync push (spec 2.8).
   const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
@@ -174,15 +194,20 @@ export function Editor({ onClose }: { onClose: () => void }) {
       setMediaId(id);
       setActiveTheme(0);
       setDirty(false);
+      routeRef.current(id);
     },
     [library, attach, detach],
   );
 
+  // The URL decides which quiz opens, once; later route changes come from here, not from outside.
+  const startRef = useRef(initialRef);
   useEffect(() => {
     let active = true;
     void refresh().then((list) => {
-      const first = list[0];
-      if (active && first) void openQuiz(first.id);
+      if (!active || startRef.current === null) return;
+      const wanted = list.find((item) => quizRef(item.id) === startRef.current);
+      if (wanted) void openQuiz(wanted.id);
+      else unknownRef.current();
     });
     return () => {
       active = false;
@@ -318,8 +343,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
     return { ...target, start: remembered.start, end: remembered.end };
   };
 
-  const save = async (): Promise<void> => {
-    if (!draft || saving) return;
+  const save = async (): Promise<boolean> => {
+    if (!draft || saving) return false;
     setSaving(true);
     try {
       let saved: { quiz: Quiz; id: string };
@@ -337,18 +362,40 @@ export function Editor({ onClose }: { onClose: () => void }) {
       setPreviousId(saved.id);
       setMediaId(saved.id);
       setDirty(false);
+      routeRef.current(saved.id);
       setNotice(
         conflicted
           ? { message: t("library.editorConflictSaved"), tone: "info" }
           : { message: t("editor.saved"), tone: "success" },
       );
       await refresh();
+      return true;
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  /** Back, in the app or in the browser: save pending changes, then return; a failed save stays. */
+  const leave = async (): Promise<void> => {
+    if (saving) return;
+    if (!dirty || (await save())) return onClose();
+    setConfirm({ title: t("editor.leaveTitle"), message: t("editor.unsavedLost"), run: onClose });
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    nav.setGuard(() => {
+      if (!dirtyRef.current) return false;
+      void leaveRef.current();
+      return true;
+    });
+    return () => nav.setGuard(null);
+  }, []);
 
   const saveRef = useRef<() => void>(() => undefined);
   saveRef.current = () => void save();
@@ -372,6 +419,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
     setMediaId(`draft-${newSessionId()}`);
     setActiveTheme(0);
     setDirty(true);
+    routeRef.current(null);
     setNotice({ message: t("editor.newDraft"), tone: "info" });
   };
 
@@ -406,6 +454,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
             const list = await refresh();
             const first = list[0];
             if (first) await openQuiz(first.id);
+            else routeRef.current(null);
           })
           .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
       },
@@ -626,21 +675,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       onDrop={(event) => void onDropImage(event)}
     >
       <header className="toolbar">
-        <Button
-          variant="ghost"
-          icon="back"
-          onClick={() => {
-            if (dirty) {
-              setConfirm({
-                title: t("editor.leaveTitle"),
-                message: t("editor.unsavedLost"),
-                run: onClose,
-              });
-            } else {
-              onClose();
-            }
-          }}
-        >
+        <Button variant="ghost" icon="back" onClick={() => void leave()}>
           {t("board.menu")}
         </Button>
         <div className="toolbar-title-group">

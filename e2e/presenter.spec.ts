@@ -25,9 +25,9 @@ test("presenter mode hides host chrome, is keyboard reachable, remembered, and k
   await expect(page.getByTestId("board-grid")).toBeVisible();
   await expect(page.locator(".turn-chip")).toBeVisible();
 
-  // Remembered per device: survives a reload (the saved game resumes from the menu).
+  // Remembered per device: survives a reload (/play restores the saved game).
   await page.reload();
-  await page.getByRole("button", { name: "Продолжить" }).click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
   await expect(page.getByTestId("presenter-toggle")).toHaveAttribute("aria-pressed", "true");
 
   // Recovery: the switch brings everything back.

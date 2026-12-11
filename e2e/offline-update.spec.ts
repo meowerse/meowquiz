@@ -77,7 +77,8 @@ async function visit(page: Page): Promise<void> {
   await page.getByTestId("editor-save").click();
   await expect(page.getByText("Набор сохранён")).toBeVisible();
   await expect.poll(() => activeState(page)).toBe("activated");
-  await page.reload();
+  // Back to the menu through a fresh load (a reload would stay on the editor route).
+  await page.goto("/");
   await expect
     .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
     .toBe(true);

@@ -44,6 +44,21 @@ try {
   rules.push({ pattern: /^.*$/, headers: { "Content-Security-Policy": "default-src 'self'" } });
 }
 
+// Mirrors public/_redirects: `from to 200` rewrites (the only kind used) serve `to` in place.
+const rewrites: { pattern: RegExp; to: string }[] = [];
+try {
+  for (const line of readFileSync(join(import.meta.dir, "../public/_redirects"), "utf8").split(
+    "\n",
+  )) {
+    const [from, to, status] = line.trim().split(/\s+/);
+    if (!from || from.startsWith("#") || status !== "200" || !to) continue;
+    const source = from.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".+");
+    rewrites.push({ pattern: new RegExp(`^${source}$`), to });
+  }
+} catch {
+  // no _redirects: no SPA routes
+}
+
 function headersFor(pathname: string): Record<string, string> {
   // Cloudflare's default for static assets without a Cache-Control rule.
   const headers: Record<string, string> = { "Cache-Control": "public, max-age=0, must-revalidate" };
@@ -75,7 +90,9 @@ const server = Bun.serve({
         headers: { ...headers, Location: target + url.search },
       });
     }
-    let file = normalize(join(root, requested === "/" ? "index.html" : requested));
+    const rewrite = rewrites.find((rule) => rule.pattern.test(requested));
+    const served = rewrite ? rewrite.to : requested;
+    let file = normalize(join(root, served === "/" ? "index.html" : served));
     if (!file.startsWith(root)) return new Response("forbidden", { status: 403 });
     if (!extname(file)) file += ".html";
     try {

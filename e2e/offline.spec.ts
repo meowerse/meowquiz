@@ -53,8 +53,13 @@ test("after one visit the app, projector, editor and saved data work offline", a
   await expect(viewer.getByTestId("viewer-root")).toBeVisible();
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
 
-  // The saved session is still resumable.
+  // The saved session is restored by a reload on /play, offline too.
   await page.reload();
+  await expect(page.getByTestId("question-stage")).toBeVisible();
+  // App routes are served by the cached shell offline (deep link / reload).
+  await page.goto("/library");
+  await expect(page.getByTestId("editor-list")).toBeVisible();
+  await page.goto("/");
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();
 
   // The storage notice shows one of its two calm lines.
