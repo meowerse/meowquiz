@@ -64,7 +64,7 @@ test("the host rail changes the turn and adjusts a score without a dialog", asyn
   await expect(beta).toHaveAttribute("aria-pressed", "true");
 
   await rail.getByRole("button", { name: "Добавить 100: Бета" }).click();
-  await expect(rail.getByRole("button", { name: "Передать ход: Бета" })).toContainText("100");
+  await expect(rail.locator(".host-team").filter({ hasText: "Бета" })).toContainText("100");
 });
 
 test("clicking the board while a verdict is docked moves the projector on", async ({ page }) => {

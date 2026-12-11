@@ -4,7 +4,7 @@ Single source of truth for every agent (OpenCode, Claude Code, T3 delegates).
 
 ## What this is
 
-MeowQuiz: a team quiz (Russian and English UI) for 2-5 teams, played live. The host drives the
+MeowQuiz: a team quiz (Russian and English UI) for 2-12 teams, played live. The host drives the
 board on a laptop; players watch a second window full screen on a projector.
 Web build and desktop build share one TypeScript codebase.
 

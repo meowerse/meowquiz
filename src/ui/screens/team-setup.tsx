@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Button, Card, TeamDot } from "../components";
+import { QUIZ_LIMITS } from "../../contracts/quiz";
+import { Button, Card, Stepper, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
 
@@ -21,6 +22,10 @@ export function TeamSetup({
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     onStart(names);
+  };
+
+  const resize = (count: number): void => {
+    setNames((current) => Array.from({ length: count }, (_, index) => current[index] ?? ""));
   };
 
   const update = (index: number, value: string): void => {
@@ -46,6 +51,14 @@ export function TeamSetup({
 
       <form ref={formRef} className="team-form" onSubmit={submit}>
         <h1 className="title">{t("menu.teams")}</h1>
+
+        <Stepper
+          label={t("team.count")}
+          value={names.length}
+          min={QUIZ_LIMITS.minTeams}
+          max={QUIZ_LIMITS.maxTeams}
+          onChange={resize}
+        />
 
         <Card>
           {names.map((name, index) => (

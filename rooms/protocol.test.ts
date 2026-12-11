@@ -8,6 +8,7 @@ import { createSessionView } from "../src/sync/protocol";
 import {
   audienceQuizSchema,
   clientFrameSchema,
+  createRoomSchema,
   gameCommandSchema,
   publicViewSchema,
   viewerFrameSchema,
@@ -99,6 +100,15 @@ describe("wire protocol", () => {
 });
 
 const ok = (c: unknown): boolean => gameCommandSchema.safeParse(c).success;
+
+const names = (n: number): string[] => Array.from({ length: n }, (_, i) => `T${i}`);
+
+describe("team count bounds", () => {
+  test("create accepts 12 teams and rejects 13", () => {
+    expect(createRoomSchema.safeParse({ quiz: {}, teams: names(12) }).success).toBe(true);
+    expect(createRoomSchema.safeParse({ quiz: {}, teams: names(13) }).success).toBe(false);
+  });
+});
 
 describe("verdict auto-return on the wire", () => {
   test("commands stay strict: only the real delays, no extra keys", () => {

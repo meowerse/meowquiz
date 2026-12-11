@@ -12,7 +12,7 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 
 | Feature                                             | Godot | MeowQuiz                                                          |
 | --------------------------------------------------- | ----- | ----------------------------------------------------------------- |
-| Quiz picker, team count 2–5, start                  | yes   | yes                                                               |
+| Quiz picker, team count 2–12, start                 | yes   | yes                                                               |
 | Resume unfinished game                              | yes   | **better** — resumes the exact open question, reveal and pick     |
 | Team names, colours, duplicate-name disambiguation  | yes   | yes                                                               |
 | Enter advances team inputs and submits the last row | yes   | yes                                                               |
@@ -78,7 +78,7 @@ stronger implementation than the original; **n/a** = not applicable; **dropped**
 | Setting                           | Godot            | MeowQuiz                                                                              |
 | --------------------------------- | ---------------- | ------------------------------------------------------------------------------------- |
 | `theme_mode`                      | auto/dark/light  | yes                                                                                   |
-| `team_count`                      | 2–5              | yes                                                                                   |
+| `team_count`                      | 2–12             | yes                                                                                   |
 | `reduced_motion`                  | yes              | yes                                                                                   |
 | `background_image`                | yes              | yes                                                                                   |
 | `background_dim`                  | 0–0.85           | yes, floored at 0.5 for contrast                                                      |

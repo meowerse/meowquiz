@@ -1,5 +1,12 @@
 import type { GameSession } from "../../core/session";
-import { Button, IconButton, PresenterButton, Scoreboard, TeamDot } from "../components";
+import {
+  Button,
+  DENSE_TEAMS,
+  IconButton,
+  PresenterButton,
+  Scoreboard,
+  TeamDot,
+} from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
 import { useStageFocus } from "../motion";
@@ -43,6 +50,7 @@ export function Board({
 }) {
   useStageFocus();
   const themes = session.quiz.themes;
+  const dense = session.teams.length > DENSE_TEAMS;
   const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
   const cells = [
     ...themes.map((theme, index) => (
@@ -135,6 +143,7 @@ export function Board({
         <aside
           className="host-rail"
           data-testid="host-rail"
+          data-dense={dense ? "true" : undefined}
           aria-label={t("board.turnAndScoreLong")}
         >
           <span className="host-rail-label">{t("board.turnAndScore")}</span>
@@ -152,9 +161,10 @@ export function Board({
               >
                 <TeamDot colorIndex={team.colorIndex} />
                 <span className="host-team-name">{team.name}</span>
-                <span className="host-team-score tabular">{team.score}</span>
               </button>
-              {onAdjustScore ? (
+              {/* Outside the button: its label must hold all the button's visible text (WCAG 2.5.3). */}
+              <span className="host-team-score tabular">{team.score}</span>
+              {onAdjustScore && !dense ? (
                 <span className="host-team-tools">
                   <button
                     type="button"

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import tokens from "../../design/tokens.json";
+import { QUIZ_LIMITS } from "../contracts/quiz";
 
 type Colors = {
   bg: string;
@@ -118,4 +119,12 @@ test("the web manifest stays in sync with the tokens", () => {
   if (!dark) throw new Error("quiet/dark tokens missing");
   expect(manifest.background_color).toBe(dark.bg);
   expect(manifest.theme_color).toBe(dark.bg);
+});
+
+test("every team slot has a distinct colour that carries its number ink", () => {
+  expect(new Set(tokens.teams).size).toBe(tokens.teams.length);
+  expect(tokens.teams.length).toBeGreaterThanOrEqual(QUIZ_LIMITS.maxTeams);
+  for (const color of tokens.teams) {
+    expect(contrast(tokens.teamInk, color)).toBeGreaterThanOrEqual(4.5);
+  }
 });

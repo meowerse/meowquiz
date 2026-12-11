@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
+import { QUIZ_LIMITS } from "../../contracts/quiz";
 import type { QuizSummary } from "../../services/library";
 import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
 import { BrandMark } from "../icons";
@@ -207,8 +208,8 @@ export function Menu({
               <span className="field-label">{t("menu.teams")}</span>
               <Stepper
                 value={teamCount}
-                min={2}
-                max={5}
+                min={QUIZ_LIMITS.minTeams}
+                max={QUIZ_LIMITS.maxTeams}
                 onChange={onTeamCount}
                 label={t("menu.teams")}
               />

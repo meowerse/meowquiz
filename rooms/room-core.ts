@@ -291,6 +291,7 @@ export class RoomCore {
     const seed = parsed.data.seed;
     if (seed) {
       if (seed.scores.length !== session.teams.length) return fail("BAD_MESSAGE");
+      if (seed.currentTeamIndex >= session.teams.length) return fail("BAD_MESSAGE");
       // Canonical, unique `t:q` keys only: anything else would be silently dropped by fromState.
       const canonical = seed.answered.every((key) => {
         const [t, q] = key.split(":").map(Number);

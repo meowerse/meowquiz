@@ -29,6 +29,7 @@ const out = [
     ([key, value]) => `  --motion-ease-${cssVar(key)}: ${value};`,
   ),
   ...tokens.teams.map((color, index) => `  --team-${index + 1}: ${color};`),
+  `  --team-ink: ${tokens.teamInk};`,
   `  --scrim-floor: ${tokens.scrimFloor};`,
   '  --font-body: "Golos Text", system-ui, sans-serif;',
   "  --font-mono: ui-monospace, monospace;",

@@ -120,12 +120,17 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - `presenter_fullscreen`: `bool` (default `true`) — request fullscreen when the presenter window opens.
 - `presenter_screen`: `int` monitor index for the presenter window (`-1` = current/default monitor).
 - `ui_scale`: clamped to `[0.8, 1.4]` (default `1.0`).
-- `team_count`: clamped to `[2, 5]` (default `2`).
+- `team_count`: clamped to `[2, 12]` (default `2`).
 - `window_size`: `[w, h]` clamped to `[960, 540]..[7680, 4320]` (default `[1280, 720]`).
 - `window_position`: `[x, y]` (`[-1, -1]` = center; supports negative multi-monitor coordinates within `[-16384, 16384]`).
 - `reduced_motion`: `bool` (default `false`).
 
 Partial or legacy 5-key settings dictionaries load cleanly with defaults for missing fields and are upgraded in place to the compact settings format on first open.
+
+**Team count (2-12).** `session.json` with 2-5 teams is unchanged byte for byte. A save with 6-12
+teams is rejected by older clients (they restore only 2-5), which is acceptable: saves are local.
+The rooms Worker (`rooms/protocol.ts`, create/seed bounds) must be deployed before a client that
+creates rooms with more than 5 teams; connected mode is still flag-off.
 
 ## Migration Order & Legacy Compatibility
 
