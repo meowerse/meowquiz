@@ -15,6 +15,7 @@ import { SessionStore } from "./bff/session-store";
 import { Library, type Failure, type Outcome } from "./core";
 import type { Env } from "./env";
 import { STATUS, Uid } from "./protocol";
+import { mountPublic, runPublicCron, type PubVars } from "./public/routes";
 import { LibraryStore } from "./store-d1";
 
 export interface Ctx {
@@ -133,7 +134,7 @@ const uidOf = (c: Context): string | null => {
   return parsed.success ? parsed.data : null;
 };
 
-type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } };
+type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } & PubVars };
 type App = Hono<Vars>;
 
 export function createApp(ctxOf: (c: Context) => Ctx): App {
@@ -278,6 +279,11 @@ export function createApp(ctxOf: (c: Context) => Ctx): App {
 
   app.get(`${v1}/usage`, async (c) => reply(await c.var.lib.usage(c.var.sub)));
 
+  mountPublic(app, {
+    bff: configured,
+    gate: (env, sub, mutating) => buildLibrary(env).gate(sub, mutating),
+  });
+
   app.all("*", () => new Response("Not found", { status: 404, headers: NO_STORE }));
   return app;
 }
@@ -389,6 +395,7 @@ export async function runCron(env: Env, ctx: Ctx): Promise<void> {
     await deps.store.deleteExpired(Date.now());
     await retryRevocations(deps);
   }
+  await runPublicCron(env);
 }
 
 export const app = createApp((c) => c.executionCtx);
