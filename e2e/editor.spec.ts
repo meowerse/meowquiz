@@ -33,7 +33,7 @@ test("draft validation and delete confirmation are reachable", async ({ page }) 
   await expect(page.getByText("Набор сохранён")).toBeVisible();
 
   await page.getByRole("button", { name: "Удалить набор" }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("alertdialog");
   await expect(dialog).toBeVisible();
   await expect(page.getByRole("button", { name: "Отмена" })).toBeFocused();
   await page.getByRole("button", { name: "Подтвердить" }).click();
@@ -49,6 +49,6 @@ test("re-selecting the open quiz keeps unsaved edits", async ({ page }) => {
   const active = page.locator("[data-testid=editor-list] .quiz-list-item.is-active");
   await expect(active).toHaveCount(1);
   await active.click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(title).toHaveValue("Несохранённый");
 });

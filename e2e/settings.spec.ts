@@ -53,7 +53,7 @@ test("resetting settings restores the defaults", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await openSettings(page, "data");
   await page.getByRole("button", { name: "Сбросить настройки" }).click();
-  const confirm = page.getByRole("dialog", { name: "Сбросить настройки?" });
+  const confirm = page.getByRole("alertdialog", { name: "Сбросить настройки?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Сбросить" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -234,7 +234,7 @@ test("the data tab leads with backup and restore; reset sits in the danger zone"
   const [dangerBox, resetBox] = [await danger.boundingBox(), await reset.boundingBox()];
   expect(resetBox?.y ?? 0).toBeGreaterThan(dangerBox?.y ?? 1e9);
   await reset.click();
-  const confirm = page.getByRole("dialog", { name: "Сбросить настройки?" });
+  const confirm = page.getByRole("alertdialog", { name: "Сбросить настройки?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Отмена" }).click();
   await expect(confirm).toBeHidden();

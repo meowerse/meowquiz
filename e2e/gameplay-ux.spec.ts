@@ -93,7 +93,7 @@ test("unfinished game: delete asks first, defaults to cancel, and touches only t
 }) => {
   await leaveGameUnfinished(page);
   await page.getByTestId("delete-saved").click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Удалить игру?");
   await expect(dialog).toContainText("безвозвратно");
   await expect(dialog.getByRole("button", { name: "Отмена" })).toBeFocused();
