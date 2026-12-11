@@ -122,6 +122,16 @@ describe("account removal job (O3)", () => {
     expect(r.core.lifecycleDue(10)).toEqual([]);
   });
 
+  test("a room registered while the erase sweep ran keeps its route (the settle drops only the swept ids)", async () => {
+    const r = rig();
+    r.core.addOwner("alice", "r1");
+    const rooms = r.core.lifecycleRooms("alice");
+    r.core.lifecycleEnqueue("alice", "erase", 0);
+    r.core.addOwner("alice", "late"); // created concurrently, after the room list was taken
+    r.core.lifecycleSettle("alice", true, rooms);
+    expect(r.core.owned("alice")).toEqual(["late"]);
+  });
+
   test("revokedBefore = 0 erases nothing; a later erase takes everything", async () => {
     const r = rig();
     r.core.addOwner("alice", "r1");

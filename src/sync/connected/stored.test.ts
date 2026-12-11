@@ -30,11 +30,11 @@ describe("per-room device credentials", () => {
   test("a second room never overwrites the first; newest is the default; forget removes only one", () => {
     writeStored(rec("r1", 1, "a"));
     writeStored(rec("r2", 2, "a"));
-    expect(listStored().map((r) => r.roomId)).toEqual(["r2", "r1"]);
-    expect(readStored()?.roomId).toBe("r2");
-    expect(readStored("r1")?.token).toBe("t-r1");
+    expect(listStored("a").map((r) => r.roomId)).toEqual(["r2", "r1"]);
+    expect(readStored(undefined, "a")?.roomId).toBe("r2");
+    expect(readStored("r1", "a")?.token).toBe("t-r1");
     forgetStored("r2");
-    expect(listStored().map((r) => r.roomId)).toEqual(["r1"]);
+    expect(listStored("a").map((r) => r.roomId)).toEqual(["r1"]);
   });
 
   test("another account never sees a record; records without an account stay visible", () => {
@@ -69,5 +69,12 @@ describe("/remote lists only the signed-in account's rooms", () => {
     expect(listStored("alice").map((r) => r.roomId)).toEqual(["mine", "legacy"]);
     expect(readStored("theirs", "alice")).toBeNull();
     expect(readStored(undefined, "bob")?.roomId).toBe("theirs");
+  });
+
+  test("signed out (no sub) sees only the records without a sub", () => {
+    writeStored(rec("mine", 3, "alice"));
+    writeStored(rec("legacy", 1));
+    expect(listStored().map((r) => r.roomId)).toEqual(["legacy"]);
+    expect(readStored("mine")).toBeNull();
   });
 });

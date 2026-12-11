@@ -40,7 +40,7 @@ export async function processAccount(env: Env, sub: string): Promise<LifecycleCo
     }
   }
   if (failed > 0) metric("lifecycle_room_failed", { failed });
-  await reg(env, "lifecycleSettle", sub, failed === 0);
+  await reg(env, "lifecycleSettle", sub, failed === 0, rooms);
   return { rooms: rooms.length, closed, failed };
 }
 

@@ -93,7 +93,7 @@ export default function RemotePage({
     () => new URLSearchParams(location.search).get("room") ?? undefined,
   );
   const [, rerender] = useState(0);
-  // Another account's credentials on this browser are never offered (records without `sub` stay visible).
+  // Only this account's records (and sub-less legacy ones) are offered; signed out, only the legacy ones.
   const sub = currentAuth()?.sub;
   const stored = readStored(roomId, sub);
   const rooms = listStored(sub);

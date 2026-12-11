@@ -289,8 +289,8 @@ export class RegistryCore {
   lifecycleRooms(sub: string): string[] {
     return this.jobs.rooms(sub);
   }
-  lifecycleSettle(sub: string, ok: boolean): void {
-    this.jobs.settle(sub, ok);
+  lifecycleSettle(sub: string, ok: boolean, swept: string[]): void {
+    this.jobs.settle(sub, ok, swept);
   }
   lifecycleDue(limit: number): string[] {
     return this.jobs.due(limit);

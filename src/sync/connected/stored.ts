@@ -4,7 +4,7 @@ import { ApiError, type DeviceCreds } from "./api";
 /**
  * Device credentials, one record PER ROOM (`meowquiz:room:<roomId>`): an account may hold two rooms
  * and opening a second game must never overwrite the first. `sub` is the account that created the
- * record; another account never sees it (records from before this field have none and stay visible).
+ * record; another account never sees it, and nobody signed out sees it (records from before this field have none and stay visible).
  */
 const PREFIX = "meowquiz:room:";
 /** The pre-scoping single key. */
@@ -43,7 +43,7 @@ function migrateLegacy(): void {
   localStorage.removeItem(LEGACY_KEY);
 }
 
-/** Every room credential this browser holds that `sub` may see (any, while the account is unknown), newest first. */
+/** Every room credential this browser holds that `sub` may see, newest first: its own and sub-less legacy ones; signed out (no `sub`) only the sub-less legacy ones. */
 export function listStored(sub?: string): Stored[] {
   try {
     migrateLegacy();
@@ -51,7 +51,7 @@ export function listStored(sub?: string): Stored[] {
     for (let i = 0; i < localStorage.length; i += 1) {
       const key = localStorage.key(i);
       const record = key?.startsWith(PREFIX) ? parse(localStorage.getItem(key)) : null;
-      if (record && (!sub || !record.sub || record.sub === sub)) out.push(record);
+      if (record && (!record.sub || record.sub === sub)) out.push(record);
     }
     return out.toSorted((x, y) => y.createdAt - x.createdAt);
   } catch {

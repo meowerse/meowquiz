@@ -127,14 +127,16 @@ export class LifecycleJobs {
     ).map((r) => r.room_id);
   }
 
-  /** Every room is gone (`ok`): done. Otherwise back off and retry. */
-  settle(sub: string, ok: boolean): void {
+  /** Every swept room is gone (`ok`): drop exactly those routes and finish. Otherwise back off and retry. */
+  settle(sub: string, ok: boolean, swept: string[] = []): void {
     const now = this.env.now();
     if (ok) {
       this.env.tx(() => {
-        const cut = this.cutoff(sub);
-        this.env.sql.exec("DELETE FROM owners WHERE sub=? AND created_at<=?", sub, cut);
-        this.env.sql.exec("DELETE FROM creates WHERE sub=? AND created_at<=?", sub, cut);
+        // Only the ids this sweep listed: a room registered while it ran keeps its route (addOwner answered `true`).
+        for (const id of swept) {
+          this.env.sql.exec("DELETE FROM owners WHERE sub=? AND room_id=?", sub, id);
+          this.env.sql.exec("DELETE FROM creates WHERE sub=? AND room_id=?", sub, id);
+        }
         this.env.sql.exec("UPDATE lifecycle SET done_at=? WHERE sub=?", now, sub);
       });
       return;

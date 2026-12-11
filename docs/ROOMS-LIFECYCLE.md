@@ -31,6 +31,10 @@ Owner decisions: roadmap Addendum 7. Code: `rooms/lifecycle.ts` (policy + durabl
   binding. Until the Auth -> library lifecycle receiver exists, an account deletion reaches a room only through
   the backstops below (`check` answering `gone` within 60 s, the 24 h expiry). `library/lifecycle-rooms.test.ts`
   asserts this state (no caller, no binding); wiring the receiver must update that test and this section.
+- **N1 (same blocker, build with the receiver)**: a `revoke` sweep selects rooms by REGISTRATION time, not by the
+  creating session's time. A room a stolen (old) session created after `revokedBefore` but before the job exists
+  is never swept: its viewers and pinned media persist to the 24 h expiry. Fix: store `principal.createdAt` on
+  `creates`/`owners` and sweep on `session_created_at <= revoked_before` (the same rule as `lifecycleDenied`).
 - Deploy order: rooms is deployed AFTER library (SESSION binding), so the library's `ROOMS` binding cannot exist
   on the first library deploy. Add `"services": [{"binding":"ROOMS","service":"meowquiz-rooms"}]` (no `entrypoint`: `Rooms` is the default
   export of `rooms/entry.ts`, and `entrypoint` names a NAMED export, like the rooms Worker's own `SESSION` binding)
@@ -43,6 +47,10 @@ Owner decisions: roadmap Addendum 7. Code: `rooms/lifecycle.ts` (policy + durabl
   15 min past the access-token expiry); the room treats that exactly like a failed check: it continues inside the
   5 min, never renews `checked_at`, and pauses after it. So the total grace is 5 min from the last verification,
   not 5 + 15. It recovers by itself when a verified `live` returns.
+- Worst case, stated honestly: while the access token is valid the library answers `live` WITHOUT contacting
+  Auth, and that counts as a verification. So the bound is up to the access-token lifetime (~15 min) plus the
+  5 min grace, about 20 min from the last Auth contact; the 5 min bound applies from the last time the library
+  itself had a fresh answer.
 - Inside it, privileged commands and private frames continue (the core still re-validates the device).
   After it: a command is nacked `INTERNAL` (retryable, socket stays; the next command re-checks and recovers),
   a privileged socket is closed `1013` (retryable, never `4401`).
