@@ -13,10 +13,10 @@ import {
   bootSession,
   lockSpace,
   readDevice,
+  settlePendingLogout,
   viewDevice,
 } from "../../services/library-spaces";
 import { accountKey, accountRoot, scoped } from "../../services/scoped-storage";
-import { forgetSession } from "../../sync/connected/session";
 import { t } from "../../i18n";
 import { Notice } from "../components";
 import type { CloudHandle, HostProps } from "./cloud";
@@ -199,6 +199,13 @@ export default function LibraryShell({
       pending={status.pending}
       onView={(v) => void switchTo(v)}
       onOpen={() => setPanel(true)}
+      onSignIn={(href) =>
+        void settlePendingLogout(storage).then((ok) =>
+          ok
+            ? location.assign(href)
+            : setNotice({ message: t("library.signOutPending"), tone: "danger" }),
+        )
+      }
     />
   );
 
@@ -249,7 +256,6 @@ export default function LibraryShell({
           onDone={() => {
             setSignOut(false);
             setIdentity(null);
-            forgetSession(); // the connected host identity ends with the account
             afterSignOut.current?.();
             afterSignOut.current = null;
             void readDevice(storage).then(setDevice);

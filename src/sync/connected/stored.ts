@@ -1,22 +1,30 @@
 import { t } from "../../i18n";
 import { ApiError, type DeviceCreds } from "./api";
 
-/** The room this browser belongs to (a device credential, never an account token). */
-const STORE_KEY = "meowquiz:room";
+/**
+ * Device credentials, one record PER ROOM (`meowquiz:room:<roomId>`): an account may hold two rooms
+ * and opening a second game must never overwrite the first. `sub` is the account that created the
+ * record; another account never sees it, and nobody signed out sees it (records from before this field have none and stay visible).
+ */
+const PREFIX = "meowquiz:room:";
+/** The pre-scoping single key. */
+const LEGACY_KEY = "meowquiz:room";
 
 export interface Stored extends DeviceCreds {
   createdAt: number;
+  sub?: string;
 }
 
-export function readStored(): Stored | null {
+function parse(text: string | null): Stored | null {
   try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORE_KEY) ?? "null");
+    const raw: unknown = JSON.parse(text ?? "null");
     if (typeof raw !== "object" || raw === null) return null;
     const r = raw as Record<string, unknown>;
     return typeof r["roomId"] === "string" &&
       typeof r["deviceId"] === "string" &&
       typeof r["token"] === "string" &&
-      typeof r["createdAt"] === "number"
+      typeof r["createdAt"] === "number" &&
+      (r["sub"] === undefined || typeof r["sub"] === "string")
       ? (r as unknown as Stored)
       : null;
   } catch {
@@ -24,12 +32,52 @@ export function readStored(): Stored | null {
   }
 }
 
-export function writeStored(value: Stored | null): void {
+/** Read once, move, no loss: the old single record becomes a per-room one unless that room already has a newer record. */
+function migrateLegacy(): void {
+  const old = localStorage.getItem(LEGACY_KEY);
+  if (old === null) return;
+  const record = parse(old);
+  if (!record) return; // unreadable: left in place, never silently deleted
+  const key = PREFIX + record.roomId;
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, old);
+  localStorage.removeItem(LEGACY_KEY);
+}
+
+/** Every room credential this browser holds that `sub` may see, newest first: its own and sub-less legacy ones; signed out (no `sub`) only the sub-less legacy ones. */
+export function listStored(sub?: string): Stored[] {
   try {
-    if (value) localStorage.setItem(STORE_KEY, JSON.stringify(value));
-    else localStorage.removeItem(STORE_KEY);
+    migrateLegacy();
+    const out: Stored[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      const record = key?.startsWith(PREFIX) ? parse(localStorage.getItem(key)) : null;
+      if (record && (!record.sub || record.sub === sub)) out.push(record);
+    }
+    return out.toSorted((x, y) => y.createdAt - x.createdAt);
+  } catch {
+    return [];
+  }
+}
+
+/** One room's credential, or the newest one when no room is named. */
+export function readStored(roomId?: string, sub?: string): Stored | null {
+  const all = listStored(sub);
+  return roomId ? (all.find((r) => r.roomId === roomId) ?? null) : (all[0] ?? null);
+}
+
+export function writeStored(value: Stored): void {
+  try {
+    localStorage.setItem(PREFIX + value.roomId, JSON.stringify(value));
   } catch {
     // storage blocked: the room still works until this tab closes
+  }
+}
+
+export function forgetStored(roomId: string): void {
+  try {
+    localStorage.removeItem(PREFIX + roomId);
+  } catch {
+    // storage blocked: nothing stored
   }
 }
 

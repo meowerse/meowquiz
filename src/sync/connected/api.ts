@@ -4,10 +4,13 @@ import { apiBase } from "./config";
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string) {
+  /** `MEDIA_MISSING`: the library names the server could not find (bounded, validated strings). */
+  readonly missing: string[];
+  constructor(status: number, code: string, missing: string[] = []) {
     super(code);
     this.status = status;
     this.code = code;
+    this.missing = missing;
   }
 }
 
@@ -42,7 +45,14 @@ async function call<T>(
   }
   if (!response.ok && response.status !== 202) {
     const code = (body as { error?: unknown }).error;
-    throw new ApiError(response.status, typeof code === "string" ? code : "UNKNOWN");
+    const missing = (body as { missing?: unknown }).missing;
+    throw new ApiError(
+      response.status,
+      typeof code === "string" ? code : "UNKNOWN",
+      Array.isArray(missing)
+        ? missing.filter((n): n is string => typeof n === "string").slice(0, 64)
+        : [],
+    );
   }
   return { status: response.status, body: body as T };
 }
@@ -78,6 +88,8 @@ export const newCreateAttempt = (): { key: string; token: string } => ({
 /** A refusal that a retry cannot fix: the attempt is spent. Network errors, 5xx, 408 and 429 are retried. */
 export const definitiveRefusal = (error: unknown): boolean =>
   error instanceof ApiError &&
+  // MEDIA_MISSING (409) is a step, not a refusal: upload, then retry the SAME create.
+  error.code !== "MEDIA_MISSING" &&
   error.status >= 400 &&
   error.status < 500 &&
   // 401 (expired session / fresh sign-in needed) says nothing about an EARLIER create that may have succeeded.

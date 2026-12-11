@@ -292,7 +292,10 @@ export function createApp(ctxOf: (c: Context) => Ctx): App {
 export type Resolved =
   | { ok: true; sub: string; authTime: number; createdAt: number; sref: string }
   | { ok: false; reason: "none" | "ended" | "gone" | "preview" };
-export type SessionState = { state: "live"; sub: string } | { state: "ended" | "gone" | "preview" };
+/** `unverified`: a live row served from the library grace while Auth is unreachable (not a fresh proof). */
+export type SessionState =
+  | { state: "live"; sub: string; unverified?: true }
+  | { state: "ended" | "gone" | "preview" };
 
 const REASON = {
   UNAUTHORIZED: "none",
@@ -303,7 +306,9 @@ const REASON = {
 
 /**
  * `SESSION.resolve(cookieHeader, origin)` for the rooms Worker: identity plus `sref`, no tokens.
- * Throws when the library is unconfigured or Auth is unreachable past the grace (rooms answer 503).
+ * Throws when the library is unconfigured or Auth is unreachable (rooms answer 503). A session served
+ * from the library's own 15 min grace is NOT accepted here: room create, operator join and ownership
+ * recovery need a verification now (O2, roadmap Addendum 7).
  */
 export async function resolvePrincipal(
   env: Env,
@@ -313,8 +318,18 @@ export async function resolvePrincipal(
 ): Promise<Resolved> {
   const deps = await buildBff(env, ctx);
   if (!deps) throw new Error("library not configured");
+  return principalWith(deps, cookieHeader, origin);
+}
+
+/** `resolvePrincipal` over built deps (the tests drive it with a fake Auth). */
+export async function principalWith(
+  deps: BffDeps,
+  cookieHeader: string,
+  origin: string | null,
+): Promise<Resolved> {
   if (origin !== null && origin !== deps.appOrigin) return { ok: false, reason: "none" };
   const r = await resolveSession(deps, cookieHeader);
+  if (r.ok && r.graced) throw new Error("auth unavailable");
   if (r.ok)
     return { ok: true, sub: r.sub, authTime: r.authTime, createdAt: r.createdAt, sref: r.sref };
   if (r.code === "RETRY_LATER") throw new Error("auth unavailable");
@@ -326,32 +341,44 @@ const SREF = /^[0-9a-f]{64}$/;
 /**
  * `SESSION.check(srefs)`: is each bound session still alive? Runs the same resolution as a cookie
  * request (including the lease-guarded refresh), so an Auth-side revoke reaches a WebSocket-only
- * game. Auth unreachable (RETRY_LATER) answers `live`: a row that is unrevoked and unexpired keeps
- * bound devices working through an outage (owner decision O2), EXCEPT after a post-restore
- * mandatory refresh (`BFF_FORCE_REFRESH_BEFORE`), which fails closed. Never extends the idle timeout.
+ * game. Auth unreachable answers `live` with `unverified: true` (a row that is unrevoked and unexpired
+ * keeps bound devices working, but the room must NOT count it as a verification: its 5 min grace
+ * runs from the last REAL one, owner decision O2), EXCEPT after a post-restore mandatory refresh
+ * (`BFF_FORCE_REFRESH_BEFORE`), which fails closed. Never extends the idle timeout.
  */
 export async function checkSessions(
   env: Env,
   ctx: Ctx,
   srefs: string[],
 ): Promise<Record<string, SessionState>> {
-  const out: Record<string, SessionState> = {};
-  if (srefs.length === 0) return out;
+  if (srefs.length === 0) return {};
   if (srefs.length > 8) throw new Error("too many srefs");
   const deps = await buildBff(env, ctx);
   if (!deps) throw new Error("library not configured");
+  return checkWith(deps, srefs);
+}
+
+/** `checkSessions` over built deps (the tests drive it with a fake Auth). */
+export async function checkWith(
+  deps: BffDeps,
+  srefs: string[],
+): Promise<Record<string, SessionState>> {
+  const out: Record<string, SessionState> = {};
   for (const sref of srefs) {
     if (!SREF.test(sref)) {
       out[sref] = { state: "ended" };
       continue;
     }
     const r = await resolveById(deps, sref, { touch: false });
-    if (r.ok) out[sref] = { state: "live", sub: r.sub };
+    if (r.ok)
+      out[sref] = r.graced
+        ? { state: "live", sub: r.sub, unverified: true }
+        : { state: "live", sub: r.sub };
     else if (r.code === "RETRY_LATER" && r.forced) {
       out[sref] = { state: "ended" }; // a mandatory post-restore refresh failed: fail closed
     } else if (r.code === "RETRY_LATER") {
       const row = await deps.store.get(sref);
-      out[sref] = row ? { state: "live", sub: row.sub } : { state: "ended" };
+      out[sref] = row ? { state: "live", sub: row.sub, unverified: true } : { state: "ended" };
     } else {
       out[sref] = {
         state: r.code === "ACCOUNT_GONE" ? "gone" : r.code === "PREVIEW_ONLY" ? "preview" : "ended",

@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, openMenu, settled, startGame, test, type Page } from "./fixtures";
+import { expect, openMenu, openSettings, settled, startGame, test, type Page } from "./fixtures";
 
 const SIZES = [
   { width: 320, height: 640 },
@@ -24,9 +24,13 @@ for (const size of SIZES) {
     await openMenu(page);
     await axeClean(page, "menu");
 
-    await page.getByRole("button", { name: "Настройки" }).click();
-    await page.getByTestId("offline-recovery").locator("summary").click();
-    await axeClean(page, "settings");
+    for (const tab of ["general", "game", "look", "data"] as const) {
+      await openSettings(page, tab);
+      if (tab === "data") {
+        await page.getByTestId("offline-recovery").locator("summary").click();
+      }
+      await axeClean(page, `settings ${tab}`);
+    }
     await page.getByRole("button", { name: "Готово" }).click();
 
     await page.getByTestId("open-editor").click();

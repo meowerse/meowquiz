@@ -36,9 +36,10 @@ async function scan(target: Page): Promise<void> {
   expect(results.violations).toEqual([]);
 }
 
-async function openSettings(page: Page): Promise<void> {
+async function openSettings(page: Page, tab = "general"): Promise<void> {
   await page.getByRole("button", { name: /^(Settings|Настройки)$/ }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
+  await page.locator(`#settings-tab-${tab}`).click();
 }
 
 async function closeSettings(page: Page): Promise<void> {
@@ -69,8 +70,8 @@ for (const [locale, expected] of [
     test(`resolves to ${expected}`, async ({ page }) => {
       await openMenu(page);
       await expect(page.locator("html")).toHaveAttribute("lang", expected);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-        expected === "ru" ? "Игра" : "Game",
+      await expect(page.getByTestId("start-game")).toHaveText(
+        expected === "ru" ? "Начать игру" : "Start game",
       );
       await expect(page.getByTestId("quiz-select")).toHaveValue(
         expected === "ru" ? "Демо-набор" : "Demo quiz",
@@ -86,19 +87,19 @@ test.describe("English UI", () => {
     page,
   }) => {
     await openMenu(page);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Game");
+    await expect(page.getByTestId("start-game")).toHaveText("Start game");
     await setLanguage(page, "Русский");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     await expect(page.locator("html")).toHaveAttribute("lang", "ru");
 
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     await expect(page.locator("html")).toHaveAttribute("lang", "ru");
 
     await setLanguage(page, "Автоматически");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Game");
+    await expect(page.getByTestId("start-game")).toHaveText("Start game");
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Game");
+    await expect(page.getByTestId("start-game")).toHaveText("Start game");
   });
 
   test("the saved demo set is not duplicated or replaced by a language switch", async ({
@@ -107,7 +108,7 @@ test.describe("English UI", () => {
     await openMenu(page);
     await setLanguage(page, "Русский");
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     const values = await page
       .getByTestId("quiz-select")
       .locator("option")
@@ -150,7 +151,10 @@ test.describe("English UI", () => {
     expect(await page.title()).toBe("MeowQuiz");
 
     await openSettings(page);
-    await expectEnglishOnly(page);
+    for (const tab of ["general", "game", "look", "data"]) {
+      await page.locator(`#settings-tab-${tab}`).click();
+      await expectEnglishOnly(page);
+    }
     await page.getByRole("button", { name: "Reset settings" }).click();
     await expectEnglishOnly(page);
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -189,7 +193,7 @@ test.describe("English UI", () => {
 
   test("import and restore errors are English", async ({ page }) => {
     await openMenu(page);
-    await openSettings(page);
+    await openSettings(page, "data");
     await page.getByTestId("restore-input").setInputFiles({
       name: "broken.mquiz",
       mimeType: "application/zip",
@@ -295,7 +299,7 @@ test.describe("English offline", () => {
     await setLanguage(page, "Русский");
     await expect(page.getByTestId("offline-status")).toHaveText("Доступно офлайн");
     await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Игра");
+    await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
     await context.setOffline(false);
   });
 });

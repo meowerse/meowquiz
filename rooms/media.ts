@@ -1,6 +1,6 @@
 import type { Quiz } from "../src/contracts/quiz";
 import { toAudienceQuiz } from "../src/contracts/session";
-import { imageRefs } from "../src/core/rich-text";
+import { imageRefs, refsFromQuiz } from "../src/core/rich-text";
 
 /**
  * Room media (design 2026-12-10 section 4). A room never stores or rewrites image bytes: the quiz
@@ -11,28 +11,19 @@ import { imageRefs } from "../src/core/rich-text";
 
 /** The library's `MediaName` (library/protocol.ts imports from rooms, so this cannot import it back). */
 export const MEDIA_NAME = /^[0-9a-f]{24}\.(webp|png|jpg|jpeg)$/;
-/** Same cap as the library's `refsPerQuiz`, so a pin never exceeds what a quiz commit can hold. */
+/** Same cap as the library's `refsPerQuiz` (both count `refsFromQuiz`, notes included), so a pin never exceeds what a quiz commit can hold. */
 export const MAX_MEDIA_REFS = 64;
 
 const unique = (names: string[]): string[] => [...new Set(names)];
 const refsOf = (...texts: (string | undefined)[]): string[] =>
   texts.flatMap((text) => (text ? imageRefs(text) : []));
 
-/** Every image the full quiz can show a privileged device: text, answer, options AND presenter notes. */
-export function quizRefs(quiz: Pick<Quiz, "themes">): string[] {
-  return unique(
-    quiz.themes.flatMap((theme) =>
-      theme.questions.flatMap((q) =>
-        refsOf(
-          q.text,
-          q.notes,
-          q.type === "text" ? q.answer : undefined,
-          ...(q.type === "choice" ? q.options : []),
-        ),
-      ),
-    ),
-  );
-}
+/**
+ * Every image the full quiz can show a privileged device: text, answer, options AND presenter
+ * notes. It is the library's own scan (`refsFromQuiz`), so the room pins exactly the names the
+ * library keeps alive and counts (a notes-only image included).
+ */
+export const quizRefs = (quiz: Pick<Quiz, "themes">): string[] => refsFromQuiz(quiz);
 
 /** A quiz is pinnable when every ref is a library `MediaName` and there are at most 64. */
 export const refsValid = (refs: string[]): boolean =>
@@ -48,8 +39,10 @@ export interface PublicMediaView {
 /**
  * Images a viewer or display may fetch at this revision: the open question's text and options (they
  * are in the public view), and the answer only once `reveal` is true. Built from the audience copy
- * of the quiz (`toAudienceQuiz` drops answers and notes), so a private field cannot leak through
- * this function by construction; `answerText` exists on the view only after an explicit reveal.
+ * of the quiz and the view's `reveal` flag. This is NOT a second gate: the real protection is the
+ * projection itself (`toAudienceQuiz` and the public view never carry answers or notes before
+ * reveal). This function only reports which names that already-safe projection mentions, and the
+ * leak walk (rooms/leak.test.ts) checks it against every command.
  */
 export function publicRefs(view: PublicMediaView, quiz: Quiz): string[] {
   const open = view.open;

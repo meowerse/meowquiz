@@ -168,6 +168,35 @@ describe("room pins: GC", () => {
     expect(gcAt(h, a)).toBeNull();
   });
 
+  test("an image used only in presenter notes is referenced: GC keeps it, and it counts toward the 64 refs", async () => {
+    const h = makeLibrary();
+    const a = await upload(h, 1);
+    const g = await gen(h.lib);
+    const notesOnly = doc("Notes");
+    (notesOnly["themes"] as { questions: Record<string, unknown>[] }[])[0]?.questions.push({
+      type: "text",
+      text: "q2",
+      answer: "a2",
+      notes: `[[img:${a}]]`,
+    });
+    expect((await h.lib.put(SUB, uidOf(1), g, await body(notesOnly, 0))).ok).toBe(true);
+    h.clock.now += 60 * HOUR;
+    expect(await h.lib.gc()).toBe(0);
+    expect(gcAt(h, a)).toBeNull();
+    const many = doc("Many");
+    const theme = (many["themes"] as { questions: Record<string, unknown>[] }[])[0] ?? {
+      questions: [],
+    };
+    theme.questions = Array.from({ length: 65 }, (_, i) => ({
+      type: "text",
+      text: "q",
+      answer: "a",
+      notes: `[[img:${String(i).padStart(24, "0")}.png]]`,
+    }));
+    const refused = await h.lib.put(SUB, uidOf(2), g, await body(many, 0));
+    expect(!refused.ok && refused.code).toBe("QUIZ_INVALID");
+  });
+
   test("deletePins removes every pin of an account and no other", async () => {
     const h = makeLibrary();
     const a = await upload(h, 1);

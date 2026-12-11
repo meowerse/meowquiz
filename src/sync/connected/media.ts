@@ -1,3 +1,8 @@
+import type { SyncApi } from "../../contracts/library";
+import type { Quiz } from "../../contracts/quiz";
+import { DATA_LAYOUT, type StorageAdapter } from "../../contracts/storage";
+import { makeId } from "../../core/ids";
+import { sha256Hex } from "../../services/media";
 import { apiBase } from "./config";
 
 /** Where a connected room's inline images come from: `null` = not shown (the placeholder stays). */
@@ -43,4 +48,24 @@ export function createMediaSource(
     cache.set(file, pending);
     return pending;
   };
+}
+
+/**
+ * MEDIA_MISSING step of a room create: send the missing images from this device to the owner's
+ * library pool (its quota and validation apply server side) so the SAME create can be retried.
+ * False when a file is not on this device or the library refuses it; the caller then keeps the
+ * pending create (same key) and shows the error.
+ */
+export async function uploadMissingMedia(
+  api: Pick<SyncApi, "putMedia">,
+  storage: StorageAdapter,
+  quiz: Pick<Quiz, "id">,
+  missing: string[],
+): Promise<boolean> {
+  for (const name of missing) {
+    const bytes = await storage.readBytes(`${DATA_LAYOUT.media}/${makeId(quiz.id)}/${name}`);
+    if (!bytes) return false;
+    if (!(await api.putMedia(name, bytes, await sha256Hex(bytes))).ok) return false;
+  }
+  return true;
 }

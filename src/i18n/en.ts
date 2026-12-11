@@ -262,7 +262,6 @@ export const en: Record<MsgKey, string> = {
   "settings.backupMissing": "Backup not found",
   "settings.restoreFailed": "Could not restore the backup",
   "settings.backupFileSize": "The backup file is empty or larger than 512 MB",
-  "settings.appearance": "Appearance",
   "settings.theme": "Theme",
   "settings.reduceMotion": "Reduce motion",
   "settings.reduceMotionHint": "Turns off animations and transitions",
@@ -275,7 +274,6 @@ export const en: Record<MsgKey, string> = {
     "Contrast of text, buttons and focus is checked automatically for any color.",
   "settings.dimHint": "Lower - the stage background shows more; text stays readable.",
   "settings.uiScaleHint": "Buttons and text on the host screen.",
-  "settings.game": "Game",
   "settings.timer": "Question timer",
   "settings.timerOff": "Off",
   "settings.timerHint":
@@ -305,11 +303,10 @@ export const en: Record<MsgKey, string> = {
   "settings.ownImage": "Custom image",
   "settings.upload": "Upload",
   "settings.remove": "Remove",
-  "settings.data": "Data",
   "settings.backupAbout":
-    "A backup contains all quizzes, images, the background, settings and the saved game. You can move it to another computer or a flash drive.",
+    "One .mquiz file with all your quizzes, images, background, settings and the saved game. Keep it somewhere safe or move it to another computer. Restoring replaces what is on this device now.",
   "settings.troubleshoot": "If offline mode or updating is not working properly",
-  "settings.tipBackup": 'First press "Download backup" and save the .mquiz file.',
+  "settings.tipBackup": 'First press "Back up everything" and save the .mquiz file.',
   "settings.tipClose":
     "Close all app windows and open the site again: the new version applies on the next visit.",
   "settings.tipWorker":
@@ -317,9 +314,9 @@ export const en: Record<MsgKey, string> = {
   "settings.tipAddress":
     "Data is stored separately for each address. When moving from an old *.workers.dev address to quiz.alxnko.dev, download a backup first, then restore it on the new address.",
   "settings.saving": "Saving...",
-  "settings.downloadBackup": "Download backup",
+  "settings.downloadBackup": "Back up everything",
   "settings.restoring": "Restoring...",
-  "settings.restore": "Restore",
+  "settings.restore": "Restore from file",
   "settings.restoreLast": "Restore last",
   "settings.dataFolder": "Data folder",
   "settings.portableFolder": "Portable folder",
@@ -336,6 +333,19 @@ export const en: Record<MsgKey, string> = {
   "settings.keyVerdict": "Correct / wrong",
   "settings.keyBack": "Back to the board",
   "settings.keySave": "Save the quiz in the editor",
+  "settings.tabsLabel": "Settings sections",
+  "settings.tabGeneral": "General",
+  "settings.tabGame": "Game",
+  "settings.tabLook": "Look",
+  "settings.tabData": "Data & backup",
+  "settings.keyHelp": "Show this list",
+  "settings.backupHeading": "Backup and restore",
+  "settings.lastBackup": "Last backup: {name}",
+  "settings.singleQuizHint": "Single quiz? Export it from the editor.",
+  "settings.storageHeading": "Stored on this device",
+  "settings.details": "Details",
+  "settings.dangerHeading": "Advanced / Danger zone",
+  "settings.dangerHint": "Puts every setting back to its default. Your quizzes are not touched.",
   "settings.reset": "Reset settings",
   "settings.resetTitle": "Reset settings?",
   "settings.resetBody":
@@ -442,13 +452,12 @@ export const en: Record<MsgKey, string> = {
   "connect.signInFailed": "Sign-in failed. Please try again.",
   "connect.signOut": "Sign out",
   "connect.uploadBody":
-    'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it. Images are not supported in connected mode yet.',
+    'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it. Its images are sent to your library so displays can show them.',
   "connect.teamLabel": "Team {index} name",
   "connect.uploading": "Uploading…",
-  "connect.hasMedia": "This quiz has images, which connected mode does not support yet.",
   "connect.noQuiz": "Pick a quiz in the menu first.",
   "connect.err.media":
-    "This quiz has images, which cannot go online yet. Playing it locally is not affected.",
+    "The quiz images could not be uploaded to your cloud library (a file is missing on this device, a limit was hit, or an error). Try again. Playing locally is not affected.",
   "promo.startBlocked": "A game is moving online. Finish or cancel that first.",
   "promo.newConfirm.title": "Start a new game?",
   "promo.newConfirm.message":
@@ -594,6 +603,8 @@ export const en: Record<MsgKey, string> = {
   "rm.sameAccountHint":
     "Your own phone with the same account: open MeowQuiz, sign in and pick the game. No code needed.",
   "rm.empty.title": "No game on this device",
+  "rm.pickRoom": "Game",
+  "rm.loading": "Loading…",
   "rm.empty.body":
     "Start a game online, or open yours: sign in with the same account and it will be in the list.",
   "rm.empty.go": "Start or open a game",
@@ -633,6 +644,8 @@ export const en: Record<MsgKey, string> = {
   "library.offline": "Offline: changes are kept on this device",
   "library.signinNeeded": "Sign in to continue syncing",
   "library.gone": "This account was deleted. Its cloud quizzes on this device are locked.",
+  "library.signOutPending":
+    "Sign-out is not confirmed by the server yet. Go online and try signing in again.",
   "library.syncNow": "Sync now",
   "library.open": "Library",
   "library.close": "Close",

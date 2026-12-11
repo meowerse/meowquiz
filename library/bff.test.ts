@@ -13,6 +13,7 @@ import {
 } from "./bff/session";
 import { APP, makeBff } from "./test-bff";
 import { deferred } from "./test-auth";
+import { checkWith, principalWith } from "./worker";
 
 type Made = Awaited<ReturnType<typeof makeBff>>;
 
@@ -356,5 +357,35 @@ describe("preview gate at the callback", () => {
     expect(await resolveSession(m.deps, cookie)).toEqual({ ok: false, code: "PREVIEW_ONLY" });
     const r = await authRoutes(m.deps).request(`${APP}/api/auth/session`, { headers: { cookie } });
     expect(r.status).toBe(403);
+  });
+});
+
+describe("O2: library-side grace is never a fresh verification (Addendum 7)", () => {
+  test("check answers `unverified` and resolvePrincipal throws while Auth is down past at_exp; verified answers carry no flag; recovers when Auth returns", async () => {
+    const m = await makeBff();
+    const cookie = await signIn(m);
+    const sref = await sha256Text(cookie.split("=")[1] ?? "");
+    const live = { state: "live" as const, sub: "acct_alice" };
+    expect(await checkWith(m.deps, [sref])).toEqual({ [sref]: live });
+    expect((await principalWith(m.deps, cookie, null)).ok).toBe(true);
+    m.clock.now += 16 * 60_000; // access token over: the refresh needs Auth
+    m.auth.state.mode = "down";
+    expect(await checkWith(m.deps, [sref])).toEqual({ [sref]: { ...live, unverified: true } });
+    await expect(principalWith(m.deps, cookie, null)).rejects.toThrow("auth unavailable");
+    m.clock.now += GRACE_MS + 60_000; // past the library grace too
+    expect(await checkWith(m.deps, [sref])).toEqual({ [sref]: { ...live, unverified: true } });
+    m.auth.state.mode = "up";
+    expect(await checkWith(m.deps, [sref])).toEqual({ [sref]: live });
+    expect((await principalWith(m.deps, cookie, null)).ok).toBe(true);
+  });
+
+  test("revoked and erased rows stay an immediate deny while Auth is down", async () => {
+    const m = await makeBff();
+    const cookie = await signIn(m);
+    const sref = await sha256Text(cookie.split("=")[1] ?? "");
+    m.clock.now += 16 * 60_000;
+    m.auth.state.mode = "down";
+    m.db.exec(`UPDATE sessions SET revoked_at = 1 WHERE id_hash = '${sref}'`);
+    expect(await checkWith(m.deps, [sref])).toEqual({ [sref]: { state: "ended" } });
   });
 });

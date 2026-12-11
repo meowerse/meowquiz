@@ -1,6 +1,11 @@
 import type { StorageAdapter } from "../../contracts/storage";
 import { fetchSession, postLogout } from "../../services/library-api";
-import { bootSession, finishSignOut, readDevice } from "../../services/library-spaces";
+import {
+  bootSession,
+  finishSignOut,
+  readDevice,
+  settlePendingLogout,
+} from "../../services/library-spaces";
 import { apiBase } from "./config";
 
 /**
@@ -47,8 +52,7 @@ export function forgetSession(): void {
  * (`requestSignOut`), which locks the right space and stops sync.
  */
 export async function signOut(root: StorageAdapter): Promise<void> {
-  forgetSession();
-  await finishSignOut(root, undefined, (await readDevice(root)).active, "lock");
+  await finishSignOut(root, undefined, (await readDevice(root)).active, "lock", forgetSession);
 }
 
 /** Test-build only: folded away (with its caller) in a normal build. */
@@ -82,10 +86,17 @@ export async function loadSession(root: StorageAdapter): Promise<AuthSession | n
  * Top-level redirect to the library login. `fresh` forces a new password entry (Auth `prompt=login`):
  * the owner's recovery and the owner seat's rebind need a login from the last five minutes.
  */
-export function login(returnTo: string, fresh = false): void {
+export async function login(
+  root: StorageAdapter,
+  returnTo: string,
+  fresh = false,
+): Promise<boolean> {
+  // A queued logout is sent first, or it would end the session this sign-in creates. False = not settled, stay here.
+  if (!(await settlePendingLogout(root))) return false;
   const query = new URLSearchParams({ return: returnTo });
   if (fresh) query.set("fresh", "1");
   location.assign(`${apiBase()}/api/auth/login?${query.toString()}`);
+  return true;
 }
 
 /** How a sign-in return ends: an intent to resume, `failed` (aborted, offline), `denied` (not on the preview allowlist) or nothing. */
@@ -101,13 +112,17 @@ export interface SignInIntent {
 
 const INTENT_KEY = "meowquiz:signin-intent";
 
-export function beginSignIn(intent: SignInIntent, fresh = false): void {
+export function beginSignIn(
+  root: StorageAdapter,
+  intent: SignInIntent,
+  fresh = false,
+): Promise<boolean> {
   try {
     sessionStorage.setItem(INTENT_KEY, JSON.stringify(intent));
   } catch {
     // blocked storage: the user lands back on the page and opens the connect screen again
   }
-  login(location.pathname, fresh);
+  return login(root, location.pathname, fresh);
 }
 
 /**

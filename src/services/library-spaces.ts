@@ -222,6 +222,8 @@ export const sameSpace = (a: StorageAdapter, b: StorageAdapter): boolean =>
 /**
  * Boot identity (I-4): a queued logout is finished first, and while it is still pending the live
  * cookie must NOT unlock anything: the session counts as signed out until the server confirms.
+ * The marker is re-read after the session answer: a sign-out that started while the request was in
+ * flight (this tab or another) wins over the answer.
  */
 export async function bootSession<S extends { state: string }>(
   root: StorageAdapter,
@@ -230,22 +232,50 @@ export async function bootSession<S extends { state: string }>(
 ): Promise<{ dev: DeviceState; session: S | { state: "out" } }> {
   let dev = await readDevice(root);
   if (dev.pendingLogout && (await logout())) dev = await setPendingLogout(root, false);
-  return { dev, session: dev.pendingLogout ? { state: "out" } : await session() };
+  if (dev.pendingLogout) return { dev, session: { state: "out" } };
+  const answer = await session();
+  const after = await readDevice(root);
+  return after.pendingLogout ? { dev: after, session: { state: "out" } } : { dev, session: answer };
 }
 
 /**
- * Sign-out (spec 2.9) on the ROOT storage, whichever space is being viewed: stop sync, hide
- * (`lock`) or delete (`remove`) the account's space locally first so the effect is immediate even
- * offline, then end the server session; a logout that could not be sent is queued as
- * `pendingLogout`, which `bootSession` finishes and honours as signed out.
+ * Before leaving for a sign-in: a still-queued logout is sent first, or it would end the NEW
+ * session on the return. False = the logout could not be confirmed; do not start the sign-in.
+ */
+export async function settlePendingLogout(
+  root: StorageAdapter,
+  logout: () => Promise<boolean> = postLogout,
+): Promise<boolean> {
+  if (!(await readDevice(root)).pendingLogout) return true;
+  if (!(await logout())) return false;
+  await setPendingLogout(root, false);
+  return true;
+}
+
+/**
+ * THE sign-out (spec 2.9, Addendum 7), used by the library shell and the Online panel alike, on the
+ * ROOT storage whichever space is viewed. Order matters:
+ *  1. one durable write: `pendingLogout` + the account space locked. A tab closed from here on is
+ *     finished by the next boot, which honours the marker before the live cookie;
+ *  2. `forget`: the host identity ends and room sockets close;
+ *  3. stop sync; in `remove` mode delete the cache;
+ *  4. the network logout (`keepalive`); only a confirmed logout clears the marker.
  */
 export async function finishSignOut(
   root: StorageAdapter,
   engine: { stop(): Promise<void> } | undefined,
   k: string | null,
   mode: "lock" | "remove",
+  forget?: () => void,
 ): Promise<void> {
+  await update(root, (s) => ({
+    ...s,
+    active: s.active === k ? null : s.active,
+    locked: k && !s.locked.includes(k) ? [...s.locked, k] : s.locked,
+    pendingLogout: true,
+  }));
+  forget?.();
   await engine?.stop();
-  if (k) await (mode === "lock" ? lockSpace(root, k) : removeSpace(root, k));
-  if (!(await postLogout())) await setPendingLogout(root, true);
+  if (k && mode === "remove") await removeSpace(root, k);
+  if (await postLogout()) await setPendingLogout(root, false);
 }

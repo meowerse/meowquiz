@@ -50,6 +50,8 @@ const env: Env = {
 const app = createApp(() => ({ waitUntil: () => undefined }));
 const log: string[] = [];
 let readOnly = false;
+/** While on, a logout is answered 503 without reaching the app: the request is "lost" (tab closed, server down). */
+let dropLogout = false;
 /** Who the next sign-in at the fake Auth signs in as (`/__e2e/as?sub=`). */
 let nextSub = "alice";
 
@@ -77,6 +79,12 @@ export async function handle(request: Request): Promise<Response | null> {
     if (url.searchParams.get("reset") === "1") log.length = 0;
     return out;
   }
+  if (url.pathname === "/__e2e/drop-logout") {
+    dropLogout = url.searchParams.get("on") === "1";
+    return new Response("ok");
+  }
+  if (dropLogout && url.pathname === "/api/auth/logout")
+    return new Response("{}", { status: 503, headers: { "content-type": "application/json" } });
   if (url.pathname === "/__e2e/readonly") {
     readOnly = url.searchParams.get("on") === "1";
     return new Response("ok");

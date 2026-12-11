@@ -1,7 +1,7 @@
 import { setLanguagePref } from "../../i18n";
 import { errorText } from "./stored";
 import { describe, expect, test } from "bun:test";
-import { ApiError, definitiveRefusal, newCreateAttempt } from "./api";
+import { ApiError, createRoom, definitiveRefusal, newCreateAttempt } from "./api";
 
 describe("create attempt", () => {
   test("a lost answer is retried; only a definitive 4xx spends the attempt", () => {
@@ -12,6 +12,23 @@ describe("create attempt", () => {
       expect(definitiveRefusal(new ApiError(status, "X"))).toBe(true);
     }
     expect(definitiveRefusal(new Error("x"))).toBe(false);
+  });
+
+  test("MEDIA_MISSING is not final and its missing list survives the wire", async () => {
+    expect(definitiveRefusal(new ApiError(409, "MEDIA_MISSING", ["a"]))).toBe(false);
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "MEDIA_MISSING", missing: ["a.webp", 7] }), {
+        status: 409,
+      })) as unknown as typeof fetch;
+    try {
+      const auth = { headers: () => ({}) } as unknown as Parameters<typeof createRoom>[0];
+      const err = await createRoom(auth, {}, ["A"]).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).missing).toEqual(["a.webp"]);
+    } finally {
+      globalThis.fetch = real;
+    }
   });
 
   test("keys and tokens have the contract's shape and never repeat", () => {

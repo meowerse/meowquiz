@@ -28,6 +28,8 @@ export const LIMITS = {
   replayMs: 3_600_000,
   /** Media GETs per room lifetime (DO SQL counter) and per device per minute (DO memory). */
   mediaPerRoom: 5000,
+  /** Owner, operators and co-hosts: their own pool, so an audience cannot drain it. */
+  mediaPerRoomPrivileged: 2000,
   mediaPerDevicePerMin: 120,
 } as const;
 

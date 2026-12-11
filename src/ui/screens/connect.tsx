@@ -3,7 +3,11 @@ import type { Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
 import type { GameSession } from "../../core/session";
 import { t, tn } from "../../i18n";
+import { createHttpApi } from "../../services/library-api";
+import { uploadMissingMedia } from "../../sync/connected/media";
+import { promotionDeps } from "../../sync/connected/promotion-deps";
 import {
+  ApiError,
   createRoom,
   definitiveRefusal,
   newCreateAttempt,
@@ -27,12 +31,7 @@ import {
 import { hostAvailable } from "../../sync/connected/config";
 import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
-import {
-  beginPromotion,
-  closeRoomWithToken,
-  runPromotion,
-  type PromotionDeps,
-} from "../../sync/connected/promotion";
+import { beginPromotion, runPromotion } from "../../sync/connected/promotion";
 import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
 import { useServices } from "../services-context";
 
@@ -77,7 +76,7 @@ export function OnlinePanel({
       : null,
   );
   const [owned, setOwned] = useState<string[]>([]);
-  const stored = readStored();
+  const stored = readStored(undefined, auth?.sub);
 
   // The identity is the BFF cookie session: ask the server who is signed in (once).
   useEffect(() => {
@@ -109,7 +108,7 @@ export function OnlinePanel({
   };
 
   const adopt = (creds: DeviceCreds): void => {
-    writeStored({ ...creds, createdAt: Date.now() });
+    writeStored({ ...creds, createdAt: Date.now(), ...(auth ? { sub: auth.sub } : {}) });
     onOnline();
   };
 
@@ -133,7 +132,9 @@ export function OnlinePanel({
       if (next.after === "recover" && next.roomId) setRecoverRoom(next.roomId);
       return;
     }
-    beginSignIn(next, fresh);
+    void beginSignIn(storage, next, fresh).then(
+      (ok) => !ok && setError(t("library.signOutPending")),
+    );
   };
 
   const promote = (running: GameSession): Promise<void> =>
@@ -142,13 +143,7 @@ export function OnlinePanel({
       await beginPromotion(storage, running);
       onPromotion?.(); // the local game is read-only from here on
       try {
-        const deps: PromotionDeps = {
-          storage,
-          create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
-          saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
-          closeRoom: closeRoomWithToken,
-        };
-        const result = await runPromotion(deps);
+        const result = await runPromotion(promotionDeps(auth, storage));
         if (result.kind === "transferred") onOnline();
         else if (result.kind === "changed") setError(t("promo.changed"));
         else throw result.error;
@@ -197,9 +192,24 @@ export function OnlinePanel({
             guard(async () => {
               const source = game?.quiz ?? quiz;
               if (!source) return;
-              attempt.current ??= newCreateAttempt();
+              const kept = (attempt.current ??= newCreateAttempt());
               try {
-                adopt(await createRoom(auth, serializeQuiz(source), names, seed, attempt.current));
+                const send = (): Promise<DeviceCreds> =>
+                  createRoom(auth, serializeQuiz(source), names, seed, kept);
+                let creds: DeviceCreds;
+                try {
+                  creds = await send();
+                } catch (failure) {
+                  // MEDIA_MISSING: upload from this device, then the SAME key and owner token again.
+                  if (
+                    !(failure instanceof ApiError && failure.code === "MEDIA_MISSING") ||
+                    !(await uploadMissingMedia(createHttpApi(), storage, source, failure.missing))
+                  ) {
+                    throw failure;
+                  }
+                  creds = await send();
+                }
+                adopt(creds);
                 attempt.current = null;
               } catch (failure) {
                 if (definitiveRefusal(failure)) attempt.current = null;
@@ -344,7 +354,6 @@ function GoOnline({
   const source = game?.quiz ?? quiz;
   const wire = useMemo(() => (source ? serializeQuiz(source) : null), [source]);
   if (!source || !wire) return <Notice inline message={t("connect.noQuiz")} />;
-  const hasMedia = JSON.stringify(wire).includes("[[img:");
   const count = source.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
   if (game) {
     // The room keeps team names up to 40 characters; refuse instead of silently cutting them.
@@ -360,14 +369,13 @@ function GoOnline({
           })}
         </p>
         <p className="hint">{t("dev.online.gameHint")}</p>
-        {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
         {longName ? (
           <Notice inline tone="danger" message={t("dev.online.longName", { max: TEAM_NAME_MAX })} />
         ) : null}
         <Button
           variant="primary"
           data-testid="connect-upload"
-          disabled={busy || hasMedia || longName}
+          disabled={busy || longName}
           onClick={() => setConfirm(true)}
         >
           {busy ? t("connect.uploading") : t("dev.online.go")}
@@ -393,7 +401,6 @@ function GoOnline({
       <p data-testid="connect-upload-body">
         {t("connect.uploadBody", { title: source.title, count: tn("plural.questions", count) })}
       </p>
-      {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
       <div className="connect-teams">
         {names.map((name, index) => (
           <Field key={index} label={t("connect.teamLabel", { index: index + 1 })}>
@@ -412,7 +419,7 @@ function GoOnline({
       <Button
         variant="primary"
         data-testid="connect-upload"
-        disabled={busy || hasMedia || names.some((n) => !n.trim())}
+        disabled={busy || names.some((n) => !n.trim())}
         onClick={() => void onCreate(names.map((n) => n.trim()))}
       >
         {busy ? t("connect.uploading") : t("dev.online.goFresh")}

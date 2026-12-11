@@ -76,6 +76,17 @@ export async function openMenu(page: Page): Promise<void> {
   await expect(page.getByTestId("start-game")).toBeEnabled();
 }
 
+export type SettingsTab = "general" | "game" | "look" | "data";
+
+/** Opens Settings (if closed) and shows the given tab; the dialog remembers the last one. */
+export async function openSettings(page: Page, tab: SettingsTab = "general"): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: /^(Settings|Настройки)$/ });
+  if (!(await dialog.isVisible())) {
+    await page.getByRole("button", { name: /^(Settings|Настройки)$/ }).click();
+  }
+  await page.locator(`#settings-tab-${tab}`).click();
+}
+
 export async function startGame(
   page: Page,
   options: { teams?: string[]; tile?: string } = {},

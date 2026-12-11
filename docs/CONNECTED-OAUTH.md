@@ -40,9 +40,10 @@ has no room yet counts). A refused create frees its claim.
 ## Known limits
 
 - Connected mode (host and display) is browser only. The desktop app stays offline-only.
-- Owner decision O3 (PROVISIONAL, needs the owner's confirmation): after an account is erased, an idle room
-  can keep its quiz text for up to 24 h (idle alarm 12 h, hard limit 24 h). An ACTIVE room ends within 60 s.
-  No rooms lifecycle receiver is built.
+- Owner decisions O2/O3 (2026-12-10, binding). O3: account deletion or revocation closes and wipes the
+  account's rooms at once (`rooms/lifecycle*.ts`; see docs/ROOMS-LIFECYCLE.md); the 24 h idle/hard expiry is only
+  the last-resort fallback. O2: a verification outage lets bound devices continue for at most 5 minutes from
+  their last successful check, then commands pause (retryable).
 - Cancelling the display-side confirm step does not remove the device the code created (a viewer device cannot
   revoke itself). It stays unattached and invisible to players; the host can revoke it, and it dies with the room.
 - Team names typed for a room are stored server-side (the quiz content is uploaded on purpose).
@@ -64,7 +65,7 @@ is never rewritten (the room revision still equals the library content hash).
   The Room allows a name only if it occurs in the projection built for that device's role right now: a viewer or
   display gets the open question's text and option images and the answer image only after reveal, never presenter
   notes; an operator, owner or co-host gets every image of the quiz. Every refusal is the same 403. Caps: 5,000
-  reads per room lifetime (DO SQL `media_budget`) and 120 per device per minute (DO memory).
+  audience reads per room lifetime (DO SQL `media_budget`), 2,000 privileged-device reads (`media_budget_priv`, a separate pool) and 120 per device per minute (DO memory).
 - **GC.** The library media GC checks live pins (`until > now`) at mark and at claim, so a pin that races a claim
-  wins; a pin also rescues a `gc_at` row. Purge Phase B must call `LibraryStore.deletePins(sub)` (the lifecycle
-  receiver is not part of this change).
+  wins; a pin also rescues a `gc_at` row. Purge Phase B calls the entry RPC `deletePins(sub)` (`Library.deletePins`); the hourly GC
+  also deletes the pins of any erased subject, so a lost call is repaired.

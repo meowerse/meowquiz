@@ -1,5 +1,6 @@
 import { LIMITS } from "./protocol";
 import { rowsOf, type Sql, type SqlValue } from "./room-core";
+import { LifecycleJobs } from "./lifecycle";
 import { ctEqual, newCode, newToken, sha256Hex } from "./util";
 
 /** Single Registry Durable Object core: code routes, display pairing, rate limits, owner index. */
@@ -40,6 +41,8 @@ export function limitKey(value: string): string {
 
 const OWNER_ROW_TTL_MS = LIMITS.hardMs + 3_600_000;
 const CREATE_TTL_MS = 24 * 3_600_000;
+/** A claim parked on MEDIA_MISSING that nobody continues (upload failed, tab closed) frees its slot this soon. */
+export const MEDIA_WAIT_TTL_MS = 15 * 60_000;
 /** Active rooms per account (owned rooms + claims whose room is not registered yet). */
 export const MAX_ACTIVE_ROOMS = 2;
 
@@ -49,9 +52,12 @@ export type ClaimResult =
 
 export class RegistryCore {
   private readonly env: RegistryEnv;
+  /** Account-removal jobs (O3): own table, own methods (`lifecycle*`). */
+  private readonly jobs: LifecycleJobs;
 
   constructor(env: RegistryEnv) {
     this.env = env;
+    this.jobs = new LifecycleJobs(env);
     // The Registry is a singleton (`idFromName`), so creating its tables on first use is fine.
     for (const ddl of [
       `CREATE TABLE IF NOT EXISTS routes(code TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN('viewer','privileged','display')),
@@ -63,6 +69,11 @@ export class RegistryCore {
         token_hash TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(sub, key))`,
     ]) {
       env.sql.exec(ddl);
+    }
+    try {
+      env.sql.exec("ALTER TABLE creates ADD COLUMN media_wait INTEGER");
+    } catch {
+      // the column already exists
     }
   }
 
@@ -260,8 +271,29 @@ export class RegistryCore {
 
   // ---- owner index -------------------------------------------------------------------------
 
-  addOwner(sub: string, roomId: string): void {
+  /** `true` = this account is being removed: the caller must sweep its rooms again (create race). */
+  addOwner(sub: string, roomId: string): boolean {
     this.env.sql.exec("INSERT OR REPLACE INTO owners VALUES(?,?,?)", sub, roomId, this.env.now());
+    this.env.sql.exec("UPDATE creates SET media_wait=NULL WHERE sub=? AND room_id=?", sub, roomId);
+    return this.jobs.open(sub);
+  }
+
+  // ---- account lifecycle (O3) ----------------------------------------------------------------
+
+  lifecycleEnqueue(sub: string, kind: "erase" | "revoke", revokedBefore: number): void {
+    this.jobs.enqueue(sub, kind, revokedBefore);
+  }
+  lifecycleDenied(sub: string, sessionCreatedAt: number): boolean {
+    return this.jobs.denied(sub, sessionCreatedAt);
+  }
+  lifecycleRooms(sub: string): string[] {
+    return this.jobs.rooms(sub);
+  }
+  lifecycleSettle(sub: string, ok: boolean, swept: string[]): void {
+    this.jobs.settle(sub, ok, swept);
+  }
+  lifecycleDue(limit: number): string[] {
+    return this.jobs.due(limit);
   }
 
   /**
@@ -273,12 +305,19 @@ export class RegistryCore {
   claimCreate(sub: string, key: string, tokenHash: string, roomId: string): ClaimResult {
     const now = this.env.now();
     this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
+    this.expireMediaWaits(now);
     const existing = this.rows<{ room_id: string; token_hash: string }>(
       "SELECT room_id, token_hash FROM creates WHERE sub=? AND key=?",
       sub,
       key,
     )[0];
     if (existing) {
+      this.env.sql.exec(
+        "UPDATE creates SET media_wait=? WHERE sub=? AND key=? AND media_wait IS NOT NULL",
+        now,
+        sub,
+        key,
+      );
       return ctEqual(existing.token_hash, tokenHash)
         ? { ok: true, roomId: existing.room_id }
         : { ok: false, code: "CONFLICT" };
@@ -291,8 +330,37 @@ export class RegistryCore {
         sub,
       )[0]?.n ?? 0;
     if (active >= MAX_ACTIVE_ROOMS) return { ok: false, code: "ROOM_LIMIT" };
-    this.env.sql.exec("INSERT INTO creates VALUES(?,?,?,?,?)", sub, key, roomId, tokenHash, now);
+    this.env.sql.exec(
+      "INSERT INTO creates(sub,key,room_id,token_hash,created_at) VALUES(?,?,?,?,?)",
+      sub,
+      key,
+      roomId,
+      tokenHash,
+      now,
+    );
     return { ok: true, roomId };
+  }
+
+  /**
+   * The create answered MEDIA_MISSING: the claim waits for an upload. Every later `claimCreate` of
+   * the key (the retry) refreshes it; unattended, it expires after `MEDIA_WAIT_TTL_MS`.
+   */
+  markMediaWait(sub: string, key: string): void {
+    this.env.sql.exec(
+      "UPDATE creates SET media_wait=? WHERE sub=? AND key=?",
+      this.env.now(),
+      sub,
+      key,
+    );
+  }
+
+  /** Drops abandoned media-waiting claims (never one whose room is already registered). */
+  private expireMediaWaits(now: number): void {
+    this.env.sql.exec(
+      `DELETE FROM creates WHERE media_wait IS NOT NULL AND media_wait<?
+         AND NOT EXISTS(SELECT 1 FROM owners o WHERE o.sub=creates.sub AND o.room_id=creates.room_id)`,
+      now - MEDIA_WAIT_TTL_MS,
+    );
   }
 
   /** The Room refused the create (definitive error): free the slot for another attempt. */
@@ -316,6 +384,8 @@ export class RegistryCore {
     this.env.sql.exec("DELETE FROM hits WHERE window_start<?", now - 3_600_000);
     this.env.sql.exec("DELETE FROM owners WHERE created_at<?", now - OWNER_ROW_TTL_MS);
     this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
+    this.expireMediaWaits(now);
+    this.jobs.prune();
     return (
       this.rows<{ n: number }>(
         "SELECT (SELECT COUNT(*) FROM routes)+(SELECT COUNT(*) FROM hits)+(SELECT COUNT(*) FROM owners)+(SELECT COUNT(*) FROM creates) AS n",
