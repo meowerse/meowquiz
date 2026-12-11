@@ -76,6 +76,11 @@ export function imageRefs(input: string): string[] {
   return refs;
 }
 
+/**
+ * Every library image a quiz references: text, presenter notes, answer and options. The ONE scan
+ * shared by the library (GC refs, `refsPerQuiz`) and the rooms (pins, `MAX_MEDIA_REFS`), so a
+ * notes-only image is kept alive by GC and counted against the cap on both sides.
+ */
 export function refsFromQuiz(quiz: { themes: { questions: unknown[] }[] }): string[] {
   const seen = new Set<string>();
   const refs: string[] = [];
@@ -89,8 +94,14 @@ export function refsFromQuiz(quiz: { themes: { questions: unknown[] }[] }): stri
   for (const theme of quiz.themes) {
     for (const raw of theme.questions) {
       if (typeof raw !== "object" || raw === null) continue;
-      const question = raw as { text?: unknown; answer?: unknown; options?: unknown };
+      const question = raw as {
+        text?: unknown;
+        notes?: unknown;
+        answer?: unknown;
+        options?: unknown;
+      };
       if (typeof question.text === "string") add(question.text);
+      if (typeof question.notes === "string") add(question.notes);
       if (typeof question.answer === "string") add(question.answer);
       if (Array.isArray(question.options)) {
         for (const option of question.options) if (typeof option === "string") add(option);

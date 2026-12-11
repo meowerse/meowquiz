@@ -21,6 +21,7 @@ const METHODS = new Set([
   "addOwner",
   "claimCreate",
   "releaseCreate",
+  "markMediaWait",
   "owned",
 ]);
 

@@ -42,4 +42,11 @@ describe("rich text", () => {
       }),
     ).toEqual(["a.webp", "b.png", "c.jpg"]);
   });
+
+  test("presenter-notes images count: the library and the rooms share this scan", () => {
+    const refs = refsFromQuiz({
+      themes: [{ questions: [{ type: "text", text: "q", answer: "a", notes: "[[img:n.webp]]" }] }],
+    });
+    expect(refs).toEqual(["n.webp"]);
+  });
 });

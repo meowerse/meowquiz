@@ -1,3 +1,4 @@
+import type { Quiz } from "../../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../../contracts/storage";
 import { serializeQuiz } from "../../core/quiz";
 import { GameSession } from "../../core/session";
@@ -100,7 +101,7 @@ export interface PromotionDeps {
   /** Closes a room with the owner token; false when unreachable. */
   closeRoom(creds: DeviceCreds): Promise<boolean>;
   /** On 409 MEDIA_MISSING: upload the missing names, true to retry with the SAME key. */
-  uploadMissing?(): Promise<boolean>;
+  uploadMissing?(missing: string[], quiz: Quiz): Promise<boolean>;
 }
 
 /**
@@ -183,15 +184,15 @@ async function promote(deps: PromotionDeps): Promise<PromoteResult> {
       });
       return { kind: "transferred", creds };
     } catch (error) {
-      // Follow-up after the room-media PR: pass `uploadMissing`. Until then MEDIA_MISSING and
-      // QUIZ_HAS_MEDIA are definitive refusals (below): the record is cleared, the save stays editable.
+      // MEDIA_MISSING: upload once, retry the SAME key. A failed upload leaves the record `pending`
+      // (same key and token); the server expires an abandoned pending claim after minutes.
       if (
         error instanceof ApiError &&
         error.code === "MEDIA_MISSING" &&
         deps.uploadMissing &&
         !uploaded &&
         (uploaded = true) &&
-        (await deps.uploadMissing().catch(() => false))
+        (await deps.uploadMissing(error.missing, game.quiz).catch(() => false))
       ) {
         continue;
       }
@@ -227,8 +228,12 @@ export async function cancelPromotion(deps: PromotionDeps): Promise<{ orphan: bo
       });
       orphan = !(await deps.closeRoom(creds).catch(() => false));
     } catch (error) {
-      // A definitive refusal means no room was made; anything else may have hidden a created room.
-      orphan = !definitiveRefusal(error);
+      // A definitive refusal (or MEDIA_MISSING, answered before any room exists) made no room;
+      // anything else may have hidden a created room.
+      orphan = !(
+        definitiveRefusal(error) ||
+        (error instanceof ApiError && error.code === "MEDIA_MISSING")
+      );
     }
   }
   await clearPromotion(deps.storage);

@@ -445,10 +445,9 @@ export const en: Record<MsgKey, string> = {
     'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it. Images are not supported in connected mode yet.',
   "connect.teamLabel": "Team {index} name",
   "connect.uploading": "Uploading…",
-  "connect.hasMedia": "This quiz has images, which connected mode does not support yet.",
   "connect.noQuiz": "Pick a quiz in the menu first.",
   "connect.err.media":
-    "This quiz has images, which cannot go online yet. Playing it locally is not affected.",
+    "The quiz images could not be uploaded to your cloud library (a file is missing on this device, a limit was hit, or an error). Try again. Playing locally is not affected.",
   "promo.startBlocked": "A game is moving online. Finish or cancel that first.",
   "promo.newConfirm.title": "Start a new game?",
   "promo.newConfirm.message":

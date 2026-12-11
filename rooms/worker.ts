@@ -264,6 +264,7 @@ app.post("/api/rooms", async (c) => {
       return c.json({ error: "AUTH_UNAVAILABLE" }, 503);
     }
     if (!pinned.ok && pinned.code === "MEDIA_MISSING") {
+      await reg(c.env, "markMediaWait", principal.sub, key.data); // expires fast if never continued
       return c.json({ error: "MEDIA_MISSING", missing: pinned.missing }, 409);
     }
     if (!pinned.ok) return c.json({ error: "FORBIDDEN" }, 403); // the account is gone

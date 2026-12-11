@@ -41,6 +41,11 @@ export default class Library extends WorkerEntrypoint<Env> {
     return buildLibrary(this.env).unpinMedia(roomId);
   }
 
+  /** Purge Phase B (frozen RPC): drops every room pin of an erased account. */
+  deletePins(sub: string): Promise<void> {
+    return buildLibrary(this.env).deletePins(sub);
+  }
+
   readMedia(sub: string, name: string) {
     return readRoomMedia(this.env, sub, name);
   }

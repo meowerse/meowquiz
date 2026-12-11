@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { LIMITS } from "./protocol";
-import { RegistryCore } from "./registry-core";
+import { MEDIA_WAIT_TTL_MS, RegistryCore } from "./registry-core";
 import { bunSql } from "./test-sql";
 
 function registry(): { reg: RegistryCore; clock: { now: number } } {
@@ -160,5 +160,43 @@ describe("same-account operator gate", () => {
     expect(reg.selfOperatorGate("bob").ok).toBe(true);
     clock.now += 3_600_001;
     expect(reg.selfOperatorGate("alice").ok).toBe(true);
+  });
+});
+
+const claim = (reg: RegistryCore, key: string, room: string) =>
+  reg.claimCreate("sub-1", key, HASH, room);
+
+describe("media-waiting create claims", () => {
+  test("an abandoned MEDIA_MISSING claim frees its slot after 15 min, long before the 24 h claim TTL", () => {
+    const { reg, clock } = registry();
+    expect(claim(reg, "k1", "r1").ok).toBe(true);
+    expect(claim(reg, "k2", "r2").ok).toBe(true);
+    expect(claim(reg, "k3", "r3")).toEqual({ ok: false, code: "ROOM_LIMIT" });
+    reg.markMediaWait("sub-1", "k1");
+    clock.now += MEDIA_WAIT_TTL_MS - 1;
+    expect(claim(reg, "k3", "r3")).toEqual({ ok: false, code: "ROOM_LIMIT" });
+    clock.now += 2;
+    expect(claim(reg, "k3", "r3").ok).toBe(true); // k1 expired, the 2-room limit is not wedged
+    expect(claim(reg, "k2", "r2")).toEqual({ ok: true, roomId: "r2" }); // a plain claim keeps the 24 h TTL
+  });
+
+  test("the retry of a waiting key refreshes it and returns the same room (no duplicate)", () => {
+    const { reg, clock } = registry();
+    claim(reg, "k1", "r1");
+    reg.markMediaWait("sub-1", "k1");
+    clock.now += MEDIA_WAIT_TTL_MS - 1000;
+    expect(claim(reg, "k1", "rX")).toEqual({ ok: true, roomId: "r1" });
+    clock.now += MEDIA_WAIT_TTL_MS - 1000; // 30 min since the first claim, 15 min - 1 s since the retry
+    expect(claim(reg, "k1", "rY")).toEqual({ ok: true, roomId: "r1" });
+  });
+
+  test("a claim whose room is already registered is never expired by the media rule", () => {
+    const { reg, clock } = registry();
+    claim(reg, "k1", "r1");
+    reg.markMediaWait("sub-1", "k1");
+    reg.addOwner("sub-1", "r1");
+    clock.now += MEDIA_WAIT_TTL_MS * 4;
+    reg.prune();
+    expect(claim(reg, "k1", "rZ")).toEqual({ ok: true, roomId: "r1" });
   });
 });
