@@ -170,8 +170,8 @@ export function createNavigator(env: HistoryEnv) {
       return started;
     },
     route: (): Route => route,
-    /** False while a history traversal or queued navigation is still settling. */
-    idle: (): boolean => pendingPops === 0 && queue.length === 0,
+    /** False while a traversal is settling or a dialog is open: route-driven state fixes wait. */
+    idle: (): boolean => pendingPops === 0 && queue.length === 0 && stack.length === 0,
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -215,12 +215,14 @@ export function createNavigator(env: HistoryEnv) {
         cur = { idx: cur.idx, layers: cur.layers + 1 };
         env.push(stateOf(cur), env.url());
       }
+      emit();
       return () => {
         const at = stack.indexOf(layer);
         if (at < 0) return; // history already closed it
         stack.splice(at, 1);
         toPop += 1;
         scheduleFlush();
+        emit();
       };
     },
     /** Test hook. */

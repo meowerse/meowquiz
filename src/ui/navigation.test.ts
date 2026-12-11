@@ -151,6 +151,15 @@ describe("navigator", () => {
     expect(nav.idle()).toBe(true);
   });
 
+  test("idle() is false while a dialog is open, so route fixes never close it", async () => {
+    const { nav } = start();
+    const close = nav.openLayer(layer().value);
+    expect(nav.idle()).toBe(false);
+    close();
+    await settle();
+    expect(nav.idle()).toBe(true);
+  });
+
   test("StrictMode: unregister then re-register in one tick keeps one entry", async () => {
     const { history, nav } = start();
     const first = nav.openLayer(layer().value);
