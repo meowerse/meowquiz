@@ -29,12 +29,18 @@ export interface Clock {
   now: number;
 }
 
-export function testEnv(db: Database, clock: Clock, presence = new FakePresence()): RoomEnv {
+export function testEnv(
+  db: Database,
+  clock: Clock,
+  presence = new FakePresence(),
+  newContent = true,
+): RoomEnv {
   return {
     sql: bunSql(db),
     tx: <T>(fn: () => T): T => db.transaction(fn)(),
     now: () => clock.now,
     presence,
+    newContent,
   };
 }
 

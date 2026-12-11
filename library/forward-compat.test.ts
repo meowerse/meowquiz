@@ -92,3 +92,94 @@ describe("downgrade guard", () => {
     expect(b.faults.puts).toBe(puts);
   });
 });
+
+const choice = (n: number): Record<string, unknown> => ({
+  type: "choice",
+  text: "q",
+  options: ["a", "b", "c", "d", "e", "f"].slice(0, n),
+  correct: 0,
+});
+const withQ = (q: Record<string, unknown>, title = "T"): Record<string, unknown> => ({
+  schema: 2,
+  title,
+  version: "1",
+  themes: [{ name: "A", questions: [q] }],
+});
+const lossy = withQ(choice(4), "Lossy"); // what a pre-variable-options client writes back
+
+describe("content-derived capability guard (schema 2 stays schema 2)", () => {
+  for (const [name, head] of [
+    ["6 options", withQ(choice(6))],
+    ["2 options", withQ(choice(2))],
+    ["true/false", withQ({ type: "choice", text: "q", options: ["Да", "Нет"], correct: 1 })],
+  ] as const) {
+    test(`a 4-option rewrite of a schema 2 head with ${name} is capability_downgrade; keeping it is fine`, async () => {
+      const server = makeLibrary();
+      const g = val(
+        await server.lib.changes(SUB, {
+          since: 0,
+          full: false,
+          after: "",
+          gen: "x",
+        }),
+      ).gen;
+      val(await server.lib.put(SUB, uidOf(7), g, await body(head, 0)));
+      const refused = await server.lib.put(SUB, uidOf(7), g, await body(lossy, 1));
+      expect(!refused.ok && refused.code).toBe("QUIZ_INVALID");
+      expect(!refused.ok && refused.detail).toBe("capability_downgrade");
+      expect((await server.store.revisions(SUB, uidOf(7))).length).toBe(1);
+      val(await server.lib.put(SUB, uidOf(7), g, await body({ ...head, title: "edit" }, 1)));
+    });
+  }
+
+  test("4-option and text schema 2 docs are unaffected (byte-identical, writable)", async () => {
+    const server = makeLibrary();
+    const g = val(
+      await server.lib.changes(SUB, {
+        since: 0,
+        full: false,
+        after: "",
+        gen: "x",
+      }),
+    ).gen;
+    val(await server.lib.put(SUB, uidOf(8), g, await body(lossy, 0)));
+    val(await server.lib.put(SUB, uidOf(8), g, await body(doc("plain"), 1)));
+    val(await server.lib.put(SUB, uidOf(8), g, await body(withQ(choice(6)), 2))); // gaining a capability is fine
+  });
+
+  test("a stale baseRev loses the CAS (CONFLICT), the guard cannot be raced past", async () => {
+    const server = makeLibrary();
+    const g = val(
+      await server.lib.changes(SUB, {
+        since: 0,
+        full: false,
+        after: "",
+        gen: "x",
+      }),
+    ).gen;
+    val(await server.lib.put(SUB, uidOf(9), g, await body(lossy, 0)));
+    val(await server.lib.put(SUB, uidOf(9), g, await body(withQ(choice(6), "six"), 1)));
+    // a 4-option writer still on rev 1 (before the 6-option head): not the guard's code, the CAS answers
+    const stale = await server.lib.put(SUB, uidOf(9), g, await body(withQ(choice(4), "x"), 1));
+    expect(stale.ok).toBe(false);
+  });
+
+  test("an old client engine overwriting a 6-option schema 2 head ends not-synced, no retry loop", async () => {
+    const server = makeLibrary();
+    const old = device(server);
+    const g = val(
+      await server.lib.changes(SUB, {
+        since: 0,
+        full: false,
+        after: "",
+        gen: "x",
+      }),
+    ).gen;
+    val(await server.lib.put(SUB, uid(3), g, await body(withQ(choice(6)), 0)));
+    await old.engine.start();
+    await old.storage.writeTextAtomic(`quizzes/${uid(3)}.json`, JSON.stringify(lossy));
+    await old.engine.syncNow();
+    expect(old.events.some((e) => e.kind === "not-synced" && e.code === "QUIZ_INVALID")).toBe(true);
+    expect((await server.store.revisions(SUB, uid(3))).length).toBe(1);
+  });
+});

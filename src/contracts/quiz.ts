@@ -98,6 +98,13 @@ export const MAX_KNOWN_SCHEMA = 3;
 export const NEW_CONTENT_DISTRIBUTION: boolean = false;
 
 /**
+ * Server twin of NEW_CONTENT_DISTRIBUTION, shared by the public library (`PUBLIC_NEW_CONTENT`) and the rooms
+ * Worker (room creation). The Workers are compiled separately from the web build: flip this together with
+ * NEW_CONTENT_DISTRIBUTION, by hand, in the same release.
+ */
+export const SERVER_NEW_CONTENT: boolean = false;
+
+/**
  * Capabilities this client understands. A schema >= 3 document may declare `requires: string[]`;
  * any entry not listed here makes the quiz read-only ("made with a newer version").
  */

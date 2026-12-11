@@ -1,6 +1,6 @@
 import { canonicalQuizText, contentHash } from "../src/core/content-hash";
 import { headerSizeAllowed } from "../src/core/image-size";
-import { parseQuiz } from "../src/core/quiz";
+import { parseQuiz, requiredCapabilities } from "../src/core/quiz";
 import { refsFromQuiz } from "../src/core/rich-text";
 import { mediaKey, type BlobStore } from "./blob";
 import { Commit, LIMITS, MediaName, RestoreBody, type ErrorCode } from "./protocol";
@@ -28,16 +28,6 @@ export type Failure = {
 export type Outcome<T> = { ok: true; value: T } | Failure;
 
 const fail = (code: ErrorCode): Failure => ({ ok: false, code });
-const schemaOf = (doc: unknown): number =>
-  typeof doc === "object" && doc !== null && "schema" in doc && typeof doc.schema === "number"
-    ? doc.schema
-    : 2;
-/** Declared capabilities of a schema >= 3 document (opaque strings; the server never interprets them). */
-const requiresOf = (doc: unknown): string[] => {
-  const declared =
-    typeof doc === "object" && doc !== null && "requires" in doc ? doc.requires : undefined;
-  return Array.isArray(declared) ? declared.map(String) : [];
-};
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
@@ -148,21 +138,22 @@ export class Library {
   }
 
   /**
-   * What a commit would drop from the head: a schema-2 write over schema >= 3, or a write that no
-   * longer declares a capability the head requires. null = nothing is lost.
+   * What a commit would drop from the head: any capability the head's CONTENT requires (variable options, an
+   * unsupported question, schema >= 3, declared `requires`) that the new doc no longer carries. Race-free: a commit
+   * only lands when the head is still `baseRev` (CAS in the store), and this reads that same head. null = nothing lost.
+   * shortcut: a deliberate edit that removes the last non-4-option question is refused too (schema 2 has no writer
+   * declaration); revisit when clients send a capability header.
    */
   private async downgradeOf(sub: string, uid: string, doc: unknown): Promise<string | null> {
     const head = await this.d.store.head(sub, uid);
     if (!head || head.deleted) return null;
     const row = await this.d.store.revisionDoc(sub, uid, head.rev);
     if (!row) return null;
-    const old: unknown = JSON.parse(row.doc);
-    if (schemaOf(old) < 3) return null;
-    if (schemaOf(doc) < 3) return "schema_downgrade";
-    const kept = requiresOf(doc);
-    return requiresOf(old).every((capability) => kept.includes(capability))
-      ? null
-      : "capability_downgrade";
+    const old = requiredCapabilities(JSON.parse(row.doc));
+    if (old.size === 0) return null;
+    const kept = requiredCapabilities(doc);
+    if (old.has("schema-3") && !kept.has("schema-3")) return "schema_downgrade";
+    return [...old].every((c) => kept.has(c)) ? null : "capability_downgrade";
   }
 
   private async commit(

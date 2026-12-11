@@ -348,6 +348,27 @@ export function usesNewContent(quiz: {
   );
 }
 
+/**
+ * Capabilities a document REQUIRES, derived from its CONTENT (not only its declared schema): a writer that
+ * lacks one cannot represent the doc and must not overwrite it. Structural, so the server runs it on a stored
+ * wire doc. Schema >= 3 `requires` entries count as capabilities too (the writer's own declaration).
+ */
+export function requiredCapabilities(doc: unknown): Set<string> {
+  const quiz = parseQuiz(doc, "q");
+  const caps = new Set<string>();
+  if (quiz.schema > 2) {
+    caps.add("schema-3");
+    const declared = quiz.extra?.["requires"];
+    if (Array.isArray(declared)) for (const entry of declared) caps.add(String(entry));
+  }
+  for (const theme of quiz.themes)
+    for (const q of theme.questions) {
+      if (q.type === "unsupported") caps.add("question-unsupported");
+      else if (q.type === "choice" && q.options.length !== 4) caps.add("options-variable");
+    }
+  return caps;
+}
+
 /** True while distribution of new-format content is held (see NEW_CONTENT_DISTRIBUTION). Call before any publish or room creation. */
 export function distributionHeld(
   quiz: Parameters<typeof usesNewContent>[0],
