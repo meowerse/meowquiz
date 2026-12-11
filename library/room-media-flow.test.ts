@@ -66,7 +66,7 @@ async function rig() {
   } as unknown as LibraryEnv;
 
   const db = new Database(":memory:");
-  const registry = new RegistryCore(testEnv(db, { now: h.clock.now }));
+  const registry = new RegistryCore(testEnv(db, h.clock));
   const cores = new Map<string, RoomCore>();
   let next = 0;
   const regNs: Namespace = {
@@ -136,7 +136,7 @@ async function rig() {
     },
   };
 
-  const create = (quiz: unknown) =>
+  const create = (quiz: unknown, key = KEY) =>
     app.request(
       "/api/rooms",
       {
@@ -147,7 +147,7 @@ async function rig() {
           "x-mq-csrf": "1",
           "x-device-token": TOKEN,
         },
-        body: JSON.stringify({ quiz, createKey: KEY }),
+        body: JSON.stringify({ quiz, createKey: key }),
       },
       env,
     );
@@ -157,7 +157,7 @@ async function rig() {
       { headers: { "x-device-token": token } },
       env,
     );
-  return { h, q, a, n, upload, env, create, read, cores, unpinned };
+  return { h, q, a, n, upload, env, create, read, cores, unpinned, registry, libraryEnv };
 }
 
 const quizWith = (q: string, a: string, n: string) => ({
@@ -313,5 +313,119 @@ describe("room media across the real library", () => {
     };
     expect((await r.create(plain)).status).toBe(201);
     expect(r.h.db.query("SELECT COUNT(*) AS n FROM room_pins").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("room media races", () => {
+  test("create room vs delete the source quiz: the pinned media stays until the pin expires", async () => {
+    const r = await rig();
+    await r.upload(r.q, r.a, r.n);
+    const quiz = quizWith(r.q.name, r.a.name, r.n.name);
+    const gen = (
+      (await r.h.lib.changes(SUB, { since: null, full: false, after: "", gen: "" })) as {
+        value: { gen: string };
+      }
+    ).value.gen;
+    const { contentHash } = await import("../src/core/content-hash");
+    const put = await r.h.lib.put(
+      SUB,
+      "q_" + "1".padStart(32, "0"),
+      gen,
+      JSON.stringify({ baseRev: 0, hash: await contentHash(quiz), doc: quiz }),
+    );
+    expect(put.ok).toBe(true);
+    const created = await r.create(quiz);
+    expect(created.status).toBe(201);
+    // the owner deletes the library quiz right after (or while) the room starts
+    expect((await r.h.lib.remove(SUB, "q_" + "1".padStart(32, "0"), 1, gen)).ok).toBe(true);
+    r.h.clock.now += 30 * HOUR;
+    for (let i = 0; i < 3; i += 1) await r.h.lib.gc();
+    expect(r.h.db.query("SELECT COUNT(*) AS n FROM media").get()).toEqual({ n: 3 });
+    // the room itself ends: unpin, and only then does GC collect
+    await r.h.lib.unpinMedia("room-1");
+    r.h.clock.now += 1; // mark
+    await r.h.lib.gc();
+    r.h.clock.now += 25 * HOUR;
+    expect(await r.h.lib.gc()).toBe(3);
+  });
+
+  test("upload vs GC: a re-upload of a gc-marked object revives it and the claim cannot delete it", async () => {
+    const r = await rig();
+    await r.upload(r.q);
+    r.h.clock.now += 30 * HOUR;
+    await r.h.lib.gc();
+    expect(gcAt(r.h, r.q.name)).not.toBeNull();
+    r.h.clock.now += 25 * HOUR; // the claim is due
+    await r.upload(r.q); // the client's retry lands first
+    expect(gcAt(r.h, r.q.name)).toBeNull();
+    expect(await r.h.lib.gc()).toBe(0);
+    expect((await r.h.store.account(SUB))?.media_count).toBe(1);
+  });
+
+  test("close room vs fetch: reads before the close work, after it nothing is served, unpin is idempotent", async () => {
+    const r = await rig();
+    await r.upload(r.q, r.a, r.n);
+    const created = await r.create(quizWith(r.q.name, r.a.name, r.n.name));
+    const { roomId } = (await created.json()) as { roomId: string };
+    expect((await r.read(roomId, TOKEN, r.q.name)).status).toBe(200);
+    r.cores.get(roomId)?.markClosed();
+    const after = await r.read(roomId, TOKEN, r.q.name);
+    expect(after.status).not.toBe(200);
+    expect(new Uint8Array(await after.arrayBuffer()).length).toBeLessThan(PNG.length); // no image bytes
+    await r.h.lib.unpinMedia(roomId);
+    await r.h.lib.unpinMedia(roomId);
+    expect(r.h.db.query("SELECT COUNT(*) AS n FROM room_pins").get()).toEqual({ n: 0 });
+  });
+
+  test("delete account vs read pinned media: reads are denied at once and the pin cleanup completes (RPC or cron)", async () => {
+    const r = await rig();
+    await r.upload(r.q, r.a, r.n);
+    const created = await r.create(quizWith(r.q.name, r.a.name, r.n.name));
+    const { roomId } = (await created.json()) as { roomId: string };
+    expect((await r.read(roomId, TOKEN, r.q.name)).status).toBe(200);
+    r.h.db.exec(`INSERT INTO erased_subjects VALUES ('${SUB}', 1)`);
+    expect(await readRoomMedia(r.libraryEnv, SUB, r.q.name)).toBeNull();
+    expect((await r.read(roomId, TOKEN, r.q.name)).status).toBe(404); // denied, no bytes
+    // Phase B lost: the cron repairs it
+    expect(r.h.db.query("SELECT COUNT(*) AS n FROM room_pins").get()).toEqual({ n: 3 });
+    await r.h.lib.gc();
+    expect(r.h.db.query("SELECT COUNT(*) AS n FROM room_pins").get()).toEqual({ n: 0 });
+    // Phase B delivered: the explicit call deletes too (and only this account's pins)
+    const other = await r.h.lib.pinMedia(SUB, "room-z", [r.q.name], r.h.clock.now + HOUR);
+    expect(other.ok).toBe(false); // erased accounts cannot pin
+    await r.h.lib.deletePins(SUB);
+  });
+
+  test("retry create after a lost response: same room, one Room, pins and owner rows not duplicated", async () => {
+    const r = await rig();
+    await r.upload(r.q, r.a, r.n);
+    const quiz = quizWith(r.q.name, r.a.name, r.n.name);
+    const first = await r.create(quiz);
+    const { roomId } = (await first.json()) as { roomId: string };
+    const before = await r.h.store.account(SUB);
+    const again = await r.create(quiz); // the answer was lost; the client retries the same key
+    expect(again.status).toBe(201);
+    expect(((await again.json()) as { roomId: string }).roomId).toBe(roomId);
+    expect(r.cores.size).toBe(1);
+    expect(r.h.db.query("SELECT COUNT(*) AS n FROM room_pins").get()).toEqual({ n: 3 });
+    expect(r.registry.owned(SUB)).toEqual([roomId]);
+    expect(await r.h.store.account(SUB)).toEqual(before ?? null); // quota counters did not move
+  });
+
+  test("an abandoned MEDIA_MISSING create expires in minutes and never wedges the 2-room limit", async () => {
+    const r = await rig();
+    const quiz = quizWith(r.q.name, r.a.name, r.n.name);
+    expect((await r.create(quiz, "a".repeat(22))).status).toBe(409); // upload never happens
+    const plain = {
+      schema: 2,
+      title: "Plain",
+      version: "1",
+      themes: [{ name: "T", questions: [{ type: "text", text: "q", answer: "a" }] }],
+    };
+    expect((await r.create(plain, "b".repeat(22))).status).toBe(201);
+    expect((await r.create(plain, "c".repeat(22))).status).toBe(409 /* ROOM_LIMIT */);
+    r.h.clock.now += 16 * 60_000;
+    setSystemTime(new Date(r.h.clock.now));
+    expect((await r.create(plain, "c".repeat(22))).status).toBe(201);
   });
 });

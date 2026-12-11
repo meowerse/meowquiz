@@ -1169,7 +1169,7 @@ export class RoomCore {
    * Allows or refuses one image read. Viewers (and displays) get the PUBLIC refs (open question,
    * options, and the answer only after reveal); a privileged device gets every ref of the quiz,
    * presenter notes included. Every refusal is the same `FORBIDDEN` (no oracle on what exists).
-   * Allowed reads spend the room's lifetime budget. Synchronous: no await between read and write.
+   * Allowed reads spend the lifetime budget of the device's class (audience or privileged). Synchronous: no await between read and write.
    */
   mediaAccess(
     deviceId: string,
@@ -1191,14 +1191,20 @@ export class RoomCore {
         ? publicRefs(this.publicView(game, now), game.session.quiz)
         : quizRefs(game.session.quiz);
     if (!refs.includes(name)) return { ok: false, code: "FORBIDDEN" };
-    // The counter row is created by the first read (a missing row is 0); no DDL change for old rooms.
+    // Two lifetime budgets: viewers/displays (the audience, can be many) and privileged devices
+    // (few, trusted) never drain each other, so a busy audience cannot blind the operator.
+    // The counter rows are created by the first read (a missing row is 0); no DDL change for old rooms.
+    const privileged = dev.role !== "viewer";
+    const [table, cap] = privileged
+      ? (["media_budget_priv", LIMITS.mediaPerRoomPrivileged] as const)
+      : (["media_budget", LIMITS.mediaPerRoom] as const);
     this.sql.exec(
-      "CREATE TABLE IF NOT EXISTS media_budget(id INTEGER PRIMARY KEY CHECK(id=1), gets INTEGER NOT NULL)",
+      `CREATE TABLE IF NOT EXISTS ${table}(id INTEGER PRIMARY KEY CHECK(id=1), gets INTEGER NOT NULL)`,
     );
-    const gets = this.one<{ gets: number }>("SELECT gets FROM media_budget WHERE id=1")?.gets ?? 0;
-    if (gets >= LIMITS.mediaPerRoom) return { ok: false, code: "RATE_LIMITED" };
+    const gets = this.one<{ gets: number }>(`SELECT gets FROM ${table} WHERE id=1`)?.gets ?? 0;
+    if (gets >= cap) return { ok: false, code: "RATE_LIMITED" };
     this.sql.exec(
-      "INSERT INTO media_budget(id,gets) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET gets=gets+1",
+      `INSERT INTO ${table}(id,gets) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET gets=gets+1`,
     );
     return { ok: true, ownerSub: room.owner_sub };
   }

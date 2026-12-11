@@ -149,7 +149,8 @@ function assertMedia(
   access: Access,
   label: string,
 ): void {
-  h.db.exec("DROP TABLE IF EXISTS media_budget"); // the lifetime cap is tested elsewhere
+  h.db.exec("DROP TABLE IF EXISTS media_budget"); // the lifetime caps are tested elsewhere
+  h.db.exec("DROP TABLE IF EXISTS media_budget_priv");
   const allowed = expectedPublic(model);
   for (const name of MEDIA_NAMES) {
     const got = access(h, viewerId, name, model);

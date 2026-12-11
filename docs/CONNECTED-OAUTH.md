@@ -64,7 +64,7 @@ is never rewritten (the room revision still equals the library content hash).
   The Room allows a name only if it occurs in the projection built for that device's role right now: a viewer or
   display gets the open question's text and option images and the answer image only after reveal, never presenter
   notes; an operator, owner or co-host gets every image of the quiz. Every refusal is the same 403. Caps: 5,000
-  reads per room lifetime (DO SQL `media_budget`) and 120 per device per minute (DO memory).
+  audience reads per room lifetime (DO SQL `media_budget`), 2,000 privileged-device reads (`media_budget_priv`, a separate pool) and 120 per device per minute (DO memory).
 - **GC.** The library media GC checks live pins (`until > now`) at mark and at claim, so a pin that races a claim
-  wins; a pin also rescues a `gc_at` row. Purge Phase B must call `LibraryStore.deletePins(sub)` (the lifecycle
-  receiver is not part of this change).
+  wins; a pin also rescues a `gc_at` row. Purge Phase B calls the entry RPC `deletePins(sub)` (`Library.deletePins`); the hourly GC
+  also deletes the pins of any erased subject, so a lost call is repaired.

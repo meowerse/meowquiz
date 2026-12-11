@@ -205,16 +205,65 @@ describe("promotion (design 5.2)", () => {
     expect((await readPromotion(s))?.state).toBe("pending");
   });
 
-  test("media quizzes are a definitive refusal that clears the record (I2)", async () => {
-    for (const code of ["MEDIA_MISSING", "QUIZ_HAS_MEDIA"]) {
-      const s = new MemoryStorage();
-      await beginPromotion(s, game());
-      const f = fake(s);
-      f.script.push(new ApiError(409, code));
-      expect((await runPromotion(f.deps)).kind).toBe("refused");
-      expect(await readPromotion(s)).toBeNull();
-      expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
-    }
+  test("QUIZ_HAS_MEDIA is still a definitive refusal that clears the record", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "QUIZ_HAS_MEDIA"));
+    expect((await runPromotion(f.deps)).kind).toBe("refused");
+    expect(await readPromotion(s)).toBeNull();
+    expect(await s.readText(DATA_LAYOUT.session)).not.toBeNull();
+  });
+
+  test("MEDIA_MISSING: upload the missing names, retry the SAME key and token, one room", async () => {
+    const s = new MemoryStorage();
+    const rec = await beginPromotion(s, game());
+    const f = fake(s);
+    const uploads: string[][] = [];
+    f.script.push(new ApiError(409, "MEDIA_MISSING", ["a".repeat(24) + ".webp"]));
+    f.deps.uploadMissing = async (missing) => {
+      uploads.push(missing);
+      return true;
+    };
+    const r = await runPromotion(f.deps);
+    expect(r.kind).toBe("transferred");
+    expect(uploads).toEqual([["a".repeat(24) + ".webp"]]);
+    expect([...f.rooms.keys()]).toEqual([rec.key]);
+    expect(f.rooms.get(rec.key)).toBe(rec.ownerToken);
+  });
+
+  test("MEDIA_MISSING with a failed upload stays pending with the same key (never refused)", async () => {
+    const s = new MemoryStorage();
+    const rec = await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "MEDIA_MISSING", ["x.webp"]));
+    f.deps.uploadMissing = async () => false;
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect((await readPromotion(s))?.key).toBe(rec.key);
+    expect(f.rooms.size).toBe(0);
+  });
+
+  test("MEDIA_MISSING is uploaded once per run: a second miss is pending, not a loop", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(
+      new ApiError(409, "MEDIA_MISSING", ["x.webp"]),
+      new ApiError(409, "MEDIA_MISSING", ["x.webp"]),
+    );
+    let calls = 0;
+    f.deps.uploadMissing = async () => ++calls > 0;
+    expect((await runPromotion(f.deps)).kind).toBe("pending");
+    expect(calls).toBe(1);
+  });
+
+  test("cancel after MEDIA_MISSING reports no orphan (no room was made)", async () => {
+    const s = new MemoryStorage();
+    await beginPromotion(s, game());
+    const f = fake(s);
+    f.script.push(new ApiError(409, "MEDIA_MISSING", ["x.webp"]));
+    expect(await cancelPromotion(f.deps)).toEqual({ orphan: false });
+    expect(await readPromotion(s)).toBeNull();
   });
 
   test("cancel waits for an in-flight run and leaves no orphan note after a definitive refusal", async () => {

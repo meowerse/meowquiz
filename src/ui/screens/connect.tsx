@@ -3,7 +3,10 @@ import type { Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
 import type { GameSession } from "../../core/session";
 import { t, tn } from "../../i18n";
+import { createHttpApi } from "../../services/library-api";
+import { uploadMissingMedia } from "../../sync/connected/media";
 import {
+  ApiError,
   createRoom,
   definitiveRefusal,
   newCreateAttempt,
@@ -147,6 +150,8 @@ export function OnlinePanel({
           create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
           saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
           closeRoom: closeRoomWithToken,
+          uploadMissing: (missing, source) =>
+            uploadMissingMedia(createHttpApi(), storage, source, missing),
         };
         const result = await runPromotion(deps);
         if (result.kind === "transferred") onOnline();
@@ -197,9 +202,24 @@ export function OnlinePanel({
             guard(async () => {
               const source = game?.quiz ?? quiz;
               if (!source) return;
-              attempt.current ??= newCreateAttempt();
+              const kept = (attempt.current ??= newCreateAttempt());
               try {
-                adopt(await createRoom(auth, serializeQuiz(source), names, seed, attempt.current));
+                const send = (): Promise<DeviceCreds> =>
+                  createRoom(auth, serializeQuiz(source), names, seed, kept);
+                let creds: DeviceCreds;
+                try {
+                  creds = await send();
+                } catch (failure) {
+                  // MEDIA_MISSING: upload from this device, then the SAME key and owner token again.
+                  if (
+                    !(failure instanceof ApiError && failure.code === "MEDIA_MISSING") ||
+                    !(await uploadMissingMedia(createHttpApi(), storage, source, failure.missing))
+                  ) {
+                    throw failure;
+                  }
+                  creds = await send();
+                }
+                adopt(creds);
                 attempt.current = null;
               } catch (failure) {
                 if (definitiveRefusal(failure)) attempt.current = null;
@@ -344,7 +364,6 @@ function GoOnline({
   const source = game?.quiz ?? quiz;
   const wire = useMemo(() => (source ? serializeQuiz(source) : null), [source]);
   if (!source || !wire) return <Notice inline message={t("connect.noQuiz")} />;
-  const hasMedia = JSON.stringify(wire).includes("[[img:");
   const count = source.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
   if (game) {
     // The room keeps team names up to 40 characters; refuse instead of silently cutting them.
@@ -360,14 +379,13 @@ function GoOnline({
           })}
         </p>
         <p className="hint">{t("dev.online.gameHint")}</p>
-        {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
         {longName ? (
           <Notice inline tone="danger" message={t("dev.online.longName", { max: TEAM_NAME_MAX })} />
         ) : null}
         <Button
           variant="primary"
           data-testid="connect-upload"
-          disabled={busy || hasMedia || longName}
+          disabled={busy || longName}
           onClick={() => setConfirm(true)}
         >
           {busy ? t("connect.uploading") : t("dev.online.go")}
@@ -393,7 +411,6 @@ function GoOnline({
       <p data-testid="connect-upload-body">
         {t("connect.uploadBody", { title: source.title, count: tn("plural.questions", count) })}
       </p>
-      {hasMedia ? <Notice inline tone="danger" message={t("connect.hasMedia")} /> : null}
       <div className="connect-teams">
         {names.map((name, index) => (
           <Field key={index} label={t("connect.teamLabel", { index: index + 1 })}>
@@ -412,7 +429,7 @@ function GoOnline({
       <Button
         variant="primary"
         data-testid="connect-upload"
-        disabled={busy || hasMedia || names.some((n) => !n.trim())}
+        disabled={busy || names.some((n) => !n.trim())}
         onClick={() => void onCreate(names.map((n) => n.trim()))}
       >
         {busy ? t("connect.uploading") : t("dev.online.goFresh")}

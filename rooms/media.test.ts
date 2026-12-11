@@ -174,18 +174,25 @@ describe("mediaAccess: devices, reveal, revoke, budget", () => {
     expect(h.core.mediaAccess(h.owner.deviceId, Q)).toEqual({ ok: false, code: "ROOM_CLOSED" });
   });
 
-  test("the room's lifetime media budget: counted per allowed read, refused at the cap, no DDL for the counter", () => {
+  test("lifetime media budgets are per class: the audience cannot drain the operator, and vice versa", () => {
     const h = createHarness(mediaQuiz());
-    expect(h.db.query("SELECT name FROM sqlite_master WHERE name='media_budget'").all()).toEqual(
-      [],
-    ); // created by the first GET
+    drive(h, { type: "select_question", theme: 0, question: 0 });
+    const v = viewer(h);
+    expect(
+      h.db.query("SELECT name FROM sqlite_master WHERE name LIKE 'media_budget%'").all(),
+    ).toEqual([]); // created by the first GET
     for (let i = 0; i < LIMITS.mediaPerRoom; i += 1) {
-      expect(h.core.mediaAccess(h.owner.deviceId, Q).ok).toBe(true);
+      expect(h.core.mediaAccess(v.deviceId, Q).ok).toBe(true);
     }
-    expect(h.core.mediaAccess(h.owner.deviceId, Q)).toEqual({ ok: false, code: "RATE_LIMITED" });
+    expect(h.core.mediaAccess(v.deviceId, Q)).toEqual({ ok: false, code: "RATE_LIMITED" });
+    // the exhausted audience pool leaves the privileged pool untouched
+    expect(h.core.mediaAccess(h.owner.deviceId, Q).ok).toBe(true);
     // a refused (not allowed) read never spends the budget
     expect(h.db.query("SELECT gets FROM media_budget").get()).toEqual({
       gets: LIMITS.mediaPerRoom,
     });
+    expect(h.db.query("SELECT gets FROM media_budget_priv").get()).toEqual({ gets: 1 });
+    h.db.exec(`UPDATE media_budget_priv SET gets = ${LIMITS.mediaPerRoomPrivileged}`);
+    expect(h.core.mediaAccess(h.owner.deviceId, Q)).toEqual({ ok: false, code: "RATE_LIMITED" });
   });
 });

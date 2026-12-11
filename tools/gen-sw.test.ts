@@ -211,3 +211,30 @@ test("the service worker never answers /api/** (C15): only precached paths are i
   expect(js).not.toContain("/api/");
   expect(js).toContain('if (request.method !== "GET") return;');
 });
+
+test("private room images never enter the shared worker cache: the fetch handler ignores /api/*", () => {
+  // Run the generated worker's own fetch handler against a room media request and a precached file.
+  const source = renderWorker({ "/index.html": "h" }, "v");
+  const handlers: Record<string, (event: unknown) => void> = {};
+  const puts: string[] = [];
+  const self = {
+    location: { origin: "https://quiz.test" },
+    addEventListener: (type: string, fn: (event: unknown) => void) => (handlers[type] = fn),
+  };
+  const caches = {
+    open: async () => ({ put: (k: string) => puts.push(k), match: async () => undefined }),
+  };
+  new Function("self", "caches", source)(self, caches);
+  const ask = (path: string): boolean => {
+    let handled = false;
+    handlers["fetch"]?.({
+      request: { method: "GET", url: `https://quiz.test${path}`, mode: "no-cors" },
+      respondWith: () => (handled = true),
+    });
+    return handled;
+  };
+  const name = `${"a".repeat(24)}.webp`;
+  expect(ask(`/api/rooms/r1/media/${name}`)).toBe(false); // stays an ordinary network request
+  expect(ask("/index.html")).toBe(true); // control: the worker does serve precached files
+  expect(puts).toEqual([]); // and never writes a runtime entry
+});
