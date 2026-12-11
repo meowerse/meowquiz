@@ -183,7 +183,7 @@ export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
     db: env.DB,
     blob: r2Blob(env.BLOB),
     ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
-    ...(publicErase ? { publicErase } : {}),
+    publicErase,
     // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
     deletePins: async (sub) => {
       await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
@@ -576,9 +576,14 @@ export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   if (deps && budget.take()) await deps.store.deleteExpired(Date.now());
   const rows = Math.min(GC_MAX, budget.remaining() - GC_FIXED);
   if (rows >= 1 && budget.take(GC_FIXED + rows)) await lib.gc(rows);
-  // shortcut: the public cron is not under CRON_BUDGET (its own D1 calls); it runs last so a subrequest
-  // overrun can only cut it short, never lifecycle work. Move it under `budget` when it grows.
-  await runPublicCron(env, erasure);
+  // Last and on what is left of the shared budget (it charges its worst case per step and stops when out).
+  // Its own try: a public failure never blocks anything, and nothing runs after it.
+  try {
+    await runPublicCron(env, erasure, (n) => budget.take(n));
+  } catch {
+    // oxlint-disable-next-line no-console -- visible in logs; class only
+    console.error("public_cron_failed");
+  }
 }
 
 export const app = createApp((c) => c.executionCtx);

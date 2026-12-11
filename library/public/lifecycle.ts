@@ -6,14 +6,15 @@ import { PUB_LIMITS as L } from "./protocol";
 /**
  * Phase A statement builders for the account lifecycle (design section 7). Pure builders: the receiver
  * appends `eraseStatements` to its Phase A batch and the purge job (`sweepD1`) repeats them, both with the
- * RAW sub. `erased_subjects` holds only `v1:HMAC(sub)`, so the cron CANNOT enumerate erased accounts any
- * more; the durable, resumable record of an erasure is the purge job. `reconcilePublic` below only walks
- * open wipe jobs.
+ * RAW sub. `erased_subjects` holds only `v1:HMAC(sub)`, so the cron CANNOT enumerate erased accounts from it;
+ * the raw sub survives only in `lifecycle_jobs` (a purge job row, kept 30 d after it is done), and
+ * `reconcilePublic` walks those rows to re-apply the cascade (self-healing for a skipped or failed cascade).
  */
 export function eraseStatements(
   d1: D1Like,
   sub: string,
-  kh: string,
+  /** kh of `sub`; `null` = no `PUB_KEY_SECRET`: only the sub-keyed statements (the cron adds the kh-keyed ones later). */
+  kh: string | null,
   now: number,
   /** kh of `sub:<sub>`: usage rows keyed by sub in allowlist mode (M4). */
   subKh = kh,
@@ -40,6 +41,14 @@ export function eraseStatements(
     ),
     s("DELETE FROM pub_publishers WHERE sub = ?", sub),
     s("DELETE FROM pub_roles WHERE sub = ?", sub),
+    ...(kh === null || subKh === null ? [] : khStatements(d1, kh, subKh)),
+  ];
+}
+
+/** The pseudonymous (kh-keyed) part of the erase cascade. */
+function khStatements(d1: D1Like, kh: string, subKh: string): D1Stmt[] {
+  const s = (sql: string, ...v: unknown[]) => stmt(d1, sql, ...v);
+  return [
     // Reporter: decrement first, then delete (never re-label: pr_one would collide).
     s(
       `UPDATE pub_listings SET
@@ -104,26 +113,71 @@ export async function ledgerWipe(lib: PublicLibrary, sub: string, now: number): 
     );
 }
 
+/** Purge jobs re-applied per run (one batch each). */
+const PURGE_REAPPLY = 5;
+
 /**
- * Cron reconcile (idempotent): open WIPE jobs only (they carry the raw sub). Erasures are applied by the
- * receiver's Phase A and the purge job, which also keep the raw sub; a restore that resurrects a listing is
- * covered by the reopened purge job (LIVE_PUBLIC hides listings of any account with a purge job).
+ * Cron reconcile (idempotent), under the shared cron budget (`take`). Walks purge jobs (open AND done, whatever
+ * the job row still holds: the 30 d raw-sub record) forward by a watermark on `(updated_at, sub)` and re-applies
+ * `eraseStatements`, so an erasure whose cascade was skipped (public library not configured at that time),
+ * failed, or predates this code is healed from the job row. A job that is updated again later is simply
+ * re-applied (idempotent). Then open WIPE jobs, which carry the raw sub too.
+ *
+ * LIMITS: it cannot see an erasure whose job row was already pruned (done and older than 30 d), and a database
+ * restore is NOT healed by this walk unless the restore also brought the job rows back; see
+ * docs/LIBRARY-DEPLOY.md (restore) and docs/PUBLIC-LIBRARY.md.
  *
  * GAP (P3 requirement): open WIPE jobs are only reconciled here, once an hour. The receiver's wipe
  * job must call `wipeStatements` (and `ledgerWipe` first) in its own Phase A batch.
  */
-export async function reconcilePublic(lib: PublicLibrary, budget = 20): Promise<void> {
+export async function reconcilePublic(
+  lib: PublicLibrary,
+  budget = 20,
+  take: (n: number) => boolean = () => true,
+): Promise<void> {
   const { d1, now } = lib.d;
   const t = now();
+  if (!take(2)) return;
+  const mark =
+    (await stmt(d1, "SELECT v FROM state WHERE k = 'pub_purge_mark'").first<{ v: string }>())?.v ??
+    "0:";
+  const at = Number(mark.split(":")[0]);
+  const after = mark.slice(mark.indexOf(":") + 1);
+  const jobs = (
+    await stmt(
+      d1,
+      `SELECT sub, updated_at FROM lifecycle_jobs WHERE kind = 'purge' AND sub <> ''
+         AND (updated_at > ? OR (updated_at = ? AND sub > ?)) ORDER BY updated_at, sub LIMIT ?`,
+      at,
+      at,
+      after,
+      Math.min(budget, PURGE_REAPPLY),
+    ).all<{ sub: string; updated_at: number }>()
+  ).results;
+  let last: { sub: string; updated_at: number } | undefined;
+  for (const j of jobs) {
+    if (!take(1)) break;
+    await d1.batch(
+      eraseStatements(d1, j.sub, await lib.d.khOf(j.sub), t, await lib.d.khOf(`sub:${j.sub}`)),
+    );
+    last = j;
+  }
+  if (last && take(1))
+    await stmt(
+      d1,
+      "INSERT OR REPLACE INTO state (k, v) VALUES ('pub_purge_mark', ?)",
+      `${last.updated_at}:${last.sub}`,
+    ).run();
+  if (!take(1)) return;
   const wipes = (
     await stmt(
       d1,
       "SELECT DISTINCT sub FROM lifecycle_jobs WHERE kind = 'wipe' AND phase <> 'done' LIMIT ?",
-      budget,
+      Math.min(budget, PURGE_REAPPLY),
     ).all<{ sub: string }>()
   ).results.map((r) => r.sub);
   for (const sub of wipes) {
-    if (!sub) continue;
+    if (!sub || !take(3)) continue;
     await ledgerWipe(lib, sub, t);
     await d1.batch(wipeStatements(d1, sub, t));
   }

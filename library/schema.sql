@@ -147,3 +147,4 @@ CREATE TABLE IF NOT EXISTS pub_mod_log (
   actor_kh TEXT NOT NULL, at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS pml_pid ON pub_mod_log (pid);
+CREATE INDEX IF NOT EXISTS pml_actor ON pub_mod_log (actor_kh);

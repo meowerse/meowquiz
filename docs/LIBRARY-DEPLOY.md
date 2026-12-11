@@ -155,10 +155,25 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
   the lifecycle receiver cannot read the HMAC erasure rows (`v1:<hex>`): rolled back past it, an erased account answers
   401 instead of 410 and the recreate/restore guards are OPEN. Roll back past it only with `PREVIEW_MODE=closed` (section 5)
   and re-deploy forward before reopening.
+- WARNING (public library, migration 0004): apply 0004 BEFORE deploying code that has the public erase cascade: Phase A
+  and the purge job run `DELETE`/`UPDATE` on `pub_*` tables, so on a database without 0004 the receiver batch fails
+  (Auth's outbox retries; nothing is lost, but erasure waits). Rolled back to code WITHOUT the cascade, purges that
+  arrive are applied without it: the publisher's listings stay live (the old code compares raw subs against the keyed
+  record). After rolling forward, the hourly cron walks the purge job rows (kept 30 d after done, watermark
+  `state.pub_purge_mark`) and re-applies the cascade, so a purge that arrived while rolled back is healed, but ONLY
+  within that 30 d, and listings stay public until the first cron after the roll-forward. Keep `PUBLIC_LIBRARY=0`
+  for the whole rolled-back period.
 - D1 restore (Time Travel): first set `LIBRARY_READONLY=1`; restore; then run
   `UPDATE accounts SET gen = lower(hex(randomblob(16)));` (R6; gen is a random string: forces every client to re-scan, nothing replays stale cursors);
   set `BFF_FORCE_REFRESH_BEFORE=<now ms>` so sessions re-check Auth (erasures may have happened);
-  clear `LIBRARY_READONLY`. F2 re-applies the erased-subject list from Auth after restore.
+  clear `LIBRARY_READONLY`. Also set `PUBLIC_LIBRARY=0` for the restore and lift it only after the steps below
+  (see docs/PUBLIC-LIBRARY.md, Restore). `erased_subjects` holds keyed ids and cannot be turned back into subs, so
+  the erasures since the restore point must be re-delivered by Auth (its purge SET outbox, each reopens that
+  account's purge job and re-runs the public cascade with the raw sub). UNVERIFIED: whether Auth can re-mint those
+  SETs: `library/lifecycle/token.ts` rejects a token whose `exp` is past (plus skew) and one with a lifetime over the
+  maximum, so a stored old SET is refused and Auth must issue fresh ones. Until that is confirmed, treat every
+  account erased after the restore point as NOT erased in the public library (a listing of it is public again, its
+  job row and keyed record were rolled back with everything else) and keep `PUBLIC_LIBRARY=0`.
 
 ## 5. Rollback (does not depend on `wrangler rollback` reverting routes)
 

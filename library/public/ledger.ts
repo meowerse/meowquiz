@@ -45,10 +45,14 @@ export async function readLedger(
   blob: BlobStore,
   nowMs: number,
   hours = 2,
+  /** Cron budget: charged 1 per list and per get; `false` stops reading (the rest is read next run). */
+  take: (n: number) => boolean = () => true,
 ): Promise<LedgerEntry[]> {
   const out: LedgerEntry[] = [];
   for (let i = 0; i < hours; i++) {
+    if (!take(1)) break;
     for (const key of await blob.list(ledgerPrefix(nowMs - i * 3_600_000), 1000)) {
+      if (!take(1)) break;
       const bytes = await blob.get(key);
       if (!bytes) continue;
       try {

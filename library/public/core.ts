@@ -123,8 +123,10 @@ const cutWord = (s: string, max: number): string => {
 /**
  * Visible on Discover and in search. `erased_subjects` is keyed (HMAC), so a row-wise join on the raw
  * `publisher_sub` is impossible: the receiver's Phase A batch un-serves the listings atomically with the
- * erasure record (eraseStatements), and a purge job (which keeps the RAW sub) hides any listing that is
- * still tied to the account, e.g. one a database restore brought back before the replayed purge runs.
+ * erasure record (eraseStatements), and a purge job row (it keeps the RAW sub for 30 d after it is done)
+ * hides any listing still tied to the account. That covers a listing that reappears while the job row
+ * exists; a database rollback that removes the job row too is NOT covered until Auth's replayed purge
+ * arrives (docs/LIBRARY-DEPLOY.md, restore).
  */
 const LIVE_PUBLIC = `l.state = 'live' AND l.visibility = 'public'
   AND NOT EXISTS (SELECT 1 FROM lifecycle_jobs pj WHERE pj.sub = l.publisher_sub AND pj.kind = 'purge')`;

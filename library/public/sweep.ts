@@ -21,11 +21,18 @@ const MEDIA_SUB = (where: string): string =>
  * never an unreferenced object). Counters subtract the bytes of the rows still present, in the
  * same batch that deletes them, so a replay subtracts 0 (also when the publisher row is gone).
  */
-export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<number> {
+export async function publicSweep(
+  lib: PublicLibrary,
+  budget = 20,
+  /** Cron subrequest budget (D1 call, R2 call = 1 each); `false` stops, the rest is due again next run. */
+  take: (n: number) => boolean = () => true,
+): Promise<number> {
   const { d1, blob, now } = lib.d;
   const t = now();
   let done = 0;
   const s = (sql: string, ...v: unknown[]) => stmt(d1, sql, ...v);
+  // 2 updates + the due select, then the retired/failed select below.
+  if (!take(3)) return 0;
 
   // Abandoned media copies (flag-off in v1, cheap to keep): copying > 24 h is failed, then swept below.
   await s(
@@ -51,6 +58,8 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
     ).all<{ pid: string; state: string; has_media: number }>()
   ).results;
   for (const { pid, state, has_media } of due) {
+    // worst case per row: media list + media delete + one batch (a gone row is one delete)
+    if (!take(state === "gone" ? 1 : has_media === 1 ? 3 : 1)) return done;
     if (state === "gone") {
       await s("DELETE FROM pub_listings WHERE pid = ? AND state = 'gone'", pid).run();
       done++;
@@ -105,6 +114,7 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
   }
 
   // Retired (version swap) and failed versions of listings that stay.
+  if (!take(1)) return done;
   const old = (
     await s(
       `SELECT v.pid, v.ver, COALESCE(l.has_media, 0) AS has_media FROM pub_versions v
@@ -113,6 +123,7 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
     ).all<{ pid: string; ver: number; has_media: number }>()
   ).results;
   for (const { pid, ver, has_media } of old) {
+    if (!take(has_media === 1 ? 3 : 1)) return done;
     if (has_media === 1) await deleteKeys(blob, await blob.list(`pub/${pid}/${ver}/`, 1000));
     await d1.batch([
       s(DOC_SUB("pid = ? AND ver = ?"), pid, ver),
@@ -136,19 +147,43 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
   return done;
 }
 
-/** Hourly cron entry: replay the ledger of this and the previous hour, sweep, prune old ledger hours and usage rows. */
-export async function publicCron(lib: PublicLibrary): Promise<void> {
+/** Most ledger entries and review moves one run touches (the rest is picked up next hour). */
+const REPLAY_ENTRIES = 5;
+const REVIEW_MOVES = 5;
+
+/**
+ * Hourly cron entry under the Worker's shared subrequest budget (`take(n)` = spend n calls, `false` = out).
+ * Order is the priority: content sweep (privacy, erasure) first, then the bounded ledger replay (only a restore
+ * aid, and the next hour replays the same window again), then the weight check, then housekeeping. Every step
+ * charges its worst case before it runs, so the run can never overspend; whatever did not fit resumes next hour.
+ */
+export async function publicCron(
+  lib: PublicLibrary,
+  take: (n: number) => boolean = () => true,
+  rows = 20,
+): Promise<void> {
   const t = lib.d.now();
-  for (const e of await readLedger(lib.d.blob, t, 2)) await lib.applyLedger(e);
+  await publicSweep(lib, rows, take);
+  let n = 0;
+  for (const e of await readLedger(lib.d.blob, t, 2, take)) {
+    // ban update (1) + per pid: read + transition (read, batch) = 3, plus one spare
+    if (++n > REPLAY_ENTRIES || !take(1 + 4 * e.pids.length)) break;
+    await lib.applyLedger(e);
+  }
   // M3: any live row at/over the report weight goes to review (a failed ledger put never skips it).
-  const heavy = await stmt(
-    lib.d.d1,
-    "SELECT pid FROM pub_listings WHERE state = 'live' AND report_weight >= ? LIMIT 20",
-    L.reviewWeight,
-  ).all<{ pid: string }>();
-  for (const { pid } of heavy.results) await lib.moveToReview(pid, "cron");
-  await publicSweep(lib, 20);
+  if (take(1)) {
+    const heavy = await stmt(
+      lib.d.d1,
+      "SELECT pid FROM pub_listings WHERE state = 'live' AND report_weight >= ? LIMIT ?",
+      L.reviewWeight,
+      REVIEW_MOVES,
+    ).all<{ pid: string }>();
+    // read + ledger put + batch, doubled when the ledger put fails and the move is retried without it
+    for (const { pid } of heavy.results) if (take(5)) await lib.moveToReview(pid, "cron");
+  }
+  if (!take(2)) return;
   await pruneLedger(lib.d.blob, t);
+  if (!take(4)) return;
   await stmt(lib.d.d1, "DELETE FROM pub_usage WHERE day < ?", dayOf(t) - 1).run();
   await stmt(
     lib.d.d1,

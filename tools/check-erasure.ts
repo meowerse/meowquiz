@@ -3,17 +3,55 @@ import { join } from "node:path";
 
 // `erased_subjects.sub` holds `v1:HMAC(sub)`, never a raw sub (library/erasure.ts). Every check must bind
 // `erasure.lookup(sub)` to `json_each(?)`; a raw comparison silently never matches and fails OPEN.
-const ROOT = join(process.cwd(), "library");
-const BAD: [RegExp, string][] = [
-  [
-    /FROM\s+erased_subjects(\s+\w+)?\s+WHERE\s+(\w+\.)?sub\s*=/i,
-    "raw comparison against erased_subjects.sub",
-  ],
-  [
-    /SELECT\s+(\w+\.)?sub\b[^;`"]*FROM\s+erased_subjects/i,
-    "lists erased_subjects.sub (keyed ids are not subs)",
-  ],
-];
+
+/** Not an alias: the keyword that follows the table name. */
+const KEYWORD =
+  /^(WHERE|ON|JOIN|INNER|LEFT|RIGHT|CROSS|SET|VALUES|USING|GROUP|ORDER|LIMIT|AND|OR)$/i;
+const CMP = String.raw`\s*(?:=|==|<>|!=|<|>|\bLIKE\b|\bIS\b)`;
+
+/** Replaces comments with blanks (keeps offsets and line numbers). Line `//` only after whitespace: URLs stay. */
+const blank = (s: string): string =>
+  s
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "))
+    .replace(/(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
+
+/** Text after `from` up to the close of the enclosing subquery (or the end of the string literal / statement). */
+function clause(text: string, from: number): string {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(") depth++;
+    else if (c === ")" && --depth < 0) return text.slice(from, i);
+    else if (c === "`" || c === '"' || c === ";") return text.slice(from, i);
+  }
+  return text.slice(from);
+}
+
+/** Findings of one source text: raw comparisons against `erased_subjects.sub`, or listings of it. */
+export function scan(source: string): { line: number; why: string }[] {
+  const text = blank(source);
+  const out: { line: number; why: string }[] = [];
+  const lineOf = (i: number): number => text.slice(0, i).split("\n").length;
+  for (const m of text.matchAll(/\berased_subjects\b(?:\s+(?:AS\s+)?(\w+))?/gi)) {
+    const alias = m[1] && !KEYWORD.test(m[1]) ? m[1] : null;
+    const rest = clause(text, m.index + m[0].length - (m[1] && !alias ? m[1].length : 0));
+    const names = [String.raw`erased_subjects\.`, ...(alias ? [`\\b${alias}\\.`] : [])];
+    // qualified (`e.sub =`, `erased_subjects.sub =`), anywhere: JOIN ... ON, WHERE, nested
+    if (new RegExp(`(?:${names.join("|")})sub${CMP}`, "i").test(rest))
+      out.push({ line: lineOf(m.index), why: "raw comparison against erased_subjects.sub" });
+    // unqualified, only in `FROM erased_subjects [alias] WHERE ...` where it can only mean this table
+    else if (/^\s*WHERE\b/i.test(rest) && new RegExp(`(?<![\\w.])sub${CMP}`, "i").test(rest))
+      out.push({ line: lineOf(m.index), why: "raw comparison against erased_subjects.sub" });
+    // `SELECT sub ... FROM erased_subjects`: the keyed ids are not subs
+    const before = text.slice(Math.max(0, m.index - 300), m.index);
+    if (/\bFROM\s*$/i.test(before) && /SELECT\s+(?:\w+\.)?sub\b[^;`"]*$/i.test(before))
+      out.push({
+        line: lineOf(m.index),
+        why: "lists erased_subjects.sub (keyed ids are not subs)",
+      });
+  }
+  return out;
+}
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -24,24 +62,17 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const findings: string[] = [];
-for (const file of walk(ROOT)) {
-  // Statements span lines: test each file as one string, report the line of the match.
-  const text = readFileSync(file, "utf8");
-  for (const [re, why] of BAD) {
-    const g = new RegExp(re.source, `${re.flags}g`);
-    for (const m of text.matchAll(g))
-      findings.push(
-        `${file.slice(process.cwd().length + 1)}:${text.slice(0, m.index).split("\n").length} ${why}`,
-      );
+if (import.meta.main) {
+  const findings: string[] = [];
+  for (const file of walk(join(process.cwd(), "library")))
+    for (const f of scan(readFileSync(file, "utf8")))
+      findings.push(`${file.slice(process.cwd().length + 1)}:${f.line} ${f.why}`);
+  if (findings.length > 0) {
+    for (const f of findings) console.error(`ERASURE ${f}`);
+    console.error(
+      "Use `sub IN (SELECT value FROM json_each(?))` with `erasure.lookup(sub)` (library/erasure.ts).",
+    );
+    process.exit(1);
   }
+  console.log("erasure guard: no raw erased_subjects.sub comparison in library/");
 }
-
-if (findings.length > 0) {
-  for (const f of findings) console.error(`ERASURE ${f}`);
-  console.error(
-    "Use `sub IN (SELECT value FROM json_each(?))` with `erasure.lookup(sub)` (library/erasure.ts).",
-  );
-  process.exit(1);
-}
-console.log("erasure guard: no raw erased_subjects.sub comparison in library/");

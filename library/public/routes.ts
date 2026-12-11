@@ -2,6 +2,7 @@ import type { Context, Hono } from "hono";
 import { r2Blob } from "../blob";
 import { csrfOk, resolveSession, type BffDeps } from "../bff/session";
 import type { Env } from "../env";
+import type { D1Stmt } from "../d1";
 import type { Erasure } from "../erasure";
 import type { Failure as LibFailure, Library } from "../core";
 import { PublicLibrary, sha256Hex, type Failure, type Outcome } from "./core";
@@ -93,31 +94,32 @@ export function buildPublic(
 }
 
 /**
- * The public-library cascade for the lifecycle receiver and purge job (both hold the RAW sub).
- * `undefined` while the public library has no `PUB_KEY_SECRET` (no pub rows can exist then).
+ * The public-library cascade for the lifecycle receiver and purge job (both hold the RAW sub). The sub-keyed
+ * statements are ALWAYS emitted (they need no secret); the kh-keyed ones (reports, usage, mod log) only with
+ * `PUB_KEY_SECRET`. A cascade that ran without it is completed later by `reconcilePublic` from the job row.
  */
-export function publicEraser(
-  env: Env,
-): ((sub: string, at: number) => ReturnType<typeof eraseStatementsFor>) | undefined {
-  if (!env.PUB_KEY_SECRET) return undefined;
-  const khOf = khOfSecret(env.PUB_KEY_SECRET);
-  return async (sub, at) => eraseStatementsFor(env, sub, at, khOf);
-}
-async function eraseStatementsFor(
-  env: Env,
-  sub: string,
-  at: number,
-  khOf: (subject: string) => Promise<string>,
-) {
-  return eraseStatements(env.DB, sub, await khOf(sub), at, await khOf(`sub:${sub}`));
+export function publicEraser(env: Env): (sub: string, at: number) => Promise<D1Stmt[]> {
+  const khOf = env.PUB_KEY_SECRET ? khOfSecret(env.PUB_KEY_SECRET) : null;
+  return async (sub, at) =>
+    eraseStatements(
+      env.DB,
+      sub,
+      khOf ? await khOf(sub) : null,
+      at,
+      khOf ? await khOf(`sub:${sub}`) : null,
+    );
 }
 
 /** Hourly cron entry (one line in `runCron`): ledger replay, content sweep, erasure/wipe reconcile. */
-export async function runPublicCron(env: Env, erasure: Erasure): Promise<void> {
+export async function runPublicCron(
+  env: Env,
+  erasure: Erasure,
+  take: (n: number) => boolean = () => true,
+): Promise<void> {
   if (!env.PUB_KEY_SECRET) return;
   const lib = buildPublic(env, erasure);
-  await reconcilePublic(lib);
-  await publicCron(lib);
+  await reconcilePublic(lib, 20, take);
+  await publicCron(lib, take);
 }
 
 // shortcut: per-isolate fixed window; Workers Free has no verified Rate Limiting binding and the
