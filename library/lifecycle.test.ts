@@ -1247,4 +1247,214 @@ describe("one shared cron budget stays under the 50-subrequest limit in the wors
     const after = (s.db.query("SELECT COUNT(*) AS n FROM media").get() as { n: number }).n;
     expect(after).toBeLessThan(before); // GC ran (its final R2 delete is charged inside its own reservation)
   });
+
+  test("measured: public library load (due erased listings with media, heavy reports, ledger entries, purge jobs) + lifecycle load stays within the budget", async () => {
+    const { putLedger } = await import("./public/ledger");
+    const s = await setup({ PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    s.rooms.mode = "down";
+    for (let i = 0; i < 4; i += 1) {
+      const sub = `acct_pub0${i}xx`;
+      await s.login(sub, s.clock.now - HOUR);
+      await s.postEvent(await s.t.purge(sub));
+    }
+    await s.settle();
+    s.db.exec(`UPDATE lifecycle_jobs SET next_at = 0, created_at = created_at - ${SETTLE_MS * 2}`);
+    // 40 listings due for purge (half own R2 objects), 12 live rows over the report weight, 9 ledger entries
+    for (let i = 0; i < 40; i += 1) {
+      listing(s, `pd${i}`, `acct_old${i}`);
+      s.db.exec(
+        `UPDATE pub_listings SET state = 'erased', purge_after = 1, has_media = ${i % 2} WHERE pid = 'pd${i}'`,
+      );
+      if (i % 2)
+        await s.blob.put(`pub/pd${i}/1/m/x`, new Uint8Array([1]), await hexOf(new Uint8Array([1])));
+    }
+    for (let i = 0; i < 12; i += 1) {
+      listing(s, `ph${i}`, `acct_hv${i}`);
+      s.db.exec(
+        `UPDATE pub_listings SET report_weight = 1000, open_reports = 1 WHERE pid = 'ph${i}'`,
+      );
+    }
+    for (let i = 0; i < 9; i += 1)
+      await putLedger(
+        s.blob,
+        {
+          action: "takedown",
+          at: s.clock.now - i * 1000,
+          to: "removed",
+          pids: [`ph${i}`, `ph${i + 1}`],
+          from: ["live"],
+          base: {},
+          pa: 1,
+        },
+        `0000000${i}`,
+      );
+    for (let i = 0; i < 40; i += 1)
+      s.db.exec(
+        `INSERT INTO lifecycle_jobs (id, kind, sub, phase, created_at, updated_at) VALUES ('old${i}', 'purge', 'acct_hist${i}', 'done', 1, ${i + 1})`,
+      );
+    const ops = await countedCron(s);
+    expect(ops).toBeGreaterThan(30);
+    expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
+  });
+
+  test("measured: a busy ledger hour (30 entries) still replays some entries, runs the weight check and the retention deletes within the budget", async () => {
+    const { putLedger } = await import("./public/ledger");
+    const s = await setup({ PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    for (let i = 0; i < 30; i += 1) {
+      listing(s, `pl${i}`, `acct_led${i}`);
+      await putLedger(
+        s.blob,
+        {
+          action: "takedown",
+          at: s.clock.now - 30_000 + i,
+          to: "removed",
+          pids: [`pl${i}`],
+          from: ["live"],
+          base: { [`pl${i}`]: 1 },
+          pa: 1,
+        },
+        i.toString(16).padStart(8, "0"),
+      );
+    }
+    listing(s, "heavy", "acct_heavy");
+    s.db.exec("UPDATE pub_listings SET report_weight = 1000, open_reports = 1 WHERE pid = 'heavy'");
+    s.db.exec(
+      "INSERT INTO pub_mod_log (id, pid, action, reason, actor_kh, at) VALUES ('old', 'x', 'a', 'r', 'kh', 1)",
+    );
+    const ops = await countedCron(s);
+    expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
+    const removed = (
+      s.db.query("SELECT COUNT(*) AS n FROM pub_listings WHERE state = 'removed'").get() as {
+        n: number;
+      }
+    ).n;
+    expect(removed).toBeGreaterThan(0); // replayed, not just downloaded
+    expect(removed).toBeLessThanOrEqual(5); // capped
+    expect(state(s, "heavy")?.state).toBe("review"); // weight check ran
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_mod_log WHERE id = 'old'").get()).toEqual({
+      n: 0,
+    }); // retention delete ran
+  });
+
+  test("measured: with no lifecycle load the public cron makes real progress inside the budget and resumes next run", async () => {
+    const s = await setup({ PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    for (let i = 0; i < 60; i += 1) {
+      listing(s, `pd${i}`, `acct_old${i}`);
+      s.db.exec(`UPDATE pub_listings SET state = 'erased', purge_after = 1 WHERE pid = 'pd${i}'`);
+    }
+    const left = () =>
+      (s.db.query("SELECT COUNT(*) AS n FROM pub_listings").get() as { n: number }).n;
+    const ops = await countedCron(s);
+    expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
+    const after1 = left();
+    expect(after1).toBeLessThan(60);
+    expect(after1).toBeGreaterThan(0); // 20 per run at most: the rest waits for the next hour
+    await countedCron(s);
+    expect(left()).toBeLessThan(after1);
+  });
+});
+
+const listing = (s: Awaited<ReturnType<typeof setup>>, pid: string, sub: string) =>
+  s.db.exec(
+    `INSERT INTO pub_listings (pid, publisher_sub, src_uid, state, visibility, title, category, language, created_at, published_at, updated_at)
+     VALUES ('${pid}', '${sub}', 'q_${pid}', 'live', 'public', 'T ${pid}', 'general', 'en', 1, 1, 1)`,
+  );
+const discover = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await (await s.app.request(`${APP}/api/library/public/v1/discover`, {}, s.env)).json()) as {
+    items: { pid: string }[];
+  };
+const state = (s: Awaited<ReturnType<typeof setup>>, pid: string) =>
+  s.db.query("SELECT state, publisher_sub FROM pub_listings WHERE pid = ?").get(pid) as {
+    state: string;
+    publisher_sub: string;
+  };
+
+describe("public library under the keyed erasure record (real ERASURE_PEPPER)", () => {
+  test("a purge un-serves the publisher's listings in Phase A and the job clears the identity; erased_subjects holds no raw sub", async () => {
+    const s = await setup({ ERASURE_PEPPER: PEPPER, PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    await s.login(A, s.clock.now - HOUR);
+    listing(s, "pa", A);
+    listing(s, "pb", B);
+    s.db.exec(`INSERT INTO pub_publishers (sub, created_at) VALUES ('${A}', 1)`);
+    expect((await discover(s)).items.map((i) => i.pid).toSorted()).toEqual(["pa", "pb"]);
+    await s.postEvent(await s.t.purge(A));
+    // Phase A (receiver batch) already did it, before any job step ran
+    expect(state(s, "pa")).toEqual({ state: "erased", publisher_sub: "" });
+    expect((await discover(s)).items.map((i) => i.pid)).toEqual(["pb"]);
+    await s.settle();
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_publishers WHERE sub = ?").get(A)).toEqual({
+      n: 0,
+    });
+    expect(state(s, "pb")).toMatchObject({ state: "live", publisher_sub: B });
+    const rows = s.db.query("SELECT sub FROM erased_subjects").all() as { sub: string }[];
+    expect(rows.map((r) => r.sub.slice(0, 3))).toEqual(["v1:"]);
+  });
+
+  test("a listing resurrected while the (retained) purge job row exists is hidden at once and re-erased by the replayed purge", async () => {
+    // NOT a full restore: the job row survives. A real rollback also rolls the job row back (next test).
+    const s = await setup({ ERASURE_PEPPER: PEPPER, PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+    listing(s, "pr", A);
+    expect((await discover(s)).items.map((i) => i.pid)).toEqual([]);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect(state(s, "pr")).toEqual({ state: "erased", publisher_sub: "" });
+  });
+
+  test("a real rollback (erasure record, job row and inbox all gone): the listing is public until Auth's replayed purge arrives, then erased", async () => {
+    const s = await setup({ ERASURE_PEPPER: PEPPER, PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    for (const t of ["erased_subjects", "lifecycle_jobs", "lifecycle_inbox", "pub_listings"])
+      s.db.exec(`DELETE FROM ${t}`);
+    listing(s, "pr", A); // the database as it was before the purge
+    // Nothing links the row to the erasure any more: this is the window the runbook must close.
+    expect((await discover(s)).items.map((i) => i.pid)).toEqual(["pr"]);
+    await s.postEvent(await s.t.purge(A)); // a freshly minted SET (an old one is rejected by token.ts)
+    await s.settle();
+    expect(state(s, "pr")).toEqual({ state: "erased", publisher_sub: "" });
+    expect((await discover(s)).items).toEqual([]);
+  });
+
+  test("cascade skipped (PUB_KEY_SECRET unset): the sub-keyed part runs, the cron later completes the kh-keyed part from the job row", async () => {
+    const { khOfSecret } = await import("./public/routes");
+    const khA = await khOfSecret("k")(A);
+    const s = await setup({ ERASURE_PEPPER: PEPPER, PUBLIC_LIBRARY: "1" }); // no PUB_KEY_SECRET
+    await s.login(A, s.clock.now - HOUR);
+    listing(s, "pa", A);
+    listing(s, "pb", B);
+    s.db.exec(
+      `INSERT INTO pub_reports (id, pid, ver, reporter_kh, category, weight, status, created_at) VALUES ('r1', 'pb', 1, '${khA}', 'spam', 5, 'open', 1)`,
+    );
+    s.db.exec(`INSERT INTO pub_usage (pid, kind, kh, day) VALUES ('pb', 'play', '${khA}', 1)`);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect(state(s, "pa")).toEqual({ state: "erased", publisher_sub: "" }); // sub-keyed: no secret needed
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_reports").get()).toEqual({ n: 1 }); // kh-keyed: skipped
+    s.env.PUB_KEY_SECRET = "k"; // the public library is configured later
+    await runCron(s.env, { waitUntil: () => undefined });
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_reports").get()).toEqual({ n: 0 });
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_usage").get()).toEqual({ n: 0 });
+  });
+
+  test("a purge job that predates the cascade (no Phase A, no job-time run) is healed by the cron from the job row, once per watermark", async () => {
+    const s = await setup({ ERASURE_PEPPER: PEPPER, PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    listing(s, "pa", A);
+    listing(s, "pb", B);
+    s.db.exec(
+      `INSERT INTO lifecycle_jobs (id, kind, sub, phase, cursor, created_at, updated_at) VALUES ('old', 'purge', '${A}', 'done', 'rooms', ${s.clock.now - 9000}, ${s.clock.now - 5000})`,
+    );
+    await runCron(s.env, { waitUntil: () => undefined });
+    expect(state(s, "pa")).toBeNull(); // erased by the reconcile, then swept in the same run
+    expect(state(s, "pb")).toMatchObject({ state: "live", publisher_sub: B });
+    expect(s.db.query("SELECT v FROM state WHERE k = 'pub_purge_mark'").get()).toEqual({
+      v: `${s.clock.now - 5000}:${A}`,
+    });
+  });
 });

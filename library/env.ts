@@ -30,4 +30,12 @@ export interface Env {
   LIBRARY_READONLY?: string;
   /** ms epoch after which every session must have refreshed at Auth (post-restore gate). */
   BFF_FORCE_REFRESH_BEFORE?: string;
+  /** Public quiz library (Addendum 7). `PUBLIC_LIBRARY`: `0` (default) | `allowlist` | `1`; every public route is 404 while off. */
+  PUBLIC_LIBRARY?: string;
+  /** `1`: public image publishing. Stays `0`: the image pipeline is built (public/media.ts) but not activated. */
+  PUBLIC_MEDIA?: string;
+  /** Secret, comma-separated subs for `PUBLIC_LIBRARY=allowlist`. */
+  PUBLIC_ALLOWLIST?: string;
+  /** Secret HMAC key of the `kh` pseudonyms. NON-ROTATABLE: a lost key makes the kh rows unerasable. */
+  PUB_KEY_SECRET?: string;
 }

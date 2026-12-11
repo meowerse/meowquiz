@@ -1,5 +1,5 @@
 import { accountPrefix, type BlobStore } from "../blob";
-import type { D1Like } from "../d1";
+import type { D1Like, D1Stmt } from "../d1";
 import { removeAccountRooms, type LifecycleDeps, type RoomsLifecycle } from "../lifecycle-rooms";
 
 /**
@@ -17,6 +17,8 @@ export interface JobDeps {
   /** Service binding `ROOMS`; absent until the second deploy (see docs/LIBRARY-DEPLOY.md). */
   rooms?: RoomsLifecycle;
   deletePins(sub: string): Promise<void>;
+  /** Public-library cascade for the RAW sub (`erased_subjects` is keyed, so it cannot be enumerated). Absent = public library off. */
+  publicErase?(sub: string, now: number): Promise<D1Stmt[]>;
   now(): number;
 }
 
@@ -106,6 +108,11 @@ async function sweepR2(d: JobDeps, sub: string, budget: Budget): Promise<boolean
 
 /** Deletes the account's D1 rows in chunks, the `accounts` row last. `true` = everything gone. */
 async function sweepD1(d: JobDeps, sub: string, budget: Budget): Promise<boolean> {
+  // Public tables are keyed by the raw sub (publisher_sub / sub), not by `sub` of CHILD_TABLES: one idempotent batch.
+  if (d.publicErase) {
+    if (!budget.take()) return false;
+    await d.db.batch(await d.publicErase(sub, d.now()));
+  }
   for (const table of CHILD_TABLES) {
     for (;;) {
       if (!budget.take()) return false;

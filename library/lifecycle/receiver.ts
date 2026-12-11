@@ -29,6 +29,12 @@ export interface ReceiverDeps {
   /** ms epoch. */
   now(): number;
   randomHex(bytes: number): string;
+  /**
+   * Public-library cascade (statements of `eraseStatements`), appended to Phase A so the listings are
+   * un-served atomically with the erasure record. `erased_subjects` is keyed, so this is the only moment
+   * the cascade is guaranteed the raw sub (the purge job repeats it, idempotently). Absent = public library off.
+   */
+  publicErase?(sub: string, now: number): Promise<D1Stmt[]>;
   /** Runs after the response: the durable job is already written, the cron resumes it on failure. */
   kick(sub: string, kind: "purge" | "revoke"): void;
 }
@@ -195,6 +201,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     // R9: tombstone, never delete, so the next request answers 410 ACCOUNT_GONE.
     stmt(d, "UPDATE sessions SET revoked_at = ?, refresh_enc = '' WHERE sub = ?", now, sub),
     stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub),
+    ...((await d.publicErase?.(sub, now)) ?? []),
     stmt(
       d,
       "INSERT OR IGNORE INTO lifecycle_inbox (jti, kind, received_at) VALUES (?, 'purge', ?)",

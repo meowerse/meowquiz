@@ -1,4 +1,4 @@
-import { rawErasure } from "./erasure";
+import { rawErasure, type Erasure } from "./erasure";
 import { contentHash } from "../src/core/content-hash";
 import { MemoryBlob } from "./blob";
 import { Library, type Deps } from "./core";
@@ -8,11 +8,11 @@ import { newTestDb } from "./test-d1";
 export const SUB = "acct_alice";
 export const GEN0 = "0".repeat(32);
 
-export function makeLibrary(over: Partial<Deps> = {}) {
+export function makeLibrary(over: Partial<Deps> = {}, erasure: Erasure = rawErasure) {
   const { db, d1 } = newTestDb();
   const clock = { now: 1_800_000_000_000 };
   let counter = 0;
-  const store = new LibraryStore(d1, rawErasure);
+  const store = new LibraryStore(d1, erasure);
   const blob = new MemoryBlob();
   const lib = new Library({
     store,

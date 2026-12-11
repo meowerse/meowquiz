@@ -19,6 +19,7 @@ import { Budget, runLifecycleJobs, runPurge, runRevoke, type JobDeps } from "./l
 import { handleEvent, handleLogout, type ReceiverDeps } from "./lifecycle/receiver";
 import { hmacErasure, rawErasure, type Erasure } from "./erasure";
 import { STATUS, Uid } from "./protocol";
+import { mountPublic, publicEraser, runPublicCron, type PubVars } from "./public/routes";
 import { LibraryStore } from "./store-d1";
 
 export interface Ctx {
@@ -170,7 +171,7 @@ const uidOf = (c: Context): string | null => {
   return parsed.success ? parsed.data : null;
 };
 
-type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } };
+type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } & PubVars };
 type App = Hono<Vars>;
 
 /** The two receiver paths of the dedicated lifecycle host (R7): nothing else answers there. */
@@ -178,10 +179,12 @@ const LIFECYCLE_PATHS = new Set(["/oidc/backchannel-logout", "/oidc/security-eve
 
 /** Everything the lifecycle jobs touch, built from the bindings (`ROOMS` is optional until the second deploy). */
 export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
+  const publicErase = publicEraser(env);
   return {
     db: env.DB,
     blob: r2Blob(env.BLOB),
     ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
+    publicErase,
     // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
     deletePins: async (sub) => {
       await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
@@ -253,6 +256,7 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
         Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
           b.toString(16).padStart(2, "0"),
         ).join(""),
+      ...(jobs.publicErase ? { publicErase: jobs.publicErase } : {}),
       kick: (sub, kind) =>
         ctxOf(c).waitUntil(kind === "purge" ? runPurge(jobs, sub) : runRevoke(jobs, sub)),
     };
@@ -399,6 +403,12 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
   });
 
   app.get(`${v1}/usage`, async (c) => reply(await c.var.lib.usage(c.var.sub)));
+
+  mountPublic(app, {
+    bff: configured,
+    gate: (env, sub, mutating) => buildLibrary(env).gate(sub, mutating),
+    erasure: erasureFor,
+  });
 
   app.all("*", () => new Response("Not found", { status: 404, headers: NO_STORE }));
   return app;
@@ -567,6 +577,14 @@ export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   if (deps && budget.take()) await deps.store.deleteExpired(Date.now());
   const rows = Math.min(GC_MAX, budget.remaining() - GC_FIXED);
   if (rows >= 1 && budget.take(GC_FIXED + rows)) await lib.gc(rows);
+  // Last and on what is left of the shared budget (it charges its worst case per step and stops when out).
+  // Its own try: a public failure never blocks anything, and nothing runs after it.
+  try {
+    await runPublicCron(env, erasure, (n) => budget.take(n));
+  } catch {
+    // oxlint-disable-next-line no-console -- visible in logs; class only
+    console.error("public_cron_failed");
+  }
 }
 
 export const app = createApp((c) => c.executionCtx);
