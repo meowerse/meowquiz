@@ -4,17 +4,22 @@
  *
  *   bun tools/lifecycle-ops.ts status            # open purge / revoke jobs, failing, parked, oldest created_at (ms)
  *   bun tools/lifecycle-ops.ts requeue           # make every open job due now and restart its failure streak
- *   add --local to target the local D1 instead of --remote
+ *   pass exactly one of --remote | --local (no default: requeue must never hit production by accident)
  */
 import { COUNTS_SQL, REQUEUE_SQL } from "../library/lifecycle/jobs";
 
 const [cmd, ...flags] = process.argv.slice(2);
 const sql = cmd === "status" ? [COUNTS_SQL] : cmd === "requeue" ? REQUEUE_SQL : null;
 if (!sql) {
-  process.stderr.write("usage: bun tools/lifecycle-ops.ts status|requeue [--local]\n");
+  process.stderr.write("usage: bun tools/lifecycle-ops.ts status|requeue --remote|--local\n");
   process.exit(2);
 }
-const where = flags.includes("--local") ? "--local" : "--remote";
+const where =
+  flags.length === 1 && (flags[0] === "--remote" || flags[0] === "--local") ? flags[0] : null;
+if (!where) {
+  process.stderr.write("pass exactly one of --remote | --local\n");
+  process.exit(2);
+}
 for (const q of sql) {
   const run = Bun.spawnSync(
     [

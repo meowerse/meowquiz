@@ -7,7 +7,7 @@
   // Provisioning is by config only. Resources are created by docs/LIBRARY-DEPLOY.md BEFORE deploy:
   //   wrangler d1 create meowquiz-library --jurisdiction=eu     -> paste database_id below
   //   wrangler r2 bucket create meowquiz-library --jurisdiction eu
-  // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, PREVIEW_MODE (closed |
+  // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, ERASURE_PEPPER, PREVIEW_MODE (closed |
   // allowlist | open; missing = closed) and PREVIEW_ALLOWLIST (comma-separated subs).
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "meowquiz-library",

@@ -79,7 +79,7 @@ Code: `library/lifecycle/{token,receiver,jobs}.ts`. The first deploy ships the r
 until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker (the routes cover only
 `/api/auth/*` and `/api/library/*`). Activation is ordered; every step is owner or Auth-side:
 
-1. Migration `0003_lifecycle_receiver.sql` (provisional number, additive) is applied by the normal
+1. Migration `0003_lifecycle_receiver.sql` (final number: it was edited in place before any D1 was provisioned, so no database has an older 0003) is applied by the normal
    `d1 migrations apply`. The purge/revoke jobs need it: without it a received event fails with a 5xx and Auth retries.
 2. Rooms exists (deployed after the library). Then a SECOND library deploy adds the three entries documented as
    comments at the end of `library/wrangler.jsonc`: the `ROOMS` service binding (`meowquiz-rooms`, default
@@ -103,7 +103,9 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
    30 d paid) so **35 d** from the erase, and never pruned sooner. No code prunes it today (tiny rows); a future
    prune must use `erased_at < now - 35 d` at the earliest. The pepper has the same horizon: keep every key a record
    was written under (`ERASURE_PEPPER` = `v2:...,v1:...`, newest first, lookups try all); dropping a key forgets those
-   records. A raw `sub` is still required, and only for the duration of the work, in: `sessions`/`accounts`/content rows
+   records. Rotation = PREPEND a new `vN:` entry, never replace or remove one, and never reuse a kid (a duplicate kid is
+   rejected as invalid). Validate the new value (distinct kids, each key >= 32 bytes base64url) BEFORE `secret put`: a
+   malformed value makes every path answer 503. A raw `sub` is still required, and only for the duration of the work, in: `sessions`/`accounts`/content rows
    until the purge removes them, `lifecycle_jobs.sub` and `lifecycle_revokes.sub` (the job's own key; pruned 30 d / 8 d),
    and the rooms RPC (`accountRemoved`), because rooms owns its own raw-sub rows (`owners`, `creates`) and permanent
    `erase` rows (see ROOMS-LIFECYCLE.md). Those cannot use a keyed id: a lookup by account must find them.
@@ -130,7 +132,7 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
    `lifecycle_status purge_pending=.. purge_failing=.. purge_parked=.. purge_oldest_s=.. revoke_pending=.. ...`
    (counts and ages only). An account is erased only when its purge job is `done`; until then it is pending, never
    reported complete. Owner-only operator tools (they use your Cloudflare credentials; output is counts only):
-   `bun tools/lifecycle-ops.ts status` and `bun tools/lifecycle-ops.ts requeue` (every open job due now, streak reset;
+   `bun tools/lifecycle-ops.ts status --remote` and `bun tools/lifecycle-ops.ts requeue --remote` (every open job due now, streak reset;
    add `--local` for the local D1).
 
 ## 3. Smoke checklist (non-destructive, production test accounts only)
@@ -149,7 +151,10 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
 
 ## 4. Restore and code rollback
 
-- Rollback of code: `wrangler rollback -c library/wrangler.jsonc`; the schema is additive.
+- Rollback of code: `wrangler rollback -c library/wrangler.jsonc`; the schema is additive. WARNING: code from before
+  the lifecycle receiver cannot read the HMAC erasure rows (`v1:<hex>`): rolled back past it, an erased account answers
+  401 instead of 410 and the recreate/restore guards are OPEN. Roll back past it only with `PREVIEW_MODE=closed` (section 5)
+  and re-deploy forward before reopening.
 - D1 restore (Time Travel): first set `LIBRARY_READONLY=1`; restore; then run
   `UPDATE accounts SET gen = lower(hex(randomblob(16)));` (R6; gen is a random string: forces every client to re-scan, nothing replays stale cursors);
   set `BFF_FORCE_REFRESH_BEFORE=<now ms>` so sessions re-check Auth (erasures may have happened);
@@ -162,7 +167,8 @@ until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker
    secret values, so the second `secret put`, which creates a new version on top, is mandatory). Every login,
    library call and privileged room path is denied at once; viewers of running rooms keep only what they have.
    `ROOMS_PAUSED=1` (a rooms var, redeployed) also stops room creation.
-2. Then `wrangler rollback` per Worker in REVERSE order: frontend, rooms, library. D1 changes are additive; DO
+2. Then `wrangler rollback` per Worker in REVERSE order: frontend, rooms, library. D1 changes are additive (but see
+   section 4: pre-receiver library code cannot read the HMAC erasure rows); DO
    SQL schema changes are safe because no production room existed before the first deploy.
 3. A route that misbehaves: deploy the previous commit's config without it, confirm with
    `GET /api/auth/session`. Record on the first deploy whether `wrangler rollback` also reverts triggers.

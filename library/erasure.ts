@@ -39,7 +39,8 @@ export function hmacErasure(spec: string | undefined): Erasure | null {
   const parts: { kid: string; raw: Uint8Array<ArrayBuffer> }[] = [];
   for (const part of spec.split(",")) {
     const [kid, material] = part.trim().split(":");
-    if (!kid || !/^v\d{1,3}$/.test(kid) || !material) return remember(spec, null);
+    if (!kid || !/^v\d{1,3}$/.test(kid) || !material || parts.some((x) => x.kid === kid))
+      return remember(spec, null); // a duplicate kid would make lookups ambiguous
     try {
       const raw = b64(material);
       if (raw.byteLength < 32) return remember(spec, null);

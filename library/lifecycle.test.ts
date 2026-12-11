@@ -891,6 +891,9 @@ describe("production fails closed on invalid or missing required config", () => 
     ["BFF_TOKEN_KEY", { BFF_TOKEN_KEY: "" }],
     ["ERASURE_PEPPER", { ERASURE_PEPPER: "" }],
     ["ERASURE_PEPPER", { ERASURE_PEPPER: "v1:tooshort" }],
+    ["APP_ORIGIN", { APP_ORIGIN: "https://user:pw@quiz.test" }],
+    ["APP_ORIGIN", { APP_ORIGIN: "https://quiz.test/" }],
+    ["APP_ORIGIN", { APP_ORIGIN: "https://quiz.test/?x=1" }],
   ];
 
   test.each(BREAK)(
@@ -913,6 +916,14 @@ describe("production fails closed on invalid or missing required config", () => 
       }
     },
   );
+
+  test("RPC entrypoints fail closed too (they bypass the fetch middleware)", async () => {
+    const { requireConfigured } = await import("./worker");
+    const s = await setup();
+    expect(() => requireConfigured(prod(s.env))).not.toThrow();
+    expect(() => requireConfigured(prod(s.env, { ERASURE_PEPPER: "" }))).toThrow();
+    expect(() => requireConfigured({ ...s.env, ENVIRONMENT: "test" })).not.toThrow();
+  });
 
   test("a missing ERASURE_PEPPER is never papered over with raw subs in production", async () => {
     const s = await setup();
@@ -986,6 +997,7 @@ describe("erased_subjects holds a keyed, non-reversible id", () => {
     expect(await e2?.record(A)).toMatch(/^v2:/);
     expect(hmacErasure("v1:short")).toBeNull();
     expect(hmacErasure(undefined)).toBeNull();
+    expect(hmacErasure(`${PEPPER},${PEPPER}`)).toBeNull(); // duplicate kid
   });
 
   test("a different pepper does NOT recognise the record (the id is keyed, not a plain hash)", async () => {
@@ -1113,7 +1125,61 @@ describe("operating behaviour: backoff, escalation, counts, requeue, honest stat
   });
 });
 
+/** Runs the cron with every D1/R2/rooms/fetch call counted; returns the count. */
+async function countedCron(s: Awaited<ReturnType<typeof setup>>): Promise<number> {
+  let ops = 0;
+  const count = <T extends object>(o: T, names: string[]): T =>
+    new Proxy(o, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        return typeof v === "function"
+          ? (...a: unknown[]) => {
+              if (names.includes(String(k))) ops += 1;
+              return (v as (...x: unknown[]) => unknown).apply(t, a);
+            }
+          : v;
+      },
+    });
+  const realDb = s.env.DB;
+  const db = {
+    prepare: (sql: string) => {
+      const wrap = (st: ReturnType<typeof realDb.prepare>): typeof st => {
+        const c = count(st, ["run", "first", "all"]);
+        return new Proxy(c, {
+          get(t, k, r) {
+            if (k === "bind") return (...a: unknown[]) => wrap(st.bind(...a));
+            return Reflect.get(t, k, r) as unknown;
+          },
+        });
+      };
+      return wrap(realDb.prepare(sql));
+    },
+    batch: (stmts: Parameters<typeof realDb.batch>[0]) => {
+      ops += 1;
+      return realDb.batch(stmts);
+    },
+  };
+  const env: Env = {
+    ...s.env,
+    DB: db as Env["DB"],
+    BLOB: count(s.env.BLOB, ["put", "get", "list", "delete"]),
+    ROOMS: count(s.env.ROOMS as RoomsLifecycle, ["accountRemoved"]),
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    ops += 1;
+    return new Response("no", { status: 503 });
+  }) as unknown as typeof fetch;
+  try {
+    await runCron(env, { waitUntil: () => undefined });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  return ops;
+}
+
 describe("one shared cron budget stays under the 50-subrequest limit in the worst case", () => {
+  const CRON_BUDGET_P = import("./worker").then((m) => m.CRON_BUDGET);
   test("ceilings add up: lifecycle + revocation + housekeeping never exceed the budget, and the budget leaves headroom", async () => {
     const { CRON_BUDGET, CRON_LIFECYCLE_CAP, CRON_REVOKE_CAP } = await import("./worker");
     expect(CRON_BUDGET).toBeLessThanOrEqual(48);
@@ -1127,7 +1193,7 @@ describe("one shared cron budget stays under the 50-subrequest limit in the wors
     expect(b.remaining()).toBe(CRON_BUDGET - CRON_LIFECYCLE_CAP - CRON_REVOKE_CAP);
   });
 
-  test("measured: a maximally loaded cron (many due jobs, 12 failing revocations, GC backlog) performs <= 50 D1/R2/rooms/fetch calls", async () => {
+  test("measured: a maximally loaded cron (many due jobs, 12 failing revocations, GC backlog) performs <= CRON_BUDGET D1/R2/rooms/fetch calls", async () => {
     const s = await setup();
     s.rooms.mode = "down";
     const subs = Array.from({ length: 6 }, (_, i) => `acct_load0${i}xx`);
@@ -1149,55 +1215,36 @@ describe("one shared cron budget stays under the 50-subrequest limit in the wors
     await s.seed(B);
     s.db.exec("UPDATE media SET created_at = 1");
     s.db.exec("DELETE FROM media_refs");
-    let ops = 0;
-    const count = <T extends object>(o: T, names: string[]): T =>
-      new Proxy(o, {
-        get(t, k, r) {
-          const v = Reflect.get(t, k, r) as unknown;
-          return typeof v === "function"
-            ? (...a: unknown[]) => {
-                if (names.includes(String(k))) ops += 1;
-                return (v as (...x: unknown[]) => unknown).apply(t, a);
-              }
-            : v;
-        },
-      });
-    const realDb = s.env.DB;
-    const db = {
-      prepare: (sql: string) => {
-        const wrap = (st: ReturnType<typeof realDb.prepare>): typeof st => {
-          const c = count(st, ["run", "first", "all"]);
-          return new Proxy(c, {
-            get(t, k, r) {
-              if (k === "bind") return (...a: unknown[]) => wrap(st.bind(...a));
-              return Reflect.get(t, k, r) as unknown;
-            },
-          });
-        };
-        return wrap(realDb.prepare(sql));
-      },
-      batch: (stmts: Parameters<typeof realDb.batch>[0]) => {
-        ops += 1;
-        return realDb.batch(stmts);
-      },
-    };
-    const env: Env = {
-      ...s.env,
-      DB: db as Env["DB"],
-      BLOB: count(s.env.BLOB, ["put", "get", "list", "delete"]),
-      ROOMS: count(s.env.ROOMS as RoomsLifecycle, ["accountRemoved"]),
-    };
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
-      ops += 1;
-      return new Response("no", { status: 503 });
-    }) as unknown as typeof fetch;
-    try {
-      await runCron(env, { waitUntil: () => undefined });
-    } finally {
-      globalThis.fetch = realFetch;
-    }
+    const ops = await countedCron(s);
     expect(ops).toBeGreaterThan(30); // the load really was heavy
-    expect(ops).toBeLessThanOrEqual(50);
+    expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
+  });
+
+  test("measured: revoke-heavy load (no purges, 3 failing revokes, 12 pending token revocations, 12 media for GC) stays within the budget and GC still runs", async () => {
+    const s = await setup();
+    s.rooms.mode = "down";
+    for (const sub of ["acct_rev00xx", "acct_rev01xx", "acct_rev02xx"]) {
+      await s.login(sub, s.clock.now - HOUR);
+      await s.postLogout(await s.t.logout(sub));
+    }
+    s.db.exec("UPDATE lifecycle_revokes SET next_at = 0");
+    const { createKeyring } = await import("./bff/crypto");
+    const ring = await createKeyring(s.env.BFF_TOKEN_KEY ?? "");
+    const enc = (await ring?.encrypt("rt")) ?? "";
+    for (let i = 0; i < 12; i += 1)
+      s.db.exec(
+        `INSERT INTO pending_revocations (id, refresh_enc, attempts, next_at) VALUES ('r${i}', '${enc}', 0, 0)`,
+      );
+    for (let i = 0; i < 12; i += 1) await s.seed(`acct_gc${String(i).padStart(2, "0")}xx`);
+    s.db.exec("UPDATE media SET created_at = 1, gc_at = 1");
+    s.db.exec("DELETE FROM media_refs");
+    s.db.exec("DELETE FROM room_pins");
+    const before = (s.db.query("SELECT COUNT(*) AS n FROM media").get() as { n: number }).n;
+    expect(before).toBeGreaterThanOrEqual(10);
+    const ops = await countedCron(s);
+    expect(ops).toBeGreaterThan(20);
+    expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
+    const after = (s.db.query("SELECT COUNT(*) AS n FROM media").get() as { n: number }).n;
+    expect(after).toBeLessThan(before); // GC ran (its final R2 delete is charged inside its own reservation)
   });
 });

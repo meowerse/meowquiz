@@ -244,6 +244,7 @@ export async function runRevoke(d: JobDeps, sub: string, budget = new Budget()):
       const attempts = row.attempts + 1;
       if (attempts >= PARK_AFTER) escalate("revoke rooms");
       const now = d.now();
+      if (!budget.take()) return false; // the failure write is a subrequest too; it retries next run
       await d.db
         .prepare(
           `UPDATE lifecycle_revokes SET attempts = ?2, next_at = ?3,
@@ -255,6 +256,7 @@ export async function runRevoke(d: JobDeps, sub: string, budget = new Budget()):
       return false;
     }
     // Guarded on the value that was delivered: a newer revoke that arrived meanwhile stays open.
+    if (!budget.take()) return false; // delivered but unrecorded: the next run redelivers (idempotent)
     await d.db
       .prepare(
         "UPDATE lifecycle_revokes SET done_at = ?, parked_at = NULL WHERE sub = ? AND revoked_before = ? AND done_at IS NULL",

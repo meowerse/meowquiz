@@ -38,7 +38,8 @@ const httpsOrigin = (v: string | undefined, dev: boolean): URL | null => {
     const url = v ? new URL(v) : null;
     return url &&
       (url.protocol === "https:" || (dev && url.protocol === "http:")) &&
-      url.pathname === "/"
+      url.pathname === "/" &&
+      url.origin === v // no userinfo, query, fragment or trailing slash
       ? url
       : null;
   } catch {
@@ -54,8 +55,8 @@ export function erasureFor(env: Env): Erasure | null {
 
 /**
  * Names (never values) of required configuration that is missing or invalid. Production (anything but an
- * explicit dev environment) refuses `/api/*` and the receivers with 503 while this is non-empty; dev only
- * relaxes what is absent, a present-but-malformed value is a problem everywhere.
+ * explicit dev environment) refuses every path (and the RPC entrypoints) with 503 while this is non-empty; callers
+ * do not enforce it in dev, and inside it dev only relaxes what is absent (a malformed value is still named).
  */
 export function configProblems(env: Env): string[] {
   const dev = isDev(env);
@@ -70,6 +71,15 @@ export function configProblems(env: Env): string[] {
     if (!env[name]) out.push(name);
   if (!erasureFor(env)) out.push("ERASURE_PEPPER");
   return out;
+}
+
+/** RPC entrypoints bypass the fetch 503 middleware: same fail-closed rule, names only in the log. */
+export function requireConfigured(env: Env): void {
+  const problems = isDev(env) ? [] : configProblems(env);
+  if (problems.length === 0) return;
+  // oxlint-disable-next-line no-console -- visible in logs; names only
+  console.error(`config_invalid ${problems.join(",")}`);
+  throw new Error("library not configured");
 }
 
 /** Everything a request needs, or null when the Worker is not configured (fail closed, 503). */
@@ -522,8 +532,8 @@ export const CRON_LIFECYCLE_CAP = 20;
 /** 1 select + 10 items x (fetch + write). */
 export const CRON_REVOKE_CAP = 21;
 const GC_MAX = 10;
-/** gc fixed cost: pin prune + mark + select + one R2 delete; each claimed row adds one batch. */
-const GC_FIXED = 4;
+/** gc fixed cost: 2 pin DELETEs + mark + select + one R2 delete; each claimed row adds one batch. */
+const GC_FIXED = 5;
 
 /**
  * Hourly cron under ONE shared budget (Workers Free: 50 subrequests per invocation). Order is the
