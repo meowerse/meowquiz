@@ -261,7 +261,6 @@ export const ru = {
   "settings.backupMissing": "Копия не найдена",
   "settings.restoreFailed": "Не удалось восстановить копию",
   "settings.backupFileSize": "Файл копии пустой или больше 512 МБ",
-  "settings.appearance": "Внешний вид",
   "settings.theme": "Тема",
   "settings.reduceMotion": "Меньше движения",
   "settings.reduceMotionHint": "Отключает анимации и переходы",
@@ -303,7 +302,6 @@ export const ru = {
   "settings.ownImage": "Своя картинка",
   "settings.upload": "Загрузить",
   "settings.remove": "Убрать",
-  "settings.data": "Данные",
   "settings.backupAbout":
     "Один файл .mquiz со всеми наборами, картинками, фоном, настройками и сохранённой игрой. Храните его в надёжном месте или перенесите на другой компьютер. Восстановление заменяет то, что сейчас на этом устройстве.",
   "settings.troubleshoot": "Если офлайн-режим или обновление работает неправильно",

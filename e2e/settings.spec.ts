@@ -315,3 +315,12 @@ for (const size of [
     });
   }
 }
+
+test("storage stats are not read before the Data tab is first shown", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Настройки" }).click();
+  await expect(page.locator("#settings-tab-general")).toBeFocused();
+  await expect(page.locator(".settings-storage-line")).toHaveCount(0);
+  await openSettings(page, "data");
+  await expect(page.locator(".settings-storage-line")).toBeVisible();
+});

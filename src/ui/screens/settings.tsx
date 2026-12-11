@@ -197,6 +197,7 @@ export function SettingsDialog({
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
   const { storage } = useServices();
   const [tab, setTab] = useState<TabId>(lastTab);
+  const [wide, setWide] = useState(() => globalThis.matchMedia("(min-width: 720px)").matches);
   const [dataSeen, setDataSeen] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const [error, setError] = useState("");
@@ -225,8 +226,10 @@ export function SettingsDialog({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      tabRefs.current[lastTab]?.focus();
+    } else if (!open && dialog.open) dialog.close();
   }, [open]);
 
   useEffect(() => {
@@ -257,6 +260,13 @@ export function SettingsDialog({
   }, [open]);
 
   useEffect(() => {
+    const query = globalThis.matchMedia("(min-width: 720px)");
+    const onMedia = (): void => setWide(query.matches);
+    query.addEventListener("change", onMedia);
+    return () => query.removeEventListener("change", onMedia);
+  }, []);
+
+  useEffect(() => {
     if (open && tab === "data") setDataSeen(true);
   }, [open, tab]);
 
@@ -285,6 +295,7 @@ export function SettingsDialog({
   }, [open, dataSeen, storage]);
 
   const selectTab = (id: TabId): void => {
+    if (id === tab) return;
     lastTab = id;
     setTab(id);
     setError("");
@@ -387,8 +398,13 @@ export function SettingsDialog({
     result: Awaited<ReturnType<typeof import("../../services/backup").restoreBackup>>,
   ): Promise<void> => {
     await onRestored();
-    void loadStorageStats(storage).then(setStats);
-    void storage.info().then(setInfo);
+    void loadStorageStats(storage)
+      .then(setStats)
+      .catch(() => setStats(null));
+    void storage
+      .info()
+      .then(setInfo)
+      .catch(() => setInfo(null));
     refreshLastExport();
     setMessage(restoreSummary(result));
   };
@@ -499,6 +515,7 @@ export function SettingsDialog({
             <div
               className="settings-tabs"
               role="tablist"
+              aria-orientation={wide ? "vertical" : "horizontal"}
               aria-label={t("settings.tabsLabel")}
               data-testid="settings-tabs"
             >

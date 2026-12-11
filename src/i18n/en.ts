@@ -262,7 +262,6 @@ export const en: Record<MsgKey, string> = {
   "settings.backupMissing": "Backup not found",
   "settings.restoreFailed": "Could not restore the backup",
   "settings.backupFileSize": "The backup file is empty or larger than 512 MB",
-  "settings.appearance": "Appearance",
   "settings.theme": "Theme",
   "settings.reduceMotion": "Reduce motion",
   "settings.reduceMotionHint": "Turns off animations and transitions",
@@ -305,7 +304,6 @@ export const en: Record<MsgKey, string> = {
   "settings.ownImage": "Custom image",
   "settings.upload": "Upload",
   "settings.remove": "Remove",
-  "settings.data": "Data",
   "settings.backupAbout":
     "One .mquiz file with all your quizzes, images, background, settings and the saved game. Keep it somewhere safe or move it to another computer. Restoring replaces what is on this device now.",
   "settings.troubleshoot": "If offline mode or updating is not working properly",
