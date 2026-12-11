@@ -237,12 +237,20 @@ export async function logout(d: BffDeps, cookieHeader: string | null): Promise<v
 }
 
 /** Cron: retry revocations that failed while Auth was down. */
-export async function retryRevocations(d: BffDeps): Promise<number> {
+export async function retryRevocations(
+  d: BffDeps,
+  budget: { take(n?: number): boolean } = { take: () => true },
+): Promise<number> {
+  // 1 select + (1 fetch + 1 write) per item, so at most 10 items cost 21 subrequests.
+  if (!budget.take()) return 0;
   const due = await d.store.dueRevocations(d.now(), 10);
+  let n = 0;
   for (const item of due) {
+    if (!budget.take(2)) break;
+    n += 1;
     const token = await d.keyring.decrypt(item.refresh_enc);
     if (!token || (await oidc.revoke(d.cfg, d.oidc, token))) await d.store.revocationDone(item.id);
     else await d.store.revocationFailed(item.id, item.attempts, d.now());
   }
-  return due.length;
+  return n;
 }

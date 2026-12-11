@@ -70,10 +70,18 @@ export class RegistryCore {
     ]) {
       env.sql.exec(ddl);
     }
-    try {
-      env.sql.exec("ALTER TABLE creates ADD COLUMN media_wait INTEGER");
-    } catch {
-      // the column already exists
+    // Additive columns (re-runs throw "duplicate column": already there). `session_created_at` is the
+    // creating session's `createdAt` (N1): the revoke sweep selects on it, not on registration time.
+    for (const alter of [
+      "ALTER TABLE creates ADD COLUMN media_wait INTEGER",
+      "ALTER TABLE creates ADD COLUMN session_created_at INTEGER",
+      "ALTER TABLE owners ADD COLUMN session_created_at INTEGER",
+    ]) {
+      try {
+        env.sql.exec(alter);
+      } catch {
+        // the column already exists
+      }
     }
   }
 
@@ -271,11 +279,23 @@ export class RegistryCore {
 
   // ---- owner index -------------------------------------------------------------------------
 
-  /** `true` = this account is being removed: the caller must sweep its rooms again (create race). */
-  addOwner(sub: string, roomId: string): boolean {
-    this.env.sql.exec("INSERT OR REPLACE INTO owners VALUES(?,?,?)", sub, roomId, this.env.now());
+  /**
+   * `true` = this room must be swept now: its account is erased, or a revoke voids the creating
+   * session (`sessionCreatedAt` <= `revoked_before`), the create racing a sweep that already listed
+   * its rooms. The caller sweeps again. Without `sessionCreatedAt` (legacy rows, old callers) the
+   * room counts as created by a session of its registration time.
+   */
+  addOwner(sub: string, roomId: string, sessionCreatedAt?: number): boolean {
+    const at = Number.isSafeInteger(sessionCreatedAt) ? (sessionCreatedAt as number) : null;
+    this.env.sql.exec(
+      "INSERT OR REPLACE INTO owners(sub,room_id,created_at,session_created_at) VALUES(?,?,?,?)",
+      sub,
+      roomId,
+      this.env.now(),
+      at,
+    );
     this.env.sql.exec("UPDATE creates SET media_wait=NULL WHERE sub=? AND room_id=?", sub, roomId);
-    return this.jobs.open(sub);
+    return this.jobs.denied(sub, at ?? this.env.now());
   }
 
   // ---- account lifecycle (O3) ----------------------------------------------------------------
@@ -302,7 +322,13 @@ export class RegistryCore {
    * slot. Pending claims count (a room that is not in `owners` yet), so two keys cannot both pass
    * while one waits for a media upload. `roomId` is what the caller will use if the claim is new.
    */
-  claimCreate(sub: string, key: string, tokenHash: string, roomId: string): ClaimResult {
+  claimCreate(
+    sub: string,
+    key: string,
+    tokenHash: string,
+    roomId: string,
+    sessionCreatedAt?: number,
+  ): ClaimResult {
     const now = this.env.now();
     this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
     this.expireMediaWaits(now);
@@ -331,12 +357,13 @@ export class RegistryCore {
       )[0]?.n ?? 0;
     if (active >= MAX_ACTIVE_ROOMS) return { ok: false, code: "ROOM_LIMIT" };
     this.env.sql.exec(
-      "INSERT INTO creates(sub,key,room_id,token_hash,created_at) VALUES(?,?,?,?,?)",
+      "INSERT INTO creates(sub,key,room_id,token_hash,created_at,session_created_at) VALUES(?,?,?,?,?,?)",
       sub,
       key,
       roomId,
       tokenHash,
       now,
+      Number.isSafeInteger(sessionCreatedAt) ? (sessionCreatedAt as number) : null,
     );
     return { ok: true, roomId };
   }

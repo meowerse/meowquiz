@@ -4,10 +4,11 @@ import { putLedger } from "./ledger";
 import { PUB_LIMITS as L } from "./protocol";
 
 /**
- * Phase A statement builders for the account lifecycle (design section 7). Pure builders: the F2
- * receiver (not in this tree yet) appends them to its Phase A batch; `reconcilePublic` below runs
- * the same statements from the hourly cron for every erased/wiped subject, so a lost or late
- * receiver still converges (erased_subjects is the durable record).
+ * Phase A statement builders for the account lifecycle (design section 7). Pure builders: the receiver
+ * appends `eraseStatements` to its Phase A batch and the purge job (`sweepD1`) repeats them, both with the
+ * RAW sub. `erased_subjects` holds only `v1:HMAC(sub)`, so the cron CANNOT enumerate erased accounts any
+ * more; the durable, resumable record of an erasure is the purge job. `reconcilePublic` below only walks
+ * open wipe jobs.
  */
 export function eraseStatements(
   d1: D1Like,
@@ -104,9 +105,9 @@ export async function ledgerWipe(lib: PublicLibrary, sub: string, now: number): 
 }
 
 /**
- * Cron reconcile (idempotent). NEW erasures first: a watermark on (erased_at, sub) walks forward, so a
- * fresh erasure is applied by the next run however many old ones exist; a small rotating backstop
- * (cursor by sub) re-applies old ones in case a row was inserted behind the watermark.
+ * Cron reconcile (idempotent): open WIPE jobs only (they carry the raw sub). Erasures are applied by the
+ * receiver's Phase A and the purge job, which also keep the raw sub; a restore that resurrects a listing is
+ * covered by the reopened purge job (LIVE_PUBLIC hides listings of any account with a purge job).
  *
  * GAP (P3 requirement): open WIPE jobs are only reconciled here, once an hour. The receiver's wipe
  * job must call `wipeStatements` (and `ledgerWipe` first) in its own Phase A batch.
@@ -114,49 +115,6 @@ export async function ledgerWipe(lib: PublicLibrary, sub: string, now: number): 
 export async function reconcilePublic(lib: PublicLibrary, budget = 20): Promise<void> {
   const { d1, now } = lib.d;
   const t = now();
-  const apply = async (sub: string): Promise<void> => {
-    if (!sub) return;
-    await d1.batch(
-      eraseStatements(d1, sub, await lib.d.khOf(sub), t, await lib.d.khOf(`sub:${sub}`)),
-    );
-  };
-  const mark =
-    (await stmt(d1, "SELECT v FROM state WHERE k = 'pub_erase_mark'").first<{ v: string }>())?.v ??
-    "0:";
-  const at = Number(mark.split(":")[0]);
-  const after = mark.slice(mark.indexOf(":") + 1);
-  const fresh = (
-    await stmt(
-      d1,
-      "SELECT sub, erased_at FROM erased_subjects WHERE erased_at > ? OR (erased_at = ? AND sub > ?) ORDER BY erased_at, sub LIMIT ?",
-      at,
-      at,
-      after,
-      budget,
-    ).all<{ sub: string; erased_at: number }>()
-  ).results;
-  for (const r of fresh) await apply(r.sub);
-  const last = fresh.at(-1);
-  if (last)
-    await stmt(
-      d1,
-      "INSERT OR REPLACE INTO state (k, v) VALUES ('pub_erase_mark', ?)",
-      `${last.erased_at}:${last.sub}`,
-    ).run();
-  const cur =
-    (await stmt(d1, "SELECT v FROM state WHERE k = 'pub_erase_cursor'").first<{ v: string }>())
-      ?.v ?? "";
-  const old = (
-    await stmt(d1, "SELECT sub FROM erased_subjects WHERE sub > ? ORDER BY sub LIMIT 5", cur).all<{
-      sub: string;
-    }>()
-  ).results.map((r) => r.sub);
-  await stmt(
-    d1,
-    "INSERT OR REPLACE INTO state (k, v) VALUES ('pub_erase_cursor', ?)",
-    old.length < 5 ? "" : (old.at(-1) ?? ""),
-  ).run();
-  for (const sub of old) await apply(sub);
   const wipes = (
     await stmt(
       d1,

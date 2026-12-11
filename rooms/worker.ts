@@ -242,6 +242,7 @@ app.post("/api/rooms", async (c) => {
     key.data,
     sha256Hex(token),
     c.env.ROOM.newUniqueId().toString(),
+    principal.createdAt,
   );
   if (!claim.ok) return c.json({ error: claim.code }, STATUS[claim.code]);
   const stub = roomStub(c.env, claim.roomId);
@@ -282,8 +283,11 @@ app.post("/api/rooms", async (c) => {
       await c.env.SESSION?.unpinMedia(claim.roomId).catch(() => undefined);
   } else {
     metric("room_created");
-    // `true`: the account is being removed (create raced the sweep): sweep it again, now.
-    if ((await reg<unknown>(c.env, "addOwner", principal.sub, claim.roomId)) === true) {
+    // `true`: the account is erased or a revoke voids this session (create raced the sweep): sweep again, now.
+    if (
+      (await reg<unknown>(c.env, "addOwner", principal.sub, claim.roomId, principal.createdAt)) ===
+      true
+    ) {
       await processAccount(c.env, principal.sub);
       return c.json(NOT_FOUND, 404);
     }

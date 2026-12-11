@@ -2,6 +2,7 @@ import { parseQuiz, serializeQuizText, totalQuestions } from "../../src/core/qui
 import type { Quiz } from "../../src/contracts/quiz";
 import type { BlobStore } from "../blob";
 import type { D1Like, D1Stmt } from "../d1";
+import type { Erasure } from "../erasure";
 import { fingerprintText } from "./fingerprint";
 import { putLedger, type LedgerEntry, type LedgerTarget } from "./ledger";
 import {
@@ -20,6 +21,11 @@ export interface PubDeps {
   randomHex(bytes: number): string;
   /** HMAC-SHA256(PUB_KEY_SECRET, subject) hex[0:32]; subjects are `sub` or `ip:<addr>`. */
   khOf(subject: string): Promise<string>;
+  /**
+   * Same keying as the private library: `erased_subjects.sub` holds `v1:HMAC(sub)`, never the raw sub, so every
+   * check recomputes `lookup(sub)` and binds it to `json_each(?)`. Never compare `erased_subjects.sub` to a raw sub.
+   */
+  erasure: Erasure;
   /** `PUBLIC_MEDIA=1`. Text-only publishing is the only active mode (Addendum 7). */
   mediaOn: boolean;
   /** `LIBRARY_READONLY=1`: no writes at all, including usage counters of an anonymous open. */
@@ -114,9 +120,14 @@ const cutWord = (s: string, max: number): string => {
   return (at > max / 2 ? head.slice(0, at) : head).trimEnd();
 };
 
-/** Visible on Discover and in search. An erased publisher's rows are invisible the moment erasure is recorded. */
+/**
+ * Visible on Discover and in search. `erased_subjects` is keyed (HMAC), so a row-wise join on the raw
+ * `publisher_sub` is impossible: the receiver's Phase A batch un-serves the listings atomically with the
+ * erasure record (eraseStatements), and a purge job (which keeps the RAW sub) hides any listing that is
+ * still tied to the account, e.g. one a database restore brought back before the replayed purge runs.
+ */
 const LIVE_PUBLIC = `l.state = 'live' AND l.visibility = 'public'
-  AND NOT EXISTS (SELECT 1 FROM erased_subjects e WHERE e.sub = l.publisher_sub)`;
+  AND NOT EXISTS (SELECT 1 FROM lifecycle_jobs pj WHERE pj.sub = l.publisher_sub AND pj.kind = 'purge')`;
 
 /** A banned publisher's rows are not served even before (or without) the quarantine sweep (N2). */
 const NOT_BANNED = `AND NOT EXISTS (SELECT 1 FROM pub_publishers bp WHERE bp.sub = l.publisher_sub
@@ -198,9 +209,9 @@ export interface Page {
   query: string[] | null;
 }
 
-/** Guard shared by every publish-class batch: ?1 sub ?2 pid ?3 now ?4 day ?5 bytes. */
+/** Guard shared by every publish-class batch: ?1 sub ?2 pid ?3 now ?4 day ?5 bytes ?6 erasure lookup (JSON array). */
 const GUARD = (newListing: boolean): string => `
-  NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?1)
+  NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?6)))
   AND NOT EXISTS (SELECT 1 FROM lifecycle_jobs WHERE sub = ?1 AND kind = 'wipe' AND phase <> 'done')
   AND NOT EXISTS (SELECT 1 FROM pub_publishers WHERE sub = ?1 AND banned_until IS NOT NULL AND banned_until > ?3)
   ${newListing ? `AND COALESCE((SELECT live_count FROM pub_publishers WHERE sub = ?1), 0) < ${L.livePublications}` : ""}
@@ -227,6 +238,15 @@ export class PublicLibrary {
   }
   private one<T>(sql: string, ...values: unknown[]): Promise<T | null> {
     return this.s(sql, ...values).first<T>();
+  }
+  /** Erased? Recomputes the keyed id (see `PubDeps.erasure`). */
+  private async isErased(sub: string): Promise<boolean> {
+    return (
+      (await this.one(
+        "SELECT 1 AS x FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?))",
+        await this.d.erasure.lookup(sub),
+      )) !== null
+    );
   }
   private many<T>(sql: string, ...values: unknown[]): Promise<T[]> {
     return this.s(sql, ...values)
@@ -365,11 +385,7 @@ export class PublicLibrary {
     if (r.state === "removed" || r.state === "unpublished" || r.state === "gone")
       return fail("PUBLICATION_GONE");
     if (r.state !== "live") return fail("NOT_FOUND");
-    if (
-      r.publisher_sub &&
-      (await this.one("SELECT 1 AS x FROM erased_subjects WHERE sub = ?", r.publisher_sub))
-    )
-      return fail("NOT_FOUND");
+    if (r.publisher_sub && (await this.isErased(r.publisher_sub))) return fail("NOT_FOUND");
     if (
       r.publisher_sub &&
       (await this.one(
@@ -518,8 +534,7 @@ export class PublicLibrary {
   }
 
   private async whyRefused(sub: string, now: number): Promise<Failure> {
-    if (await this.one("SELECT 1 AS x FROM erased_subjects WHERE sub = ?", sub))
-      return fail("ACCOUNT_GONE");
+    if (await this.isErased(sub)) return fail("ACCOUNT_GONE");
     if (
       await this.one(
         "SELECT 1 AS x FROM lifecycle_jobs WHERE sub = ? AND kind = 'wipe' AND phase <> 'done'",
@@ -580,7 +595,7 @@ export class PublicLibrary {
     const bytes = new TextEncoder().encode(snap.text).length;
     const day = dayOf(now);
     const g = GUARD(true);
-    const base = [sub, pid, now, day, bytes];
+    const base = [sub, pid, now, day, bytes, await this.d.erasure.lookup(sub)];
     const landed = `EXISTS (SELECT 1 FROM pub_listings WHERE pid = ?2 AND state = 'live')`;
     const row = { title, description, themes: snap.themes };
     try {
@@ -588,14 +603,14 @@ export class PublicLibrary {
         ...this.dayStatements(now),
         this.s(
           `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?1, ?3, ?4 WHERE
-           NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?1)
+           NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?6)))
            AND NOT EXISTS (SELECT 1 FROM lifecycle_jobs WHERE sub = ?1 AND kind = 'wipe' AND phase <> 'done')`,
           ...base,
         ),
         this.s(
           `INSERT INTO pub_listings (pid, publisher_sub, src_uid, state, visibility, title, description, category, language,
              credit, cur_ver, theme_count, question_count, themes, has_media, created_at, published_at, updated_at)
-           SELECT ?2, ?1, ?6, 'live', ?7, ?8, ?9, ?10, ?11, ?12, 1, ?13, ?14, ?15, 0, ?3, ?3, ?3 WHERE ${g}`,
+           SELECT ?2, ?1, ?7, 'live', ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, 0, ?3, ?3, ?3 WHERE ${g}`,
           ...base,
           b.uid,
           b.visibility,
@@ -610,7 +625,7 @@ export class PublicLibrary {
         ),
         this.s(
           `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at, fp)
-           SELECT ?2, 1, ?6, ?7, ?8, '[]', ?5, 'ready', ?3, ?9 WHERE ${landed}`,
+           SELECT ?2, 1, ?7, ?8, ?9, '[]', ?5, 'ready', ?3, ?10 WHERE ${landed}`,
           ...base,
           b.rev,
           snap.hash,
@@ -713,7 +728,7 @@ export class PublicLibrary {
       return fail("RETRY_LATER");
     const ver = l.cur_ver + 1;
     const bytes = new TextEncoder().encode(snap.text).length;
-    const base = [sub, pid, now, dayOf(now), bytes];
+    const base = [sub, pid, now, dayOf(now), bytes, await this.d.erasure.lookup(sub)];
     const newRow = `EXISTS (SELECT 1 FROM pub_versions WHERE pid = ?2 AND ver = ${ver})`;
     const g = `${GUARD(false)} AND EXISTS (SELECT 1 FROM pub_listings WHERE pid = ?2 AND publisher_sub = ?1 AND state = 'live' AND cur_ver = ${l.cur_ver})`;
     const nd = this.dayStatements(now).length;
@@ -721,7 +736,7 @@ export class PublicLibrary {
       ...this.dayStatements(now),
       this.s(
         `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at, fp)
-         SELECT ?2, ${ver}, ?6, ?7, ?8, '[]', ?5, 'ready', ?3, ?9 WHERE ${g}`,
+         SELECT ?2, ${ver}, ?7, ?8, ?9, '[]', ?5, 'ready', ?3, ?10 WHERE ${g}`,
         ...base,
         b.rev,
         snap.hash,
@@ -733,7 +748,7 @@ export class PublicLibrary {
         ...base,
       ),
       this.s(
-        `UPDATE pub_listings SET cur_ver = ${ver}, theme_count = ?6, question_count = ?7, themes = ?8, updated_at = ?3
+        `UPDATE pub_listings SET cur_ver = ${ver}, theme_count = ?7, question_count = ?8, themes = ?9, updated_at = ?3
          WHERE pid = ?2 AND state = 'live' AND cur_ver = ${l.cur_ver} AND ${newRow}`,
         ...base,
         snap.themes.length,
@@ -805,7 +820,7 @@ export class PublicLibrary {
         `UPDATE pub_listings SET title = ?, description = ?, category = ?, language = ?, visibility = ?, credit = ?,
            meta_ver = meta_ver + 1, updated_at = ?
          WHERE pid = ? AND publisher_sub = ? AND state = 'live' AND meta_ver = ?
-           AND NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)
+           AND NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?)))
            AND COALESCE((SELECT CASE WHEN day = ? THEN publishes_today ELSE 0 END FROM pub_publishers WHERE sub = ?), 0) < ${L.publishesPerDay}`,
         next.title,
         next.description,
@@ -817,7 +832,7 @@ export class PublicLibrary {
         pid,
         sub,
         l.meta_ver,
-        sub,
+        await this.d.erasure.lookup(sub),
         day,
         sub,
       ),
@@ -1105,14 +1120,15 @@ export class PublicLibrary {
       (dismissed?.n ?? 0) >= 3 ? 0 : young ? Math.min(base, L.youngReporterWeightCap) : base;
     const id = `r_${this.d.randomHex(16)}`;
     const exists = "EXISTS (SELECT 1 FROM pub_reports WHERE id = ?)";
+    const erased = await this.d.erasure.lookup(sub);
     try {
       const res = await this.d.d1.batch([
         this.s(
-          `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)`,
+          `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?)))`,
           sub,
           now,
           day,
-          sub,
+          erased,
         ),
         this.s(
           `INSERT INTO pub_reports (id, pid, ver, reporter_kh, category, detail, weight, status, created_at)
@@ -1121,7 +1137,7 @@ export class PublicLibrary {
              CASE WHEN ? >= ${L.heavyReportWeight} AND (SELECT COUNT(*) FROM pub_reports WHERE reporter_kh = ?
                AND weight >= ${L.heavyReportWeight} AND created_at >= ?) >= ${L.reviewMovesPerReporterDay} THEN 0 ELSE ? END,
              'open', ? WHERE
-             NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)
+             NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?)))
              AND COALESCE((SELECT CASE WHEN day = ? THEN reports_today ELSE 0 END FROM pub_publishers WHERE sub = ?), ${L.reportsPerDay}) < ${L.reportsPerDay}
              AND EXISTS (SELECT 1 FROM pub_listings WHERE pid = ? AND state = 'live')`,
           id,
@@ -1135,7 +1151,7 @@ export class PublicLibrary {
           now - 86_400_000,
           weight,
           now,
-          sub,
+          erased,
           day,
           sub,
           pid,
@@ -1536,11 +1552,11 @@ export class PublicLibrary {
       if (first)
         await this.d.d1.batch([
           this.s(
-            `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?)`,
+            `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?)))`,
             sub,
             now,
             dayOf(now),
-            sub,
+            await this.d.erasure.lookup(sub),
           ),
           this.s(
             "UPDATE pub_publishers SET banned_until = ?, ban_at = ? WHERE sub = ?",

@@ -1,18 +1,16 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { hmacErasure } from "../erasure";
 import { d1FromBun } from "../test-d1";
 import { PublicLibrary } from "./core";
 import { putLedger, readLedger, readLedgerSince } from "./ledger";
-import { eraseStatements, reconcilePublic, wipeStatements } from "./lifecycle";
-import { ALICE, BOB, MOD, makePub, quizDoc } from "./test-public";
+import { reconcilePublic, wipeStatements } from "./lifecycle";
+import { ALICE, BOB, MOD, input, makePub, quizDoc } from "./test-public";
 import { publicCron, publicSweep } from "./sweep";
 
 const count = (t: ReturnType<typeof makePub>, table: string): number =>
   (t.db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
-const erase = async (t: ReturnType<typeof makePub>, sub: string) => {
-  t.db.exec(`INSERT OR IGNORE INTO erased_subjects (sub, erased_at) VALUES ('${sub}', 1)`);
-  await t.d1.batch(eraseStatements(t.d1, sub, await t.khOf(sub), t.clock.now));
-};
+const erase = (t: ReturnType<typeof makePub>, sub: string) => t.erase(sub);
 
 describe("publisher erasure (PB15)", () => {
   test("after Phase A every pid answers 404; the sweep leaves zero rows, zero R2 keys, counters at 0; copies stay", async () => {
@@ -99,16 +97,13 @@ describe("publisher erasure (PB15)", () => {
     expect(await t.pub.previewOf(x.pid)).toMatchObject({ ok: false, code: "PUBLICATION_GONE" });
   });
 
-  test("the cron reconciles erased subjects and open wipe jobs without the receiver", async () => {
+  test("the cron reconciles open wipe jobs without the receiver", async () => {
     const t = makePub();
-    const a = await t.publish(ALICE, quizDoc("Alpha", "a"));
     const b = await t.publish(BOB, quizDoc("Bravo", "b"));
-    t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('${ALICE}', 1)`);
     t.db.exec(
       `INSERT INTO lifecycle_jobs (id, kind, sub, phase, created_at, updated_at) VALUES ('j', 'wipe', '${BOB}', 'a', 1, 1)`,
     );
     await reconcilePublic(t.pub);
-    expect(t.listing(a.pid)?.state).toBe("erased");
     expect(t.listing(b.pid)?.state).toBe("unpublished");
     t.assertTerms(b.pid);
     await reconcilePublic(t.pub); // idempotent
@@ -284,3 +279,61 @@ async function sha(bytes: Uint8Array): Promise<string> {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+
+describe("publisher erasure under the keyed (HMAC) record", () => {
+  const PEPPER = `v1:${Buffer.alloc(32, 7).toString("base64url")}`;
+  const keyed = () => {
+    const erasure = hmacErasure(PEPPER);
+    if (!erasure) throw new Error("pepper");
+    return makePub({ erasure });
+  };
+
+  test("the record is v1:HMAC, listings stop being public, and every guard stays closed", async () => {
+    const t = keyed();
+    const a = await t.publish(ALICE, quizDoc("Alpha", "a"));
+    const src = await t.save(ALICE, quizDoc("Again", "z"));
+    await t.erase(ALICE);
+    const rows = t.db.query("SELECT sub FROM erased_subjects").all() as { sub: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.sub).toMatch(/^v1:[0-9a-f]{64}$/);
+    expect(rows[0]?.sub).not.toContain(ALICE);
+    expect((await t.pub.discover({ cursor: null, limit: 10 })).items).toEqual([]);
+    expect(await t.pub.previewOf(a.pid)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    // publish, patch, version and report are refused for the erased subject
+    expect(await t.pub.publish(ALICE, input(src))).toMatchObject({
+      ok: false,
+      code: "ACCOUNT_GONE",
+    });
+    expect(count(t, "pub_publishers")).toBe(0);
+    const b = await t.publish(BOB, quizDoc("Bravo", "b"));
+    expect(
+      await t.pub.report(ALICE, b.pid, { category: "spam", ver: 1, detail: "" }),
+    ).toMatchObject({ ok: false });
+    expect(count(t, "pub_reports")).toBe(0);
+  });
+
+  test("only the keyed record exists (no cascade yet): a listing is still not served and a pid is 404", async () => {
+    const t = keyed();
+    const a = await t.publish(ALICE, quizDoc("Alpha", "a"));
+    const src = await t.save(ALICE, quizDoc("B", "b"));
+    t.db.exec(
+      `INSERT INTO erased_subjects (sub, erased_at) VALUES ('${await t.erasure.record(ALICE)}', 1)`,
+    );
+    expect(await t.pub.previewOf(a.pid)).toMatchObject({ ok: false, code: "NOT_FOUND" });
+    expect(await t.pub.publish(ALICE, input(src))).toMatchObject({
+      ok: false,
+      code: "ACCOUNT_GONE",
+    });
+  });
+
+  test("a raw-sub row is NOT an erasure record under the keyed store (the old comparison would have matched)", async () => {
+    const t = keyed();
+    await t.publish(ALICE, quizDoc("Alpha", "a"));
+    t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('${ALICE}', 1)`);
+    expect(await t.pub.publish(ALICE, input(await t.save(ALICE, quizDoc("B", "b"))))).toMatchObject(
+      {
+        ok: true,
+      },
+    );
+  });
+});

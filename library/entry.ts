@@ -5,6 +5,7 @@ import {
   buildLibrary,
   checkSessions,
   readRoomMedia,
+  requireConfigured,
   resolvePrincipal,
   runCron,
   type Resolved,
@@ -25,28 +26,34 @@ export default class Library extends WorkerEntrypoint<Env> {
   }
 
   resolve(cookieHeader: string, origin: string | null): Promise<Resolved> {
+    requireConfigured(this.env);
     return resolvePrincipal(this.env, this.ctx, cookieHeader, origin);
   }
 
   check(srefs: string[]): Promise<Record<string, SessionState>> {
+    requireConfigured(this.env);
     return checkSessions(this.env, this.ctx, srefs);
   }
 
   /** Room media (frozen RPC): pins protect GC while a room shows the owner's images. */
   pinMedia(sub: string, roomId: string, names: string[], until: number) {
+    requireConfigured(this.env);
     return buildLibrary(this.env).pinMedia(sub, roomId, names, until);
   }
 
   unpinMedia(roomId: string): Promise<void> {
+    requireConfigured(this.env);
     return buildLibrary(this.env).unpinMedia(roomId);
   }
 
   /** Purge Phase B (frozen RPC): drops every room pin of an erased account. */
   deletePins(sub: string): Promise<void> {
+    requireConfigured(this.env);
     return buildLibrary(this.env).deletePins(sub);
   }
 
   readMedia(sub: string, name: string) {
+    requireConfigured(this.env);
     return readRoomMedia(this.env, sub, name);
   }
 }

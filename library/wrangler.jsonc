@@ -7,7 +7,7 @@
   // Provisioning is by config only. Resources are created by docs/LIBRARY-DEPLOY.md BEFORE deploy:
   //   wrangler d1 create meowquiz-library --jurisdiction=eu     -> paste database_id below
   //   wrangler r2 bucket create meowquiz-library --jurisdiction eu
-  // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, PREVIEW_MODE (closed |
+  // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, ERASURE_PEPPER, PREVIEW_MODE (closed |
   // allowlist | open; missing = closed) and PREVIEW_ALLOWLIST (comma-separated subs).
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "meowquiz-library",
@@ -22,6 +22,10 @@
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {
     "APP_ORIGIN": "https://quiz.alxnko.dev",
+    // The Auth lifecycle receiver host (owner decision, Addendum 8): ONLY the two receiver paths are
+    // served there, ONLY the app API on APP_ORIGIN. Production fails closed (503) when this or any other
+    // required setting is missing or invalid; ENVIRONMENT is deliberately NOT set here (absent = production).
+    "LIFECYCLE_ORIGIN": "https://quiz-lc.alxnko.dev",
     "AUTH_ISSUER": "https://auth.alxnko.dev",
     // Public id of the confidential client `meowquiz-web`. Its redirect URI
     // https://quiz.alxnko.dev/api/auth/callback must be registered at Auth before the first deploy.
@@ -36,4 +40,12 @@
     },
   ],
   "r2_buckets": [{ "binding": "BLOB", "bucket_name": "meowquiz-library", "jurisdiction": "eu" }],
+  // ACTIVATION, NOT FIRST DEPLOY (docs/LIBRARY-DEPLOY.md "Lifecycle receiver"): both entries below are added by
+  // a SECOND library deploy, after the rooms Worker exists and the owner chose the lifecycle host (owner
+  // question 10; default quiz-lc.alxnko.dev). A service binding to a Worker that does not exist fails
+  // the deploy, so it must not be here on the first one. Until then the code tolerates its absence: erasure
+  // proceeds and the purge job stays open (and logged) until rooms confirms.
+  //   "services": [{ "binding": "ROOMS", "service": "meowquiz-rooms" }],
+  //   routes += { "pattern": "quiz-lc.alxnko.dev", "custom_domain": true }
+  //   vars   += "LIBRARY_LIFECYCLE_RECEIVER": "1"   (only after Auth LIFECYCLE_RECIPIENT_HOSTS + recipient row)
 }

@@ -3,7 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { d1FromBun } from "../test-d1";
 import { PublicLibrary } from "./core";
 import { putLedger, readLedgerSince } from "./ledger";
-import { reconcilePublic } from "./lifecycle";
 import { ipKey, limited, resetIsolateState } from "./routes";
 import { publicCron, publicSweep } from "./sweep";
 import { ALICE, BOB, MOD, makePub, quizDoc } from "./test-public";
@@ -207,28 +206,12 @@ describe("review fixes: sweep and erasure (I5 I6 M3 M4)", () => {
     expect(empty).toBe(0);
   });
 
-  test("a new erasure is applied by the next run even after many old ones (I6)", async () => {
-    const t = makePub();
-    for (let i = 1; i <= 30; i++)
-      t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('old${i}', ${i})`);
-    await reconcilePublic(t.pub); // 20
-    await reconcilePublic(t.pub); // 10 (backlog drained)
-    const a = await t.publish(BOB, quizDoc("B", "b"));
-    t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('${BOB}', 5000)`);
-    await reconcilePublic(t.pub);
-    expect(t.listing(a.pid)?.state).toBe("erased");
-    expect(t.db.query("SELECT v FROM state WHERE k = 'pub_erase_mark'").get()).toEqual({
-      v: `5000:${BOB}`,
-    });
-  });
-
   test("allowlist `sub:` keyed usage rows are erased too (M4)", async () => {
     const t = makePub();
     const a = await t.publish(BOB, quizDoc("A", "a"));
     await t.pub.open(a.pid, "play", await t.khOf(`sub:${ALICE}`));
     await t.pub.open(a.pid, "play", await t.khOf(`ip:1.2.3.4`));
-    t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('${ALICE}', 1)`);
-    await reconcilePublic(t.pub);
+    await t.erase(ALICE);
     expect(n(t, "pub_usage")).toBe(1);
   });
 
@@ -416,8 +399,7 @@ describe("delta review fixes (N1 N2 N3 N5 m2 m4 m6 m7)", () => {
     t.age("old");
     await rep(t, "old", a.pid, "sexual_minors");
     expect(n(t, "pub_mod_log WHERE action = 'auto_review'")).toBe(1);
-    t.db.exec(`INSERT INTO erased_subjects (sub, erased_at) VALUES ('old', 1)`);
-    await reconcilePublic(t.pub);
+    await t.erase("old");
     expect(n(t, "pub_mod_log WHERE actor_kh = 'erased'")).toBe(1);
     expect(
       t.db.query("SELECT actor_kh FROM pub_mod_log WHERE action = 'auto_review'").get(),

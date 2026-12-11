@@ -213,6 +213,7 @@ describe("room pins: readMedia", () => {
     const h = makeLibrary();
     const a = await upload(h, 1);
     const env = {
+      ENVIRONMENT: "test",
       DB: h.d1,
       BLOB: {
         put: async () => undefined,

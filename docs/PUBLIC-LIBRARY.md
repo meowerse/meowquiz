@@ -37,17 +37,30 @@ Owner-visible limits of the moderation model:
 - Seed a role: `wrangler d1 execute meowquiz-library --remote --command "INSERT INTO pub_roles (sub, role, added_at) VALUES ('<sub>', 'admin', <ms>)"`.
 - Kill switch (global circuit breaker, 503 everywhere, cached 30 s per isolate): `INSERT OR REPLACE INTO state (k, v) VALUES ('pub_breaker', '1')`; clear with `DELETE FROM state WHERE k = 'pub_breaker'`.
 - Automatic limits: 20 publishes, 300 distinct counted opens (per caller), 20 reports per day; 200 publishes and 20 000 counted opens per UTC day globally (503 `RETRY_LATER`); 120 anonymous requests per minute per IP per isolate (best effort, 429).
-- Restore (D1 Time Travel): set `PUBLIC_LIBRARY=0`, restore, replay the ledger with `readLedgerSince` + `PublicLibrary.applyLedger` (`library/public/ledger.ts`, `core.ts`) from the restore point, re-run the erasure reconcile (`reconcilePublic`), then lift the flag. The hourly cron already replays the current and previous hour.
+- Restore (D1 Time Travel): set `PUBLIC_LIBRARY=0`, restore, replay the ledger with `readLedgerSince` + `PublicLibrary.applyLedger` (`library/public/ledger.ts`, `core.ts`) from the restore point, replay Auth's purge SETs (each reopens its purge job, which re-runs the erase cascade with the raw sub; `erased_subjects` cannot be enumerated back to subs), then lift the flag. The hourly cron already replays the current and previous hour.
 
 ## Lifecycle hooks
 
-`library/public/lifecycle.ts` exports `eraseStatements` / `wipeStatements` for the F2 receiver's Phase A batch. Until F2 lands, the hourly cron (`runPublicCron`, one line in `runCron`) re-applies both for every `erased_subjects` sub and open wipe job (idempotent).
+`erased_subjects.sub` holds `v1:HMAC(ERASURE_PEPPER, sub)`, never a raw sub (`library/erasure.ts`). Consequences:
+
+- The erase cascade (`eraseStatements`, `library/public/lifecycle.ts`) runs where the raw sub exists: appended to the receiver's Phase A batch (`ReceiverDeps.publicErase`, listings un-served atomically with the erasure record) and repeated by the purge job's D1 phase and settle sweep (`JobDeps.publicErase`, idempotent). It is wired by `publicEraser(env)` and is a no-op while `PUB_KEY_SECRET` is unset. The cron no longer walks `erased_subjects`; `reconcilePublic` only handles open wipe jobs.
+- Every guard recomputes `erasure.lookup(sub)` (`PubDeps.erasure`, same keying as the private library) and binds it to `json_each(?)`: publish/version guard (`?6`), patch, report, ban, `whyRefused`, `visible`. Discover/search cannot join a keyed id per row, so they hide every listing whose `publisher_sub` has any purge job row (`lifecycle_jobs`, kept 30 d after done). `tools/check-erasure.ts` (part of `bun run guards`) fails on a raw `erased_subjects.sub` comparison or a `SELECT sub ... FROM erased_subjects` in `library/`.
+- Known limit: a restore that resurrects a listing of an account whose purge job was already pruned (older than 30 d) is not rediscoverable from `erased_subjects`; replay Auth's SET outbox for the restore window.
+- Wipe jobs are unchanged: they carry the raw sub and are reconciled hourly.
+
+## Migration order
+
+`library/schema.sql` and `library/migrations/` are ordered 0001 init, 0002 room pins, 0003 lifecycle receiver (PR 49), 0004 public library (this PR). Apply 0003 before 0004 on an existing database; 0003's `ALTER TABLE ... ADD COLUMN` is not re-runnable.
+
+## Distribution hold (NEW_CONTENT_DISTRIBUTION)
+
+`distributionHeld` / `NEW_CONTENT_DISTRIBUTION` exist only on the unmerged `feat/variable-options` branch (`src/core/quiz.ts`, `src/contracts/quiz.ts`); they are not in `main` or here, and the server publish path has no flag to read. Until that branch merges, the public `publish` and `version` routes do not gate on it. When it merges, `PublicLibrary.publish` / `version` must call `distributionHeld(parsedDoc)` right after `parseQuiz` and refuse (the constant is compiled in, so the Worker needs the same redeploy as the client).
 
 ## Activation gates and known limits
 
 - **Worker-level limits cannot protect the 100k/day request budget** shared with Auth and Meowsenger: every anonymous request is a Worker request before any Worker code runs. The per-isolate limiter (120/min per IPv4 or IPv6 /64, oldest entry evicted on overflow) and the D1 caps only bound D1 work. The activation gate for `PUBLIC_LIBRARY=1` is the WAF rate-limiting extension on `quiz.alxnko.dev/api/library/public/*` (design Q3); `allowlist` mode does not need it.
 - **Images:** the re-encode codec (`Reencoder` in `media.ts`) has NO implementation: Workers Free offers no image decode. It is a prerequisite for `PUBLIC_MEDIA=1`, together with the media copy/serve routes. Public images stay disabled until both exist.
-- **Wipe jobs (P3 requirement):** an open wipe job is only reconciled by the hourly cron. The F2 wipe job must call `ledgerWipe` + `wipeStatements` in its own Phase A batch; the erasure job must call `eraseStatements` (with both `kh` values). Until then erasure and wipe converge within an hour (new erasures are walked by an `erased_at` watermark, `state.pub_erase_mark`, then a 5/hour backstop).
+- **Wipe jobs (P3 requirement):** an open wipe job is only reconciled by the hourly cron. The F2 wipe job must call `ledgerWipe` + `wipeStatements` in its own Phase A batch; the erasure cascade is already called by Phase A and the purge job (`publicEraser`, both `kh` values). Erasure is applied in the receiver's Phase A and the purge job; wipe converges within an hour.
 - **Per-caller opens cap vs the global cap:** once the global daily opens cap is reached, documents are still served but uncounted, so the per-caller 300/day cap (which counts rows in `pub_usage`) no longer grows; the 120/min limiter is what bounds a single caller then.
 - Bans are in the ledger (anchored on one pid, no sub) so a restore replay re-applies them; entries carry the from-state and each pid's `updated_at` and replay only when both still match.
 

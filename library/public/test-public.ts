@@ -1,6 +1,8 @@
 import { contentHash } from "../../src/core/content-hash";
+import { rawErasure, type Erasure } from "../erasure";
 import { gen, makeLibrary } from "../test-harness";
 import { PublicLibrary, type PublishInput } from "./core";
+import { eraseStatements } from "./lifecycle";
 import { khOfSecret } from "./routes";
 
 export const ALICE = "acct_alice";
@@ -38,14 +40,16 @@ export const input = (
 });
 
 /** The private library (real `Library`) plus the public one on the SAME database and clock. */
-export function makePub(over: { mediaOn?: boolean } = {}) {
-  const h = makeLibrary();
+export function makePub(over: { mediaOn?: boolean; erasure?: Erasure } = {}) {
+  const erasure = over.erasure ?? rawErasure;
+  const h = makeLibrary({}, erasure);
   let n = 0;
   const pub = new PublicLibrary({
     d1: h.d1,
     blob: h.blob,
     now: () => h.clock.now,
     randomHex: (b) => (0x1000 + ++n).toString(16).padStart(b * 2, "0"),
+    erasure,
     khOf: khOfSecret("test-secret"),
     mediaOn: over.mediaOn ?? false,
   });
@@ -94,11 +98,29 @@ export function makePub(over: { mediaOn?: boolean } = {}) {
         `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) VALUES ('${sub}', 1, 0)`,
       );
   };
+  /** What the receiver's Phase A does: the KEYED erasure record plus the public cascade, with the raw sub. */
+  const erase = async (sub: string): Promise<void> => {
+    await h.d1
+      .prepare("INSERT OR IGNORE INTO erased_subjects (sub, erased_at) VALUES (?, ?)")
+      .bind(await erasure.record(sub), h.clock.now)
+      .run();
+    await h.d1.batch(
+      eraseStatements(
+        h.d1,
+        sub,
+        await pub.d.khOf(sub),
+        h.clock.now,
+        await pub.d.khOf(`sub:${sub}`),
+      ),
+    );
+  };
   const state = (k: string): number =>
     Number((h.db.query("SELECT v FROM state WHERE k = ?").get(k) as { v: string } | null)?.v ?? 0);
   return {
     ...h,
     pub,
+    erasure,
+    erase,
     save,
     input,
     publish,

@@ -99,17 +99,11 @@ export class LifecycleJobs {
   }
 
   /**
-   * Must a room created now be swept at once? Only for an erased account: a `revoke` voids sessions
-   * created at or before `revoked_before`, and a room created after it belongs to a newer session.
-   */
-  open(sub: string): boolean {
-    return this.job(sub)?.kind === "erase";
-  }
-
-  /**
-   * The room-creation cutoff of a sweep: `erase` takes every room, `revoke` only rooms registered
-   * at or before `revoked_before` (so `revoked_before = 0` erases nothing). A room an OLD session
-   * created after the cutoff is not swept here; its devices end through the per-device session check.
+   * The cutoff of a sweep: `erase` takes every room, `revoke` only rooms whose CREATING SESSION was
+   * created at or before `revoked_before` (`session_created_at`, the `denied` rule; N1). A room of a
+   * session older than the cutoff is swept however late it registered; a newer session's room
+   * survives. `revoked_before = 0` erases nothing. Rows without the column (legacy) fall back to
+   * their registration time.
    */
   private cutoff(sub: string): number {
     const job = this.job(sub);
@@ -120,8 +114,8 @@ export class LifecycleJobs {
   rooms(sub: string): string[] {
     return rowsOf<{ room_id: string }>(
       this.env.sql,
-      `SELECT room_id FROM owners WHERE sub=?1 AND created_at<=?2
-       UNION SELECT room_id FROM creates WHERE sub=?1 AND created_at<=?2`,
+      `SELECT room_id FROM owners WHERE sub=?1 AND COALESCE(session_created_at,created_at)<=?2
+       UNION SELECT room_id FROM creates WHERE sub=?1 AND COALESCE(session_created_at,created_at)<=?2`,
       sub,
       this.cutoff(sub),
     ).map((r) => r.room_id);

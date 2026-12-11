@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { randomB64, sha256Text } from "../bff/crypto";
 import { SessionStore } from "../bff/session-store";
 import { MemoryBlob } from "../blob";
+import { hmacErasure, rawErasure } from "../erasure";
 import type { Env } from "../env";
 import { body, doc, uidOf } from "../test-harness";
 import { newTestDb } from "../test-d1";
 import { createApp } from "../worker";
-import { gracedRefused, resetIsolateState } from "./routes";
+import { gracedRefused, publicEraser, resetIsolateState } from "./routes";
 
 const APP = "https://app.test";
 const PUB = "/api/library/public/v1";
@@ -42,7 +43,10 @@ async function setup(over: Partial<Env> = {}) {
   };
   resetIsolateState();
   const app = createApp(() => ({ waitUntil: () => undefined }));
-  const store = new SessionStore(d1);
+  const store = new SessionStore(
+    d1,
+    (over.ERASURE_PEPPER && hmacErasure(over.ERASURE_PEPPER)) || rawErasure,
+  );
   const login = async (sub: string, authTime = 1, atExpOffset = 600_000): Promise<string> => {
     const id = randomB64(32);
     const now = Date.now();
@@ -441,6 +445,8 @@ describe("user and mod routes (PB13 PB14)", () => {
     ).toBe(200);
     s.env.LIBRARY_READONLY = "0";
     s.db.exec("INSERT INTO erased_subjects (sub, erased_at) VALUES ('acct_alice', 1)");
+    // Phase A also un-serves the listings (the keyed record cannot be joined to publisher_sub).
+    await s.d1.batch((await publicEraser(s.env)?.("acct_alice", Date.now())) ?? []);
     expect((await s.call(`${PUB}/mine`, alice)).status).toBe(410);
     expect((await s.call(`${PUB}/p/${item.pid}`, null)).status).toBe(404);
     expect(await (await s.call(`${PUB}/discover`, null)).json()).toMatchObject({ items: [] });

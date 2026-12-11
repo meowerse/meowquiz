@@ -28,7 +28,7 @@ if grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:' library/wrangler.jsonc; t
   grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:[[:space:]]*"closed"' library/wrangler.jsonc || fail "library/wrangler.jsonc: committed PREVIEW_MODE is not closed"
 fi
 SECRETS="$($WR secret list --format json -c library/wrangler.jsonc)" || fail "cannot list library secrets"
-for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY PREVIEW_MODE PREVIEW_ALLOWLIST; do
+for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY ERASURE_PEPPER PREVIEW_MODE PREVIEW_ALLOWLIST; do
   grep -q "\"$name\"" <<<"$SECRETS" || fail "library secret $name is not set (names only are checked)"
 done
 bun install --frozen-lockfile

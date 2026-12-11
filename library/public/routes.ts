@@ -2,10 +2,11 @@ import type { Context, Hono } from "hono";
 import { r2Blob } from "../blob";
 import { csrfOk, resolveSession, type BffDeps } from "../bff/session";
 import type { Env } from "../env";
+import type { Erasure } from "../erasure";
 import type { Failure as LibFailure, Library } from "../core";
 import { PublicLibrary, sha256Hex, type Failure, type Outcome } from "./core";
 import { publicCron } from "./sweep";
-import { reconcilePublic } from "./lifecycle";
+import { eraseStatements, reconcilePublic } from "./lifecycle";
 import {
   AppealBody,
   Category,
@@ -71,11 +72,16 @@ export function khOfSecret(secret: string): (subject: string) => Promise<string>
       .join("");
 }
 
-export function buildPublic(env: Env, now: () => number = () => Date.now()): PublicLibrary {
+export function buildPublic(
+  env: Env,
+  erasure: Erasure,
+  now: () => number = () => Date.now(),
+): PublicLibrary {
   return new PublicLibrary({
     d1: env.DB,
     blob: r2Blob(env.BLOB),
     now,
+    erasure,
     randomHex: (n) =>
       Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
         b.toString(16).padStart(2, "0"),
@@ -86,10 +92,30 @@ export function buildPublic(env: Env, now: () => number = () => Date.now()): Pub
   });
 }
 
+/**
+ * The public-library cascade for the lifecycle receiver and purge job (both hold the RAW sub).
+ * `undefined` while the public library has no `PUB_KEY_SECRET` (no pub rows can exist then).
+ */
+export function publicEraser(
+  env: Env,
+): ((sub: string, at: number) => ReturnType<typeof eraseStatementsFor>) | undefined {
+  if (!env.PUB_KEY_SECRET) return undefined;
+  const khOf = khOfSecret(env.PUB_KEY_SECRET);
+  return async (sub, at) => eraseStatementsFor(env, sub, at, khOf);
+}
+async function eraseStatementsFor(
+  env: Env,
+  sub: string,
+  at: number,
+  khOf: (subject: string) => Promise<string>,
+) {
+  return eraseStatements(env.DB, sub, await khOf(sub), at, await khOf(`sub:${sub}`));
+}
+
 /** Hourly cron entry (one line in `runCron`): ledger replay, content sweep, erasure/wipe reconcile. */
-export async function runPublicCron(env: Env): Promise<void> {
+export async function runPublicCron(env: Env, erasure: Erasure): Promise<void> {
   if (!env.PUB_KEY_SECRET) return;
-  const lib = buildPublic(env);
+  const lib = buildPublic(env, erasure);
   await reconcilePublic(lib);
   await publicCron(lib);
 }
@@ -229,6 +255,8 @@ export function gracedRefused(route: Route, method: string, path: string): boole
 export interface PublicHooks {
   bff(c: Context): Promise<BffDeps | null>;
   gate(env: Env, sub: string, mutating: boolean): Promise<LibFailure | null>;
+  /** The same erasure keying as the private library; `null` fails the feature closed. */
+  erasure(env: Env): Erasure | null;
 }
 export type PubVars = { authTime: number; pub: PublicLibrary; role: "moderator" | "admin" };
 type Vars = { Bindings: Env; Variables: { sub: string; lib: Library } & PubVars };
@@ -239,7 +267,9 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
     const mode = modeOf(c.env);
     const route = classify(c.req.method, new URL(c.req.url).pathname);
     if (mode === "off" || route === null) return plain404();
-    const pub = buildPublic(c.env);
+    const erasure = h.erasure(c.env);
+    if (!erasure) return plain404();
+    const pub = buildPublic(c.env, erasure);
     c.set("pub", pub);
     const now = Date.now();
     if (now - breakerCache.at > 30_000) breakerCache = { at: now, open: await pub.breakerOpen() };

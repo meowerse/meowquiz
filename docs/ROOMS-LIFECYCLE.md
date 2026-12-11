@@ -21,24 +21,30 @@ Owner decisions: roadmap Addendum 7. Code: `rooms/lifecycle.ts` (policy + durabl
 - `sub -> rooms`: the Registry `owners` table plus pending `creates` claims. A create racing the sweep: `addOwner`
   answers `true` for an ERASED account and the Worker sweeps again and answers 404.
 - R11 at the identity seam (`guarded`): an erased account, or a session created at or before `revoked_before`, is
-  no principal on any rooms route (create, join, recovery, WebSocket upgrade). `erase` rows are permanent,
+  no principal on any rooms route (create, join, recovery, WebSocket upgrade). `erase` rows are permanent (rooms keeps the raw sub: its lookups are by account),
   `revoke` rows are pruned after 90 days.
 - Library delivery: `removeAccountRooms(env, store, input)` calls `ROOMS.accountRemoved` then
   `store.deletePins(sub)`; it throws unless both succeeded (the caller's durable job retries).
 - Backstops that stay: `SESSION.check` answering `gone` ends an active room within 60 s; the 24 h expiry.
-- **BLOCKER before any connected flag**: the library has NO receiver that calls `removeAccountRooms` on a
-  purge or revocation event (it has `erased_subjects`/`lifecycle_jobs` tables but no handler) and NO `ROOMS`
-  binding. Until the Auth -> library lifecycle receiver exists, an account deletion reaches a room only through
-  the backstops below (`check` answering `gone` within 60 s, the 24 h expiry). `library/lifecycle-rooms.test.ts`
-  asserts this state (no caller, no binding); wiring the receiver must update that test and this section.
-- **N1 (same blocker, build with the receiver)**: a `revoke` sweep selects rooms by REGISTRATION time, not by the
-  creating session's time. A room a stolen (old) session created after `revokedBefore` but before the job exists
-  is never swept: its viewers and pinned media persist to the 24 h expiry. Fix: store `principal.createdAt` on
-  `creates`/`owners` and sweep on `session_created_at <= revoked_before` (the same rule as `lifecycleDenied`).
+- **Library receiver (was the BLOCKER, closed)**: `library/lifecycle/receiver.ts` verifies Auth's back-channel logout
+  and `account-purged` events and writes `erased_subjects` / the revoke row plus a durable job; `jobs.ts` calls
+  `removeAccountRooms` (erase => `ROOMS.accountRemoved` + `deletePins`; revoke => rooms revoke only, with
+  `revokedBefore = (toe + 60 s)` in ms, the same cutoff as the library's session delete). The rooms step is
+  independent of the data steps: a missing or failing `ROOMS` binding never blocks erasure, but the job is only
+  `done` once rooms confirmed, and until then it stays open and the cron logs (counts only) every hour.
+  Activation order: docs/LIBRARY-DEPLOY.md "2a". `library/lifecycle-rooms.test.ts` asserts the wiring and that the
+  binding is NOT active in `library/wrangler.jsonc` before the second deploy.
+- **N1 (closed)**: `creates` and `owners` carry `session_created_at` (the creating session's `createdAt`, additive
+  columns; legacy rows fall back to their registration time). The `revoke` sweep selects
+  `session_created_at <= revoked_before`, the `lifecycleDenied` rule, so a room a stolen (old) session created after
+  `revokedBefore` but before the job existed is swept, and a genuinely newer session's room survives. `addOwner`
+  answers `true` (the Worker sweeps again and answers 404) for an erased account OR a revoke that voids the creating
+  session, which closes the create that passed the identity gate just before the job existed.
 - Deploy order: rooms is deployed AFTER library (SESSION binding), so the library's `ROOMS` binding cannot exist
   on the first library deploy. Add `"services": [{"binding":"ROOMS","service":"meowquiz-rooms"}]` (no `entrypoint`: `Rooms` is the default
   export of `rooms/entry.ts`, and `entrypoint` names a NAMED export, like the rooms Worker's own `SESSION` binding)
-  to `library/wrangler.jsonc` and redeploy the library once rooms exists. Until then delivery throws (retry).
+  to `library/wrangler.jsonc` and redeploy the library once rooms exists (a commented block there; the first deploy cannot bind a
+  Worker that does not exist). Until then delivery throws and the library job stays open (retry).
 
 ## O2 grace (`AUTH_OUTAGE_GRACE_MS` = 5 min)
 
