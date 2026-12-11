@@ -93,8 +93,10 @@ export default function RemotePage({
     () => new URLSearchParams(location.search).get("room") ?? undefined,
   );
   const [, rerender] = useState(0);
-  const stored = readStored(roomId);
-  const rooms = listStored();
+  // Another account's credentials on this browser are never offered (records without `sub` stay visible).
+  const sub = currentAuth()?.sub;
+  const stored = readStored(roomId, sub);
+  const rooms = listStored(sub);
   if (isTauri() || !hostAvailable()) {
     return (
       <main className="app app-narrow remote-empty" data-testid="remote-page">
@@ -129,15 +131,15 @@ export default function RemotePage({
     <>
       {rooms.length > 1 ? (
         <select
-          className="remote-pick"
+          className="input remote-pick"
           data-testid="remote-room-pick"
           aria-label={t("rm.pickRoom")}
           value={stored.roomId}
           onChange={(event) => setRoomId(event.target.value)}
         >
-          {rooms.map((room) => (
+          {rooms.map((room, i) => (
             <option key={room.roomId} value={room.roomId}>
-              {t("rm.pickRoom")} {room.roomId}
+              {t("rm.pickRoom")} {i + 1} · {room.roomId.slice(0, 6)}
             </option>
           ))}
         </select>

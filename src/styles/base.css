@@ -3986,6 +3986,13 @@ main.app[tabindex="-1"]:focus {
   -webkit-tap-highlight-color: transparent;
 }
 
+.remote-pick {
+  width: auto;
+  max-width: min(100%, 360px);
+  min-height: 44px;
+  margin: var(--space-sm) var(--space-md) 0;
+}
+
 .remote-empty {
   align-content: center;
   min-height: var(--app-vh);

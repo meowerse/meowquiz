@@ -365,7 +365,7 @@ describe("O2: library-side grace is never a fresh verification (Addendum 7)", ()
     const m = await makeBff();
     const cookie = await signIn(m);
     const sref = await sha256Text(cookie.split("=")[1] ?? "");
-    const live = { state: "live", sub: "acct_alice" };
+    const live = { state: "live" as const, sub: "acct_alice" };
     expect(await checkWith(m.deps, [sref])).toEqual({ [sref]: live });
     expect((await principalWith(m.deps, cookie, null)).ok).toBe(true);
     m.clock.now += 16 * 60_000; // access token over: the refresh needs Auth

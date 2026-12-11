@@ -109,9 +109,9 @@ describe("account removal job (O3)", () => {
     r.clock.now += 1_000;
     const cut = r.clock.now;
     r.failing.add("old");
-    expect(await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: cut })).toEqual(
-      { rooms: 1, closed: 0, failed: 1 },
-    );
+    expect(
+      await accountRemoved(r.env, { sub: "alice", kind: "revoke", revokedBefore: cut }),
+    ).toEqual({ rooms: 1, closed: 0, failed: 1 });
     r.clock.now += 1_000; // job still open (backoff): a post-revoke session creates a room
     expect(r.core.addOwner("alice", "new")).toBe(false); // no re-sweep order
     r.failing.clear();

@@ -190,6 +190,17 @@ describe("media-waiting create claims", () => {
     expect(claim(reg, "k1", "rY")).toEqual({ ok: true, roomId: "r1" });
   });
 
+  test("registering the owner clears the media wait (the claim is no longer waiting)", () => {
+    const { reg } = registry();
+    claim(reg, "k1", "r1");
+    reg.markMediaWait("sub-1", "k1");
+    reg.addOwner("sub-1", "r1");
+    const row = (reg as unknown as { rows<T>(q: string, ...a: unknown[]): T[] }).rows<{
+      media_wait: number | null;
+    }>("SELECT media_wait FROM creates WHERE sub=? AND key=?", "sub-1", "k1");
+    expect(row[0]?.media_wait).toBeNull();
+  });
+
   test("a claim whose room is already registered is never expired by the media rule", () => {
     const { reg, clock } = registry();
     claim(reg, "k1", "r1");

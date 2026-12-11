@@ -364,7 +364,10 @@ export async function checkWith(
       continue;
     }
     const r = await resolveById(deps, sref, { touch: false });
-    if (r.ok) out[sref] = r.graced ? { state: "live", sub: r.sub, unverified: true } : { state: "live", sub: r.sub };
+    if (r.ok)
+      out[sref] = r.graced
+        ? { state: "live", sub: r.sub, unverified: true }
+        : { state: "live", sub: r.sub };
     else if (r.code === "RETRY_LATER" && r.forced) {
       out[sref] = { state: "ended" }; // a mandatory post-restore refresh failed: fail closed
     } else if (r.code === "RETRY_LATER") {

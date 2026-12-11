@@ -60,3 +60,14 @@ describe("per-room device credentials", () => {
     expect(mem.get("meowquiz:room")).toBe("{broken");
   });
 });
+
+describe("/remote lists only the signed-in account's rooms", () => {
+  test("another account's record is neither listed nor opened by id; sub-less legacy records stay visible", () => {
+    writeStored(rec("mine", 3, "alice"));
+    writeStored(rec("theirs", 2, "bob"));
+    writeStored(rec("legacy", 1));
+    expect(listStored("alice").map((r) => r.roomId)).toEqual(["mine", "legacy"]);
+    expect(readStored("theirs", "alice")).toBeNull();
+    expect(readStored(undefined, "bob")?.roomId).toBe("theirs");
+  });
+});

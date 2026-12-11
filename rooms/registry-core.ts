@@ -274,6 +274,7 @@ export class RegistryCore {
   /** `true` = this account is being removed: the caller must sweep its rooms again (create race). */
   addOwner(sub: string, roomId: string): boolean {
     this.env.sql.exec("INSERT OR REPLACE INTO owners VALUES(?,?,?)", sub, roomId, this.env.now());
+    this.env.sql.exec("UPDATE creates SET media_wait=NULL WHERE sub=? AND room_id=?", sub, roomId);
     return this.jobs.open(sub);
   }
 

@@ -1,18 +1,17 @@
 import { useEffect, useState } from "react";
 import type { StorageAdapter } from "../../contracts/storage";
 import { t } from "../../i18n";
-import { createRoom } from "../../sync/connected/api";
 import {
   cancelPromotion,
   clearPromotion,
-  closeRoomWithToken,
   forkLocally,
   runPromotion,
   type Promotion,
   type PromotionDeps,
 } from "../../sync/connected/promotion";
 import { loadSession } from "../../sync/connected/session";
-import { errorText, writeStored } from "../../sync/connected/stored";
+import { promotionDeps } from "../../sync/connected/promotion-deps";
+import { errorText } from "../../sync/connected/stored";
 import { Button, Card, ConfirmDialog, Notice } from "../components";
 
 /**
@@ -39,12 +38,7 @@ export function MovedOnlineBanner({
   const deps = async (): Promise<PromotionDeps | null> => {
     const auth = await loadSession(storage);
     if (!auth) return null;
-    return {
-      storage,
-      create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
-      saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now(), sub: auth.sub }),
-      closeRoom: closeRoomWithToken,
-    };
+    return promotionDeps(auth, storage);
   };
 
   const retry = async (): Promise<void> => {

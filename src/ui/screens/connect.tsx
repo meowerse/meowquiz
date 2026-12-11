@@ -5,6 +5,7 @@ import type { GameSession } from "../../core/session";
 import { t, tn } from "../../i18n";
 import { createHttpApi } from "../../services/library-api";
 import { uploadMissingMedia } from "../../sync/connected/media";
+import { promotionDeps } from "../../sync/connected/promotion-deps";
 import {
   ApiError,
   createRoom,
@@ -30,12 +31,7 @@ import {
 import { hostAvailable } from "../../sync/connected/config";
 import { errorText, readStored, writeStored } from "../../sync/connected/stored";
 import { isTauri } from "../../services/shell";
-import {
-  beginPromotion,
-  closeRoomWithToken,
-  runPromotion,
-  type PromotionDeps,
-} from "../../sync/connected/promotion";
+import { beginPromotion, runPromotion } from "../../sync/connected/promotion";
 import { Button, Card, ConfirmDialog, Field, Notice } from "../components";
 import { useServices } from "../services-context";
 
@@ -147,15 +143,7 @@ export function OnlinePanel({
       await beginPromotion(storage, running);
       onPromotion?.(); // the local game is read-only from here on
       try {
-        const deps: PromotionDeps = {
-          storage,
-          create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
-          saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now(), sub: auth.sub }),
-          closeRoom: closeRoomWithToken,
-          uploadMissing: (missing, source) =>
-            uploadMissingMedia(createHttpApi(), storage, source, missing),
-        };
-        const result = await runPromotion(deps);
+        const result = await runPromotion(promotionDeps(auth, storage));
         if (result.kind === "transferred") onOnline();
         else if (result.kind === "changed") setError(t("promo.changed"));
         else throw result.error;

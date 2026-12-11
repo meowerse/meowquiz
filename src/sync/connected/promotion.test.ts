@@ -14,6 +14,7 @@ import {
   runPromotion,
   type PromotionDeps,
 } from "./promotion";
+import { promotionDeps } from "./promotion-deps";
 
 function game(): GameSession {
   const g = GameSession.create(createBlankQuiz("Q"), ["A", "B"]);
@@ -231,6 +232,26 @@ describe("promotion (design 5.2)", () => {
     expect(uploads).toEqual([["a".repeat(24) + ".webp"]]);
     expect([...f.rooms.keys()]).toEqual([rec.key]);
     expect(f.rooms.get(rec.key)).toBe(rec.ownerToken);
+  });
+
+  test("the shared deps (used by the moved-online banner retry) upload missing media from this device, then the SAME key completes", async () => {
+    const s = new MemoryStorage();
+    const g = GameSession.create({ ...createBlankQuiz("Q"), id: "q1" }, ["A", "B"]);
+    const rec = await beginPromotion(s, g);
+    const name = "a".repeat(24) + ".webp";
+    await s.writeBytesAtomic(`${DATA_LAYOUT.media}/q1/${name}`, new Uint8Array([1, 2, 3]));
+    const puts: string[] = [];
+    const f = fake(s);
+    const real = promotionDeps({ sub: "u", headers: () => ({}) } as never, s, {
+      putMedia: async (n) => (puts.push(n), { ok: true, value: { created: true } }) as never,
+    });
+    const uploadMissing = real.uploadMissing;
+    if (!uploadMissing) throw new Error("promotionDeps must supply uploadMissing");
+    f.script.push(new ApiError(409, "MEDIA_MISSING", [name]));
+    const r = await runPromotion({ ...f.deps, uploadMissing });
+    expect(r.kind).toBe("transferred");
+    expect(puts).toEqual([name]);
+    expect([...f.rooms.keys()]).toEqual([rec.key]);
   });
 
   test("MEDIA_MISSING with a failed upload stays pending with the same key (never refused)", async () => {
