@@ -1,10 +1,13 @@
 import type { R2Like } from "./blob";
 import type { D1Like } from "./d1";
+import type { RoomsLifecycle } from "./lifecycle-rooms";
 
 /** Structural bindings so worker.ts loads (and is tested) under Bun without Workers types. */
 export interface Env {
   DB: D1Like;
   BLOB: R2Like;
+  /** Service binding to the rooms Worker (account removal, O3). Added after rooms exists (see LIBRARY-DEPLOY). */
+  ROOMS?: RoomsLifecycle;
   /** `dev`/`test` only via `wrangler dev --var`; never in wrangler.jsonc. */
   ENVIRONMENT?: string;
   /** The ONE browser origin: CSRF Origin check and redirect base. Never taken from the request. */

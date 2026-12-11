@@ -23,6 +23,11 @@ const METHODS = new Set([
   "releaseCreate",
   "markMediaWait",
   "owned",
+  "lifecycleEnqueue",
+  "lifecycleDenied",
+  "lifecycleRooms",
+  "lifecycleSettle",
+  "lifecycleDue",
 ]);
 
 /** Single Registry Durable Object (`idFromName("registry-v1")`). No timers: the hourly alarm prunes. */

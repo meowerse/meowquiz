@@ -67,7 +67,15 @@ describe("owner recovery guard", () => {
     const response = await app.request(
       "/api/rooms/abc/devices",
       { method: "POST", body: "{}", headers: { authorization: "Bearer synthetic:alice" } },
-      env(TEST),
+      // the identity seam asks the Registry about the account (R11); nothing else may be touched
+      env({
+        ...TEST,
+        REGISTRY: {
+          ...untouchable,
+          idFromName: () => "reg",
+          get: () => ({ fetch: async () => Response.json(false) }),
+        },
+      }),
     );
     expect(response.status).toBe(404);
   });

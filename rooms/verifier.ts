@@ -23,6 +23,8 @@ export interface Principal {
   sref: string;
   /** Auth session login time, seconds. */
   authTime: number;
+  /** When the library session row was created, ms (R11 `revoked_before`). */
+  createdAt: number;
 }
 
 export type AuthMode =
@@ -73,7 +75,12 @@ export function createCookieAuth(
       throw new AuthUnavailableError("session");
     }
     if (resolved.ok) {
-      return { sub: resolved.sub, sref: resolved.sref, authTime: resolved.authTime };
+      return {
+        sub: resolved.sub,
+        sref: resolved.sref,
+        authTime: resolved.authTime,
+        createdAt: resolved.createdAt,
+      };
     }
     if (resolved.reason === "preview") throw new PreviewOnlyError("preview");
     return null;
@@ -112,7 +119,12 @@ export function resolveAuth(
         ? header.slice("Bearer synthetic:".length)
         : "";
       return SYNTHETIC_SUB.test(sub)
-        ? { sub, sref: `synthetic:${sub}`, authTime: Math.floor(Date.now() / 1000) }
+        ? {
+            sub,
+            sref: `synthetic:${sub}`,
+            authTime: Math.floor(Date.now() / 1000),
+            createdAt: Date.now(),
+          }
         : null;
     };
     return {
