@@ -1,3 +1,4 @@
+import { rawErasure } from "./erasure";
 import { describe, expect, test } from "bun:test";
 import { MemoryBlob } from "./blob";
 import { randomB64, sha256Text } from "./bff/crypto";
@@ -48,7 +49,7 @@ async function setup() {
     PREVIEW_MODE: "open",
   };
   const app = createApp(() => ({ waitUntil: () => undefined }));
-  const store = new SessionStore(d1);
+  const store = new SessionStore(d1, rawErasure);
   const login = async (sub: string): Promise<string> => {
     const id = randomB64(32);
     const now = Date.now();

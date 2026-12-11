@@ -219,7 +219,7 @@ test.describe("English UI", () => {
     await page.getByRole("button", { name: "Menu" }).click();
     await expectEnglishOnly(page);
     await page.getByRole("button", { name: /^Delete the game/ }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
     await expectEnglishOnly(page);
   });
 

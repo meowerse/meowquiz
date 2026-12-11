@@ -4,8 +4,12 @@ import {
   useId,
   useRef,
   useState,
+  type AnimationEvent,
   type ButtonHTMLAttributes,
+  type MouseEvent,
+  type PointerEvent,
   type ReactNode,
+  type SyntheticEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import type { StorageAdapter } from "../contracts/storage";
@@ -204,9 +208,45 @@ function InlineImage({
   );
 }
 
+/**
+ * The one dismiss behaviour of every modal <dialog>: Esc and a backdrop click call `onDismiss`.
+ * A backdrop click needs press AND release on the backdrop, so selecting text in a field and
+ * letting go outside never closes it. `locked` (unsaved input, work in flight) ignores both and
+ * nudges the panel instead; the global reduced-motion rule flattens the nudge.
+ */
+export function useDialogDismiss(onDismiss: () => void, locked = false) {
+  const pressed = useRef(false);
+  const dismiss = (dialog: HTMLDialogElement): void => {
+    if (!locked) return onDismiss();
+    dialog.classList.remove("is-nudged");
+    void dialog.offsetWidth;
+    dialog.classList.add("is-nudged");
+  };
+  return {
+    onCancel: (event: SyntheticEvent<HTMLDialogElement>) => {
+      event.preventDefault();
+      dismiss(event.currentTarget);
+    },
+    onPointerDown: (event: PointerEvent<HTMLDialogElement>) => {
+      pressed.current = event.target === event.currentTarget;
+    },
+    onPointerUp: (event: PointerEvent<HTMLDialogElement>) => {
+      if (event.target !== event.currentTarget) pressed.current = false;
+    },
+    onClick: (event: MouseEvent<HTMLDialogElement>) => {
+      if (event.target === event.currentTarget && pressed.current) dismiss(event.currentTarget);
+      pressed.current = false;
+    },
+    onAnimationEnd: (event: AnimationEvent<HTMLDialogElement>) => {
+      if (event.target === event.currentTarget) event.currentTarget.classList.remove("is-nudged");
+    },
+  };
+}
+
 /** Full-viewport preview for inline question/answer images. */
 function ImageLightbox({ url, onClose }: { url: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogDismiss(onClose);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -222,13 +262,8 @@ function ImageLightbox({ url, onClose }: { url: string; onClose: () => void }) {
       ref={ref}
       className="lightbox"
       data-testid="lightbox"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+      aria-label={t("ui.imageCloseup")}
+      {...dismiss}
     >
       <img src={url} alt={t("ui.imageCloseup")} />
       <button type="button" className="lightbox-close" onClick={onClose} aria-label={t("ui.close")}>
@@ -302,7 +337,9 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   const titleId = useId();
+  const messageId = useId();
   const ref = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogDismiss(onCancel);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -323,8 +360,10 @@ export function ConfirmDialog({
     <dialog
       ref={ref}
       className="dialog"
+      role={tone === "danger" ? "alertdialog" : undefined}
       aria-labelledby={titleId}
-      onCancel={onCancel}
+      aria-describedby={messageId}
+      {...dismiss}
       onClose={() => {
         if (ref.current?.returnValue === "ok") onConfirm();
       }}
@@ -333,7 +372,9 @@ export function ConfirmDialog({
         <h2 id={titleId} className="dialog-title">
           {title}
         </h2>
-        <p className="dialog-message">{message}</p>
+        <p id={messageId} className="dialog-message">
+          {message}
+        </p>
         <div className="dialog-actions">
           {/* onClick: the parent must learn of a cancel, or `open` stays true and can't reopen. */}
           <button

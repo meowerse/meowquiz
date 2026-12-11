@@ -41,9 +41,13 @@ export async function fakeAuth(clock: { now: number }) {
   const tokens = new Map<string, { family: number; used: boolean; sub: string }>();
   let n = 0;
 
-  const sign = async (claims: Record<string, unknown>): Promise<string> => {
+  /** Signs with the fake Auth's key; `header` lets a test mint lifecycle tokens (`typ`) or a wrong `kid`. */
+  const signWith = async (
+    header: Record<string, unknown>,
+    claims: Record<string, unknown>,
+  ): Promise<string> => {
     const part = (o: unknown): string => b64urlEncode(enc.encode(JSON.stringify(o)));
-    const head = part({ alg: "ES256", typ: "JWT", kid: "k1" });
+    const head = part(header);
     const body = part(claims);
     const sig = await crypto.subtle.sign(
       { name: "ECDSA", hash: "SHA-256" },
@@ -52,6 +56,8 @@ export async function fakeAuth(clock: { now: number }) {
     );
     return `${head}.${body}.${b64urlEncode(new Uint8Array(sig))}`;
   };
+  const sign = (claims: Record<string, unknown>): Promise<string> =>
+    signWith({ alg: "ES256", typ: "JWT", kid: "k1" }, claims);
   const mint = (family: number, sub: string): string => {
     n += 1;
     const token = `rt_${n}`;
@@ -118,6 +124,7 @@ export async function fakeAuth(clock: { now: number }) {
 
   return {
     state,
+    signWith,
     fetch: fetchImpl as typeof fetch,
     /** What Auth would redirect back with after the user signed in. */
     issueCode(sub: string, nonce: string, challenge: string): string {

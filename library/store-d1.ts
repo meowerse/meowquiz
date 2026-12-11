@@ -1,4 +1,5 @@
 import type { D1Like, D1Stmt } from "./d1";
+import type { Erasure } from "./erasure";
 import { LIMITS, type ErrorCode } from "./protocol";
 
 /**
@@ -74,9 +75,9 @@ const toHead = (row: HeadRow): Head => ({
   seq: row.seq,
 });
 
-/** Guards shared by every mutation's step 1 (?2 = sub, ?6 = gen). */
+/** Guards shared by every mutation's step 1 (?2 = sub, ?6 = gen, ?14 = the erasure lookup ids as JSON). */
 const GUARDS = `EXISTS(SELECT 1 FROM accounts WHERE sub = ?2 AND gen = ?6)
-  AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?2)
+  AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?14)))
   AND NOT EXISTS(SELECT 1 FROM lifecycle_jobs WHERE sub = ?2 AND kind = 'wipe' AND phase <> 'done')`;
 
 /**
@@ -88,8 +89,10 @@ const NOT_PINNED_ROW = `NOT EXISTS(SELECT 1 FROM room_pins p WHERE p.sub = ?1 AN
 
 export class LibraryStore {
   private readonly d1: D1Like;
-  constructor(d1: D1Like) {
+  private readonly erasure: Erasure;
+  constructor(d1: D1Like, erasure: Erasure) {
     this.d1 = d1;
+    this.erasure = erasure;
   }
 
   /** Binds exactly the highest `?N` the SQL names (D1 must not see surplus parameters). */
@@ -116,7 +119,10 @@ export class LibraryStore {
 
   async isErased(sub: string): Promise<boolean> {
     return (
-      (await this.stmt("SELECT 1 AS x FROM erased_subjects WHERE sub = ?", sub).first()) !== null
+      (await this.stmt(
+        "SELECT 1 AS x FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?))",
+        await this.erasure.lookup(sub),
+      ).first()) !== null
     );
   }
 
@@ -251,8 +257,25 @@ export class LibraryStore {
     // ?1 hash ?2 sub ?3 now ?4 uid ?5 baseRev ?6 gen ?7 refs ?8 refCount ?9 next
     const refsOk = `(SELECT COUNT(*) FROM media WHERE sub = ?2 AND gc_at IS NULL AND name IN (SELECT value FROM json_each(?7))) = ?8`;
     const p = `EXISTS(SELECT 1 FROM quizzes WHERE sub = ?2 AND uid = ?4 AND rev = ?9 AND content_hash = ?1)`;
+    const erased = await this.erasure.lookup(a.sub);
     const bind = (sql: string): D1Stmt =>
-      this.stmt(sql, a.hash, a.sub, a.now, a.uid, a.baseRev, a.gen, refs, a.refs.length, next);
+      this.stmt(
+        sql,
+        a.hash,
+        a.sub,
+        a.now,
+        a.uid,
+        a.baseRev,
+        a.gen,
+        refs,
+        a.refs.length,
+        next,
+        null,
+        null,
+        null,
+        null,
+        erased,
+      );
     const step1 = create
       ? `INSERT INTO quizzes (sub, uid, rev, content_hash, seq, updated_at, deleted_at)
          SELECT ?2, ?4, ?9, ?1, (SELECT seq + 1 FROM accounts WHERE sub = ?2), ?3, NULL
@@ -329,8 +352,9 @@ export class LibraryStore {
     const next = baseRev + 1;
     // ?2 sub ?3 now ?4 uid ?5 baseRev ?6 gen ?9 next
     const p = `EXISTS(SELECT 1 FROM quizzes WHERE sub = ?2 AND uid = ?4 AND rev = ?9 AND deleted_at IS NOT NULL)`;
+    const erased = await this.erasure.lookup(sub);
     const bind = (sql: string): D1Stmt =>
-      this.stmt(sql, "", sub, now, uid, baseRev, gen, "", 0, next);
+      this.stmt(sql, "", sub, now, uid, baseRev, gen, "", 0, next, null, null, null, null, erased);
     await this.d1.batch([
       bind(
         `UPDATE quizzes SET rev = ?9, content_hash = NULL, seq = (SELECT seq + 1 FROM accounts WHERE sub = ?2),
@@ -428,8 +452,11 @@ export class LibraryStore {
   async gcMedia(now: number, budget: number): Promise<{ sub: string; name: string }[]> {
     const cut = now - LIMITS.gcAfterMs;
     await this.stmt("DELETE FROM room_pins WHERE until < ?", now).run();
-    // Safety net for a lost Phase B call: an erased account's pins never outlive the next cron.
-    await this.stmt("DELETE FROM room_pins WHERE sub IN (SELECT sub FROM erased_subjects)").run();
+    // Pins of an account that no longer exists (erased: the keyed erasure ids cannot be joined back to a
+    // raw `sub`, but an erased account has no `accounts` row) go with the sweep; the purge job deletes them too.
+    await this.stmt(
+      "DELETE FROM room_pins WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.sub = room_pins.sub)",
+    ).run();
     await this.stmt(
       `UPDATE media SET gc_at = ?1 WHERE gc_at IS NULL AND created_at < ?2
          AND NOT EXISTS(SELECT 1 FROM media_refs r WHERE r.sub = media.sub AND r.name = media.name)
@@ -486,11 +513,13 @@ export class LibraryStore {
   > {
     if (names.length === 0) return { ok: true };
     const list = JSON.stringify(names);
-    // ?1 sub ?2 names ?3 count ?4 room ?5 until
+    // ?1 sub ?2 names ?3 count ?4 room ?5 until ?6 erasure lookup ids
     const guard = `(SELECT COUNT(*) FROM media WHERE sub = ?1 AND name IN (SELECT value FROM json_each(?2))) = ?3
-      AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?1)
+      AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?6)))
       AND NOT EXISTS(SELECT 1 FROM lifecycle_jobs WHERE sub = ?1 AND kind = 'wipe' AND phase <> 'done')`;
-    const bind = (sql: string): D1Stmt => this.stmt(sql, sub, list, names.length, roomId, until);
+    const erased = await this.erasure.lookup(sub);
+    const bind = (sql: string): D1Stmt =>
+      this.stmt(sql, sub, list, names.length, roomId, until, erased);
     await this.d1.batch([
       bind(
         `UPDATE media SET gc_at = NULL WHERE sub = ?1 AND gc_at IS NOT NULL

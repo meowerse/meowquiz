@@ -1,3 +1,4 @@
+import { rawErasure } from "./erasure";
 import type { D1Like } from "./d1";
 import { createKeyring, randomB64 } from "./bff/crypto";
 import { createJwksSource } from "./bff/oidc";
@@ -14,7 +15,7 @@ export async function makeBff(over: Partial<BffDeps> = {}) {
   const clock = { now: 1_800_000_000_000 };
   const auth = await fakeAuth(clock);
   const pending: Promise<unknown>[] = [];
-  const store = new SessionStore(d1 as D1Like);
+  const store = new SessionStore(d1 as D1Like, rawErasure);
   const keyring = await createKeyring(`k1:${randomB64(32)}`);
   if (!keyring) throw new Error("keyring");
   const oidcDeps = {
@@ -46,7 +47,7 @@ export async function makeBff(over: Partial<BffDeps> = {}) {
     auth,
     deps,
     store,
-    libStore: new LibraryStore(d1),
+    libStore: new LibraryStore(d1, rawErasure),
     settle: () => Promise.all(pending.splice(0)),
   };
 }

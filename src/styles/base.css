@@ -4963,3 +4963,18 @@ button.rs-pick {
   opacity: 0.5;
   cursor: default;
 }
+
+/* A locked modal ignores Esc and the backdrop; the panel nudges instead (flattened by reduced motion). */
+.dialog.is-nudged .dialog-panel {
+  animation: dialog-nudge 240ms var(--motion-ease-out);
+}
+
+@keyframes dialog-nudge {
+  25% {
+    transform: translateX(-5px);
+  }
+
+  75% {
+    transform: translateX(5px);
+  }
+}
