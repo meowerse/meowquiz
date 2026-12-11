@@ -301,6 +301,27 @@ describe("commands re-prove the session (uncached)", () => {
     expect(r.revision()).toBe(3);
   });
 
+  test("O2: Auth down but library up (`check` answers live+unverified): the unverified answer never renews checked_at, so commands pause 5 min after the last REAL verification; media too; recovers when a verified check returns", async () => {
+    const r = rig();
+    const owner = await r.create();
+    const ws = await r.connect(owner.token, principal("owner", "S1"));
+    r.session.live.set("S1", { state: "live", sub: "owner", unverified: true });
+    setSystemTime(new Date(T0 + 60_000));
+    await r.send(ws, select(0)); // inside the grace of the T0 verification
+    expect(r.revision()).toBe(1);
+    setSystemTime(new Date(T0 + AUTH_OUTAGE_GRACE_MS)); // asking again did not renew it
+    await r.send(ws, select(1));
+    expect(r.revision()).toBe(2);
+    setSystemTime(new Date(T0 + AUTH_OUTAGE_GRACE_MS + 1));
+    await r.send(ws, select(2));
+    expect(r.revision()).toBe(2);
+    expect(ws.closed).toBeNull();
+    expect(ws.frames().at(-1)).toMatchObject({ t: "nack", code: "INTERNAL" });
+    r.session.live.set("S1", { state: "live", sub: "owner" }); // verification returns
+    await r.send(ws, select(2));
+    expect(r.revision()).toBe(3);
+  });
+
   test("O2: a KNOWN revoked session is denied at once, grace or not", async () => {
     const r = rig();
     const owner = await r.create();
@@ -551,6 +572,15 @@ describe("room media: /media-auth", () => {
   test("a library blip keeps an operator's images for 5 minutes, then refuses", async () => {
     const m = await mediaRoom();
     m.session.fail = true;
+    setSystemTime(new Date(T0 + 61_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" });
+    setSystemTime(new Date(T0 + 6 * 60_000));
+    expect(await m.auth(m.owner.token, Q)).toEqual({ error: "INTERNAL" });
+  });
+
+  test("an unverified (library-grace) answer keeps images only inside the 5 min grace and never renews it", async () => {
+    const m = await mediaRoom();
+    m.session.live.set("S1", { state: "live", sub: "owner", unverified: true });
     setSystemTime(new Date(T0 + 61_000));
     expect(await m.auth(m.owner.token, Q)).toEqual({ ownerSub: "owner" });
     setSystemTime(new Date(T0 + 6 * 60_000));

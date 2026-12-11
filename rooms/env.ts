@@ -12,7 +12,9 @@ export interface Namespace {
 export type Resolved =
   | { ok: true; sub: string; authTime: number; createdAt: number; sref: string }
   | { ok: false; reason: "none" | "ended" | "gone" | "preview" };
-export type SessionState = { state: "live"; sub: string } | { state: "ended" | "gone" | "preview" };
+export type SessionState =
+  | { state: "live"; sub: string; unverified?: true }
+  | { state: "ended" | "gone" | "preview" };
 
 export type PinResult =
   | { ok: true }

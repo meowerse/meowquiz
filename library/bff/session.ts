@@ -51,6 +51,11 @@ export type Resolved =
       expiresAt: number;
       /** `id_hash` of the cookie id: one-way, handed only to the rooms Worker over the service binding. */
       sref: string;
+      /**
+       * Served from the library-side grace (Auth was unreachable at refresh time): NOT a fresh
+       * verification. The rooms Worker must not treat it as proof (O2 bounds the room's grace).
+       */
+      graced?: true;
     }
   | {
       ok: false;
@@ -142,6 +147,7 @@ export async function resolveById(
   if (!d.previewAllows(row.sub)) return { ok: false, code: "PREVIEW_ONLY" };
 
   const forced = row.at_exp - ACCESS_MS < d.forceRefreshBefore;
+  let graced = false;
   if (now > row.at_exp || forced) {
     const outcome = await refreshSession(d, row, idHash, now);
     if (outcome.kind === "ended") return { ok: false, code: "SESSION_ENDED" };
@@ -149,6 +155,7 @@ export async function resolveById(
       // Auth unreachable or busy: serve within the grace window, unless a post-restore refresh is mandatory.
       if (forced) return { ok: false, code: "RETRY_LATER", forced: true };
       if (now > row.at_exp + GRACE_MS) return { ok: false, code: "RETRY_LATER" };
+      graced = true;
     } else {
       row = outcome.row;
     }
@@ -161,6 +168,7 @@ export async function resolveById(
     createdAt: row.created_at,
     expiresAt: row.abs_exp,
     sref: idHash,
+    ...(graced ? { graced: true as const } : {}),
   };
 }
 
