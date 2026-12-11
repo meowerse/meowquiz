@@ -307,9 +307,9 @@ export const en: Record<MsgKey, string> = {
   "settings.remove": "Remove",
   "settings.data": "Data",
   "settings.backupAbout":
-    "A backup contains all quizzes, images, the background, settings and the saved game. You can move it to another computer or a flash drive.",
+    "One .mquiz file with all your quizzes, images, background, settings and the saved game. Keep it somewhere safe or move it to another computer. Restoring replaces what is on this device now.",
   "settings.troubleshoot": "If offline mode or updating is not working properly",
-  "settings.tipBackup": 'First press "Download backup" and save the .mquiz file.',
+  "settings.tipBackup": 'First press "Back up everything" and save the .mquiz file.',
   "settings.tipClose":
     "Close all app windows and open the site again: the new version applies on the next visit.",
   "settings.tipWorker":
@@ -317,9 +317,9 @@ export const en: Record<MsgKey, string> = {
   "settings.tipAddress":
     "Data is stored separately for each address. When moving from an old *.workers.dev address to quiz.alxnko.dev, download a backup first, then restore it on the new address.",
   "settings.saving": "Saving...",
-  "settings.downloadBackup": "Download backup",
+  "settings.downloadBackup": "Back up everything",
   "settings.restoring": "Restoring...",
-  "settings.restore": "Restore",
+  "settings.restore": "Restore from file",
   "settings.restoreLast": "Restore last",
   "settings.dataFolder": "Data folder",
   "settings.portableFolder": "Portable folder",
@@ -336,6 +336,19 @@ export const en: Record<MsgKey, string> = {
   "settings.keyVerdict": "Correct / wrong",
   "settings.keyBack": "Back to the board",
   "settings.keySave": "Save the quiz in the editor",
+  "settings.tabsLabel": "Settings sections",
+  "settings.tabGeneral": "General",
+  "settings.tabGame": "Game",
+  "settings.tabLook": "Look",
+  "settings.tabData": "Data & backup",
+  "settings.keyHelp": "Show this list",
+  "settings.backupHeading": "Backup and restore",
+  "settings.lastBackup": "Last backup: {name}",
+  "settings.singleQuizHint": "Single quiz? Export it from the editor.",
+  "settings.storageHeading": "Stored on this device",
+  "settings.details": "Details",
+  "settings.dangerHeading": "Advanced / Danger zone",
+  "settings.dangerHint": "Puts every setting back to its default. Your quizzes are not touched.",
   "settings.reset": "Reset settings",
   "settings.resetTitle": "Reset settings?",
   "settings.resetBody":

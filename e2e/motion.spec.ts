@@ -1,6 +1,14 @@
 import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, expectTouchClean, openMenu, settled, startGame, test } from "./fixtures";
+import {
+  expect,
+  expectTouchClean,
+  openMenu,
+  openSettings,
+  settled,
+  startGame,
+  test,
+} from "./fixtures";
 
 const SHOTS = "/var/tmp/mq-shots";
 
@@ -35,7 +43,7 @@ const seenTransitions = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as unknown as { mqTransitions: string[] }).mqTransitions);
 
 async function setAutoReturn(page: Page, seconds: number): Promise<void> {
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "game");
   await page.getByTestId("verdict-auto-return").selectOption(String(seconds));
   await page.getByRole("button", { name: "Готово" }).click();
 }

@@ -1,8 +1,8 @@
-import { expect, test } from "./fixtures";
+import { expect, openSettings, test } from "./fixtures";
 
 test("a stage wallpaper is applied and mirrored to the projector", async ({ page, context }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "look");
   const settings = page.getByRole("dialog", { name: "Настройки" });
   await page.getByTestId("background-input").setInputFiles("fixtures/pixel.png");
   await expect(settings.getByText("Обычный фон без изображения")).toHaveCount(0);

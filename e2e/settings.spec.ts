@@ -1,4 +1,5 @@
-import { expect, startGame, test } from "./fixtures";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, openSettings, startGame, test } from "./fixtures";
 
 async function setColor(
   page: import("@playwright/test").Page,
@@ -15,7 +16,7 @@ async function setColor(
 
 test("motion preference persists and applies to the document", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "general");
   const motion = page.getByRole("switch", { name: "Меньше движения" });
   await motion.click();
   await expect(motion).toHaveAttribute("aria-checked", "true");
@@ -24,7 +25,7 @@ test("motion preference persists and applies to the document", async ({ page }) 
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "true");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "general");
   await expect(page.getByRole("switch", { name: "Меньше движения" })).toHaveAttribute(
     "aria-checked",
     "true",
@@ -33,29 +34,35 @@ test("motion preference persists and applies to the document", async ({ page }) 
 
 test("auto colour swatches follow the resolved theme", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "general");
   await page.getByRole("button", { name: "Светлая" }).click();
+  await openSettings(page, "look");
   await expect(page.getByTestId("background-color")).toHaveValue("#f7f3ec");
   await expect(page.getByTestId("focus-color")).toHaveValue("#14734f");
+  await openSettings(page, "general");
   await page.getByRole("button", { name: "Тёмная" }).click();
+  await openSettings(page, "look");
   await expect(page.getByTestId("background-color")).toHaveValue("#0b0c0f");
   await expect(page.getByTestId("focus-color")).toHaveValue("#7cf7c4");
 });
 
 test("resetting settings restores the defaults", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "general");
   await page.getByRole("button", { name: "Светлая" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await openSettings(page, "data");
   await page.getByRole("button", { name: "Сбросить настройки" }).click();
   const confirm = page.getByRole("dialog", { name: "Сбросить настройки?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Сбросить" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await openSettings(page, "general");
   await expect(page.getByRole("button", { name: "Тёмная" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  await openSettings(page, "look");
   await expect(page.getByTestId("background-color")).toHaveValue("#0b0c0f");
 });
 
@@ -64,7 +71,7 @@ test("custom colours apply with guardrails, persist and mirror to the projector"
   context,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "look");
   await setColor(page, "background-color", "#101820");
   await setColor(page, "accent-color", "#ff0000");
   await setColor(page, "focus-color", "#00ff00");
@@ -94,7 +101,7 @@ test("custom colours apply with guardrails, persist and mirror to the projector"
 
   await page.getByRole("button", { name: "Готово" }).click();
   await page.reload();
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "look");
   await expect(page.getByTestId("accent-color")).toHaveValue("#ff0000");
   await expect(page.getByTestId("background-color")).toHaveValue("#101820");
   await page.getByRole("button", { name: "Готово" }).click();
@@ -120,7 +127,7 @@ test("custom colours apply with guardrails, persist and mirror to the projector"
 test("settings fit the minimum viewport and hide native-only controls on web", async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 540 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "game");
   const dialog = page.getByRole("dialog", { name: "Настройки" });
   await expect(dialog).toBeVisible();
   const box = await dialog.boundingBox();
@@ -167,3 +174,144 @@ test("the projector stays brand-free on every stage", async ({ page, context }) 
   await expect(viewer.locator(".viewer-topbar")).toHaveCount(0);
   await expect(viewer.getByText(quizTitle)).toHaveCount(0);
 });
+
+const TAB_IDS = ["general", "game", "look", "data"] as const;
+
+test("settings tabs are a real ARIA tablist with roving focus and arrow keys", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page);
+  const tablist = page.getByRole("tablist");
+  await expect(tablist.getByRole("tab")).toHaveCount(4);
+  for (const id of TAB_IDS) {
+    const tab = page.locator(`#settings-tab-${id}`);
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(tab).toHaveAttribute("tabindex", "0");
+    const panel = page.locator(`#settings-panel-${id}`);
+    await expect(tab).toHaveAttribute("aria-controls", `settings-panel-${id}`);
+    await expect(panel).toBeVisible();
+    await expect(panel).toHaveAttribute("aria-labelledby", `settings-tab-${id}`);
+    await expect(page.getByRole("tabpanel")).toHaveCount(1);
+    // Roving tabindex: every other tab is out of the Tab order.
+    await expect(page.locator('[role="tab"][tabindex="0"]')).toHaveCount(1);
+  }
+  await page.locator("#settings-tab-general").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#settings-tab-game")).toBeFocused();
+  await expect(page.locator("#settings-tab-game")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("End");
+  await expect(page.locator("#settings-tab-data")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#settings-tab-general")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator("#settings-tab-data")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Home");
+  await expect(page.locator("#settings-tab-general")).toHaveAttribute("aria-selected", "true");
+});
+
+test("the last tab is remembered for the session and Esc closes", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page, "look");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Настройки" })).toBeHidden();
+  await page.getByRole("button", { name: "Настройки" }).click();
+  await expect(page.locator("#settings-tab-look")).toHaveAttribute("aria-selected", "true");
+});
+
+test("the data tab leads with backup and restore; reset sits in the danger zone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await openSettings(page, "general");
+  await expect(page.getByRole("button", { name: "Сбросить настройки" })).toBeHidden();
+  await openSettings(page, "data");
+  await expect(page.getByTestId("export-backup")).toBeVisible();
+  await expect(page.getByTestId("restore-backup")).toBeVisible();
+  await expect(page.getByText("Экспортируйте его в редакторе")).toBeVisible();
+  const danger = page.getByRole("heading", { name: /Опасная зона/ });
+  await expect(danger).toBeVisible();
+  const reset = page.getByRole("button", { name: "Сбросить настройки" });
+  const [dangerBox, resetBox] = [await danger.boundingBox(), await reset.boundingBox()];
+  expect(resetBox?.y ?? 0).toBeGreaterThan(dangerBox?.y ?? 1e9);
+  await reset.click();
+  const confirm = page.getByRole("dialog", { name: "Сбросить настройки?" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Отмена" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Настройки" })).toBeVisible();
+});
+
+test("the storage summary is one line with the grid behind Details", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page, "data");
+  await expect(page.locator(".settings-storage-line")).toBeVisible();
+  await expect(page.getByTestId("storage-stats")).toBeHidden();
+  await page.getByText("Подробнее").click();
+  await expect(page.getByTestId("storage-stats")).toBeVisible();
+});
+
+test("the keyboard shortcuts sheet opens from the header and with ?", async ({ page }) => {
+  await page.goto("/");
+  await openSettings(page, "game");
+  const sheet = page.getByRole("dialog", { name: "Горячие клавиши" });
+  await page.getByRole("button", { name: /Горячие клавиши/ }).click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.getByText("F10")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "Настройки" })).toBeVisible();
+  // Typing a «?» into a control never opens it.
+  await page.getByTestId("timer-seconds").focus();
+  await page.keyboard.press("?");
+  await expect(sheet).toBeHidden();
+  await page.locator("#settings-tab-game").focus();
+  await page.keyboard.press("?");
+  await expect(sheet).toBeVisible();
+});
+
+for (const size of [
+  { width: 960, height: 540 },
+  { width: 1280, height: 720 },
+]) {
+  for (const theme of ["Тёмная", "Светлая"] as const) {
+    test(`every settings tab fits and is axe-clean at ${size.width}x${size.height} ${theme}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      await page.goto("/");
+      await openSettings(page, "general");
+      await page.getByRole("button", { name: theme }).click();
+      const dialog = page.getByRole("dialog", { name: "Настройки" });
+      let height = 0;
+      for (const id of TAB_IDS) {
+        await openSettings(page, id);
+        const box = await dialog.boundingBox();
+        expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+        expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
+        expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(size.width + 1);
+        expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(size.height + 1);
+        // Stable height: switching tabs never resizes the dialog.
+        if (height) expect(box?.height).toBe(height);
+        height = box?.height ?? 0;
+        const overflow = await page.evaluate(() => {
+          const pane = document.querySelector<HTMLElement>(".settings-pane:not([hidden])");
+          return {
+            page: document.documentElement.scrollWidth - window.innerWidth,
+            pane: (pane?.scrollWidth ?? 0) - (pane?.clientWidth ?? 0),
+          };
+        });
+        expect(overflow.page).toBeLessThanOrEqual(1);
+        expect(overflow.pane).toBeLessThanOrEqual(1);
+        const results = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+          .analyze();
+        expect(
+          results.violations.map(
+            (v) =>
+              `${id}: ${v.id} ${v.nodes.map((n) => n.target + " " + n.any.map((a) => a.message).join()).join("|")}`,
+          ),
+        ).toEqual([]);
+      }
+    });
+  }
+}

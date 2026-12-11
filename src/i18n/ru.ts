@@ -305,9 +305,9 @@ export const ru = {
   "settings.remove": "Убрать",
   "settings.data": "Данные",
   "settings.backupAbout":
-    "Резервная копия содержит все наборы, картинки, фон, настройки и сохранённую игру. Её можно перенести на другой компьютер или флешку.",
+    "Один файл .mquiz со всеми наборами, картинками, фоном, настройками и сохранённой игрой. Храните его в надёжном месте или перенесите на другой компьютер. Восстановление заменяет то, что сейчас на этом устройстве.",
   "settings.troubleshoot": "Если офлайн-режим или обновление работает неправильно",
-  "settings.tipBackup": "Сначала нажмите «Скачать копию» и сохраните файл .mquiz.",
+  "settings.tipBackup": "Сначала нажмите «Сделать резервную копию» и сохраните файл .mquiz.",
   "settings.tipClose":
     "Закройте все окна приложения и откройте сайт снова: новая версия применяется при следующем визите.",
   "settings.tipWorker":
@@ -315,9 +315,9 @@ export const ru = {
   "settings.tipAddress":
     "Данные хранятся отдельно для каждого адреса. Переходя со старого адреса вида *.workers.dev на quiz.alxnko.dev, сначала скачайте копию, затем восстановите её на новом адресе.",
   "settings.saving": "Сохранение…",
-  "settings.downloadBackup": "Скачать копию",
+  "settings.downloadBackup": "Сделать резервную копию",
   "settings.restoring": "Восстановление…",
-  "settings.restore": "Восстановить",
+  "settings.restore": "Восстановить из файла",
   "settings.restoreLast": "Восстановить последнюю",
   "settings.dataFolder": "Папка данных",
   "settings.portableFolder": "Портативная папка",
@@ -334,6 +334,20 @@ export const ru = {
   "settings.keyVerdict": "Верно / неверно",
   "settings.keyBack": "Вернуться к полю",
   "settings.keySave": "Сохранить набор в редакторе",
+  "settings.tabsLabel": "Разделы настроек",
+  "settings.tabGeneral": "Основные",
+  "settings.tabGame": "Игра",
+  "settings.tabLook": "Вид",
+  "settings.tabData": "Данные и копия",
+  "settings.keyHelp": "Показать этот список",
+  "settings.backupHeading": "Копия и восстановление",
+  "settings.lastBackup": "Последняя копия: {name}",
+  "settings.singleQuizHint": "Нужен один набор? Экспортируйте его в редакторе.",
+  "settings.storageHeading": "Хранится на устройстве",
+  "settings.details": "Подробнее",
+  "settings.dangerHeading": "Дополнительно / Опасная зона",
+  "settings.dangerHint":
+    "Возвращает все настройки к значениям по умолчанию. Наборы не затрагиваются.",
   "settings.reset": "Сбросить настройки",
   "settings.resetTitle": "Сбросить настройки?",
   "settings.resetBody":

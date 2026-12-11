@@ -36,9 +36,10 @@ async function scan(target: Page): Promise<void> {
   expect(results.violations).toEqual([]);
 }
 
-async function openSettings(page: Page): Promise<void> {
+async function openSettings(page: Page, tab = "general"): Promise<void> {
   await page.getByRole("button", { name: /^(Settings|Настройки)$/ }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
+  await page.locator(`#settings-tab-${tab}`).click();
 }
 
 async function closeSettings(page: Page): Promise<void> {
@@ -150,7 +151,10 @@ test.describe("English UI", () => {
     expect(await page.title()).toBe("MeowQuiz");
 
     await openSettings(page);
-    await expectEnglishOnly(page);
+    for (const tab of ["general", "game", "look", "data"]) {
+      await page.locator(`#settings-tab-${tab}`).click();
+      await expectEnglishOnly(page);
+    }
     await page.getByRole("button", { name: "Reset settings" }).click();
     await expectEnglishOnly(page);
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -189,7 +193,7 @@ test.describe("English UI", () => {
 
   test("import and restore errors are English", async ({ page }) => {
     await openMenu(page);
-    await openSettings(page);
+    await openSettings(page, "data");
     await page.getByTestId("restore-input").setInputFiles({
       name: "broken.mquiz",
       mimeType: "application/zip",

@@ -1,4 +1,4 @@
-import { expect, test } from "./fixtures";
+import { expect, openSettings, test } from "./fixtures";
 
 test("after one visit the app, projector, editor and saved data work offline", async ({
   page,
@@ -58,7 +58,7 @@ test("after one visit the app, projector, editor and saved data work offline", a
   await expect(page.getByRole("button", { name: "Продолжить" })).toBeVisible();
 
   // The storage notice shows one of its two calm lines.
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "data");
   await expect(page.getByTestId("persist-notice")).toContainText(
     /Данные защищены от очистки браузером|Браузер может очистить данные этого сайта/,
   );
