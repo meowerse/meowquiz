@@ -35,6 +35,30 @@ describe("downgrade guard", () => {
     val(await lib.put(SUB, uidOf(2), g, await body({ ...future, title: "again" }, 2)));
   });
 
+  test("a write that drops a declared capability is refused; keeping it is fine", async () => {
+    const server = makeLibrary();
+    const g = val(
+      await server.lib.changes(SUB, { since: 0, full: false, after: "", gen: "x" }),
+    ).gen;
+    const declared = { ...future, requires: ["multi", "number"] };
+    val(await server.lib.put(SUB, uidOf(5), g, await body(declared, 0)));
+    const dropped = { ...future, requires: ["multi"] };
+    const refused = await server.lib.put(SUB, uidOf(5), g, await body(dropped, 1));
+    expect(!refused.ok && refused.code).toBe("QUIZ_INVALID");
+    expect(!refused.ok && refused.detail).toBe("capability_downgrade");
+    const none = await server.lib.put(SUB, uidOf(5), g, await body(future, 1));
+    expect(!none.ok && none.detail).toBe("capability_downgrade");
+    val(await server.lib.put(SUB, uidOf(5), g, await body({ ...declared, title: "t2" }, 1)));
+    val(
+      await server.lib.put(
+        SUB,
+        uidOf(5),
+        g,
+        await body({ ...declared, requires: ["multi", "number", "poll"] }, 2),
+      ),
+    );
+  });
+
   test("an old client engine overwriting a schema 3 quiz ends not-synced, with no retry loop", async () => {
     const server = makeLibrary();
     const old = device(server);

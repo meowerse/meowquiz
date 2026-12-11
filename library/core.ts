@@ -32,6 +32,12 @@ const schemaOf = (doc: unknown): number =>
   typeof doc === "object" && doc !== null && "schema" in doc && typeof doc.schema === "number"
     ? doc.schema
     : 2;
+/** Declared capabilities of a schema >= 3 document (opaque strings; the server never interprets them). */
+const requiresOf = (doc: unknown): string[] => {
+  const declared =
+    typeof doc === "object" && doc !== null && "requires" in doc ? doc.requires : undefined;
+  return Array.isArray(declared) ? declared.map(String) : [];
+};
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
@@ -135,20 +141,28 @@ export class Library {
     const refs = refsFromQuiz(parseQuiz(commit.doc, "q"));
     if (refs.length > LIMITS.refsPerQuiz || refs.some((r) => !MediaName.safeParse(r).success))
       return fail("QUIZ_INVALID");
-    if (await this.isDowngrade(sub, uid, commit.doc)) {
-      // The existing code on purpose: a pre-guard client retries an unknown code forever, but ends QUIZ_INVALID as not-synced.
-      return { ...fail("QUIZ_INVALID"), detail: "schema_downgrade" };
-    }
+    const downgrade = await this.downgradeOf(sub, uid, commit.doc);
+    // The existing code on purpose: a pre-guard client retries an unknown code forever, but ends QUIZ_INVALID as not-synced.
+    if (downgrade) return { ...fail("QUIZ_INVALID"), detail: downgrade };
     return this.commit(sub, uid, gen, commit.baseRev, commit.hash, text, refs, bytes);
   }
 
-  /** A schema-2 commit over a schema >= 3 head would drop what an old client could not represent. */
-  private async isDowngrade(sub: string, uid: string, doc: unknown): Promise<boolean> {
-    if (schemaOf(doc) >= 3) return false;
+  /**
+   * What a commit would drop from the head: a schema-2 write over schema >= 3, or a write that no
+   * longer declares a capability the head requires. null = nothing is lost.
+   */
+  private async downgradeOf(sub: string, uid: string, doc: unknown): Promise<string | null> {
     const head = await this.d.store.head(sub, uid);
-    if (!head || head.deleted) return false;
+    if (!head || head.deleted) return null;
     const row = await this.d.store.revisionDoc(sub, uid, head.rev);
-    return row !== null && schemaOf(JSON.parse(row.doc)) >= 3;
+    if (!row) return null;
+    const old: unknown = JSON.parse(row.doc);
+    if (schemaOf(old) < 3) return null;
+    if (schemaOf(doc) < 3) return "schema_downgrade";
+    const kept = requiresOf(doc);
+    return requiresOf(old).every((capability) => kept.includes(capability))
+      ? null
+      : "capability_downgrade";
   }
 
   private async commit(

@@ -20,6 +20,16 @@ the same host is a DEPLOY-TIME CHECK (the script's first smoke: `GET /api/auth/s
 library's JSON body, not the static site's 404). Rooms never fetch library paths: they call `SESSION.resolve`
 and `SESSION.check` over the service binding. The library Worker must therefore be deployed BEFORE rooms.
 
+### Deploy order for the 2-6 options + forward-compat release
+
+1. **Rooms Worker first** (or with the frontend): the rooms bundle the shared `validateQuiz`, so until it is redeployed
+   "Continue online" with a 2/3/5/6-option quiz fails with `QUIZ_INVALID`. Check: create a room with a 6-option quiz on
+   staging, then production, before the web deploy.
+2. **Library Worker (downgrade guard) before the frontend**: from then on a schema-2 commit over a schema >= 3 head is
+   refused with `QUIZ_INVALID` / `schema_downgrade`.
+3. Then the web build. Distribution of the new content (connected rooms, public publishing) stays held by
+   `NEW_CONTENT_DISTRIBUTION = false` in `src/contracts/quiz.ts` until steps 1-3 are live; the follow-up release flips it.
+
 ## 1. Owner actions before the first deploy (in order)
 
 1. Enable R2.

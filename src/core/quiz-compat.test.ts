@@ -125,6 +125,18 @@ describe("schema 3 passthrough", () => {
     expect(JSON.parse(canon(doc))).toEqual(doc);
   });
 
+  test("an unknown required capability makes a known-types quiz read-only; a malformed one too", () => {
+    const base = { schema: 3, title: "T", version: "1", themes: [] };
+    expect(isReadOnly(parseQuiz({ ...base, requires: ["multi"] }, "r"))).toBe(true);
+    expect(isReadOnly(parseQuiz({ ...base, requires: [] }, "r"))).toBe(false);
+    expect(isReadOnly(parseQuiz({ ...base, requires: "multi" }, "r"))).toBe(true);
+    expect(isReadOnly(parseQuiz({ ...base, requires: [1] }, "r"))).toBe(true);
+    // preserved on save
+    expect(JSON.parse(canon({ ...base, requires: ["multi"] })).requires).toEqual(["multi"]);
+    // schema 2 ignores the key (frozen parsing)
+    expect(isReadOnly(parseQuiz({ ...base, schema: 2, requires: ["multi"] }, "r"))).toBe(false);
+  });
+
   test("a schema above the known maximum is read-only even with known types", () => {
     const quiz = parseQuiz({ schema: 9, title: "T", version: "1", themes: [] }, "n");
     expect(isReadOnly(quiz)).toBe(true);

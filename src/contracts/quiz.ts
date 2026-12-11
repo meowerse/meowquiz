@@ -79,7 +79,8 @@ export const QUIZ_LIMITS = {
   maxThemes: 10,
   minQuestions: 1,
   maxQuestions: 10,
-  options: 4,
+  minOptions: 2,
+  maxOptions: 6,
   pointsPerStep: 100,
   minTeams: 2,
   maxTeams: 5,
@@ -87,5 +88,19 @@ export const QUIZ_LIMITS = {
 
 /** Highest schema this client reads and writes. Anything above is read-only ("made with a newer version"). */
 export const MAX_KNOWN_SCHEMA = 3;
+
+/**
+ * Owner decision (Addendum 8): quizzes with content older clients cannot play (2/3/5/6 options,
+ * true/false, schema >= 3) must not be DISTRIBUTED (public publishing, connected rooms) until the
+ * compatibility guard is deployed on the library Worker and the web build. Flip to true in the
+ * release that follows that deploy; the rooms Worker already accepts the content.
+ */
+export const NEW_CONTENT_DISTRIBUTION: boolean = false;
+
+/**
+ * Capabilities this client understands. A schema >= 3 document may declare `requires: string[]`;
+ * any entry not listed here makes the quiz read-only ("made with a newer version").
+ */
+export const KNOWN_CAPABILITIES: readonly string[] = [];
 
 export const CURRENT_CONTENT_VERSION = "1.0.0";

@@ -7,7 +7,10 @@ export const THEMES = 4;
 export const QUESTIONS = 5;
 
 /** Every text answer carries ANS_t_q_x9, every note NOTE_t_q_x9; choice options carry no marker. */
-export function markedQuiz(): QuizWire {
+const COLOURS = ["red", "green", "blue", "gold", "pink", "teal"];
+
+/** `optionCount` options per choice question (2..6); the correct index varies per question. */
+export function markedQuiz(optionCount = 4): QuizWire {
   return {
     schema: 2,
     title: "Leak quiz",
@@ -25,8 +28,8 @@ export function markedQuiz(): QuizWire {
           : {
               type: "choice" as const,
               text: `Pick ${t}/${q}`,
-              options: [`red ${t}${q}`, `green ${t}${q}`, `blue ${t}${q}`, `gold ${t}${q}`],
-              correct: (t * 7 + q) % 4,
+              options: COLOURS.slice(0, optionCount).map((colour) => `${colour} ${t}${q}`),
+              correct: (t * 7 + q) % optionCount,
               notes: `NOTE_${t}_${q}_x9`,
             },
       ),

@@ -1,6 +1,8 @@
 import {
   CURRENT_CONTENT_VERSION,
+  KNOWN_CAPABILITIES,
   MAX_KNOWN_SCHEMA,
+  NEW_CONTENT_DISTRIBUTION,
   QUIZ_LIMITS,
   type ChoiceQuestion,
   type PlayableQuestion,
@@ -275,7 +277,9 @@ export function validateStructure(quiz: Quiz): string[] {
 /** Full content validation: a playable quiz has every field filled in. */
 export function validateQuiz(quiz: Quiz): string[] {
   const errors = validateStructure(quiz);
-  if (quiz.schema > MAX_KNOWN_SCHEMA) errors.push(t("val.newerSchema"));
+  if (quiz.schema > MAX_KNOWN_SCHEMA || unknownCapabilities(quiz).length > 0) {
+    errors.push(t("val.newerSchema"));
+  }
   const seenNames = new Set<string>();
   quiz.themes.forEach((theme, themeIndex) => {
     const name = cleanText(theme.name);
@@ -302,8 +306,9 @@ export function validateQuiz(quiz: Quiz): string[] {
         if (!hasMeaningfulContent(question.answer)) errors.push(t("val.answerMissing", { label }));
         return;
       }
-      if (question.options.length !== QUIZ_LIMITS.options) {
-        errors.push(t("val.optionCount", { label, options: QUIZ_LIMITS.options }));
+      const { minOptions, maxOptions } = QUIZ_LIMITS;
+      if (question.options.length < minOptions || question.options.length > maxOptions) {
+        errors.push(t("val.optionRange", { label, min: minOptions, max: maxOptions }));
       }
       const seenOptions = new Set<string>();
       question.options.forEach((option, optionIndex) => {
@@ -328,10 +333,44 @@ export function validateQuiz(quiz: Quiz): string[] {
   return errors;
 }
 
+/** Content an older client cannot play: not 4-option choice, or a newer schema. Structural, so a wire doc works too. */
+export function usesNewContent(quiz: {
+  schema?: number;
+  themes: { questions: readonly { type: string; options?: readonly unknown[] }[] }[];
+}): boolean {
+  return (
+    (quiz.schema ?? 2) > 2 ||
+    quiz.themes.some((theme) =>
+      theme.questions.some(
+        (q) => q.type === "unsupported" || (q.type === "choice" && q.options?.length !== 4),
+      ),
+    )
+  );
+}
+
+/** True while distribution of new-format content is held (see NEW_CONTENT_DISTRIBUTION). Call before any publish or room creation. */
+export function distributionHeld(
+  quiz: Parameters<typeof usesNewContent>[0],
+  enabled: boolean = NEW_CONTENT_DISTRIBUTION,
+): boolean {
+  return !enabled && usesNewContent(quiz);
+}
+
+/** Declared capabilities (schema >= 3 `requires`) this client does not know; a malformed declaration counts as unknown. */
+export function unknownCapabilities(quiz: Quiz): string[] {
+  const declared = quiz.extra?.["requires"];
+  if (declared === undefined) return [];
+  if (!Array.isArray(declared)) return ["?"];
+  return declared
+    .map((entry) => (typeof entry === "string" ? entry : "?"))
+    .filter((entry) => !KNOWN_CAPABILITIES.includes(entry));
+}
+
 /** True when this client cannot represent the whole quiz: it may be viewed and listed, never edited, played or pushed. */
 export function isReadOnly(quiz: Quiz): boolean {
   return (
     quiz.schema > MAX_KNOWN_SCHEMA ||
+    unknownCapabilities(quiz).length > 0 ||
     quiz.themes.some((theme) => theme.questions.some((q) => q.type === "unsupported"))
   );
 }

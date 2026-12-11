@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import type { PlayableQuestion, Question, Quiz } from "../../contracts/quiz";
+import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import {
   cloneQuiz,
@@ -10,13 +10,30 @@ import {
   summaryText,
   validateQuiz,
 } from "../../core/quiz";
-import { exportQuizBundle, importQuizBundle, MAX_ARCHIVE } from "../../services/bundles";
+import {
+  exportQuizBundle,
+  godotCannotPlay,
+  importQuizBundle,
+  MAX_ARCHIVE,
+} from "../../services/bundles";
 import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
-import { insertTokenAt, moveItem, replaceOption } from "../editor-helpers";
+import { plainText } from "../../core/rich-text";
+import { graphemeLength, OPTION_LETTERS } from "../../core/text";
+import {
+  addOption,
+  cryptoInt,
+  insertTokenAt,
+  moveItem,
+  moveOption,
+  removeOptionAt,
+  replaceOption,
+  shuffleOptionsOnce,
+  type OptionSet,
+} from "../editor-helpers";
 import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
@@ -33,6 +50,9 @@ function fieldKey(
 ): string {
   return `${themeIndex}:${questionIndex}:${field}:${option ?? ""}`;
 }
+
+/** Soft readability hint for a projector; the document size cap stays the only hard bound. */
+const LONG_OPTION_CHARS = 60;
 
 export function Editor({ onClose }: { onClose: () => void }) {
   const { storage, cloud } = useServices();
@@ -89,6 +109,29 @@ export function Editor({ onClose }: { onClose: () => void }) {
   const selection = useRef<{ key: string; start: number; end: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const bundleInput = useRef<HTMLInputElement>(null);
+  const focusOption = useRef<string | null>(null);
+  const [removed, setRemoved] = useState<{
+    key: string;
+    index: number;
+    text: string;
+    wasCorrect: boolean;
+    theme: number;
+    question: number;
+  } | null>(null);
+
+  useEffect(() => {
+    // Focus follows the option that was added or moved.
+    const key = focusOption.current;
+    if (!key) return;
+    focusOption.current = null;
+    document.querySelector<HTMLInputElement>(`[data-option="${key}"]`)?.focus();
+  });
+
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(null), 5000);
+    return () => clearTimeout(timer);
+  }, [removed]);
 
   useEffect(() => {
     // A target from another theme must not receive a drop after switching.
@@ -174,6 +217,72 @@ export function Editor({ onClose }: { onClose: () => void }) {
     });
     setDirty(true);
   };
+
+  /** Every structural option change makes the remembered caret stale (it is positional). */
+  const editOptions = (
+    questionIndex: number,
+    change: (set: OptionSet) => OptionSet,
+    focus?: number,
+  ): void => {
+    selection.current = null;
+    lastTarget.current = null;
+    updateQuestion(activeTheme, questionIndex, (current) =>
+      current.type === "choice"
+        ? {
+            ...current,
+            ...change({ options: current.options, correctIndex: current.correctIndex }),
+          }
+        : current,
+    );
+    if (focus !== undefined) focusOption.current = `${activeTheme}:${questionIndex}:${focus}`;
+  };
+
+  const removeOption = (questionIndex: number, index: number, question: PlayableQuestion): void => {
+    if (question.type !== "choice") return;
+    const text = question.options[index] ?? "";
+    editOptions(
+      questionIndex,
+      (set) => removeOptionAt(set, index),
+      Math.min(index, question.options.length - 2),
+    );
+    setRemoved(
+      text.trim()
+        ? {
+            key: `${activeTheme}:${questionIndex}:${index}`,
+            index,
+            text,
+            wasCorrect: question.correctIndex === index,
+            theme: activeTheme,
+            question: questionIndex,
+          }
+        : null,
+    );
+  };
+
+  const restoreOption = (): void => {
+    if (!removed) return;
+    const { index, text, wasCorrect, theme: themeIndex, question: questionIndex } = removed;
+    setRemoved(null);
+    updateQuestion(themeIndex, questionIndex, (current) =>
+      current.type !== "choice" || current.options.length >= QUIZ_LIMITS.maxOptions
+        ? current
+        : {
+            ...current,
+            options: [...current.options.slice(0, index), text, ...current.options.slice(index)],
+            correctIndex: wasCorrect
+              ? index
+              : current.correctIndex >= index
+                ? current.correctIndex + 1
+                : current.correctIndex,
+          },
+    );
+  };
+
+  const applyTrueFalse = (questionIndex: number): void =>
+    editOptions(questionIndex, () => ({
+      options: [t("editor.tfTrue"), t("editor.tfFalse")],
+      correctIndex: -1,
+    }));
 
   const trackCaret =
     (key: string) =>
@@ -326,19 +435,31 @@ export function Editor({ onClose }: { onClose: () => void }) {
     if (!draft) return;
     try {
       const bundle = await exportQuizBundle(storage, draft, previousId || mediaId);
+      const warning = godotCannotPlay(draft) ? ` ${t("editor.exportGodot")}` : "";
+      const tone = warning ? "info" : "success";
       if (isTauri()) {
         const path = await saveExportFile(bundle.bytes, bundle.filename);
         setNotice({
-          message: t("editor.exportedFile", { filename: path ?? bundle.filename }),
-          tone: "success",
+          message: t("editor.exportedFile", { filename: path ?? bundle.filename }) + warning,
+          tone,
         });
       } else {
         downloadBytes(bundle.bytes, bundle.filename);
-        setNotice({ message: t("editor.exported"), tone: "success" });
+        setNotice({ message: t("editor.exported") + warning, tone });
       }
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
+  };
+
+  /** An import of newer-format content is kept intact but read-only: say so instead of "imported". */
+  const announceImport = async (id: string, title: string): Promise<void> => {
+    const saved = await library.load(id);
+    setNotice(
+      saved && isReadOnly(saved)
+        ? { message: t("editor.importedReadOnly", { title }), tone: "danger" }
+        : { message: t("editor.imported", { title }), tone: "success" },
+    );
   };
 
   const onBundleFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
@@ -355,17 +476,14 @@ export function Editor({ onClose }: { onClose: () => void }) {
           const imported = await importLegacyQuiz(library, await file.text(), file.name);
           await refresh();
           await openQuiz(imported.id);
-          setNotice({ message: t("editor.imported", { title: imported.title }), tone: "success" });
+          await announceImport(imported.id, imported.title);
           return;
         }
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = await importQuizBundle(storage, library, bytes);
         await refresh();
         await openQuiz(imported.id);
-        setNotice({
-          message: t("editor.imported", { title: imported.quiz.title }),
-          tone: "success",
-        });
+        await announceImport(imported.id, imported.quiz.title);
       } catch (error) {
         setNotice({ message: messageOf(error), tone: "danger" });
       }
@@ -547,6 +665,16 @@ export function Editor({ onClose }: { onClose: () => void }) {
           message={notice.message}
           tone={notice.tone}
           onDismiss={() => setNotice(null)}
+        />
+      ) : null}
+
+      {removed ? (
+        <Notice
+          inline
+          message={t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })}
+          tone="info"
+          action={{ label: t("editor.restore"), onClick: restoreOption }}
+          onDismiss={() => setRemoved(null)}
         />
       ) : null}
 
@@ -1026,12 +1154,33 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                     optionIndex: optionIndex + 1,
                                   })}
                                 />
+                                <span className="option-letter" aria-hidden="true">
+                                  {OPTION_LETTERS[optionIndex]}
+                                </span>
                                 <input
                                   className="input"
                                   value={option}
+                                  data-option={`${activeTheme}:${questionIndex}:${optionIndex}`}
+                                  data-testid={`editor-option-${questionIndex}-${optionIndex}`}
                                   placeholder={t("editor.optionN", {
                                     optionIndex: optionIndex + 1,
                                   })}
+                                  onKeyDown={(event) => {
+                                    if (!event.altKey) return;
+                                    const delta =
+                                      event.key === "ArrowUp"
+                                        ? -1
+                                        : event.key === "ArrowDown"
+                                          ? 1
+                                          : 0;
+                                    if (!delta) return;
+                                    event.preventDefault();
+                                    editOptions(
+                                      questionIndex,
+                                      (set) => moveOption(set, optionIndex, delta),
+                                      optionIndex + delta,
+                                    );
+                                  }}
                                   onChange={(event) =>
                                     updateQuestion(activeTheme, questionIndex, (current) =>
                                       current.type === "choice"
@@ -1074,7 +1223,46 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                     fileInput.current?.click();
                                   }}
                                 />
+                                <IconButton
+                                  name="chevronUp"
+                                  label={t("editor.optionUp", {
+                                    letter: OPTION_LETTERS[optionIndex] ?? "",
+                                  })}
+                                  disabled={optionIndex === 0}
+                                  onClick={() =>
+                                    editOptions(
+                                      questionIndex,
+                                      (set) => moveOption(set, optionIndex, -1),
+                                      optionIndex - 1,
+                                    )
+                                  }
+                                />
+                                <IconButton
+                                  name="chevronDown"
+                                  label={t("editor.optionDown", {
+                                    letter: OPTION_LETTERS[optionIndex] ?? "",
+                                  })}
+                                  disabled={optionIndex === question.options.length - 1}
+                                  onClick={() =>
+                                    editOptions(
+                                      questionIndex,
+                                      (set) => moveOption(set, optionIndex, 1),
+                                      optionIndex + 1,
+                                    )
+                                  }
+                                />
+                                <IconButton
+                                  name="trash"
+                                  label={t("editor.optionRemove", {
+                                    letter: OPTION_LETTERS[optionIndex] ?? "",
+                                  })}
+                                  disabled={question.options.length <= QUIZ_LIMITS.minOptions}
+                                  onClick={() => removeOption(questionIndex, optionIndex, question)}
+                                />
                               </div>
+                              {graphemeLength(plainText(option)) > LONG_OPTION_CHARS ? (
+                                <p className="field-hint">{t("editor.optionLong")}</p>
+                              ) : null}
                               {option.includes("[[img:") ? (
                                 <div
                                   className="editor-preview"
@@ -1092,6 +1280,57 @@ export function Editor({ onClose }: { onClose: () => void }) {
                               ) : null}
                             </div>
                           ))}
+                          <div className="option-editor-tools">
+                            <Button
+                              variant="secondary"
+                              icon="plus"
+                              disabled={question.options.length >= QUIZ_LIMITS.maxOptions}
+                              data-testid={`editor-option-add-${questionIndex}`}
+                              onClick={() =>
+                                editOptions(
+                                  questionIndex,
+                                  (set) => addOption(set, QUIZ_LIMITS.maxOptions),
+                                  question.options.length,
+                                )
+                              }
+                            >
+                              {t("editor.optionAdd")}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              icon="refresh"
+                              data-testid={`editor-option-shuffle-${questionIndex}`}
+                              onClick={() =>
+                                editOptions(questionIndex, (set) => {
+                                  const { options, correctIndex } = shuffleOptionsOnce(
+                                    set,
+                                    cryptoInt,
+                                  );
+                                  return { options, correctIndex };
+                                })
+                              }
+                            >
+                              {t("editor.optionsShuffle")}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              data-testid={`editor-option-tf-${questionIndex}`}
+                              onClick={() =>
+                                question.options.some((o) => o.trim())
+                                  ? setConfirm({
+                                      title: t("editor.tfPreset"),
+                                      message: t("editor.tfReplace"),
+                                      run: () => applyTrueFalse(questionIndex),
+                                    })
+                                  : applyTrueFalse(questionIndex)
+                              }
+                            >
+                              {t("editor.tfPreset")}
+                            </Button>
+                          </div>
+                          {question.options.length >= QUIZ_LIMITS.maxOptions ? (
+                            <p className="field-hint">{t("editor.optionsMax")}</p>
+                          ) : null}
                         </fieldset>
                       )}
                       <label className="field">

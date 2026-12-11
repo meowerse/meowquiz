@@ -16,3 +16,6 @@ export function graphemeLength(value: string): number {
   const segmenter = new Intl.Segmenter("ru", { granularity: "grapheme" });
   return [...segmenter.segment(value)].length;
 }
+
+/** Latin A-F in both languages (Cyrillic А/В/Е look identical to Latin). Digits 1-6 are the keyboard path. */
+export const OPTION_LETTERS = ["A", "B", "C", "D", "E", "F"] as const;

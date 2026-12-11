@@ -11,11 +11,12 @@ import {
 } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
+import { OPTION_LETTERS } from "../../core/text";
 import { t } from "../../i18n";
 import { useStageFocus } from "../motion";
 import { deviceEntryLabel } from "../device-entry";
 
-const LETTERS = ["A", "B", "C", "D", "E", "F"];
+const LETTERS = OPTION_LETTERS;
 
 /** New user-visible copy of the timer controls, kept in one place for translation. */
 const TIMER_TEXT = {
