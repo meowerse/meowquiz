@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StorageAdapter } from "../../contracts/storage";
 import { createHttpApi } from "../../services/library-api";
 import { hostAvailable } from "../../sync/connected/config";
+import { forgetSession } from "../../sync/connected/session";
 import type { SyncEngine, SyncStatus } from "../../services/library-sync";
 import {
   exportCloudLibrary,
@@ -37,6 +38,8 @@ export function LibraryBar(props: {
   pending: number;
   onView: (v: "device" | "cloud") => void;
   onOpen: () => void;
+  /** Leaves for the sign-in once a queued logout is settled (see `settlePendingLogout`). */
+  onSignIn: (href: string) => void;
 }) {
   const login = `/api/auth/login?return=${encodeURIComponent(location.pathname)}`;
   return (
@@ -64,7 +67,15 @@ export function LibraryBar(props: {
         {props.hasSpace ? statusText(props.status, props.pending) : null}
       </span>
       {props.signedIn ? null : (
-        <a className="button button-secondary" href={login} data-testid="library-signin">
+        <a
+          className="button button-secondary"
+          href={login}
+          data-testid="library-signin"
+          onClick={(event) => {
+            event.preventDefault();
+            props.onSignIn(login);
+          }}
+        >
           {t("library.signIn")}
         </a>
       )}
@@ -215,6 +226,7 @@ export function LibraryPanel(props: {
         writeStored({
           ...(await startFromRevision(createHttpApi(), auth, historyOf, rev)),
           createdAt: Date.now(),
+          sub: auth.sub,
         });
       } catch (failure) {
         throw new Error(errorText(failure), { cause: failure });
@@ -414,7 +426,7 @@ export function SignOutDialog(props: {
   const finish = async (mode: "remove" | "lock"): Promise<void> => {
     setBusy(true);
     try {
-      await finishSignOut(root, engine, k, mode);
+      await finishSignOut(root, engine, k, mode, forgetSession);
       props.onDone();
     } finally {
       setBusy(false);

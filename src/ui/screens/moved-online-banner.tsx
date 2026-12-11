@@ -42,7 +42,7 @@ export function MovedOnlineBanner({
     return {
       storage,
       create: (b) => createRoom(auth, b.quiz, b.teams, b.seed, { key: b.key, token: b.token }),
-      saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now() }),
+      saveCreds: (creds) => writeStored({ ...creds, createdAt: Date.now(), sub: auth.sub }),
       closeRoom: closeRoomWithToken,
     };
   };

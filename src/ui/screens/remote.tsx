@@ -10,7 +10,13 @@ import { isTauri } from "../../services/shell";
 import { currentAuth, loadSession, login, onSignOut } from "../../sync/connected/session";
 import { hostAvailable, wsUrl } from "../../sync/connected/config";
 import { RemoteSession, type RemoteSnapshot } from "../../sync/connected/remote-session";
-import { readStored, remoteError, writeStored, type Stored } from "../../sync/connected/stored";
+import {
+  forgetStored,
+  listStored,
+  readStored,
+  remoteError,
+  type Stored,
+} from "../../sync/connected/stored";
 import { useVerdictExpiry } from "../../sync/connected/use-verdict-expiry";
 import { Button, Card, ConfirmDialog, IconButton, Notice, RichText, TeamDot } from "../components";
 import { Icon } from "../icons";
@@ -68,7 +74,6 @@ function useFocusOnStage(stage: string | undefined): void {
 }
 
 /** Pairing a screen by code needs the account: sign in, come back to this page. */
-const signInAgain = (): void => login(location.pathname);
 
 // ---- entry ---------------------------------------------------------------------------------
 
@@ -83,7 +88,13 @@ export default function RemotePage({
   onMenu: () => void;
   onSetup: () => void;
 }) {
-  const [stored, setStored] = useState<Stored | null>(readStored);
+  // Two rooms may be stored (one record each); `?room=` or the picker chooses, else the newest.
+  const [roomId, setRoomId] = useState(
+    () => new URLSearchParams(location.search).get("room") ?? undefined,
+  );
+  const [, rerender] = useState(0);
+  const stored = readStored(roomId);
+  const rooms = listStored();
   if (isTauri() || !hostAvailable()) {
     return (
       <main className="app app-narrow remote-empty" data-testid="remote-page">
@@ -115,15 +126,33 @@ export default function RemotePage({
     );
   }
   return (
-    <RemoteRoom
-      key={stored.roomId + stored.deviceId}
-      stored={stored}
-      onMenu={onMenu}
-      onGone={() => {
-        writeStored(null);
-        setStored(null);
-      }}
-    />
+    <>
+      {rooms.length > 1 ? (
+        <select
+          className="remote-pick"
+          data-testid="remote-room-pick"
+          aria-label={t("rm.pickRoom")}
+          value={stored.roomId}
+          onChange={(event) => setRoomId(event.target.value)}
+        >
+          {rooms.map((room) => (
+            <option key={room.roomId} value={room.roomId}>
+              {t("rm.pickRoom")} {room.roomId}
+            </option>
+          ))}
+        </select>
+      ) : null}
+      <RemoteRoom
+        key={stored.roomId + stored.deviceId}
+        stored={stored}
+        onMenu={onMenu}
+        onGone={() => {
+          forgetStored(stored.roomId);
+          setRoomId(undefined);
+          rerender((n) => n + 1);
+        }}
+      />
+    </>
   );
 }
 
@@ -153,6 +182,10 @@ function RemoteRoom({
   const [ask, setAsk] = useState<RoomAsk | null>(null);
   const [sheet, setSheet] = useState(false);
   const [note, setNote] = useState("");
+  const signInAgain = (fresh = false): Promise<void> =>
+    login(storage, location.pathname, fresh).then((ok) => {
+      if (!ok) setNote(t("library.signOutPending"));
+    });
   const wide = useMedia(WIDE);
   const [auth, setAuth] = useState(currentAuth);
   useEffect(() => {
@@ -229,10 +262,7 @@ function RemoteRoom({
                 data-testid="connect-signin-again"
                 onClick={() =>
                   // The owner seat only rebinds after a login from the last five minutes.
-                  login(
-                    location.pathname,
-                    snap.self?.role !== "operator" && snap.self?.role !== "co_host",
-                  )
+                  void signInAgain(snap.self?.role !== "operator" && snap.self?.role !== "co_host")
                 }
               >
                 {t("connect.signIn")}
@@ -257,7 +287,7 @@ function RemoteRoom({
       session={session}
       stored={stored}
       auth={auth}
-      onSignIn={signInAgain}
+      onSignIn={() => void signInAgain()}
       onAsk={setAsk}
       canUndo={Boolean(snap.priv?.canUndo)}
       isOwner={isOwner}

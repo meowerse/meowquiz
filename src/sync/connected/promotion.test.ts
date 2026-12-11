@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DATA_LAYOUT } from "../../contracts/storage";
 import { createBlankQuiz } from "../../core/quiz";
 import { GameSession } from "../../core/session";
+import { exportBackup, restoreBackup } from "../../services/backup";
 import { MemoryStorage } from "../../services/memory";
 import { ApiError, type DeviceCreds } from "./api";
 import {
@@ -235,5 +236,23 @@ describe("promotion (design 5.2)", () => {
     const f2 = fake(s2);
     f2.script.push(new ApiError(409, "ROOM_LIMIT"));
     expect(await cancelPromotion(f2.deps)).toEqual({ orphan: false });
+  });
+});
+
+describe("backup restore and the promotion record", () => {
+  test("a restored save drops a stale transferred record (it would hide the save) but keeps a pending one", async () => {
+    const storage = new MemoryStorage();
+    await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(game().toState(0)));
+    const archive = (await exportBackup(storage)).bytes;
+    const record = { v: 1, key: "k", ownerToken: "o", sessionHash: "h", at: 1 };
+    await storage.writeTextAtomic(
+      PROMOTION_FILE,
+      JSON.stringify({ ...record, state: "transferred" }),
+    );
+    await restoreBackup(storage, archive);
+    expect(await readPromotion(storage)).toBeNull();
+    await storage.writeTextAtomic(PROMOTION_FILE, JSON.stringify({ ...record, state: "pending" }));
+    await restoreBackup(storage, archive);
+    expect((await readPromotion(storage))?.state).toBe("pending");
   });
 });

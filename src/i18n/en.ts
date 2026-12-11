@@ -594,6 +594,7 @@ export const en: Record<MsgKey, string> = {
   "rm.sameAccountHint":
     "Your own phone with the same account: open MeowQuiz, sign in and pick the game. No code needed.",
   "rm.empty.title": "No game on this device",
+  "rm.pickRoom": "Game",
   "rm.empty.body":
     "Start a game online, or open yours: sign in with the same account and it will be in the list.",
   "rm.empty.go": "Start or open a game",
@@ -633,6 +634,8 @@ export const en: Record<MsgKey, string> = {
   "library.offline": "Offline: changes are kept on this device",
   "library.signinNeeded": "Sign in to continue syncing",
   "library.gone": "This account was deleted. Its cloud quizzes on this device are locked.",
+  "library.signOutPending":
+    "Sign-out is not confirmed by the server yet. Go online and try signing in again.",
   "library.syncNow": "Sync now",
   "library.open": "Library",
   "library.close": "Close",
