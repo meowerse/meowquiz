@@ -73,6 +73,8 @@ export const ModAction = z.strictObject({
     "release",
     "ban_publisher",
     "unban_publisher",
+    "deny_content",
+    "uphold",
   ]),
   reason: ReasonCode,
   note: Text(500).optional(),

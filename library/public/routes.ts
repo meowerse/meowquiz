@@ -407,7 +407,16 @@ export function mountPublic(app: Hono<Vars>, h: PublicHooks): void {
     const body = ModAction.safeParse(await readJson(c.req.raw, 2048));
     if (!body.success || !Pid.safeParse(c.req.param("pid")).success) return bad();
     const role = c.var.role;
-    const fresh = ["takedown", "reinstate", "hold", "release", "ban_publisher", "unban_publisher"];
+    const fresh = [
+      "takedown",
+      "reinstate",
+      "hold",
+      "release",
+      "ban_publisher",
+      "unban_publisher",
+      "deny_content",
+      "uphold",
+    ];
     if (
       fresh.includes(body.data.action) &&
       Math.floor(Date.now() / 1000) - c.var.authTime > L.freshSeconds

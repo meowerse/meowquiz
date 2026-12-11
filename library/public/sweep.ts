@@ -33,6 +33,16 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
     t - 24 * 3_600_000,
   ).run();
 
+  // Evidence of an open case is never purged (Addendum 8): reports still open, or an appeal pending. Its
+  // clock restarts every sweep, so the content goes one retention period after the case closes, not before.
+  await s(
+    `UPDATE pub_listings SET purge_after = ? WHERE purge_after IS NOT NULL AND purge_after <= ?
+       AND state NOT IN ('gone','erased')
+       AND (open_reports > 0 OR (appeal IS NOT NULL AND state IN ('removed','quarantined','review')))`,
+    t + L.unpublishedKeepMs,
+    t,
+  ).run();
+
   const due = (
     await s(
       "SELECT pid, state, has_media FROM pub_listings WHERE purge_after IS NOT NULL AND purge_after <= ? ORDER BY purge_after LIMIT ?",
@@ -63,6 +73,17 @@ export async function publicSweep(lib: PublicLibrary, budget = 20): Promise<numb
             ),
           ];
     await d1.batch([
+      // A taken-down listing leaves its content fingerprint (a hash, no content) so a copy stays refused.
+      ...(state === "removed" || state === "quarantined"
+        ? [
+            s(
+              `INSERT OR IGNORE INTO pub_fp_deny (fp, pid, kind, at)
+               SELECT fp, pid, 'takedown', ? FROM pub_versions WHERE pid = ? AND fp <> '' AND state IN ('ready','retired')`,
+              t,
+              pid,
+            ),
+          ]
+        : []),
       s(DOC_SUB("pid = ?"), pid),
       s(MEDIA_SUB("pid = ?"), pid),
       s(
@@ -133,6 +154,12 @@ export async function publicCron(lib: PublicLibrary): Promise<void> {
     lib.d.d1,
     "DELETE FROM pub_reports WHERE status <> 'open' AND closed_at IS NOT NULL AND closed_at < ?",
     t - 90 * 86_400_000,
+  ).run();
+  // Takedown fingerprints are hash-only; they age out. Moderator denylist entries ('deny') stay.
+  await stmt(
+    lib.d.d1,
+    "DELETE FROM pub_fp_deny WHERE kind = 'takedown' AND at < ?",
+    t - 730 * 86_400_000,
   ).run();
   await stmt(lib.d.d1, "DELETE FROM pub_mod_log WHERE at < ?", t - 365 * 86_400_000).run();
 }

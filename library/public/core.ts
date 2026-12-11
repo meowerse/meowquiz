@@ -2,6 +2,7 @@ import { parseQuiz, serializeQuizText, totalQuestions } from "../../src/core/qui
 import type { Quiz } from "../../src/contracts/quiz";
 import type { BlobStore } from "../blob";
 import type { D1Like, D1Stmt } from "../d1";
+import { fingerprintText } from "./fingerprint";
 import { putLedger, type LedgerEntry, type LedgerTarget } from "./ledger";
 import {
   CONTACT,
@@ -23,6 +24,11 @@ export interface PubDeps {
   mediaOn: boolean;
   /** `LIBRARY_READONLY=1`: no writes at all, including usage counters of an anonymous open. */
   readOnly?: boolean;
+  /**
+   * Port for VERIFIED account age from Auth (ms since the account was created, null = unknown). Not wired:
+   * no Auth call exists for it yet. Until a caller supplies it, `first_library_use` is the age of a reporter.
+   */
+  accountCreatedAt?(sub: string): Promise<number | null>;
 }
 
 export type State =
@@ -154,6 +160,8 @@ export const mineItem = (r: Row) => ({
 export interface Snapshot {
   text: string;
   hash: string;
+  /** Canonical content fingerprint (fingerprint.ts), stored on every version. */
+  fp: string;
   themes: { name: string; questions: number }[];
   questions: number;
 }
@@ -167,6 +175,7 @@ export async function snapshotOf(doc: unknown): Promise<Snapshot | "empty"> {
   return {
     text,
     hash: await sha256Hex(text),
+    fp: await sha256Hex(fingerprintText(quiz)),
     themes: quiz.themes.map((t) => ({ name: t.name, questions: t.questions.length })),
     questions: totalQuestions(quiz),
   };
@@ -199,6 +208,12 @@ const GUARD = (newListing: boolean): string => `
   AND CAST(COALESCE((SELECT v FROM state WHERE k = 'pub_doc_bytes'), '0') AS INTEGER) + ?5 <= ${L.globalDocBytes}
   AND COALESCE((SELECT CASE WHEN day = ?4 THEN publishes_today ELSE 0 END FROM pub_publishers WHERE sub = ?1), 0) < ${L.publishesPerDay}
   AND CAST(COALESCE((SELECT v FROM state WHERE k = 'pub_publishes_day'), '0') AS INTEGER) < ${L.globalPublishesPerDay}`;
+
+const SEVERITY_SQL = `COALESCE((SELECT MAX(CASE r.category ${Object.entries(REPORT_WEIGHT)
+  .map(([c, w]) => `WHEN '${c}' THEN ${w}`)
+  .join(
+    " ",
+  )} ELSE 0 END) FROM pub_reports r WHERE r.pid = pub_listings.pid AND r.status = 'open'), 0)`;
 
 const range = (t: string): [string, string] => [t, `${t}\u{10FFFF}`];
 
@@ -547,6 +562,7 @@ export class PublicLibrary {
     if (!title) return fail("BAD_REQUEST");
     // A taken-down row, or an unpublished one still kept for moderation, blocks a fresh pid for the same
     // source: re-publishing must not be a way around a takedown or a pending report (N3).
+    if (await this.blockedFp(snap.fp, now, "")) return fail("CONFLICT", { contact: CONTACT });
     const existing = await this.one<Row>(
       `SELECT * FROM pub_listings WHERE publisher_sub = ? AND src_uid = ?
          AND (state IN ('pending','review','live','quarantined','removed')
@@ -593,12 +609,13 @@ export class PublicLibrary {
           JSON.stringify(snap.themes),
         ),
         this.s(
-          `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at)
-           SELECT ?2, 1, ?6, ?7, ?8, '[]', ?5, 'ready', ?3 WHERE ${landed}`,
+          `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at, fp)
+           SELECT ?2, 1, ?6, ?7, ?8, '[]', ?5, 'ready', ?3, ?9 WHERE ${landed}`,
           ...base,
           b.rev,
           snap.hash,
           snap.text,
+          snap.fp,
         ),
         ...this.termStatements(pid, row),
         // Counters last (CL I1): each is guarded by the listing this very batch inserted.
@@ -636,6 +653,26 @@ export class PublicLibrary {
     return made ? ok({ item: mineItem(made), created: true }) : fail("INTERNAL");
   }
 
+  /**
+   * Content that matches a taken-down listing may not be published again, under any id (Addendum 8):
+   * the denylist (moderator entries and the hash-only record a takedown leaves when its content is purged),
+   * or a listing still holding the content as removed, quarantined or kept-unpublished for moderation.
+   * Check-then-write: a takedown landing between this read and the insert is caught by the next publish.
+   */
+  private async blockedFp(fp: string, now: number, exceptPid: string): Promise<boolean> {
+    return !!(await this.one(
+      `SELECT 1 AS x FROM pub_fp_deny WHERE fp = ?1
+       UNION ALL
+       SELECT 1 FROM pub_versions v JOIN pub_listings l ON l.pid = v.pid
+        WHERE v.fp = ?1 AND l.pid <> ?3
+          AND (l.state IN ('removed','quarantined') OR (l.state = 'unpublished' AND l.purge_after > ?2))
+       LIMIT 1`,
+      fp,
+      now,
+      exceptPid,
+    ));
+  }
+
   private async sameOrConflict(sub: string, existing: Row, hash: string) {
     const cur = await this.one<{ content_hash: string }>(
       "SELECT content_hash FROM pub_versions WHERE pid = ? AND ver = ?",
@@ -666,6 +703,7 @@ export class PublicLibrary {
       l.cur_ver,
     );
     if (cur?.content_hash === snap.hash) return ok({ item: mineItem(l), created: false });
+    if (await this.blockedFp(snap.fp, now, pid)) return fail("CONFLICT", { contact: CONTACT });
     if (
       await this.one(
         "SELECT 1 AS x FROM pub_versions WHERE pid = ? AND state IN ('copying','failed')",
@@ -682,12 +720,13 @@ export class PublicLibrary {
     const res = await this.d.d1.batch([
       ...this.dayStatements(now),
       this.s(
-        `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at)
-         SELECT ?2, ${ver}, ?6, ?7, ?8, '[]', ?5, 'ready', ?3 WHERE ${g}`,
+        `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at, fp)
+         SELECT ?2, ${ver}, ?6, ?7, ?8, '[]', ?5, 'ready', ?3, ?9 WHERE ${g}`,
         ...base,
         b.rev,
         snap.hash,
         snap.text,
+        snap.fp,
       ),
       this.s(
         `UPDATE pub_versions SET state = 'retired' WHERE pid = ?2 AND ver = ${l.cur_ver} AND ${newRow}`,
@@ -868,7 +907,7 @@ export class PublicLibrary {
     if (!l) return fail("NOT_FOUND");
     const r = await this.s(
       `UPDATE pub_listings SET appeal = ?, appeal_at = ?, updated_at = updated_at
-       WHERE pid = ? AND publisher_sub = ? AND state IN ('removed','quarantined','review') AND appeal IS NULL`,
+       WHERE pid = ? AND publisher_sub = ? AND state IN ('removed','quarantined','review') AND appeal IS NULL AND appeal_at IS NULL`,
       cleanText(text, true),
       this.d.now(),
       pid,
@@ -1058,14 +1097,9 @@ export class PublicLibrary {
       "SELECT COUNT(*) AS n FROM pub_reports WHERE reporter_kh = ? AND status = 'dismissed'",
       kh,
     );
-    // Reporter weight (still recorded when 0): repeatedly dismissed reporters, and accounts younger than 24 h (first use of the library) are limited.
-    const born = await this.one<{ t: number | null }>(
-      `SELECT MIN(t) AS t FROM (SELECT created_at AS t FROM accounts WHERE sub = ?
-         UNION ALL SELECT created_at FROM pub_publishers WHERE sub = ?) x`,
-      sub,
-      sub,
-    );
-    const young = !born?.t || now - born.t < L.reporterMinAgeMs;
+    // Reporter weight (still recorded when 0): repeatedly dismissed reporters, and young accounts, are limited.
+    const born = (await this.d.accountCreatedAt?.(sub)) ?? (await this.firstLibraryUse(sub));
+    const young = !born || now - born < L.reporterMinAgeMs;
     const base = REPORT_WEIGHT[b.category];
     const weight =
       (dismissed?.n ?? 0) >= 3 ? 0 : young ? Math.min(base, L.youngReporterWeightCap) : base;
@@ -1142,6 +1176,24 @@ export class PublicLibrary {
     return ok({ id, created: true });
   }
 
+  /**
+   * STOPGAP `first_library_use`: the earliest trace of this subject in the library (account row or first
+   * publisher/reporter row). It under-states the age of an old account on its first report, which only ever
+   * errs towards the cap; `PubDeps.accountCreatedAt` replaces it once Auth can vouch for the real age.
+   */
+  private async firstLibraryUse(sub: string): Promise<number | null> {
+    return (
+      (
+        await this.one<{ t: number | null }>(
+          `SELECT MIN(t) AS t FROM (SELECT created_at AS t FROM accounts WHERE sub = ?
+             UNION ALL SELECT created_at FROM pub_publishers WHERE sub = ?) x`,
+          sub,
+          sub,
+        )
+      )?.t ?? null
+    );
+  }
+
   /** Weight reached the threshold: hide pending a moderator and leave an owner alert (log row + counter). */
   async moveToReview(pid: string, actorKh: string): Promise<void> {
     const o = {
@@ -1171,11 +1223,16 @@ export class PublicLibrary {
 
   // ---- moderation ---------------------------------------------------------------------------------
 
+  /**
+   * Priority order (Addendum 8): category severity first (the heaviest open category by its BASE weight, so a
+   * sexual_minors or illegal report from a new or capped account still leads), then the weight actually
+   * counted, then age (oldest first). Sorted in SQL so the 200-row page is the top of the order.
+   */
   async queue() {
     const rows = await this.many<Row>(
       `SELECT * FROM pub_listings WHERE state NOT IN ('gone','erased')
          AND (open_reports > 0 OR state = 'review' OR (appeal IS NOT NULL AND state IN ('removed','quarantined')))
-       ORDER BY updated_at LIMIT 200`,
+       ORDER BY ${SEVERITY_SQL} DESC, report_weight DESC, updated_at LIMIT 200`,
     );
     const pids = JSON.stringify(rows.map((r) => r.pid));
     const reps = await this.many<{ pid: string; category: string; n: number; oldest: number }>(
@@ -1189,17 +1246,25 @@ export class PublicLibrary {
         pid: r.pid,
         state: r.state,
         title: r.title,
+        reportWeight: r.report_weight,
         reports: mine.map((x) => ({ category: x.category, count: x.n })),
         oldestAt: Math.min(r.updated_at, ...mine.map((x) => x.oldest)),
         appealed: r.appeal !== null,
       };
     });
-    const minors = (x: (typeof items)[number]) =>
-      x.reports.some((c) => c.category === "sexual_minors");
-    // shortcut: one page of at most 50 (minors first, then oldest); a cursor is not needed at this scale.
+    const severity = (x: (typeof items)[number]) =>
+      Math.max(
+        0,
+        ...x.reports.map((c) => REPORT_WEIGHT[c.category as keyof typeof REPORT_WEIGHT] ?? 0),
+      );
+    // shortcut: one page of at most 50; a cursor is not needed at this scale.
     return {
       items: items
-        .toSorted((a, b) => Number(minors(b)) - Number(minors(a)) || a.oldestAt - b.oldestAt)
+        .map((x) => ({ ...x, severity: severity(x) }))
+        .toSorted(
+          (a, b) =>
+            b.severity - a.severity || b.reportWeight - a.reportWeight || a.oldestAt - b.oldestAt,
+        )
         .slice(0, 50),
       next: null,
     };
@@ -1275,6 +1340,11 @@ export class PublicLibrary {
         vals: [pid],
       },
     ];
+    // A ruling that ends the case (back to public view, or a fresh takedown) also ends its appeal.
+    const clearAppeal = {
+      sql: "UPDATE pub_listings SET appeal = NULL, appeal_at = NULL WHERE pid = ?",
+      vals: [pid],
+    };
     let t: Awaited<ReturnType<PublicLibrary["transition"]>> | "invalid" = "invalid";
     switch (a.action) {
       case "dismiss":
@@ -1293,7 +1363,10 @@ export class PublicLibrary {
           reason: a.reason,
           // A withdrawn listing stays withdrawn: dismissing its reports ends the moderation hold on content (m2).
           ...(r.state === "unpublished" ? { purgeAfter: now } : {}),
-          extra: closeReports("dismissed"),
+          extra: (at) => [
+            ...closeReports("dismissed")(at),
+            ...(a.action === "restore" || r.state === "review" ? [clearAppeal] : []),
+          ],
         });
         break;
       }
@@ -1316,6 +1389,7 @@ export class PublicLibrary {
           purgeAfter: now + L.appealWindowMs,
           extra: (at) => [
             ...closeReports("actioned")(at),
+            clearAppeal,
             {
               // A strike is a record for the human moderator; there is no automatic ban (Addendum 7).
               sql: `UPDATE pub_publishers SET strikes = CASE WHEN last_strike_at IS NULL OR last_strike_at < ? THEN 1 ELSE strikes + 1 END, last_strike_at = ?
@@ -1340,7 +1414,7 @@ export class PublicLibrary {
             : {}),
           action: a.action,
           reason: a.reason,
-          extra: (at) => [log(at)],
+          extra: (at) => [log(at), clearAppeal],
         });
         break;
       case "hold":
@@ -1366,6 +1440,42 @@ export class PublicLibrary {
           extra: (at) => [log(at)],
         });
         break;
+      case "deny_content": {
+        // Denylist the content fingerprint of this listing's current version (hash only, no content kept).
+        const v = await this.one<{ fp: string }>(
+          "SELECT fp FROM pub_versions WHERE pid = ? AND fp <> '' ORDER BY ver DESC LIMIT 1",
+          pid,
+        );
+        if (!v) return fail("NOT_FOUND");
+        const entry = log(now);
+        await this.d.d1.batch([
+          this.s(
+            "INSERT OR IGNORE INTO pub_fp_deny (fp, pid, kind, at) VALUES (?, ?, 'deny', ?)",
+            v.fp,
+            pid,
+            now,
+          ),
+          this.s(entry.sql, ...entry.vals),
+        ]);
+        return ok({ state: r.state });
+      }
+      case "uphold": {
+        // Decline an appeal: the content is kept one more retention period, then purged (Addendum 8).
+        if (r.state !== "removed" || r.appeal === null) return fail("CONFLICT");
+        t = await this.transition(pid, {
+          from: ["removed"],
+          to: "removed",
+          action: a.action,
+          reason: a.reason,
+          purgeAfter: now + L.appealWindowMs,
+          extra: (at) => [
+            log(at),
+            // appeal_at stays: one appeal per takedown, so a decline cannot be turned into an endless hold.
+            { sql: "UPDATE pub_listings SET appeal = NULL WHERE pid = ?", vals: [pid] },
+          ],
+        });
+        break;
+      }
       case "ban_publisher":
         return this.ban(actor, r, a, true);
       case "unban_publisher":

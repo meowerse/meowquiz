@@ -1,5 +1,5 @@
 -- Public quiz library (design 2026-12-10-public-quiz-library-contracts section 2 + Addendum 7).
--- PROVISIONAL number: 0002 is room_pins; the orchestrator renumbers at integration. Additive only.
+-- Migration 0004 (0003 is the lifecycle receiver, PR 49). Additive only.
 -- Differences from the design text: pub_listings.themes (preview/terms without reading the doc),
 -- pub_listings.report_weight + pub_reports.weight (weighted reports, no raw-count auto-hide),
 -- pub_usage index pu_kh (per-caller daily cap; anonymous callers are keyed by an HMAC of the IP).
@@ -41,9 +41,15 @@ CREATE INDEX IF NOT EXISTS pl_sweep ON pub_listings (purge_after) WHERE purge_af
 CREATE INDEX IF NOT EXISTS pl_queue ON pub_listings (open_reports, updated_at) WHERE open_reports > 0;
 CREATE TABLE IF NOT EXISTS pub_versions (
   pid TEXT NOT NULL, ver INTEGER NOT NULL, src_rev INTEGER NOT NULL,
-  content_hash TEXT NOT NULL, doc TEXT NOT NULL, refs TEXT NOT NULL, bytes INTEGER NOT NULL,
+  content_hash TEXT NOT NULL, fp TEXT NOT NULL DEFAULT '', doc TEXT NOT NULL, refs TEXT NOT NULL, bytes INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('copying','ready','failed','retired')),
   created_at INTEGER NOT NULL, PRIMARY KEY (pid, ver)
+);
+CREATE INDEX IF NOT EXISTS pv_fp ON pub_versions (fp) WHERE fp <> '';
+-- Canonical content fingerprints (hash only, no content, no subject) that may not be published again:
+-- 'deny' = moderator denylist, 'takedown' = left behind when a removed listing's content is purged.
+CREATE TABLE IF NOT EXISTS pub_fp_deny (
+  fp TEXT PRIMARY KEY, pid TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('deny','takedown')), at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS pub_media (
   pid TEXT NOT NULL, ver INTEGER NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL,
