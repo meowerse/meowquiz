@@ -20,6 +20,8 @@ export interface HistoryEnv {
   replace(state: unknown, url: string): void;
   go(delta: number): void;
   onPop(listener: () => void): () => void;
+  /** How long a programmatic go() may stay silent before the queue is released (default 1500). */
+  watchdogMs?: number;
 }
 
 export interface Layer {
@@ -50,7 +52,8 @@ export function createNavigator(env: HistoryEnv) {
   let started = false;
   const stack: Layer[] = [];
   const listeners = new Set<() => void>();
-  let guard: ((target: Route | null) => boolean) | null = null;
+  // `blocks` decides (no side effects); `ask` runs once the page is back where it was.
+  let guard: { blocks: (target: Route | null) => boolean; ask: () => void } | null = null;
   // Programmatic go() calls whose popstate has not arrived yet, and work waiting behind them.
   let pendingPops = 0;
   const queue: (() => void)[] = [];
@@ -64,8 +67,23 @@ export function createNavigator(env: HistoryEnv) {
     emit();
   };
 
+  // history.go() can be a no-op (nothing to traverse, a swallowed traversal): without this the
+  // queued navigations would wait for a popstate that never comes.
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  const disarm = (): void => clearTimeout(watchdog);
+  const arm = (): void => {
+    disarm();
+    watchdog = setTimeout(() => {
+      pendingPops = 0;
+      cur = read(env.state());
+      route = parsePath(env.pathname()) ?? route;
+      runQueue();
+      emit();
+    }, env.watchdogMs ?? 1500);
+  };
   const goBy = (delta: number): void => {
     pendingPops += 1;
+    arm();
     env.go(delta);
   };
   const runQueue = (): void => {
@@ -111,7 +129,10 @@ export function createNavigator(env: HistoryEnv) {
       pendingPops -= 1;
       cur = entry;
       if (next) route = next;
-      if (pendingPops === 0) runQueue();
+      if (pendingPops === 0) {
+        disarm();
+        runQueue();
+      } else arm();
       emit();
       return;
     }
@@ -137,11 +158,33 @@ export function createNavigator(env: HistoryEnv) {
       cur = entry;
       return;
     }
-    // Another page. Layers of the page we left are closed; the guard may keep us here.
+    // Another page. A locked dialog (work in flight) refuses the traversal: put the entries back.
+    if (stack.some((layer) => layer.locked())) {
+      const count = stack.length;
+      env.push(stateOf({ idx: cur.idx, layers: 0 }), pathOf(route));
+      for (let at = 1; at <= count; at += 1) {
+        env.push(stateOf({ idx: cur.idx, layers: at }), env.url());
+      }
+      cur = { idx: cur.idx, layers: count };
+      stack.at(-1)?.refused();
+      return;
+    }
+    // Layers of the page we left are closed; the guard may keep us here.
+    const open = cur.layers;
     dropLayers();
-    if (guard?.(next)) {
+    if (guard?.blocks(next)) {
+      const ask = guard.ask;
+      // One plain step back: go forward again instead of pushing (a push without a user gesture
+      // may be marked skippable by the browser, and Back would then leave the app). The question
+      // opens after that traversal, or its own history entry would cut the forward one off.
+      if (cur.idx - entry.idx === 1 && entry.layers === 0 && open === 0) {
+        queue.push(ask);
+        goBy(1);
+        return;
+      }
       cur = { idx: cur.idx, layers: 0 };
       env.push(stateOf(cur), pathOf(route));
+      ask();
       return;
     }
     cur = { idx: entry.idx, layers: 0 };
@@ -203,8 +246,11 @@ export function createNavigator(env: HistoryEnv) {
         } else this.replace(fallback);
       });
     },
-    setGuard(next: ((target: Route | null) => boolean) | null): void {
-      guard = next;
+    setGuard(
+      blocks: ((target: Route | null) => boolean) | null,
+      ask: () => void = () => undefined,
+    ): void {
+      guard = blocks ? { blocks, ask } : null;
     },
     /** A layer opened: it owns one history entry until it closes. Returns its unregister. */
     openLayer(layer: Layer): () => void {

@@ -61,3 +61,47 @@ test("an operator reload resumes the question and the projector recovers", async
   await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
   await expect(viewer.getByTestId("viewer-answer")).toContainText("1453");
 });
+
+test("a reload on /play restores the revealed question and the projector follows the new epoch", async ({
+  page,
+  context,
+}) => {
+  await startGame(page);
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer");
+  await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
+  const epochOf = (): Promise<string | undefined> =>
+    viewer.evaluate(
+      () => JSON.parse(localStorage.getItem("meowquiz:session-snapshot") ?? "{}").epoch,
+    );
+  const oldEpoch = await epochOf();
+  expect(oldEpoch).toBeTruthy();
+  await page.getByTestId("reveal-answer").click();
+  await expect(viewer.getByTestId("viewer-answer")).toContainText("1453");
+
+  // The reveal is a session write: reload once it is on disk (an unload can kill a write in flight).
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<string>((resolve) => {
+            const open = indexedDB.open("meowquiz");
+            open.onsuccess = () => {
+              const get = open.result.transaction("files").objectStore("files").get("session.json");
+              get.onsuccess = () => {
+                resolve((get.result as { text?: string } | undefined)?.text ?? "");
+                open.result.close();
+              };
+            };
+          }),
+      ),
+    )
+    .toContain('"reveal":true');
+  await page.reload();
+  expect(new URL(page.url()).pathname).toBe("/play");
+  await expect(page.getByRole("main")).toContainText("Константинополь");
+  // A new host epoch: the projector adopts it and shows the restored, revealed state.
+  await expect.poll(epochOf, { timeout: 5000 }).not.toBe(oldEpoch);
+  await expect(viewer.getByTestId("viewer-question")).toContainText("Константинополь");
+  await expect(viewer.getByTestId("viewer-answer")).toContainText("1453");
+});

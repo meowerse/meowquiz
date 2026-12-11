@@ -161,6 +161,10 @@ test("a reload on /remote restores the live game", async ({ browser }) => {
   await page.getByRole("button", { name: "Выйти из пульта" }).click();
   await expect(page.getByTestId("start-game")).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/");
+  // Browser Forward returns to the controller of the same, still open, room.
+  await page.goForward();
+  await expect(page.getByTestId("remote-question")).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/remote");
   await ctx.close();
 });
 

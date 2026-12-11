@@ -99,6 +99,19 @@ export function Editor({
   const [mediaId, setMediaId] = useState("");
   const [activeTheme, setActiveTheme] = useState(0);
   const [dirty, setDirty] = useState(false);
+  // Synchronous mirror of `dirty` plus an edit counter: a save that finishes after the user typed
+  // more must not overwrite the newer draft or clear its dirty flag.
+  const dirtyRef = useRef(false);
+  const editVer = useRef(0);
+  const markDirty = (): void => {
+    editVer.current += 1;
+    dirtyRef.current = true;
+    setDirty(true);
+  };
+  const markClean = (): void => {
+    dirtyRef.current = false;
+    setDirty(false);
+  };
   const [notice, setNotice] = useState<{
     message: string;
     tone: "info" | "success" | "danger";
@@ -193,6 +206,7 @@ export function Editor({
       setPreviousId(id);
       setMediaId(id);
       setActiveTheme(0);
+      dirtyRef.current = false;
       setDirty(false);
       routeRef.current(id);
     },
@@ -220,7 +234,7 @@ export function Editor({
 
   const updateDraft = (next: Quiz): void => {
     setDraft(next);
-    setDirty(true);
+    markDirty();
   };
 
   const updateQuestion = (
@@ -246,7 +260,7 @@ export function Editor({
         ),
       };
     });
-    setDirty(true);
+    markDirty();
   };
 
   /** Every structural option change makes the remembered caret stale (it is positional). */
@@ -355,6 +369,7 @@ export function Editor({
     }));
   const runSave = async (): Promise<boolean> => {
     if (!draft) return false;
+    const startedAt = editVer.current;
     setSaving(true);
     try {
       let saved: { quiz: Quiz; id: string };
@@ -368,10 +383,13 @@ export function Editor({
       } else {
         saved = await library.save(draft, previousId, previousId ? "" : mediaId);
       }
-      setDraft(saved.quiz);
       setPreviousId(saved.id);
       setMediaId(saved.id);
-      setDirty(false);
+      // Typing during the save: keep the newer draft (still dirty); only the saved id carries over.
+      if (editVer.current === startedAt) {
+        setDraft(saved.quiz);
+        markClean();
+      }
       routeRef.current(saved.id);
       setNotice(
         conflicted
@@ -388,30 +406,71 @@ export function Editor({
     }
   };
 
+  /** Closes the open quiz for real: a deep-linked editor stays mounted on /library. */
+  const closeEditor = async (): Promise<void> => {
+    await detach();
+    setDraft(null);
+    setPreviousId("");
+    setMediaId("");
+    markClean();
+    onClose();
+  };
+  // Always the newest render's save: a leave that waited on a save must save the latest draft.
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  const leaving = useRef(false);
   /** Back, in the app or in the browser: save pending changes, then return; a failed save stays. */
   const leave = async (): Promise<void> => {
-    const joined = saveRun.current !== null;
-    let saved = joined ? await saveRun.current : !dirtyRef.current;
-    if (!saved && !joined) saved = await save();
-    // Release the cloud handle before the page changes: the engine may push as soon as it is free.
-    if (saved) {
-      await detach();
-      return onClose();
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      // Typing during a save leaves the draft dirty again: save until clean or a save fails.
+      let saved = true;
+      while (saved && (saveRun.current || dirtyRef.current)) {
+        saved = await (saveRun.current ?? saveNow.current());
+      }
+      // Release the cloud handle before the page changes: the engine may push as soon as it is free.
+      if (saved) return await closeEditor();
+      setConfirm({
+        title: t("editor.leaveTitle"),
+        message: t("editor.unsavedLost"),
+        run: closeEditor,
+      });
+    } finally {
+      leaving.current = false;
     }
-    setConfirm({ title: t("editor.leaveTitle"), message: t("editor.unsavedLost"), run: onClose });
   };
   const leaveRef = useRef(leave);
   leaveRef.current = leave;
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
   useEffect(() => {
-    nav.setGuard(() => {
-      if (!dirtyRef.current) return false;
-      void leaveRef.current();
-      return true;
-    });
+    nav.setGuard(
+      () => dirtyRef.current,
+      () => void leaveRef.current(),
+    );
     return () => nav.setGuard(null);
   }, []);
+
+  // A reload or tab close with unsaved edits: ask first, and start a best-effort save when the page
+  // is hidden. shortcut: a write started during unload may not finish and there is no local draft
+  // journal (a draft holds whole question texts); the prompt is the protection, not the flush.
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const ask = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const flush = (): void => {
+      if (document.visibilityState === "hidden") void saveNow.current();
+    };
+    globalThis.addEventListener("beforeunload", ask);
+    document.addEventListener("visibilitychange", flush);
+    globalThis.addEventListener("pagehide", flush);
+    return () => {
+      globalThis.removeEventListener("beforeunload", ask);
+      document.removeEventListener("visibilitychange", flush);
+      globalThis.removeEventListener("pagehide", flush);
+    };
+  }, [dirty]);
 
   const saveRef = useRef<() => void>(() => undefined);
   saveRef.current = () => void save();
@@ -434,7 +493,7 @@ export function Editor({
     setPreviousId("");
     setMediaId(`draft-${newSessionId()}`);
     setActiveTheme(0);
-    setDirty(true);
+    markDirty();
     routeRef.current(null);
     setNotice({ message: t("editor.newDraft"), tone: "info" });
   };
@@ -465,7 +524,7 @@ export function Editor({
             setDraft(null);
             setPreviousId("");
             setMediaId("");
-            setDirty(false);
+            markClean();
             setNotice({ message: t("editor.deleted"), tone: "info" });
             const list = await refresh();
             const first = list[0];
@@ -1019,7 +1078,7 @@ export function Editor({
                                       },
                                 ),
                               });
-                              setDirty(true);
+                              markDirty();
                             }}
                           />
                           <IconButton
@@ -1040,7 +1099,7 @@ export function Editor({
                                       },
                                 ),
                               });
-                              setDirty(true);
+                              markDirty();
                             }}
                           />
                           <IconButton

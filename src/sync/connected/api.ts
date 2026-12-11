@@ -19,6 +19,7 @@ async function call<T>(
   path: string,
   init: { method?: string; headers?: Record<string, string>; body?: unknown } = {},
 ): Promise<{ status: number; body: T }> {
+  const payload = init.body === undefined ? null : JSON.stringify(init.body);
   let response: Response;
   try {
     response = await fetch(`${apiBase()}${path}`, {
@@ -31,10 +32,11 @@ async function call<T>(
           : { "x-mq-csrf": "1" }),
         ...init.headers,
       },
-      body: init.body === undefined ? null : JSON.stringify(init.body),
+      body: payload,
       cache: "no-store",
       // A stuck request must never trap the user in a locked dialog.
-      signal: AbortSignal.timeout(30_000),
+      // 30 s, plus 1 s per 32 KiB of body for a slow uplink.
+      signal: AbortSignal.timeout(30_000 + (payload?.length ?? 0) / 32),
     });
   } catch {
     throw new ApiError(0, "NETWORK");

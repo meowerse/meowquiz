@@ -47,7 +47,7 @@ import { getLanguage, setLanguagePref, t } from "../i18n";
 import { useLanguage } from "../i18n/react";
 import type { HostProps } from "./library/cloud";
 import { HOME, nav, useHistoryLayer, useNavIdle, useRoute } from "./navigation-react";
-import { quizRef } from "./routes";
+import { type Route, quizRef } from "./routes";
 
 // The editor is only reached by explicit navigation (screen === "editor"), so it loads on demand.
 const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.Editor })));
@@ -185,10 +185,17 @@ function HostApp({
   const scope = cloud?.sub ?? "local";
   const reloadSettingsRef = useRef<() => void>(() => undefined);
   const [queues] = useState(() => {
+    const failure = { message: "" };
     const hooks = {
-      onError: (error: unknown) =>
-        setNotice({ message: t("op.saveFailed", { reason: messageOf(error) }), tone: "danger" }),
-      onSaved: () => setNotice((current) => (current?.tone === "danger" ? null : current)),
+      onError: (error: unknown) => {
+        failure.message = t("op.saveFailed", { reason: messageOf(error) });
+        setNotice({ message: failure.message, tone: "danger" });
+      },
+      // Clears only the save-failure notice, never an unrelated error.
+      onSaved: () => {
+        const mine = failure.message;
+        setNotice((current) => (current?.message === mine ? null : current));
+      },
     };
     return {
       settings: settingsQueue(storage, scope, {
@@ -199,7 +206,10 @@ function HostApp({
     };
   });
   const flushSaves = useCallback(
-    () => Promise.all([queues.settings.flush(), queues.session.flush()]).then(() => undefined),
+    () =>
+      Promise.all([queues.settings.flush(), queues.session.flush()]).then((done) =>
+        done.every(Boolean),
+      ),
     [queues],
   );
   // A page change drains the queues too (nothing waits for an unload).
@@ -716,10 +726,10 @@ function HostApp({
   const running = session !== null && route.name === "play" && session.stage !== "results";
   useEffect(() => {
     if (!running) return undefined;
-    nav.setGuard(() => {
-      setLeaveAsk(true);
-      return true;
-    });
+    nav.setGuard(
+      () => true,
+      () => setLeaveAsk(true),
+    );
     return () => nav.setGuard(null);
   }, [running]);
 
@@ -822,9 +832,12 @@ function HostApp({
         <Suspense fallback={null}>
           <Editor
             initialRef={route.name === "editor" ? (route.ref ?? null) : null}
-            onRoute={(id) =>
-              nav.replace(id ? { name: "editor", ref: quizRef(id) } : { name: "library" })
-            }
+            onRoute={(id) => {
+              // An unchanged route must not replace: that would close unrelated open dialogs.
+              const next: Route = id ? { name: "editor", ref: quizRef(id) } : { name: "library" };
+              if (next.name !== route.name || (next.name === "editor" && next.ref !== route.ref))
+                nav.replace(next);
+            }}
             onUnknown={() => {
               nav.replace({ name: "library" });
               setNotice({ message: t("nav.unknownQuiz"), tone: "info" });
@@ -1090,7 +1103,10 @@ function HostApp({
         onCancel={() => setLeaveAsk(false)}
         onConfirm={() => {
           setLeaveAsk(false);
-          void flushSaves().then(() => nav.back(HOME));
+          // A failed write keeps the player in the game; the save-failure notice says why.
+          void flushSaves().then((saved) => {
+            if (saved) nav.back(HOME);
+          });
         }}
       />
 
@@ -1112,7 +1128,7 @@ function HostApp({
         onChange={updateSettings}
         onToggleViewer={openProjector}
         onRestored={reloadWorkspace}
-        onBeforeRestore={flushSaves}
+        onBeforeRestore={async () => void (await flushSaves())}
         onClose={() => {
           setSettingsOpen(false);
           void flushSaves();

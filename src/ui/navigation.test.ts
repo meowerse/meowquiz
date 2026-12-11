@@ -3,7 +3,7 @@ import { createNavigator, type HistoryEnv, type Layer } from "./navigation";
 import { parsePath, pathOf, quizRef } from "./routes";
 
 /** A browser history: entries, an index, and asynchronous `go()` like the real thing. */
-function fakeHistory(startUrl = "/", startState: unknown = null) {
+function fakeHistory(startUrl = "/", startState: unknown = null, options: { deaf?: boolean } = {}) {
   const entries: { state: unknown; url: string }[] = [{ state: startState, url: startUrl }];
   let at = 0;
   let listener: (() => void) | null = null;
@@ -19,7 +19,9 @@ function fakeHistory(startUrl = "/", startState: unknown = null) {
     replace(state, url) {
       entries[at] = { state, url };
     },
+    watchdogMs: 30,
     go(delta) {
+      if (options.deaf) return; // a go() the browser swallows: no popstate ever
       const target = Math.max(0, Math.min(entries.length - 1, at + delta));
       setTimeout(() => {
         at = target;
@@ -211,6 +213,51 @@ describe("navigator", () => {
     expect(nav.route().name).toBe("play");
     expect(history.urls()).toEqual(["/", "/play"]);
     expect(history.at).toBe(1);
+  });
+
+  test("a locked dialog survives a long-press Back to another page", async () => {
+    const { history, nav } = start();
+    nav.push({ name: "setup" });
+    nav.push({ name: "play" });
+    const busy = layer({ locked: () => true });
+    nav.openLayer(busy.value);
+    history.user(-2);
+    await settle();
+    expect(busy.log.closed).toBe(0);
+    expect(busy.log.refused).toBe(1);
+    expect(nav.depth).toBe(1);
+    expect(nav.route().name).toBe("play");
+    expect(history.urls().at(-1)).toBe("/play");
+  });
+
+  test("the guard steps forward again instead of pushing a new entry", async () => {
+    const { history, nav } = start();
+    nav.push({ name: "play" });
+    const asked: number[] = [];
+    nav.setGuard(
+      () => true,
+      () => asked.push(history.at),
+    );
+    const pushes = history.urls().length;
+    history.user(-1);
+    await settle();
+    expect(asked).toEqual([1]); // asked only once the page is back on /play
+    expect(nav.route().name).toBe("play");
+    expect(history.at).toBe(1);
+    expect(history.urls().length).toBe(pushes);
+  });
+
+  test("a go() the browser swallows does not block later navigation", async () => {
+    const { nav } = start("/", null);
+    const deaf = fakeHistory("/play", { mq: 1, idx: 1, layers: 0 }, { deaf: true });
+    const second = createNavigator(deaf.env);
+    second.start();
+    second.back({ name: "home" });
+    second.push({ name: "library" });
+    expect(second.route().name).toBe("play");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(second.route().name).toBe("library");
+    expect(nav.route().name).toBe("home");
   });
 
   test("an approved leave (programmatic back) skips the guard", async () => {

@@ -277,10 +277,10 @@ function RemoteRoom({
   const roomEnded = snap.link === "ended";
   useEffect(() => {
     if (roomEnded) return undefined;
-    nav.setGuard(() => {
-      setLeaveAsk(true);
-      return true;
-    });
+    nav.setGuard(
+      () => true,
+      () => setLeaveAsk(true),
+    );
     return () => nav.setGuard(null);
   }, [roomEnded]);
 

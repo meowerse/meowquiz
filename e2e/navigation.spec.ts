@@ -128,6 +128,62 @@ test.describe("pages", () => {
     expect(path(page)).toBe("/");
   });
 
+  test("typing during a slow save is never lost, even when Back follows at once", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await page.getByTestId("open-editor").click();
+    const title = page.getByTestId("editor-title");
+    await title.fill("Первый");
+    // Every write commits 800 ms late: a window to type into while the save is in flight.
+    await page.evaluate(() => {
+      const add = IDBTransaction.prototype.addEventListener;
+      IDBTransaction.prototype.addEventListener = function (
+        this: IDBTransaction,
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type !== "complete") return add.call(this, type, listener, options);
+        const late: EventListener = (event) =>
+          setTimeout(() => {
+            if (typeof listener === "function") listener(event);
+            else listener.handleEvent(event);
+          }, 800);
+        return add.call(this, type, late, options);
+      } as typeof add;
+    });
+    await page.getByTestId("editor-save").click();
+    await title.fill("Первый и ещё");
+    await expect(page.getByText("Набор сохранён")).toBeVisible();
+    // The finished save did not overwrite the newer text, and it is still unsaved work.
+    await expect(title).toHaveValue("Первый и ещё");
+    await page.goBack();
+    await expect(page.getByTestId("start-game")).toBeVisible();
+    await expect(
+      page.getByTestId("quiz-select").locator("option", { hasText: /^Первый и ещё$/ }),
+    ).toHaveCount(1);
+  });
+
+  test("in-app Back from a deep-linked quiz closes it: the library, nothing open", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await page.getByTestId("open-editor").click();
+    await expect(page.getByTestId("editor-title")).toBeVisible();
+    const deep = path(page);
+    // A fresh tab at /editor/<ref> is its first entry (one host tab at a time: close the old one).
+    const context = page.context();
+    await page.close();
+    const tab = await context.newPage();
+    await tab.goto(deep);
+    await expect(tab.getByTestId("editor-title")).toBeVisible();
+    await tab.getByRole("button", { name: "Меню" }).click();
+    await expect(tab.getByTestId("editor-list")).toBeVisible();
+    expect(path(tab)).toBe("/library");
+    await expect(tab.getByTestId("editor-title")).toBeHidden();
+  });
+
   test("Back from a dirty editor saves, then returns", async ({ page }) => {
     await openMenu(page);
     await page.getByTestId("open-editor").click();

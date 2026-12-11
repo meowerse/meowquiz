@@ -6,12 +6,61 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** A stuck request must never trap the user in a locked dialog: every call times out. */
 export const REQUEST_TIMEOUT_MS = 30_000;
-/** Uploads get extra time by size (assumes at least 32 KiB/s), so a slow link never aborts a good upload. */
-const timedFetch: Fetch = (input, init) => {
-  const size = init?.body instanceof Uint8Array ? init.body.byteLength : 0;
-  return fetch(input, {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS + (size / 32_768) * 1000),
-    ...init,
+const bodySize = (body: unknown): number =>
+  body instanceof Uint8Array ? body.byteLength : typeof body === "string" ? body.length : 0;
+
+/**
+ * Abort on lack of progress, never on total duration: the request has 30 s (plus 1 s per 32 KiB of
+ * upload, assuming at least 32 KiB/s) to get its response headers, and a download may take as long
+ * as every chunk arrives within 30 s of the last one.
+ */
+const timedFetch: Fetch = async (input, init) => {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (ms = REQUEST_TIMEOUT_MS): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), ms);
+  };
+  arm(REQUEST_TIMEOUT_MS + (bodySize(init?.body) / 32_768) * 1000);
+  let response: Response;
+  try {
+    response = await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    clearTimeout(timer);
+    throw error;
+  }
+  // A null-body status cannot be rebuilt with a stream.
+  if (!response.body || [204, 205, 304].includes(response.status)) {
+    clearTimeout(timer);
+    return response;
+  }
+  arm();
+  const reader = response.body.getReader();
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(sink) {
+      try {
+        const chunk = await reader.read();
+        if (chunk.done) {
+          clearTimeout(timer);
+          sink.close();
+        } else {
+          arm();
+          sink.enqueue(chunk.value);
+        }
+      } catch (error) {
+        clearTimeout(timer);
+        sink.error(error);
+      }
+    },
+    cancel(reason) {
+      clearTimeout(timer);
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(stream, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
   });
 };
 

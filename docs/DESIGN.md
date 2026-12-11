@@ -182,6 +182,11 @@ the single `/play` entry; Undo stays the only reversal. Forward never re-enters 
 in memory (stale `/play` and `/setup` entries go home). Reload on `/play` restores the saved game
 (home if none); an unknown `/editor/<ref>` opens `/library` with a notice. The app's own Menu/Back
 buttons are the same history step as the browser's, and the in-game Menu asks the same leave question.
+Editor limits: unsaved edits are protected by a `beforeunload` prompt and a best-effort save when
+the page is hidden; there is no local draft journal (a draft is whole question texts), so a write
+killed by an unload can still lose the last edits. A save that finishes while the user types keeps
+the newer text and leaves it dirty. Browser Back after a reload on `/play` is a full page load of
+the previous entry (the game is saved), so it does not ask.
 
 ## 9. Do not
 
