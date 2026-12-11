@@ -40,19 +40,28 @@ export async function putLedger(
   return key;
 }
 
-/** Entries of the given hours, oldest first (the replay rule applies them in `at` order). */
+/**
+ * Entries of the given hours, oldest first (the replay rule applies them in `at` order). Hours are read from the
+ * OLDEST to the current one and at most `maxEntries` objects are downloaded in all, so a busy hour cannot spend a
+ * cron budget on entries that will not be applied this run.
+ */
 export async function readLedger(
   blob: BlobStore,
   nowMs: number,
   hours = 2,
   /** Cron budget: charged 1 per list and per get; `false` stops reading (the rest is read next run). */
   take: (n: number) => boolean = () => true,
+  maxEntries = Infinity,
+  /** Budget charged per object download (a caller that applies each entry folds the apply cost in here). */
+  getCost = 1,
 ): Promise<LedgerEntry[]> {
   const out: LedgerEntry[] = [];
-  for (let i = 0; i < hours; i++) {
-    if (!take(1)) break;
+  let gets = 0;
+  for (let i = hours - 1; i >= 0; i--) {
+    if (gets >= maxEntries || !take(1)) break;
     for (const key of await blob.list(ledgerPrefix(nowMs - i * 3_600_000), 1000)) {
-      if (!take(1)) break;
+      if (gets >= maxEntries || !take(getCost)) break;
+      gets++;
       const bytes = await blob.get(key);
       if (!bytes) continue;
       try {

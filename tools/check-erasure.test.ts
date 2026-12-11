@@ -15,6 +15,12 @@ describe("erasure guard fixtures", () => {
     "SELECT * FROM x WHERE NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub = ?1)",
     "SELECT sub, erased_at FROM erased_subjects WHERE erased_at > ?",
     "SELECT e.sub FROM erased_subjects e ORDER BY e.sub LIMIT 5",
+    "SELECT 1 FROM erased_subjects WHERE ? = sub",
+    "SELECT l.* FROM pub_listings l JOIN erased_subjects e ON l.publisher_sub = e.sub",
+    "SELECT l.* FROM pub_listings l JOIN erased_subjects ON l.publisher_sub = erased_subjects.sub",
+    "SELECT l.* FROM pub_listings l JOIN erased_subjects e ON sub = l.publisher_sub",
+    "SELECT 1 FROM erased_subjects WHERE sub IN (?)",
+    "SELECT 1 FROM erased_subjects e WHERE e.sub IN (?1, ?2)",
   ])("flags: %s", (sql) => {
     expect(bad(sql)).toBeGreaterThan(0);
   });
@@ -25,6 +31,8 @@ describe("erasure guard fixtures", () => {
     "NOT EXISTS (SELECT 1 FROM erased_subjects e WHERE e.sub IN (SELECT value FROM json_each(?))) AND x.sub = ?",
     "INSERT OR IGNORE INTO erased_subjects (sub, erased_at) VALUES (?, ?)",
     "SELECT 1 FROM erased_subjects WHERE erased_at < ?",
+    "SELECT l.* FROM pub_listings l JOIN erased_subjects e ON e.sub IN (SELECT value FROM json_each(?))",
+    "SELECT 1 FROM erased_subjects e JOIN lifecycle_jobs j ON j.sub = ? WHERE e.sub IN (SELECT value FROM json_each(?))",
     "SELECT 1 FROM pub_publishers WHERE sub = ? AND NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?)))",
   ])("allows: %s", (sql) => {
     expect(bad(sql)).toBe(0);

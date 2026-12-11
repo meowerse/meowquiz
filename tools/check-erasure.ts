@@ -35,15 +35,25 @@ export function scan(source: string): { line: number; why: string }[] {
   for (const m of text.matchAll(/\berased_subjects\b(?:\s+(?:AS\s+)?(\w+))?/gi)) {
     const alias = m[1] && !KEYWORD.test(m[1]) ? m[1] : null;
     const rest = clause(text, m.index + m[0].length - (m[1] && !alias ? m[1].length : 0));
-    const names = [String.raw`erased_subjects\.`, ...(alias ? [`\\b${alias}\\.`] : [])];
-    // qualified (`e.sub =`, `erased_subjects.sub =`), anywhere: JOIN ... ON, WHERE, nested
-    if (new RegExp(`(?:${names.join("|")})sub${CMP}`, "i").test(rest))
-      out.push({ line: lineOf(m.index), why: "raw comparison against erased_subjects.sub" });
-    // unqualified, only in `FROM erased_subjects [alias] WHERE ...` where it can only mean this table
-    else if (/^\s*WHERE\b/i.test(rest) && new RegExp(`(?<![\\w.])sub${CMP}`, "i").test(rest))
+    const names = [String.raw`erased_subjects\.`, ...(alias ? [`\\b${alias}\\.`] : [])].join("|");
+    const before = text.slice(Math.max(0, m.index - 300), m.index);
+    // Where a bare `sub` can only mean this table: `FROM erased_subjects [alias] WHERE ...` and `JOIN erased_subjects [alias] ON ...`.
+    const bare =
+      /^\s*(?:WHERE|ON)\b/i.test(rest) || (/\bJOIN\s*$/i.test(before) && /^\s*ON\b/i.test(rest));
+    const RAW_IN = String.raw`\s+IN\s*\(\s*(?!SELECT\s+value\s+FROM\s+json_each)`;
+    const hits = [
+      // qualified, either side, anywhere (`e.sub =`, `l.publisher_sub = e.sub`, `e.sub IN (?)`)
+      new RegExp(`(?:${names})sub(?:${CMP}|${RAW_IN})`, "i"),
+      new RegExp(`${CMP}\\s*(?:${names})sub\\b`, "i"),
+    ];
+    if (bare)
+      hits.push(
+        new RegExp(`(?<![\\w.])sub(?:${CMP}|${RAW_IN})`, "i"), // `sub = ?`, `sub IN (?)`
+        new RegExp(`(?:=|==|<>|!=|<|>)\\s*sub\\b(?![\\w.(])`, "i"), // `? = sub`
+      );
+    if (hits.some((re) => re.test(rest)))
       out.push({ line: lineOf(m.index), why: "raw comparison against erased_subjects.sub" });
     // `SELECT sub ... FROM erased_subjects`: the keyed ids are not subs
-    const before = text.slice(Math.max(0, m.index - 300), m.index);
     if (/\bFROM\s*$/i.test(before) && /SELECT\s+(?:\w+\.)?sub\b[^;`"]*$/i.test(before))
       out.push({
         line: lineOf(m.index),

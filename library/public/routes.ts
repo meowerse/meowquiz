@@ -118,7 +118,13 @@ export async function runPublicCron(
 ): Promise<void> {
   if (!env.PUB_KEY_SECRET) return;
   const lib = buildPublic(env, erasure);
-  await reconcilePublic(lib, 20, take);
+  // Own try: a purge row that keeps failing must not skip the sweep, replay and housekeeping.
+  try {
+    await reconcilePublic(lib, 20, take);
+  } catch {
+    // oxlint-disable-next-line no-console -- visible in logs; class only
+    console.error("public_reconcile_failed");
+  }
   await publicCron(lib, take);
 }
 

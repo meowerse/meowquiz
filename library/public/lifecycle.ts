@@ -137,7 +137,8 @@ export async function reconcilePublic(
 ): Promise<void> {
   const { d1, now } = lib.d;
   const t = now();
-  if (!take(2)) return;
+  // 2 reads + the watermark write: reserved up front, so a run never re-applies without being able to record it.
+  if (!take(3)) return;
   const mark =
     (await stmt(d1, "SELECT v FROM state WHERE k = 'pub_purge_mark'").first<{ v: string }>())?.v ??
     "0:";
@@ -162,7 +163,7 @@ export async function reconcilePublic(
     );
     last = j;
   }
-  if (last && take(1))
+  if (last)
     await stmt(
       d1,
       "INSERT OR REPLACE INTO state (k, v) VALUES ('pub_purge_mark', ?)",
@@ -172,7 +173,7 @@ export async function reconcilePublic(
   const wipes = (
     await stmt(
       d1,
-      "SELECT DISTINCT sub FROM lifecycle_jobs WHERE kind = 'wipe' AND phase <> 'done' LIMIT ?",
+      "SELECT DISTINCT sub FROM lifecycle_jobs WHERE kind = 'wipe' AND phase <> 'done' ORDER BY updated_at LIMIT ?",
       Math.min(budget, PURGE_REAPPLY),
     ).all<{ sub: string }>()
   ).results.map((r) => r.sub);

@@ -153,8 +153,9 @@ const REVIEW_MOVES = 5;
 
 /**
  * Hourly cron entry under the Worker's shared subrequest budget (`take(n)` = spend n calls, `false` = out).
- * Order is the priority: content sweep (privacy, erasure) first, then the bounded ledger replay (only a restore
- * aid, and the next hour replays the same window again), then the weight check, then housekeeping. Every step
+ * Order is the priority: the content purge sweep first (it removes data that is due), then the weight check,
+ * then housekeeping, and the bounded ledger replay LAST (only a restore aid; at most REPLAY_ENTRIES objects are
+ * even downloaded). Erasure itself is not here: it runs in Phase A, the purge job and `reconcilePublic`. Every step
  * charges its worst case before it runs, so the run can never overspend; whatever did not fit resumes next hour.
  */
 export async function publicCron(
@@ -164,12 +165,6 @@ export async function publicCron(
 ): Promise<void> {
   const t = lib.d.now();
   await publicSweep(lib, rows, take);
-  let n = 0;
-  for (const e of await readLedger(lib.d.blob, t, 2, take)) {
-    // ban update (1) + per pid: read + transition (read, batch) = 3, plus one spare
-    if (++n > REPLAY_ENTRIES || !take(1 + 4 * e.pids.length)) break;
-    await lib.applyLedger(e);
-  }
   // M3: any live row at/over the report weight goes to review (a failed ledger put never skips it).
   if (take(1)) {
     const heavy = await stmt(
@@ -178,23 +173,35 @@ export async function publicCron(
       L.reviewWeight,
       REVIEW_MOVES,
     ).all<{ pid: string }>();
-    // read + ledger put + batch, doubled when the ledger put fails and the move is retried without it
-    for (const { pid } of heavy.results) if (take(5)) await lib.moveToReview(pid, "cron");
+    // read + ledger put + batch (+ a second read and batch when the ledger put fails and the move is retried without it)
+    for (const { pid } of heavy.results) if (take(4)) await lib.moveToReview(pid, "cron");
   }
   if (!take(2)) return;
   await pruneLedger(lib.d.blob, t);
-  if (!take(4)) return;
-  await stmt(lib.d.d1, "DELETE FROM pub_usage WHERE day < ?", dayOf(t) - 1).run();
-  await stmt(
-    lib.d.d1,
-    "DELETE FROM pub_reports WHERE status <> 'open' AND closed_at IS NOT NULL AND closed_at < ?",
-    t - 90 * 86_400_000,
-  ).run();
-  // Takedown fingerprints are hash-only; they age out. Moderator denylist entries ('deny') stay.
-  await stmt(
-    lib.d.d1,
-    "DELETE FROM pub_fp_deny WHERE kind = 'takedown' AND at < ?",
-    t - 730 * 86_400_000,
-  ).run();
-  await stmt(lib.d.d1, "DELETE FROM pub_mod_log WHERE at < ?", t - 365 * 86_400_000).run();
+  if (!take(1)) return;
+  // One batch = one subrequest.
+  await lib.d.d1.batch([
+    stmt(lib.d.d1, "DELETE FROM pub_usage WHERE day < ?", dayOf(t) - 1),
+    stmt(
+      lib.d.d1,
+      "DELETE FROM pub_reports WHERE status <> 'open' AND closed_at IS NOT NULL AND closed_at < ?",
+      t - 90 * 86_400_000,
+    ),
+    // Takedown fingerprints are hash-only; they age out. Moderator denylist entries ('deny') stay.
+    stmt(
+      lib.d.d1,
+      "DELETE FROM pub_fp_deny WHERE kind = 'takedown' AND at < ?",
+      t - 730 * 86_400_000,
+    ),
+    stmt(lib.d.d1, "DELETE FROM pub_mod_log WHERE at < ?", t - 365 * 86_400_000),
+  ]);
+  // Last: it is only a restore aid and the next hour reads the same window again.
+  let n = 0;
+  // Each download is charged with the apply of its first pid (read + transition read + batch = 3).
+  for (const e of await readLedger(lib.d.blob, t, 2, take, REPLAY_ENTRIES, 4)) {
+    // the download already paid for the first pid; a failed take leaves the budget spent, so never take(0)
+    const extra = (e.ban ? 1 : 0) + 3 * Math.max(0, e.pids.length - 1);
+    if (++n > REPLAY_ENTRIES || (extra > 0 && !take(extra))) break;
+    await lib.applyLedger(e);
+  }
 }

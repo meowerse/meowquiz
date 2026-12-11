@@ -1297,6 +1297,45 @@ describe("one shared cron budget stays under the 50-subrequest limit in the wors
     expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
   });
 
+  test("measured: a busy ledger hour (30 entries) still replays some entries, runs the weight check and the retention deletes within the budget", async () => {
+    const { putLedger } = await import("./public/ledger");
+    const s = await setup({ PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
+    for (let i = 0; i < 30; i += 1) {
+      listing(s, `pl${i}`, `acct_led${i}`);
+      await putLedger(
+        s.blob,
+        {
+          action: "takedown",
+          at: s.clock.now - 30_000 + i,
+          to: "removed",
+          pids: [`pl${i}`],
+          from: ["live"],
+          base: { [`pl${i}`]: 1 },
+          pa: 1,
+        },
+        i.toString(16).padStart(8, "0"),
+      );
+    }
+    listing(s, "heavy", "acct_heavy");
+    s.db.exec("UPDATE pub_listings SET report_weight = 1000, open_reports = 1 WHERE pid = 'heavy'");
+    s.db.exec(
+      "INSERT INTO pub_mod_log (id, pid, action, reason, actor_kh, at) VALUES ('old', 'x', 'a', 'r', 'kh', 1)",
+    );
+    const ops = await countedCron(s);
+    expect(ops).toBeLessThanOrEqual(await CRON_BUDGET_P);
+    const removed = (
+      s.db.query("SELECT COUNT(*) AS n FROM pub_listings WHERE state = 'removed'").get() as {
+        n: number;
+      }
+    ).n;
+    expect(removed).toBeGreaterThan(0); // replayed, not just downloaded
+    expect(removed).toBeLessThanOrEqual(5); // capped
+    expect(state(s, "heavy")?.state).toBe("review"); // weight check ran
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_mod_log WHERE id = 'old'").get()).toEqual({
+      n: 0,
+    }); // retention delete ran
+  });
+
   test("measured: with no lifecycle load the public cron makes real progress inside the budget and resumes next run", async () => {
     const s = await setup({ PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" });
     for (let i = 0; i < 60; i += 1) {
