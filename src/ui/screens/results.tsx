@@ -1,5 +1,5 @@
 import type { GameSession } from "../../core/session";
-import { Button, Eyebrow, PresenterButton, TeamDot } from "../components";
+import { Button, DENSE_TEAMS, Eyebrow, PresenterButton, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
 import { deviceEntryLabel } from "../device-entry";
@@ -73,7 +73,7 @@ export function Results({
       </section>
 
       <section className="standings" aria-label={t("results.finalStandings")}>
-        <ol className="standings-list">
+        <ol className="standings-list" data-dense={rows.length > DENSE_TEAMS ? "true" : undefined}>
           {rows.map(({ team, rank }) => (
             <li key={team.name} className="standings-row">
               <span className="rank tabular">#{rank}</span>

@@ -47,6 +47,17 @@ Two modes, chosen automatically:
 - The operator never scrolls horizontally at 960 px. Long prompts scroll inside
   their own column.
 
+### Many teams (2-12)
+
+`QUIZ_LIMITS.maxTeams` is 12 (`src/contracts/quiz.ts`). There are 12 `--team-N` tokens
+(`design/tokens.json`, generated). The team dot is a numbered badge (the number is drawn by CSS from
+`data-n`, so it never enters text or accessible names): colour is never the only cue (WCAG 1.4.1).
+Above `DENSE_TEAMS` (6) the layout compacts deliberately instead of scrolling: the score strip
+(board footer, question, projector) becomes a wrapping grid with smaller type (the projector ignores
+presenter scale there); the host score rail becomes a grid of turn pickers (+-100 stays in the score
+dialog); the final standings become two columns with a smaller winner block. Team setup and the
+score dialog scroll. Stepper buttons are 44x44.
+
 ## 4. Stage hierarchy (projector)
 
 | Stage    | Top                             | Body                                                         | Bottom             |

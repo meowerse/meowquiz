@@ -407,8 +407,8 @@ select.input {
 }
 
 .stepper .icon-button {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border: 0;
   background: transparent;
 }
@@ -479,6 +479,10 @@ select.input {
   font-weight: 700;
   line-height: 1;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent);
+}
+
+.team-dot::before {
+  content: attr(data-n);
 }
 
 .team-dot-1 {
@@ -717,6 +721,24 @@ select.input {
   margin-left: auto;
   font-size: 16px;
   font-weight: 700;
+}
+
+.scoreboard[data-dense] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 4px 6px;
+  width: 100%;
+}
+
+.scoreboard[data-dense] .scoreboard-item {
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.scoreboard[data-dense] .scoreboard-name {
+  min-width: 0;
+  max-width: none;
 }
 
 .scoreboard-compact {
@@ -1226,6 +1248,33 @@ button.option-card:hover:not(:disabled) {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+
+/* Dense (> 6 teams): one picker per team in a grid; +-100 lives in the score dialog. */
+.host-rail[data-dense] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 6px;
+}
+
+.host-rail[data-dense] .host-rail-label {
+  grid-column: 1 / -1;
+}
+
+.host-rail[data-dense] .host-team {
+  min-width: 0;
+}
+
+.host-rail[data-dense] .host-team-pick {
+  min-width: 0;
+  flex: 1;
+}
+
+.host-rail[data-dense] .host-team-name {
+  min-width: 0;
+  max-width: none;
+  flex: 1;
+  text-align: left;
 }
 
 .host-rail-label {
@@ -5012,4 +5061,65 @@ button.rs-pick {
   75% {
     transform: translateX(5px);
   }
+}
+
+/* ------------------------------------------------ many teams (> 6): compact standings */
+
+.standings-list[data-dense] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-xl);
+}
+
+.standings-list[data-dense] .standings-row,
+.viewer-results .standings-list[data-dense] .standings-row {
+  gap: 8px;
+  padding: 2px 8px;
+  font-size: 15px;
+}
+
+.standings-list[data-dense] .rank {
+  width: 32px;
+}
+
+.standings-list[data-dense] .standings-name,
+.viewer-results .standings-list[data-dense] .standings-name {
+  font-size: clamp(15px, 1.7vw, 28px);
+}
+
+.standings-list[data-dense] .standings-score,
+.viewer-results .standings-list[data-dense] .rank,
+.viewer-results .standings-list[data-dense] .standings-score {
+  font-size: clamp(15px, 1.7vw, 28px);
+}
+
+.results-screen:has([data-dense]) .winner-block {
+  padding: var(--space-sm) var(--space-md);
+}
+
+.results-screen:has([data-dense]) .winner-name {
+  font-size: clamp(24px, 3vw, 44px);
+}
+
+.results-screen:has([data-dense]) .winner-score {
+  font-size: clamp(36px, 5vw, 64px);
+}
+
+.results-screen:has([data-dense]) {
+  gap: var(--space-md);
+}
+
+.results-screen:has([data-dense]) .winner-icon {
+  display: none;
+}
+
+/* Many teams (> 6): the projector score strip ignores the presenter scale to keep names legible. */
+.viewer .scoreboard[data-dense] .scoreboard-name,
+.viewer .scoreboard[data-dense] .scoreboard-score {
+  font-size: clamp(13px, 1.3vw, 22px);
+}
+
+.viewer .scoreboard[data-dense] .scoreboard-item {
+  min-width: 0;
+  padding: 4px 8px;
 }

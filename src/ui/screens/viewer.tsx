@@ -3,7 +3,7 @@ import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
 import { applyAppearance } from "../../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../../services/backgrounds";
-import { Eyebrow, RichText, Scoreboard, TeamDot } from "../components";
+import { DENSE_TEAMS, Eyebrow, RichText, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { isViewerFullscreen, toggleViewerFullscreen } from "../../services/shell";
@@ -155,7 +155,7 @@ function ViewerResults({ view }: { view: SessionView }) {
           : winners[0]?.name}
       </h1>
       <p className="winner-score tabular">{top}</p>
-      <ol className="standings-list">
+      <ol className="standings-list" data-dense={ranked.length > DENSE_TEAMS ? "true" : undefined}>
         {ranked.map((team, index) => (
           <li key={team.name} className="standings-row">
             <span className="rank tabular">#{index + 1}</span>

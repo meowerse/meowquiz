@@ -123,12 +123,12 @@ export function Stepper({
 export function TeamDot({ colorIndex }: { colorIndex: number }) {
   // The number is the non-colour cue (WCAG 1.4.1): 12 hues cannot all stay distinct for everyone.
   const slot = colorIndex % QUIZ_LIMITS.maxTeams;
-  return (
-    <span className={`team-dot team-dot-${slot + 1}`} aria-hidden="true">
-      {slot + 1}
-    </span>
-  );
+  // Drawn by CSS (attr) so it stays out of the text content and accessible names.
+  return <span className={`team-dot team-dot-${slot + 1}`} data-n={slot + 1} aria-hidden="true" />;
 }
+
+/** Above this many teams the score strip switches to a compact grid (docs/DESIGN.md). */
+export const DENSE_TEAMS = 6;
 
 export function Scoreboard({
   teams,
@@ -143,6 +143,7 @@ export function Scoreboard({
     <ol
       className={`scoreboard ${compact ? "scoreboard-compact" : ""}`.trim()}
       aria-label={t("ui.teamScores")}
+      data-dense={teams.length > DENSE_TEAMS ? "true" : undefined}
     >
       {teams.map((team, index) => (
         <li
