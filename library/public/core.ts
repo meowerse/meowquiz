@@ -1,4 +1,9 @@
-import { parseQuiz, serializeQuizText, totalQuestions } from "../../src/core/quiz";
+import {
+  distributionHeld,
+  parseQuiz,
+  serializeQuizText,
+  totalQuestions,
+} from "../../src/core/quiz";
 import type { Quiz } from "../../src/contracts/quiz";
 import type { BlobStore } from "../blob";
 import type { D1Like, D1Stmt } from "../d1";
@@ -8,6 +13,7 @@ import { putLedger, type LedgerEntry, type LedgerTarget } from "./ledger";
 import {
   CONTACT,
   PUB_LIMITS as L,
+  PUBLIC_NEW_CONTENT,
   REPORT_WEIGHT,
   type PubCode,
   type REPORT_CATEGORIES,
@@ -180,9 +186,15 @@ export interface Snapshot {
 }
 
 /** Notes are presenter-only: stripped always. The hash is recomputed after the strip (PB04). */
-export async function snapshotOf(doc: unknown): Promise<Snapshot | "empty"> {
+export async function snapshotOf(doc: unknown): Promise<Snapshot | "empty" | "held"> {
   const quiz: Quiz = parseQuiz(doc, "q");
-  for (const theme of quiz.themes) for (const q of theme.questions) delete q.notes;
+  // Distribution hold (Addendum 8): content an older client cannot play is not published.
+  if (distributionHeld(quiz, PUBLIC_NEW_CONTENT)) return "held";
+  for (const theme of quiz.themes)
+    for (const q of theme.questions) {
+      if (q.type === "unsupported") delete q.raw["notes"]; // presenter-only, whatever its type
+      else delete q.notes;
+    }
   if (quiz.themes.length === 0 || totalQuestions(quiz) === 0) return "empty";
   const text = serializeQuizText(quiz);
   return {
@@ -494,7 +506,7 @@ export class PublicLibrary {
     if (!row) return fail("NOT_FOUND");
     if (row.content_hash !== hash) return fail("CONFLICT");
     const snap = await snapshotOf(JSON.parse(row.doc));
-    if (snap === "empty") return fail("QUIZ_INVALID");
+    if (snap === "empty" || snap === "held") return fail("QUIZ_INVALID");
     if (new TextEncoder().encode(snap.text).length > L.docBytes) return fail("TOO_LARGE");
     const hasImg = snap.text.includes("[[img:");
     // shortcut: public images stay disabled (Addendum 7); the pipeline lives in media.ts, not wired to publish.

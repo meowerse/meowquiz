@@ -97,6 +97,14 @@ export const PUB_STATUS: Record<PubCode, number> = {
   FRESH_AUTH_REQUIRED: 401,
 };
 
+/**
+ * Server-side twin of the client's `NEW_CONTENT_DISTRIBUTION` (src/contracts/quiz.ts): while false, publish and
+ * version refuse (422 QUIZ_INVALID) a quiz an older client cannot play (schema >= 3, an unsupported question, or a
+ * choice question without exactly 4 options). The Worker is compiled separately from the web build, so the two
+ * flags are flipped together in the release that follows the compatibility-guard deploy.
+ */
+export const PUBLIC_NEW_CONTENT: boolean = false;
+
 export const PUB_LIMITS = {
   publishesPerDay: 20,
   opensPerDay: 300,

@@ -56,7 +56,9 @@ Owner-visible limits of the moderation model:
 
 ## Distribution hold (NEW_CONTENT_DISTRIBUTION)
 
-`distributionHeld` / `NEW_CONTENT_DISTRIBUTION` exist only on the unmerged `feat/variable-options` branch (`src/core/quiz.ts`, `src/contracts/quiz.ts`); they are not in `main` or here, and the server publish path has no flag to read. Until that branch merges, the public `publish` and `version` routes do not gate on it. When it merges, `PublicLibrary.publish` / `version` must call `distributionHeld(parsedDoc)` right after `parseQuiz` and refuse (the constant is compiled in, so the Worker needs the same redeploy as the client).
+`NEW_CONTENT_DISTRIBUTION` (`src/contracts/quiz.ts`) is a client constant and the Worker is built separately, so the public library has its own twin, `PUBLIC_NEW_CONTENT` (`library/public/protocol.ts`, `false`), with the same intent and the same predicate (`distributionHeld` in `src/core/quiz.ts`, called with the server constant). `snapshotOf`, the one choke point of publish AND new-version, refuses with 422 `QUIZ_INVALID` a quiz with schema >= 3, any unsupported question, or a choice question without exactly 4 options; nothing is written. Flip `PUBLIC_NEW_CONTENT` together with the client constant, in the release that follows the compatibility-guard deploy (tests: `library/public/distribution.test.ts`).
+
+The content fingerprint (`fingerprint.ts`) covers every option of a 2 to 6 option choice question and the canonical raw JSON (sorted keys, notes removed) of an unsupported question, so it stays deterministic once the hold is lifted.
 
 ## Activation gates and known limits
 
