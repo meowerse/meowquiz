@@ -106,9 +106,12 @@ export function Menu({
         {t("menu.skipToContent")}
       </a>
       <header className="toolbar">
-        <div className="menu-brand">
-          <BrandMark size={32} />
-          <span className="brand-name">MeowQuiz</span>
+        <div className="menu-heading">
+          <div className="menu-brand">
+            <BrandMark size={32} />
+            <h1 className="brand-name">MeowQuiz</h1>
+          </div>
+          <UpdateNotice />
         </div>
         <div className="toolbar-actions">
           {viewerConnected ? (
@@ -124,9 +127,6 @@ export function Menu({
       </header>
 
       <section className="menu-panel" id="main">
-        <h1 className="title">{t("settings.game")}</h1>
-        <UpdateNotice />
-
         <Card className="launch-card">
           {resume ? (
             <section className="resume-block" aria-labelledby="resume-heading">
