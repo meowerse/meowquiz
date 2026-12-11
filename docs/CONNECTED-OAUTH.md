@@ -40,9 +40,10 @@ has no room yet counts). A refused create frees its claim.
 ## Known limits
 
 - Connected mode (host and display) is browser only. The desktop app stays offline-only.
-- Owner decision O3 (PROVISIONAL, needs the owner's confirmation): after an account is erased, an idle room
-  can keep its quiz text for up to 24 h (idle alarm 12 h, hard limit 24 h). An ACTIVE room ends within 60 s.
-  No rooms lifecycle receiver is built.
+- Owner decisions O2/O3 (2026-12-10, binding). O3: account deletion or revocation closes and wipes the
+  account's rooms at once (`rooms/lifecycle*.ts`; see docs/ROOMS-LIFECYCLE.md); the 24 h idle/hard expiry is only
+  the last-resort fallback. O2: a verification outage lets bound devices continue for at most 5 minutes from
+  their last successful check, then commands pause (retryable).
 - Cancelling the display-side confirm step does not remove the device the code created (a viewer device cannot
   revoke itself). It stays unattached and invisible to players; the host can revoke it, and it dies with the room.
 - Team names typed for a room are stored server-side (the quiz content is uploaded on purpose).

@@ -18,6 +18,7 @@ import {
   trySend,
   type Budget,
 } from "./sockets";
+import { withinOutageGrace } from "./lifecycle";
 import { metric } from "./metrics";
 import { TOKEN_PATTERN } from "./util";
 import { FRESH_AUTH_SECONDS, isSynthetic } from "./verifier";
@@ -36,8 +37,6 @@ interface Attachment {
 const MAX_SOCKETS_PER_DEVICE = 3;
 /** A privileged device's session is re-proven alive at most this often during fan-out. */
 const CHECK_TTL_MS = 60_000;
-/** A failed `check` (library blip) keeps a privileged screen alive this long after the last success. */
-const CHECK_GRACE_MS = 5 * 60_000;
 const COMMAND_FRAMES = new Set(["cmd", "takeover", "release", "admin"]);
 
 type Verdict = SessionState["state"];
@@ -212,6 +211,8 @@ export class Room {
       }
       case "/media-auth":
         return this.mediaAuth(await request.json());
+      case "/erase":
+        return this.erase();
       case "/discard": {
         const { deviceId } = (await request.json()) as { deviceId: string };
         this.core.discardDevice(deviceId);
@@ -355,7 +356,8 @@ export class Room {
         } catch {
           // A library blip keeps an image visible for the grace window, like a state frame; it
           // does NOT renew `checked_at`, so the grace cannot be extended by asking again.
-          if (Date.now() - row.checkedAt > CHECK_GRACE_MS) return this.json({ error: "INTERNAL" });
+          if (!withinOutageGrace(row.checkedAt, Date.now()))
+            return this.json({ error: "INTERNAL" });
           proven = false;
           verdict = "live";
         }
@@ -371,16 +373,37 @@ export class Room {
     return access.ok ? this.json({ ownerSub: access.ownerSub }) : this.json({ error: access.code });
   }
 
-  /** Room end: drop the pins best effort (their `until` is the backstop). No RPC for a text-only quiz. */
-  private async unpinMedia(): Promise<void> {
+  /** Room end: drop the pins best effort (their `until` is the backstop). `false` = the RPC failed. */
+  private async unpinMedia(): Promise<boolean> {
     const session = this.env.SESSION;
-    if (!session) return;
+    if (!session) return true;
     try {
-      if (!this.core.hasMedia()) return;
+      if (!this.core.hasMedia()) return true;
       await session.unpinMedia(this.ctx.id.toString());
+      return true;
     } catch {
       metric("unpin_failed");
+      return false;
     }
+  }
+
+  /**
+   * Account removal (O3), called by the lifecycle sweep only. Immediate and idempotent: the room is
+   * closed (every command and redeem refused, codes revoked) and all sockets end first; then the
+   * pins go (a failure keeps the data and answers `ok:false` so the sweep retries); then the
+   * Registry routes and the whole Durable Object state (quiz, notes, devices) are deleted.
+   */
+  private async erase(): Promise<Response> {
+    if (!this.core.isLive()) return this.json({ ok: true });
+    this.core.markClosed();
+    const frame = this.core.closedFrame("closed");
+    for (const ws of this.ctx.getWebSockets()) {
+      trySend(ws, frame);
+      tryClose(ws, CLOSE.closed, "closed");
+    }
+    if (!(await this.unpinMedia())) return this.json({ ok: false });
+    await this.destroy(true);
+    return this.json({ ok: true });
   }
 
   // ---- session liveness ----------------------------------------------------------------------
@@ -455,12 +478,15 @@ export class Room {
     try {
       verdict = (await this.verdicts([bound])).get(bound.sref);
     } catch {
+      // O2: a previously authorized device continues within the grace (the core still re-validates
+      // the device synchronously). Past it the command PAUSES: a retryable nack, the socket stays,
+      // and the next command re-checks, so it recovers by itself when the library returns.
+      if (withinOutageGrace(bound.checkedAt, Date.now())) return true;
       if (command) {
         trySend(ws, this.core.refuse(info.id, "INTERNAL"));
         return false;
       }
-      if (Date.now() - bound.checkedAt <= CHECK_GRACE_MS) return true;
-      tryClose(ws, CLOSE.sessionRequired, "session");
+      tryClose(ws, CLOSE.unavailable, "retry");
       return false;
     }
     if (verdict === "live") {
@@ -574,16 +600,23 @@ export class Room {
       }
     }
     const dead = new Map<string, Bound & { verdict: Exclude<Verdict, "live"> }>();
+    const paused = new Set<string>();
     for (const b of stale) {
       const v = failed ? undefined : (verdicts.get(b.sref) ?? "ended");
       if (v === "live") this.core.markChecked([b.sref]);
       else if (v !== undefined) dead.set(b.sref, { ...b, verdict: v });
-      else if (now - b.checkedAt > CHECK_GRACE_MS) dead.set(b.sref, { ...b, verdict: "ended" });
+      else if (!withinOutageGrace(b.checkedAt, now)) paused.add(b.sref);
     }
     for (const b of dead.values()) await this.endSession(b, b.verdict);
+    // Grace over without a verdict: retryable close (the client reconnects with backoff), not 4401.
+    for (const ws of this.sockets("role:priv")) {
+      const att = ws.deserializeAttachment() as Attachment | null;
+      const sref = att ? this.core.bound(att.deviceId)?.sref : undefined;
+      if (sref !== undefined && paused.has(sref)) tryClose(ws, CLOSE.unavailable, "retry");
+    }
     for (const s of sends) {
       const sref = this.core.bound(s.deviceId)?.sref;
-      if (sref !== undefined && dead.has(sref)) continue;
+      if (sref !== undefined && (dead.has(sref) || paused.has(sref))) continue;
       if (!this.core.isActive(s.deviceId)) continue; // revoked while this awaited
       trySend(s.ws, s.frame);
     }
@@ -689,9 +722,9 @@ export class Room {
   }
 
   /** Expiry, and the end of a room whose owner account was erased (no close delay). */
-  private async destroy(): Promise<void> {
+  private async destroy(unpinned = false): Promise<void> {
     metric("room_expired", { sockets: this.ctx.getWebSockets().length });
-    await this.unpinMedia(); // before expireRoom wipes the quiz that tells whether there is anything to unpin
+    if (!unpinned) await this.unpinMedia(); // before expireRoom wipes the quiz that tells whether there is anything to unpin
     await expireRoom({
       markClosed: () => this.core.markClosed(),
       closedFrame: (reason) => this.core.closedFrame(reason),

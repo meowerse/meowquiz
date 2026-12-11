@@ -1,5 +1,6 @@
 import { LIMITS } from "./protocol";
 import { rowsOf, type Sql, type SqlValue } from "./room-core";
+import { LifecycleJobs } from "./lifecycle";
 import { ctEqual, newCode, newToken, sha256Hex } from "./util";
 
 /** Single Registry Durable Object core: code routes, display pairing, rate limits, owner index. */
@@ -49,9 +50,12 @@ export type ClaimResult =
 
 export class RegistryCore {
   private readonly env: RegistryEnv;
+  /** Account-removal jobs (O3): own table, own methods (`lifecycle*`). */
+  private readonly jobs: LifecycleJobs;
 
   constructor(env: RegistryEnv) {
     this.env = env;
+    this.jobs = new LifecycleJobs(env);
     // The Registry is a singleton (`idFromName`), so creating its tables on first use is fine.
     for (const ddl of [
       `CREATE TABLE IF NOT EXISTS routes(code TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN('viewer','privileged','display')),
@@ -260,8 +264,28 @@ export class RegistryCore {
 
   // ---- owner index -------------------------------------------------------------------------
 
-  addOwner(sub: string, roomId: string): void {
+  /** `true` = this account is being removed: the caller must sweep its rooms again (create race). */
+  addOwner(sub: string, roomId: string): boolean {
     this.env.sql.exec("INSERT OR REPLACE INTO owners VALUES(?,?,?)", sub, roomId, this.env.now());
+    return this.jobs.open(sub);
+  }
+
+  // ---- account lifecycle (O3) ----------------------------------------------------------------
+
+  lifecycleEnqueue(sub: string, kind: "erase" | "revoke", revokedBefore: number): void {
+    this.jobs.enqueue(sub, kind, revokedBefore);
+  }
+  lifecycleDenied(sub: string, sessionCreatedAt: number): boolean {
+    return this.jobs.denied(sub, sessionCreatedAt);
+  }
+  lifecycleRooms(sub: string): string[] {
+    return this.jobs.rooms(sub);
+  }
+  lifecycleSettle(sub: string, ok: boolean): void {
+    this.jobs.settle(sub, ok);
+  }
+  lifecycleDue(limit: number): string[] {
+    return this.jobs.due(limit);
   }
 
   /**
@@ -316,6 +340,7 @@ export class RegistryCore {
     this.env.sql.exec("DELETE FROM hits WHERE window_start<?", now - 3_600_000);
     this.env.sql.exec("DELETE FROM owners WHERE created_at<?", now - OWNER_ROW_TTL_MS);
     this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
+    this.jobs.prune();
     return (
       this.rows<{ n: number }>(
         "SELECT (SELECT COUNT(*) FROM routes)+(SELECT COUNT(*) FROM hits)+(SELECT COUNT(*) FROM owners)+(SELECT COUNT(*) FROM creates) AS n",

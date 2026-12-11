@@ -23,6 +23,8 @@
     // 1 = room creation answers 503 (running rooms continue). Redeploy to flip.
     "ROOMS_PAUSED": "0",
   },
+  // Retries account-removal jobs that failed (O3); the RPC itself runs them at once.
+  "triggers": { "crons": ["*/5 * * * *"] },
   "services": [{ "binding": "SESSION", "service": "meowquiz-library" }],
   "durable_objects": {
     "bindings": [

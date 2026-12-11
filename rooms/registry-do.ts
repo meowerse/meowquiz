@@ -22,6 +22,11 @@ const METHODS = new Set([
   "claimCreate",
   "releaseCreate",
   "owned",
+  "lifecycleEnqueue",
+  "lifecycleDenied",
+  "lifecycleRooms",
+  "lifecycleSettle",
+  "lifecycleDue",
 ]);
 
 /** Single Registry Durable Object (`idFromName("registry-v1")`). No timers: the hourly alarm prunes. */

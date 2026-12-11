@@ -41,6 +41,7 @@ describe("cookie principal", () => {
       sub: "acct_a",
       sref: "sref_1",
       authTime: NOW,
+      createdAt: NOW * 1000,
     });
     expect(await auth(s).principal(req())).toBeNull();
     expect(s.calls).toBe(1);
