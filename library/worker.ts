@@ -458,11 +458,17 @@ export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   const lib = buildLibrary(env);
   await lib.gc(20);
   await store.pruneTombstones(Date.now());
-  await runLifecycleJobs(jobDeps(env));
   const deps = await buildBff(env, ctx);
   if (deps) {
     await deps.store.deleteExpired(Date.now());
     await retryRevocations(deps);
+  }
+  // Last, so a lifecycle failure never starves the duties above; the next run resumes the jobs.
+  try {
+    await runLifecycleJobs(jobDeps(env));
+  } catch {
+    // oxlint-disable-next-line no-console -- visible in logs; class only
+    console.error("lifecycle_jobs_failed");
   }
 }
 

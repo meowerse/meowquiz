@@ -120,7 +120,13 @@ export async function handleLogout(request: Request, d: ReceiverDeps): Promise<R
       cut,
       now,
     ),
-    stmt(d, "DELETE FROM sessions WHERE sub = ? AND created_at <= ?", event.sub, cut),
+    // Never the tombstones of an erased account: they are what answers 410 ACCOUNT_GONE (R9) instead of 401.
+    stmt(
+      d,
+      "DELETE FROM sessions WHERE sub = ?1 AND created_at <= ?2 AND NOT EXISTS(SELECT 1 FROM erased_subjects WHERE sub = ?1)",
+      event.sub,
+      cut,
+    ),
     stmt(
       d,
       "INSERT OR IGNORE INTO lifecycle_inbox (jti, kind, received_at) VALUES (?, 'logout', ?)",

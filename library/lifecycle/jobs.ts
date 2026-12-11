@@ -127,6 +127,11 @@ export async function runPurge(d: JobDeps, sub: string): Promise<boolean> {
   } catch {
     fail(`purge ${phase}`);
   }
+  // An unfinished job goes to the back of the queue, so stuck accounts never starve the others.
+  await d.db
+    .prepare("UPDATE lifecycle_jobs SET updated_at = ? WHERE id = ?")
+    .bind(d.now(), job.id)
+    .run();
   return false;
 }
 
@@ -174,7 +179,7 @@ export async function runLifecycleJobs(d: JobDeps, limit = 3): Promise<void> {
   ))
     await runPurge(d, sub);
   for (const sub of await open(
-    "SELECT sub FROM lifecycle_revokes WHERE done_at IS NULL ORDER BY created_at LIMIT ?",
+    "SELECT sub FROM lifecycle_revokes WHERE done_at IS NULL ORDER BY attempts, created_at LIMIT ?",
   ))
     await runRevoke(d, sub);
   const now = d.now();

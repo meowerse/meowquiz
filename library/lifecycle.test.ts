@@ -561,6 +561,41 @@ describe("account purge (erasure)", () => {
     expect(s.count("lifecycle_jobs", A)).toBe(1);
   });
 
+  test("a logout arriving AFTER the purge keeps the tombstoned sessions: the device still gets 410, not 401 (R9)", async () => {
+    const s = await setup();
+    const cookie = await s.login(A, s.clock.now - HOUR);
+    await s.postEvent(await s.t.purge(A));
+    await s.settle();
+    expect((await s.postLogout(await s.t.logout(A))).status).toBe(200);
+    await s.settle();
+    expect(s.count("sessions", A)).toBe(1);
+    expect((await s.usage(cookie)).status).toBe(410);
+  });
+
+  test("stuck accounts never starve the cron: three accounts whose rooms always fail do not block a healthy job's settle sweep", async () => {
+    const s = await setup();
+    s.rooms.mode = "down";
+    const stuck = ["acct_stuck001", "acct_stuck002", "acct_stuck003"];
+    for (const sub of stuck) {
+      await s.login(sub, s.clock.now - HOUR);
+      await s.postEvent(await s.t.purge(sub));
+      s.clock.now += 1000;
+    }
+    await s.settle();
+    await s.login(A, s.clock.now - HOUR);
+    s.clock.now += 1000; // the healthy job is the NEWEST: the oldest three are the stuck ones
+    s.rooms.mode = "ok";
+    await s.postEvent(await s.t.purge(A)); // healthy
+    await s.settle();
+    s.rooms.mode = "down";
+    for (const sub of stuck) await s.postLogout(await s.t.logout(sub)); // ignored: erased
+    s.rooms.calls.length = 0;
+    s.clock.now += SETTLE_MS;
+    for (let run = 0; run < 2; run += 1) await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+    for (const sub of stuck) expect(s.job(sub)?.cursor).toBeNull();
+  });
+
   test("an unknown account is the cheap path: erased_subjects only (no re-signup), no job, rooms never called (R7)", async () => {
     const s = await setup();
     const r = await s.postEvent(await s.t.purge("acct_nobody01"));
