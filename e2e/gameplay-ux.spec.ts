@@ -1,9 +1,17 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, expectTouchClean, settled, startGame, test, type Page } from "./fixtures";
+import {
+  expect,
+  expectTouchClean,
+  openSettings,
+  settled,
+  startGame,
+  test,
+  type Page,
+} from "./fixtures";
 
 async function configureTimer(page: Page, seconds: string, autostart: string): Promise<void> {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "game");
   // The autostart select is disabled without a timer, so set it while one exists.
   await page.getByTestId("timer-seconds").selectOption("30");
   await page.getByTestId("timer-autostart").selectOption(autostart);

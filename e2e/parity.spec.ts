@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, startGame, test } from "./fixtures";
+import { expect, openSettings, startGame, test } from "./fixtures";
 
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -43,9 +43,11 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
   context,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "look");
   await setRange(page, "panel-opacity", "0.7");
+  await openSettings(page, "general");
   await setRange(page, "ui-scale", "1.4");
+  await openSettings(page, "game");
   await setRange(page, "presenter-scale", "1.5");
   await expect
     .poll(() =>
@@ -68,16 +70,18 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
     () => document.documentElement.scrollWidth <= window.innerWidth + 1,
   );
   expect(scaledFits).toBe(true);
-  await page.getByRole("button", { name: "Настройки" }).click();
-  const footer = await page.locator(".settings-footer").boundingBox();
+  await openSettings(page);
+  const footer = await page.locator(".settings-panel").boundingBox();
   expect((footer?.y ?? 0) + (footer?.height ?? 0)).toBeLessThanOrEqual(541);
   await page.getByRole("button", { name: "Готово" }).click();
   await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.reload();
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "look");
   await expect(page.getByTestId("panel-opacity")).toHaveValue("0.7");
+  await openSettings(page, "general");
   await expect(page.getByTestId("ui-scale")).toHaveValue("1.4");
+  await openSettings(page, "game");
   await expect(page.getByTestId("presenter-scale")).toHaveValue("1.5");
   await page.getByRole("button", { name: "Готово" }).click();
 
@@ -101,7 +105,7 @@ test("panel opacity, UI scale and projector scale persist and mirror", async ({
 
 test("the question timer runs on the host and the projector", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "game");
   await page.getByTestId("timer-seconds").selectOption("30");
   await page.getByRole("button", { name: "Готово" }).click();
 
@@ -202,9 +206,10 @@ test("projector board and question stay readable at 1280x720", async ({ page }) 
 test("a 55% wallpaper stays axe-clean and 200% projector type fits", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
-  await setRange(page, "panel-opacity", "0.55");
+  await openSettings(page, "game");
   await setRange(page, "presenter-scale", "2");
+  await openSettings(page, "look");
+  await setRange(page, "panel-opacity", "0.55");
   await dropPng(page, '[data-testid="background-preview"]');
   await expect(page.locator('[data-testid="background-preview"] img')).toBeVisible();
   await page.getByRole("button", { name: "Готово" }).click();
@@ -237,7 +242,7 @@ test("an image can be dropped on the wallpaper preview and into a question field
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "look");
   await page.getByRole("button", { name: "Готово" }).click();
 
   await page.getByTestId("open-editor").click();
@@ -249,9 +254,11 @@ test("an image can be dropped on the wallpaper preview and into a question field
   await expect(page.getByText("Набор сохранён")).toBeVisible();
 
   await page.getByRole("button", { name: "Меню" }).click();
-  await page.getByRole("button", { name: "Настройки" }).click();
+  await openSettings(page, "data");
+  await page.getByRole("dialog", { name: "Настройки" }).getByText("Подробнее").click();
   await expect(page.getByTestId("storage-stats")).toBeVisible();
   await expect(page.getByTestId("storage-stats")).toContainText("Наборы");
+  await openSettings(page, "look");
   await dropPng(page, '[data-testid="background-preview"]');
   await expect(page.locator('[data-testid="background-preview"] img')).toBeVisible();
 });
