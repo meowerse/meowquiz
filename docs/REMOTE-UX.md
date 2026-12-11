@@ -118,3 +118,10 @@ room ever has to be served, restart it.
 - The in-game sheet cannot list remote displays and operators of a room while the game is still
   local: that list (with disconnect, add display, add operator) is on `/remote` after "Continue online".
 - A room created from a game cannot be taken back into the local game.
+
+## Sign-out and device credentials (A2, Addendum 7)
+
+- **One sign-out** (`finishSignOut`, `src/services/library-spaces.ts`) serves the library panel and the Online panel. Order: one durable write on the ROOT storage (`pendingLogout` plus the account space locked), then room sockets close, sync stops, and only then the `keepalive` logout request. Only a confirmed logout (2xx or 401) clears the marker.
+- The next boot sends a queued logout before it reads the session, and a live cookie never unlocks anything while the marker is set. A session answer that arrives after a sign-out started is discarded. Sign-in (library bar, Online panel, `/remote`) first settles a queued logout and refuses to start while it cannot be confirmed, so the old logout cannot end the new session.
+- **Device credentials** are one record per room, `meowquiz:room:<roomId>`, stamped with the creating account. Another account never sees them. `/remote` opens the newest or `?room=`, with a picker when two are stored. The old single `meowquiz:room` key is moved once on first read (never over a newer record; an unreadable one is left in place).
+- A restored backup that contains a saved game drops a `transferred` promotion record (it would hide the restored save); a `pending` one is kept because it holds the create key.
