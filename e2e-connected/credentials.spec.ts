@@ -38,7 +38,7 @@ test("two stored rooms live side by side; the picker switches between them", asy
     .getByTestId("remote-room-pick")
     .selectOption(first?.replace("meowquiz:room:", "") ?? "");
   await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");
-  expect((await keys(page)).sort()).toEqual([first as string, "meowquiz:room:GONE"].sort()); // neither replaced
+  expect((await keys(page)).toSorted()).toEqual([first as string, "meowquiz:room:GONE"].toSorted()); // neither replaced
   await ctx.close();
 });
 
