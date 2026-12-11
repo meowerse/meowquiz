@@ -250,6 +250,7 @@ describe("anonymous routes (PB12 PB07 PB09)", () => {
     const s = await setup();
     const alice = await s.login("acct_alice");
     const { item } = await s.publish(alice, 1, "Planet");
+    s.db.exec("UPDATE sessions SET last_seen = 5"); // any resolveSession would touch it to now
     const before = s.db.query("SELECT last_seen, idle_exp FROM sessions").all();
     await s.call(`${PUB}/p/${item.pid}`, alice);
     await s.call(`${PUB}/discover`, alice);
