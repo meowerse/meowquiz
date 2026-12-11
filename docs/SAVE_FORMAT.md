@@ -197,7 +197,20 @@ We intentionally use **compact UTF-8 JSON** (`JSON.stringify(data)`) instead of 
 - **Duplicate**: `duplicate_quiz(id)` deep-clones the quiz with a unique `"<title> (копия)"` / `"<title> (копия N)"` title, copies `media/<id>`, writes JSON atomically (removing copied media on JSON write failure), emits `quizzes_changed`, and returns `data = new_id`.
 - **Delete**: `delete_quiz(id)` removes both `quizzes/<id>.json` and `media/<id>/` recursively and invalidates both quiz and texture caches.
 
-### Settings Write Debouncing
+### Web/desktop save queue (`src/services/save-queue.ts`)
+
+`settings.json` and `session.json` are written through one ordered, coalescing queue each: writes
+never overlap, a burst keeps only the newest value, the final value is always committed, a failed
+write stays pending and is reported (never shown as saved) and retried by the next save or flush.
+Each write stamps the file with `savedAt` (`max(now, storedStamp + 1, lastStamp + 1)`, assigned when
+the value is produced); a write older than the stamp on disk (another tab saved later) is dropped and
+the app reloads what is on disk. `savedAt` is ignored by readers and carried by backups. A
+synchronous `localStorage` journal (`meowquiz:journal:<scope>`, settings only, scoped per data root)
+survives a reload that kills an in-flight IndexedDB transaction and is replayed on the next load if
+newer; a restore drops it. The queues are flushed on `visibilitychange`/`pagehide`, when Settings
+closes, and before a restore.
+
+### Settings Write Debouncing (Godot, historical)
 
 High-frequency UI controls call `Saves.schedule_settings_save()`, which arms a one-shot `0.4s` timer (`PROCESS_MODE_ALWAYS`) to coalesce bursts (e.g., 25 slider updates → 1 disk write). Discrete actions call `Saves.save_settings()` immediately, canceling any pending timer. Pending debounced writes are flushed on `NOTIFICATION_WM_CLOSE_REQUEST`, `_exit_tree()`, and `NOTIFICATION_PREDELETE`.
 
