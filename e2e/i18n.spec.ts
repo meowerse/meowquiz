@@ -170,6 +170,8 @@ test.describe("English UI", () => {
     await page.getByRole("button", { name: "New", exact: true }).click();
     await expectEnglishOnly(page);
     await page.getByRole("button", { name: "Menu" }).click();
+    // Wait for the editor's save+leave to finish: reloading while it is dirty aborts the goto.
+    await expect(page.getByTestId("start-game")).toBeEnabled();
 
     await startGame(page, { teams: ["Alpha", "Beta"], tile: "tile-0-1" });
     await expectEnglishOnly(page);
