@@ -255,10 +255,12 @@ multiple desktop processes must not share a portable root until a Rust-side lock
 Deleting a game writes `{ "savedAt": <stamp>, "deleted": true }` to `session.json` instead of
 removing it. This is the deletion form of the stamped session envelope; it is not a schema-1
 game. Readers treat it as no game, but preserve its stamp as the next queue's floor. Live games
-also carry an optional `sessionGeneration` (the first save stamp), preserved on load; this
+also carry an optional `sessionGeneration` (its first save stamp), preserved on load; this
 prevents a previously loaded game's later edits from replacing a tombstone or a newer game.
-A restart creates a new game identity. Legacy sessions without a generation use their saved
-stamp on load. Finished snapshots reject unfinished writes of the same game.
+Finishing a game advances its generation once, so a copy loaded before the verdict can never
+reopen it, while the tab that finished it may still undo its final answer and save the unfinished
+game. A restart creates a new game identity. Legacy sessions without a generation use their saved
+stamp on load.
 
 Reader/writer audit: workspace loading and promotion use the guarded persistence service;
 `GameSession.fromState` rejects tombstones, covering library media retention and promotion
@@ -277,5 +279,7 @@ localStorage contains the quiz, base revision snapshot, timestamp and media id. 
 uses the `new` slot. Writes debounce for 900 ms and flush on blur, page hide and before leaving.
 Reopening offers recovery/discard without changing the stored quiz. A successful explicit save
 clears only its exact captured content; typing during a save remains recoverable. Drafts are
-excluded from backup/export and cloud sync. Browser storage quota failures remain visible with
+excluded from backup/export and cloud sync. Esc, backdrop and Back dismiss the recovery prompt
+and keep the draft; only the explicit Discard button deletes it. A later edit of the same quiz
+replaces that kept draft without asking again. Browser storage quota failures remain visible with
 retry; the unload prompt remains a secondary protection.

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type * as Harness from "./storage-harness";
@@ -106,7 +106,8 @@ test.describe("local editor drafts", () => {
     // The draft survived the dismissal: reopening offers it again.
     await tab.reload();
     await expect(prompt).toBeVisible();
-    await prompt.getByRole("button", { name: "Восстановить", exact: true }).click();
+    // Enter activates the focused Recover button, never Discard.
+    await tab.keyboard.press("Enter");
     await expect(tab.getByTestId("editor-title")).toHaveValue("Черновик после Esc");
   });
 
@@ -250,4 +251,5 @@ test("IndexedDB CAS serializes separate tabs, keeps equal stamps, and tombstones
   await expect(page.getByTestId("start-game")).toBeEnabled();
   await expect(page.getByTestId("resume-game")).toBeHidden();
   await other.close();
+  rmSync(harnessDir, { recursive: true, force: true });
 });

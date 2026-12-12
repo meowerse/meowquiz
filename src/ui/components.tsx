@@ -366,6 +366,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   onDismiss,
+  initialFocus = "cancel",
 }: {
   open: boolean;
   title: string;
@@ -377,12 +378,15 @@ export function ConfirmDialog({
   onCancel: () => void;
   /** Esc, backdrop or Back: a non-committal close. Defaults to onCancel. */
   onDismiss?: () => void;
+  /** Non-destructive dialogs may focus their action: Enter then never runs the destructive one. */
+  initialFocus?: "cancel" | "confirm";
 }) {
   const titleId = useId();
   const messageId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const dismiss = useDialogDismiss(onDismiss ?? onCancel, false, open);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -390,13 +394,13 @@ export function ConfirmDialog({
     if (open && !dialog.open) {
       dialog.returnValue = "";
       dialog.showModal();
-      cancelRef.current?.focus();
+      (initialFocus === "confirm" ? confirmRef.current : cancelRef.current)?.focus();
     } else if (!open && dialog.open) {
       // Never let a stale "ok" from a previous confirmation run the action again.
       dialog.returnValue = "cancel";
       dialog.close();
     }
-  }, [open]);
+  }, [open, initialFocus]);
 
   return (
     <dialog
@@ -429,6 +433,7 @@ export function ConfirmDialog({
             {cancelLabel}
           </button>
           <button
+            ref={confirmRef}
             type="submit"
             value="ok"
             className={`button ${tone === "danger" ? "button-danger" : "button-primary"}`}

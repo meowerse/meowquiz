@@ -56,7 +56,8 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await closePanel(A.page);
     await expect.poll(async () => (await serverState(A.page))["quizzes"]).toEqual({ n: 1 });
     expect((await serverState(A.page))["media"]).toEqual({ n: 1 });
-    expect(await titles(A.page)).toEqual(expect.arrayContaining(["Локальный два"]));
+    // The device list refreshes asynchronously after the move: poll instead of a one-shot read.
+    await expect.poll(() => titles(A.page)).toEqual(expect.arrayContaining(["Локальный два"]));
     expect(await titles(A.page)).not.toContain("Локальный один");
   });
 

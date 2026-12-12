@@ -410,7 +410,11 @@ export function Editor({
       }
       saveFailed.current = false;
       // The durable quiz write succeeded. Remove only the captured content's recovery copy.
-      draftStore.clear(capturedId, draft);
+      try {
+        draftStore.clear(capturedId, draft);
+      } catch {
+        // storage blocked: the durable save still stands
+      }
       revisionRef.current = JSON.stringify(saved.quiz);
       setPreviousId(saved.id);
       setMediaId(saved.id);
@@ -422,6 +426,7 @@ export function Editor({
       } else {
         // Rename/save may change the uid: immediately move subsequent typing to its new slot.
         const latest = latestDraft.current;
+        let draftStored = true;
         if (latest) {
           try {
             draftStore.put(saved.id, {
@@ -432,10 +437,11 @@ export function Editor({
             });
             if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
           } catch {
-            // The durable save already succeeded here; do not report it as failed.
+            // The durable save already succeeded, but the newer typing has no local copy.
+            draftStored = false;
           }
         }
-        setDraftStatus("saved");
+        setDraftStatus(draftStored ? "saved" : "error");
       }
       routeRef.current(saved.id);
       setNotice(
@@ -1644,6 +1650,7 @@ export function Editor({
         message={t("editor.recoverBody")}
         confirmLabel={t("editor.recover")}
         cancelLabel={t("editor.discardDraft")}
+        initialFocus="confirm"
         onConfirm={() => {
           if (!recovery) return;
           setDraft(cloneQuiz(recovery.held.quiz));
