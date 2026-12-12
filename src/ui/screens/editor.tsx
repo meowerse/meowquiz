@@ -1,3 +1,4 @@
+import { textOnly } from "../../services/text-only";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
@@ -980,6 +981,7 @@ export function Editor({
         </aside>
 
         <section className="editor-main">
+          {cloud && textOnly ? <p className="field-hint">{t("online.textOnly")}</p> : null}
           {cloud && previousId && cloud.engine.remoteChanged(previousId) ? (
             <p className="field-hint" role="status" data-testid="editor-remote">
               {t("library.editorRemote")}

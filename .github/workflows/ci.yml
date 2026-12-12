@@ -211,6 +211,8 @@ jobs:
         run: bunx playwright install chromium --only-shell
       - name: Library journey (build with library flag, chromium)
         run: bun run library:e2e
+      - name: Text-only library without object storage
+        run: bun run library:text
 
   web-e2e-connected:
     needs: changes

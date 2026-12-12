@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts",
-    "build:production": "VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts --target production",
+    "build:production": "VITE_MQ_TEXT_ONLY=1 VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts --target production",
     "preview": "vp preview",
     "tokens": "bun scripts/gen-tokens.mjs",
     "typecheck": "tsc --noEmit && tsc -p rooms/tsconfig.json && tsc -p rooms/tsconfig.test.json && tsc -p library/tsconfig.json && tsc -p library/tsconfig.test.json",
@@ -15,12 +15,13 @@
     "bench": "bun tools/bench.ts",
     "rooms:e2e": "bun test ./rooms/e2e.test.ts",
     "check": "bun run tokens && bun run typecheck && vp check --deny-warnings && bun run guards",
-    "gate": "bun run check && bun run test && bun run build && playwright test && bun run library:e2e && bun run e2e:connected",
+    "gate": "bun run check && bun run test && bun run build && playwright test && bun run library:e2e && bun run library:text && bun run e2e:connected",
     "e2e": "playwright test",
     "deploy:production": "bash scripts/deploy-production.sh",
     "e2e:webkit": "bash scripts/e2e-webkit.sh",
     "build:connected": "bun tools/build-connected.ts",
     "e2e:connected": "bun run build:connected && playwright test -c playwright.connected.config.ts",
+    "library:text": "VITE_MQ_TEXT_ONLY=1 bun run library:e2e text-only.spec.ts",
     "library:e2e": "bun tools/build-library.ts && playwright test -c playwright.library.config.ts"
   },
   "dependencies": {

@@ -1,3 +1,5 @@
+import { blockedOnline } from "./text-only";
+import { t } from "../i18n";
 import { makeId } from "../core/ids";
 import type { DeviceState } from "../contracts/library";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
@@ -175,6 +177,7 @@ export async function importToCloud(opts: {
   for (const id of localIds) {
     const quiz = await rootLib.load(id);
     if (!quiz) continue;
+    if (blockedOnline(quiz)) throw new Error(t("online.textOnly"));
     const hash = await contentHash(quiz);
     const existing = known.get(hash);
     if (existing) {

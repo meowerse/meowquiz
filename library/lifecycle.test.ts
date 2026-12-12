@@ -1140,6 +1140,7 @@ async function countedCron(s: Awaited<ReturnType<typeof setup>>): Promise<number
           : v;
       },
     });
+  if (!s.env.BLOB) throw new Error("expected media fixture");
   const realDb = s.env.DB;
   const db = {
     prepare: (sql: string) => {
@@ -1456,5 +1457,61 @@ describe("public library under the keyed erasure record (real ERASURE_PEPPER)", 
     expect(s.db.query("SELECT v FROM state WHERE k = 'pub_purge_mark'").get()).toEqual({
       v: `${s.clock.now - 5000}:${A}`,
     });
+  });
+});
+
+describe("D1-only storage lifecycle", () => {
+  test("a missing bucket fails closed unless text-only is explicit", async () => {
+    const s = await setup();
+    const env = prod(s.env);
+    delete env.BLOB;
+    const { requireConfigured } = await import("./worker");
+    for (const mode of ["0", "true", ""]) {
+      env.TEXT_ONLY = mode;
+      expect((await s.app.request(`${APP}/api/auth/session`, {}, env)).status).toBe(503);
+      expect(() => requireConfigured(env)).toThrow();
+      expect(() => jobDeps(env)).toThrow();
+    }
+  });
+
+  test("purges text, waits for rooms and settles without a bucket", async () => {
+    const s = await setup({ TEXT_ONLY: "1" });
+    delete s.env.BLOB;
+    const lib = buildLibrary(s.env);
+    expect((await lib.put(A, uidOf(1), await gen(lib, A), await body(doc(), 0))).ok).toBe(true);
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.count("quizzes", A)).toBe(0);
+    expect(s.job(A)).toEqual({ phase: "settle", cursor: "rooms" });
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+  });
+
+  test("media, public history or an orphaned write keep even resumed jobs pending", async () => {
+    for (const prior of ["media", "public", "orphan", "bound"]) {
+      const s = await setup();
+      if (prior === "media") {
+        await s.seed(A);
+        s.db.exec("DELETE FROM state");
+      }
+      if (prior === "public") listing(s, "p1", A);
+      if (prior === "orphan") {
+        const { r2Blob } = await import("./blob");
+        await r2Blob(s.env).put("pub-ledger/test", PNG, await hexOf(PNG));
+      }
+      s.env.TEXT_ONLY = "1";
+      if (prior !== "bound") delete s.env.BLOB;
+      expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+      await s.settle();
+      expect(s.job(A)?.phase).toBe("r2");
+      s.clock.now += SETTLE_MS;
+      for (const phase of ["d1", "settle"]) {
+        s.db.prepare("UPDATE lifecycle_jobs SET phase = ?, next_at = 0").run(phase);
+        await s.cron();
+        expect(s.job(A)?.phase).toBe(phase);
+      }
+      if (prior === "media") expect(s.count("media", A)).toBe(1);
+    }
   });
 });

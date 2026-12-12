@@ -1,3 +1,4 @@
+import { blockedOnline } from "../../services/text-only";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QUIZ_LIMITS, type Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
@@ -356,6 +357,7 @@ function GoOnline({
   const source = game?.quiz ?? quiz;
   const wire = useMemo(() => (source ? serializeQuiz(source) : null), [source]);
   if (!source || !wire) return <Notice inline message={t("connect.noQuiz")} />;
+  if (blockedOnline(source)) return <Notice inline message={t("online.textOnly")} />;
   const count = source.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
   if (game) {
     // The room keeps team names up to 40 characters; refuse instead of silently cutting them.

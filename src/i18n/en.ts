@@ -702,6 +702,8 @@ export const en: Record<MsgKey, string> = {
   "library.open": "Library",
   "library.close": "Close",
   "library.importTitle": "Add to cloud",
+  "online.textOnly":
+    "Only quizzes without images can sync or play online. Remove the images, or use “This device” to edit and play offline.",
   "library.importHint":
     "The selected quizzes are copied into this account's cloud library. The originals stay on this device.",
   "library.importRemove": "Remove the originals from this device after upload",

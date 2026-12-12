@@ -1,3 +1,4 @@
+import { blockedOnline, textOnly } from "./text-only";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import {
   isUid,
@@ -135,6 +136,7 @@ export class SyncEngine {
     return new QuizLibrary(this.o.storage, {
       stableIds: true,
       mintId: this.o.mintUid,
+      cloudWrite: true,
       onChange: () => this.schedulePush(),
     });
   }
@@ -658,6 +660,7 @@ export class SyncEngine {
     const doc = JSON.parse(f.text) as unknown;
     const quiz = parseQuiz(doc, uid);
     if (isReadOnly(quiz)) return false; // newer-format content: this client downloads it, never pushes it
+    if (blockedOnline(doc)) return this.markNotSynced(uid, "TEXT_ONLY");
     const names = refsFromQuiz(quiz);
     if (names.some((n) => !MEDIA_NAME.test(n))) {
       if (this.open.has(uid)) return false; // normalising writes the file: not while it is open (R1)
@@ -666,7 +669,7 @@ export class SyncEngine {
       return this.pushOne(uid, baseRev, fixed);
     }
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const missing = (await this.need(this.o.api.missing(names))).missing;
+      const missing = textOnly ? [] : (await this.need(this.o.api.missing(names))).missing;
       for (const name of missing) {
         const bytes = await this.o.storage.readBytes(`${mediaDir(uid)}/${name}`);
         if (!bytes) return this.markNotSynced(uid, "MEDIA_MISSING");

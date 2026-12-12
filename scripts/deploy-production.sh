@@ -21,6 +21,11 @@ git fetch -q origin
 [ -z "$(git status --porcelain)" ] || fail "working tree not clean"
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || fail "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set"
 ! grep -q "REPLACE_WITH" library/wrangler.jsonc || fail "library/wrangler.jsonc still has the D1 database_id placeholder (docs/LIBRARY-DEPLOY.md section 1)"
+# The production UI and library must agree about media support.
+grep -qE '^[[:space:]]*"TEXT_ONLY":[[:space:]]*"1"' library/wrangler.jsonc || fail "expected text-only production library"
+if grep -qE '^[[:space:]]*"r2_buckets"' library/wrangler.jsonc; then
+  fail "text-only production must not bind R2"
+fi
 # Committed-config invariants (a stray edit must not ship a test-mode or open-by-default release).
 grep -qE '"ENVIRONMENT":[[:space:]]*"production"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ENVIRONMENT is not production"
 grep -qE '"ROOM_AUTH":[[:space:]]*"bff"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ROOM_AUTH is not bff"

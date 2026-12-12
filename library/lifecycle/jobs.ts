@@ -13,7 +13,9 @@ import { removeAccountRooms, type LifecycleDeps, type RoomsLifecycle } from "../
  */
 export interface JobDeps {
   db: D1Like;
-  blob: BlobStore;
+  blob: BlobStore | null;
+  /** A binding or public key contradicts a never-provisioned deployment. */
+  storageConflict?: boolean;
   /** Service binding `ROOMS`; absent until the second deploy (see docs/LIBRARY-DEPLOY.md). */
   rooms?: RoomsLifecycle;
   deletePins(sub: string): Promise<void>;
@@ -31,6 +33,11 @@ const CHUNK = 1000;
  * a final prefix sweep (a request is long over by then).
  */
 export const SETTLE_MS = 10 * 60_000;
+// Legacy deployments predate the marker. Any evidence of prior use contradicts TEXT_ONLY.
+export const R2_HISTORY = `EXISTS (SELECT 1 FROM state WHERE k = 'r2_used')
+          OR EXISTS (SELECT 1 FROM media) OR EXISTS (SELECT 1 FROM media_refs)
+          OR EXISTS (SELECT 1 FROM pub_listings) OR EXISTS (SELECT 1 FROM pub_media)
+          OR EXISTS (SELECT 1 FROM pub_mod_log)`;
 const CHILD_TABLES = ["media_refs", "revisions", "media", "quizzes", "room_pins"] as const;
 const RETAIN_INBOX_MS = 8 * 86_400_000;
 const RETAIN_DONE_MS = 30 * 86_400_000;
@@ -96,6 +103,7 @@ class Lost extends Error {}
 
 /** Empties the account's R2 prefix. `true` = confirmed empty; `false` = budget spent, resume later. */
 async function sweepR2(d: JobDeps, sub: string, budget: Budget): Promise<boolean> {
+  if (d.blob === null) return true; // checked before any phase in purge()
   const prefix = await accountPrefix(sub);
   for (;;) {
     if (!budget.take()) return false;
@@ -185,6 +193,13 @@ async function purge(d: JobDeps, sub: string, budget: Budget): Promise<boolean> 
         failed = true;
       }
       if (delivered) await save(phase, "rooms");
+    }
+    // Check even resumed d1/settle jobs before deleting evidence. A legacy database may
+    // predate the write marker. Never treat an inaccessible prefix as an empty one.
+    if (d.blob === null) {
+      if (!budget.take()) return false;
+      if (d.storageConflict || (await d.db.prepare(`SELECT 1 WHERE ${R2_HISTORY}`).first()))
+        throw new Error("R2 history");
     }
     if (phase === "r2" && (await sweepR2(d, sub, budget))) await save("d1", cursor);
     if (phase === "d1" && (await sweepD1(d, sub, budget))) await save("settle", cursor);

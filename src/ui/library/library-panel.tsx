@@ -1,3 +1,4 @@
+import { textOnly } from "../../services/text-only";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { StorageAdapter } from "../../contracts/storage";
 import { createHttpApi } from "../../services/library-api";
@@ -276,6 +277,7 @@ export function LibraryPanel(props: {
         <section className="library-section" aria-label={t("library.importTitle")}>
           <h3>{t("library.importTitle")}</h3>
           <p className="field-hint">{t("library.importHint")}</p>
+          {textOnly ? <p className="field-hint">{t("online.textOnly")}</p> : null}
           {local.length === 0 ? <p className="field-hint">{t("library.importNone")}</p> : null}
           <ul className="library-list">
             {local.map((q) => (
@@ -283,6 +285,7 @@ export function LibraryPanel(props: {
                 <label>
                   <input
                     type="checkbox"
+                    disabled={q.blockedOnline}
                     checked={picked.has(q.id)}
                     onChange={(e) =>
                       setPicked((prev) => {

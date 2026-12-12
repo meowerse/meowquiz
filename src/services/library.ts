@@ -1,3 +1,4 @@
+import { blockedOnline } from "./text-only";
 import type { Quiz } from "../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { makeId, MAX_ID_LENGTH } from "../core/ids";
@@ -22,6 +23,7 @@ export interface QuizSummary {
   title: string;
   summary: string;
   playable: boolean;
+  blockedOnline: boolean;
   /** Made with a newer MeowQuiz: listed, never edited, played or pushed. */
   readOnly: boolean;
   errors: string[];
@@ -91,6 +93,8 @@ async function redirectSession(storage: StorageAdapter, from: string, to: string
 export interface LibraryOptions {
   /** Cloud space: the file name is a stable uid, so a save never derives or changes the id from the title. */
   stableIds?: boolean;
+  /** Restrict user writes only. Existing cloud files can still be read and backed up. */
+  cloudWrite?: boolean;
   /** Id for a save with no previous id (stable mode only). */
   mintId?: () => string;
   /** Fires after a successful `save` or `remove`; the cloud sync only uses it to schedule a push. */
@@ -124,6 +128,7 @@ export class QuizLibrary {
               title: quiz.title,
               summary: summaryText(quiz),
               playable: isPlayable(quiz),
+              blockedOnline: blockedOnline(quiz),
               readOnly: isReadOnly(quiz),
               errors,
             } satisfies QuizSummary;
@@ -159,6 +164,7 @@ export class QuizLibrary {
    * media that belongs to an existing quiz with the same title.
    */
   async save(quiz: Quiz, previousId = "", draftMediaId = ""): Promise<{ quiz: Quiz; id: string }> {
+    if (this.options.cloudWrite && blockedOnline(quiz)) throw new Error(t("online.textOnly"));
     const baseTitle = quiz.title.trim();
     if (!baseTitle) throw new Error(t("err.titleRequired"));
     const previous = previousId ? makeId(previousId) : "";

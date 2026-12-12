@@ -1,14 +1,14 @@
 import { canonicalQuizText, contentHash } from "../src/core/content-hash";
 import { headerSizeAllowed } from "../src/core/image-size";
 import { parseQuiz, requiredCapabilities } from "../src/core/quiz";
-import { refsFromQuiz } from "../src/core/rich-text";
+import { imageRefs, refsFromQuiz } from "../src/core/rich-text";
 import { mediaKey, type BlobStore } from "./blob";
 import { Commit, LIMITS, MediaName, RestoreBody, type ErrorCode } from "./protocol";
 import type { Head, LibraryStore, MutationResult } from "./store-d1";
 
 export interface Deps {
   store: LibraryStore;
-  blob: BlobStore;
+  blob: BlobStore | null;
   now(): number;
   /** Fresh random hex (account `gen`). Injected so tests are deterministic. */
   randomHex(bytes: number): string;
@@ -28,6 +28,7 @@ export type Failure = {
 export type Outcome<T> = { ok: true; value: T } | Failure;
 
 const fail = (code: ErrorCode): Failure => ({ ok: false, code });
+export const TEXT_ONLY_FAILURE: Failure = { ...fail("QUIZ_INVALID"), detail: "text_only" };
 const ok = <T>(value: T): Outcome<T> => ({ ok: true, value });
 const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
 
@@ -95,6 +96,7 @@ export class Library {
     if (!head || head.deleted) return fail("NOT_FOUND");
     const row = await this.d.store.revisionDoc(sub, uid, rev ?? head.rev);
     if (!row) return fail("NOT_FOUND");
+    if (!this.d.blob && (row.refs.length || imageRefs(row.doc).length)) return TEXT_ONLY_FAILURE;
     return ok({ head, rev: rev ?? head.rev, doc: JSON.parse(row.doc) as unknown });
   }
 
@@ -130,6 +132,7 @@ export class Library {
     if (bytes > LIMITS.docBytes) return fail("TOO_LARGE");
     if ((await contentHash(commit.doc)) !== commit.hash) return fail("HASH_MISMATCH");
     const refs = refsFromQuiz(parseQuiz(commit.doc, "q"));
+    if (!this.d.blob && (refs.length || imageRefs(text).length)) return TEXT_ONLY_FAILURE;
     if (refs.length > LIMITS.refsPerQuiz || refs.some((r) => !MediaName.safeParse(r).success))
       return fail("QUIZ_INVALID");
     const downgrade = await this.downgradeOf(sub, uid, commit.doc, writerCaps, commit.baseRev);
@@ -213,6 +216,7 @@ export class Library {
     if (!head || head.deleted) return fail("NOT_FOUND");
     const old = await this.d.store.revisionDoc(sub, uid, body.data.rev);
     if (!old) return fail("NOT_FOUND");
+    if (!this.d.blob && (old.refs.length || imageRefs(old.doc).length)) return TEXT_ONLY_FAILURE;
     return this.commit(
       sub,
       uid,
@@ -232,6 +236,7 @@ export class Library {
   // ---- media ----------------------------------------------------------------------------------
 
   async mediaMissing(sub: string, names: unknown): Promise<Outcome<{ missing: string[] }>> {
+    if (!this.d.blob) return TEXT_ONLY_FAILURE;
     if (
       !Array.isArray(names) ||
       names.length > 64 ||
@@ -247,6 +252,7 @@ export class Library {
     bytes: Uint8Array,
     sha256Header: string,
   ): Promise<Outcome<{ created: boolean }>> {
+    if (!this.d.blob) return TEXT_ONLY_FAILURE;
     if (!MediaName.safeParse(name).success) return fail("BAD_REQUEST");
     if (bytes.byteLength > LIMITS.mediaBytes) return fail("TOO_LARGE");
     const type = sniff(bytes);
@@ -288,6 +294,7 @@ export class Library {
   }
 
   async getMedia(sub: string, name: string): Promise<Outcome<{ bytes: Uint8Array; type: string }>> {
+    if (!this.d.blob) return TEXT_ONLY_FAILURE;
     if (!MediaName.safeParse(name).success) return fail("NOT_FOUND");
     const row = await this.d.store.mediaRow(sub, name);
     if (!row || row.gc_at !== null) return fail("NOT_FOUND");
@@ -305,7 +312,7 @@ export class Library {
       docBytes: a?.doc_bytes ?? 0,
       docBytesMax: LIMITS.accountDocBytes,
       mediaBytes: a?.media_bytes ?? 0,
-      mediaBytesMax: LIMITS.accountMediaBytes,
+      mediaBytesMax: this.d.blob ? LIMITS.accountMediaBytes : 0,
       mediaCount: a?.media_count ?? 0,
       commitsToday: today ? (a?.commits_today ?? 0) : 0,
       commitsPerDay: LIMITS.commitsPerDay,
@@ -327,6 +334,7 @@ export class Library {
   > {
     if (this.d.readOnly) throw new Error("library read-only"); // rooms answer a retryable 503
     const unique = [...new Set(names)];
+    if (!this.d.blob && unique.length) return { ok: false, code: "MEDIA_MISSING", missing: unique };
     const invalid = unique.filter((n) => !MediaName.safeParse(n).success);
     if (invalid.length > 0 || unique.length > LIMITS.refsPerQuiz || !roomId || roomId.length > 128)
       return { ok: false, code: "MEDIA_MISSING", missing: invalid.length > 0 ? invalid : unique };
@@ -346,6 +354,7 @@ export class Library {
 
   /** Cron: media GC, deleting R2 objects of the rows the store reports as claimed. */
   async gc(budget = 20): Promise<number> {
+    if (!this.d.blob) return 0;
     const gone = await this.d.store.gcMedia(this.d.now(), budget);
     if (gone.length > 0)
       await this.d.blob.delete(await Promise.all(gone.map((g) => mediaKey(g.sub, g.name))));

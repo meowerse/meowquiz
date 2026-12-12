@@ -6,7 +6,7 @@
   //
   // Provisioning is by config only. Resources are created by docs/LIBRARY-DEPLOY.md BEFORE deploy:
   //   wrangler d1 create meowquiz-library --jurisdiction=eu     -> paste database_id below
-  //   wrangler r2 bucket create meowquiz-library --jurisdiction eu
+  // This deployment has never used R2. Do not switch a media deployment to text-only.
   // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, ERASURE_PEPPER, PREVIEW_MODE (closed |
   // allowlist | open; missing = closed) and PREVIEW_ALLOWLIST (comma-separated subs).
   "$schema": "../node_modules/wrangler/config-schema.json",
@@ -21,6 +21,7 @@
   "observability": { "enabled": false },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {
+    "TEXT_ONLY": "1",
     "APP_ORIGIN": "https://quiz.alxnko.dev",
     // The Auth lifecycle receiver host (owner decision, Addendum 8): ONLY the two receiver paths are
     // served there, ONLY the app API on APP_ORIGIN. Production fails closed (503) when this or any other
@@ -39,7 +40,6 @@
       "migrations_dir": "migrations",
     },
   ],
-  "r2_buckets": [{ "binding": "BLOB", "bucket_name": "meowquiz-library", "jurisdiction": "eu" }],
   // ACTIVATION, NOT FIRST DEPLOY (docs/LIBRARY-DEPLOY.md "Lifecycle receiver"): both entries below are added by
   // a SECOND library deploy, after the rooms Worker exists and the owner chose the lifecycle host (owner
   // question 10; default quiz-lc.alxnko.dev). A service binding to a Worker that does not exist fails

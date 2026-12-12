@@ -5,7 +5,9 @@ import type { RoomsLifecycle } from "./lifecycle-rooms";
 /** Structural bindings so worker.ts loads (and is tested) under Bun without Workers types. */
 export interface Env {
   DB: D1Like;
-  BLOB: R2Like;
+  /** "1" asserts this D1 database has never used R2, including the public ledger. */
+  TEXT_ONLY?: string;
+  BLOB?: R2Like;
   /** Service binding to the rooms Worker (account removal, O3). Added after rooms exists (see LIBRARY-DEPLOY). */
   ROOMS?: RoomsLifecycle;
   /** `dev`/`test` only via `wrangler dev --var`; never in wrangler.jsonc. */

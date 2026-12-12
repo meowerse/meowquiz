@@ -1,3 +1,4 @@
+import { R2_HISTORY } from "./jobs";
 import { readLimited } from "../body";
 import type { D1Like, D1Stmt } from "../d1";
 import type { Erasure } from "../erasure";
@@ -22,6 +23,9 @@ import { LifecycleTokenError, verifyLogoutToken, verifySecurityEvent } from "./t
  */
 export interface ReceiverDeps {
   db: D1Like;
+  /** Keep an open job even without an account row when storage history is uncertain. */
+  textOnly?: boolean;
+  storageConflict?: boolean;
   erasure: Erasure;
   issuer: string;
   clientId: string;
@@ -176,6 +180,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
   if (await seen(d, event.jti)) return respond(202, {});
   const now = d.now();
   const { sub } = event;
+  const needsPurge = d.textOnly ? (d.storageConflict ? "1" : `${KNOWN} OR ${R2_HISTORY}`) : KNOWN;
   await d.db.batch([
     // A purge for an account whose job finished reopens it (a D1 restore may have brought data back).
     stmt(
@@ -187,7 +192,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     stmt(
       d,
       `INSERT OR IGNORE INTO lifecycle_jobs (id, kind, sub, phase, cursor, created_at, updated_at)
-         SELECT ?2, 'purge', ?1, 'r2', NULL, ?3, ?3 WHERE ${KNOWN}`,
+         SELECT ?2, 'purge', ?1, 'r2', NULL, ?3, ?3 WHERE ${needsPurge}`,
       sub,
       `job_${d.randomHex(16)}`,
       now,
