@@ -9,9 +9,27 @@ export interface EditorDraft {
 }
 
 /** Local only, scoped to the account and quiz uid/ref; never sent to library sync or backups. */
+const draftPrefix = (scope: string): string =>
+  `meowquiz:editor-draft:${encodeURIComponent(scope)}:`;
+
+/** Signing an account out of the device removes its unsaved drafts with the rest of its cache. */
+export function clearEditorDrafts(scope: string): void {
+  try {
+    const prefix = draftPrefix(scope);
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {
+    // storage blocked: nothing was stored either
+  }
+}
+
 export function editorDrafts(scope: string) {
-  const key = (id: string): string =>
-    `meowquiz:editor-draft:${encodeURIComponent(scope)}:${encodeURIComponent(id || "new")}`;
+  const prefix = draftPrefix(scope);
+  const key = (id: string): string => `${prefix}${encodeURIComponent(id || "new")}`;
   return {
     read(id: string): EditorDraft | null {
       const text = localStorage.getItem(key(id));

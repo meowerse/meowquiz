@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DATA_LAYOUT } from "../contracts/storage";
-import { createDemoQuiz } from "../core/quiz";
+import { createBlankQuiz, createDemoQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { MemoryStorage } from "./memory";
 import {
@@ -77,6 +77,25 @@ test("a finished game cannot be overwritten by an unfinished open copy", async (
   await saveSession(storage, game, 200);
   expect(await saveSession(storage, stale, 300)).toBe(false);
   expect((await loadWorkspace(storage)).session?.isFinished()).toBe(true);
+});
+
+test("undoing the final answer is saved in the same tab", async () => {
+  const storage = new MemoryStorage();
+  const quiz = createBlankQuiz("One");
+  const session = GameSession.create(quiz, ["A", "B"]);
+  for (let theme = 0; theme < quiz.themes.length; theme += 1) {
+    for (let question = 0; question < (quiz.themes[theme]?.questions.length ?? 0); question += 1) {
+      session.openQuestion(theme, question);
+      session.resolve(false);
+    }
+  }
+  expect(session.isFinished()).toBe(true);
+  expect(await saveSession(storage, session, 100)).toBe(true);
+  expect(session.undoLastResolution()).toBe(true);
+  expect(await saveSession(storage, session, 200)).toBe(true);
+  const loaded = (await loadWorkspace(storage)).session;
+  expect(loaded?.isFinished()).toBe(false);
+  expect(loaded?.answeredCount).toBe(session.totalQuestions - 1);
 });
 
 test("equal stamps keep the first writer and notify the losing queue", async () => {

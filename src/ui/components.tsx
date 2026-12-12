@@ -365,6 +365,7 @@ export function ConfirmDialog({
   tone = "danger",
   onConfirm,
   onCancel,
+  onDismiss,
 }: {
   open: boolean;
   title: string;
@@ -374,11 +375,13 @@ export function ConfirmDialog({
   tone?: "danger" | "primary";
   onConfirm: () => void;
   onCancel: () => void;
+  /** Esc, backdrop or Back: a non-committal close. Defaults to onCancel. */
+  onDismiss?: () => void;
 }) {
   const titleId = useId();
   const messageId = useId();
   const ref = useRef<HTMLDialogElement>(null);
-  const dismiss = useDialogDismiss(onCancel, false, open);
+  const dismiss = useDialogDismiss(onDismiss ?? onCancel, false, open);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {

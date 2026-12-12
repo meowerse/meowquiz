@@ -96,7 +96,7 @@ export function Editor({
   useEffect(() => () => void handle.current?.release(), []);
   const [summaries, setSummaries] = useState<QuizSummary[]>([]);
   const [draft, setDraft] = useState<Quiz | null>(null);
-  const [draftStore] = useState(() => editorDrafts(cloud?.sub ?? "local"));
+  const [draftStore] = useState(() => editorDrafts(cloud?.key ?? "local"));
   const revisionRef = useRef("");
   const [recovery, setRecovery] = useState<{ id: string; held: EditorDraft } | null>(null);
   const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
@@ -423,13 +423,17 @@ export function Editor({
         // Rename/save may change the uid: immediately move subsequent typing to its new slot.
         const latest = latestDraft.current;
         if (latest) {
-          draftStore.put(saved.id, {
-            quiz: latest,
-            revision: revisionRef.current,
-            savedAt: Date.now(),
-            mediaId: saved.id,
-          });
-          if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
+          try {
+            draftStore.put(saved.id, {
+              quiz: latest,
+              revision: revisionRef.current,
+              savedAt: Date.now(),
+              mediaId: saved.id,
+            });
+            if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
+          } catch {
+            // The durable save already succeeded here; do not report it as failed.
+          }
         }
         setDraftStatus("saved");
       }
@@ -1653,6 +1657,7 @@ export function Editor({
           if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
           setRecovery(null);
         }}
+        onDismiss={() => setRecovery(null)}
       />
       <ConfirmDialog
         open={confirm !== null}

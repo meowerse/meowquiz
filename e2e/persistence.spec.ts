@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type * as Harness from "./storage-harness";
 import { expect, openMenu, startGame, test } from "./fixtures";
 
@@ -87,6 +89,27 @@ test.describe("local editor drafts", () => {
     await expect(again.getByTestId("editor-title")).toHaveValue(original);
   });
 
+  test("Esc on the recovery prompt keeps the draft", async ({ page, context }) => {
+    await openMenu(page);
+    await page.getByTestId("open-editor").click();
+    const url = page.url();
+    await page.getByTestId("editor-title").fill("Черновик после Esc");
+    await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+    await page.close();
+    const tab = await context.newPage();
+    await tab.goto(url);
+    const prompt = tab.getByRole("dialog", { name: "Восстановить черновик?" });
+    await expect(prompt).toBeVisible();
+    await tab.keyboard.press("Escape");
+    await expect(prompt).toBeHidden();
+    await expect(tab.getByTestId("editor-title")).not.toHaveValue("Черновик после Esc");
+    // The draft survived the dismissal: reopening offers it again.
+    await tab.reload();
+    await expect(prompt).toBeVisible();
+    await prompt.getByRole("button", { name: "Восстановить", exact: true }).click();
+    await expect(tab.getByTestId("editor-title")).toHaveValue("Черновик после Esc");
+  });
+
   test("a failed quiz save keeps a recoverable draft and offers retry", async ({
     page,
     context,
@@ -123,16 +146,16 @@ test("IndexedDB CAS serializes separate tabs, keeps equal stamps, and tombstones
   page,
   context,
 }) => {
-  mkdirSync("/tmp/opencode", { recursive: true });
+  const harnessDir = mkdtempSync(join(tmpdir(), "mq-persistence-"));
   execFileSync("bun", [
     "build",
     "e2e/storage-harness.ts",
     "--outfile",
-    "/tmp/opencode/persistence-harness.js",
+    join(harnessDir, "persistence-harness.js"),
     "--target",
     "browser",
   ]);
-  const body = readFileSync("/tmp/opencode/persistence-harness.js", "utf8");
+  const body = readFileSync(join(harnessDir, "persistence-harness.js"), "utf8");
   await context.route("**/persistence-harness.js", (route) =>
     route.fulfill({ contentType: "text/javascript", body }),
   );

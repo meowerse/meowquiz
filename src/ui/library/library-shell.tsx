@@ -188,7 +188,9 @@ export default function LibraryShell({
   if (!booted) return null;
 
   const cloud: CloudHandle | undefined =
-    viewCloud && engine && identity ? { engine, sub: identity.sub, ...status } : undefined;
+    viewCloud && engine && identity
+      ? { engine, sub: identity.sub, key: identity.k, ...status }
+      : undefined;
   const hostStorage = cloud && space ? space : storage;
   const bar = (
     <LibraryBar

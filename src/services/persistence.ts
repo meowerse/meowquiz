@@ -33,6 +33,8 @@ export function stampOf(text: string | null): number {
 }
 
 const generations = new WeakMap<GameSession, number>();
+/** A game that reaches the verdict advances its generation: copies loaded before it are stale. */
+const finishedGenerations = new WeakSet<GameSession>();
 
 /** Optional adapters retain compatibility; their read/write fallback is not cross-process CAS. */
 export async function writeIfNewer(
@@ -132,7 +134,12 @@ export async function saveSettings(
 
 /** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */
 function serializeSession(session: GameSession, stamp: number): string {
-  const generation = generations.get(session) ?? stamp;
+  let generation = generations.get(session) ?? stamp;
+  // Finishing is irreversible for other copies, but this tab may still undo its final answer.
+  if (session.isFinished() && !finishedGenerations.has(session)) {
+    generation += 1;
+    finishedGenerations.add(session);
+  }
   generations.set(session, generation);
   return JSON.stringify({ ...session.toState(), sessionGeneration: generation, savedAt: stamp });
 }
@@ -149,9 +156,6 @@ export async function saveSession(
       deleted?: boolean;
       sessionGeneration?: number;
     } | null;
-    const held = GameSession.fromState(raw);
-    if (held?.sessionId === session.sessionId && held.isFinished() && !session.isFinished())
-      return Infinity;
     const floor = raw?.deleted ? stampOf(stored) : (raw?.sessionGeneration ?? 0);
     return floor > generation ? Infinity : stampOf(stored);
   });
@@ -190,8 +194,9 @@ export function sessionQueue(
 }
 
 export async function clearSession(storage: StorageAdapter, stamp?: number): Promise<boolean> {
-  const next =
-    stamp ?? Math.max(Date.now(), stampOf(await storage.readText(DATA_LAYOUT.session)) + 1);
+  // A stamp from the queue can lag the file after an out-of-queue rename/promotion write.
+  const stored = stampOf(await storage.readText(DATA_LAYOUT.session));
+  const next = Math.max(stamp ?? Date.now(), stored + 1);
   return writeIfNewer(
     storage,
     DATA_LAYOUT.session,
