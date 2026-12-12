@@ -131,7 +131,7 @@ jobs:
           mkdir -p /tmp/test-logs
           mapfile -t fast_rooms < <(find rooms -name '*.test.ts' ! -name 'leak.test.ts' ! -name 'e2e.test.ts' | sort)
 
-          bun test src ./tools/ "${fast_rooms[@]}" > /tmp/test-logs/unit.log 2>&1 &
+          bun test src ./tools/ ./library/ "${fast_rooms[@]}" > /tmp/test-logs/unit.log 2>&1 &
           p_unit=$!
           bun test rooms/leak.test.ts > /tmp/test-logs/leak.log 2>&1 &
           p_leak=$!
