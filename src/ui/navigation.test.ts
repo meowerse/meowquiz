@@ -23,10 +23,13 @@ function fakeHistory(startUrl = "/", startState: unknown = null, options: { deaf
     go(delta) {
       if (options.deaf) return; // a go() the browser swallows: no popstate ever
       const target = Math.max(0, Math.min(entries.length - 1, at + delta));
-      setTimeout(() => {
+      // A microtask models the asynchronous traversal without depending on timer scheduling:
+      // a chained re-traversal must still land before `settle()` (a 5 ms macrotask) on a busy
+      // CI runner.
+      queueMicrotask(() => {
         at = target;
         listener?.();
-      }, 0);
+      });
     },
     onPop(next) {
       listener = next;
