@@ -35,7 +35,7 @@
     {
       "binding": "DB",
       "database_name": "meowquiz-library",
-      "database_id": "REPLACE_WITH_D1_CREATE_OUTPUT",
+      "database_id": "a7cd7c76-bb2f-4c20-aedf-d99ef9e3dfe0",
       "migrations_dir": "migrations",
     },
   ],
