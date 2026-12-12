@@ -32,6 +32,22 @@ export function stampOf(text: string | null): number {
   return typeof stamp === "number" && Number.isFinite(stamp) ? stamp : 0;
 }
 
+const generations = new WeakMap<GameSession, number>();
+
+/** Optional adapters retain compatibility; their read/write fallback is not cross-process CAS. */
+export async function writeIfNewer(
+  storage: StorageAdapter,
+  path: string,
+  text: string,
+  stamp: number,
+  readStamp = stampOf,
+): Promise<boolean> {
+  if (storage.writeTextIfNewer) return storage.writeTextIfNewer(path, text, stamp, readStamp);
+  if (readStamp(await storage.readText(path)) >= stamp) return false;
+  await storage.writeTextAtomic(path, text);
+  return true;
+}
+
 export const stamped = (json: string, stamp: number): string =>
   stamp > 0 ? JSON.stringify({ ...(parseJson(json) as object), savedAt: stamp }) : json;
 
@@ -90,15 +106,15 @@ export async function loadWorkspace(storage: StorageAdapter, scope?: string): Pr
   const held = scope ? readJournal(scope) : null;
   if (scope && held) {
     // The previous page died before its write committed: finish it (newer stamp wins), else drop it.
-    if (held.stamp > stampOf(settingsText)) {
-      settingsText = stamped(held.text, held.stamp);
-      await storage.writeTextAtomic(DATA_LAYOUT.settings, settingsText);
-    }
-    dropJournal(scope);
+    await writeIfNewer(storage, DATA_LAYOUT.settings, stamped(held.text, held.stamp), held.stamp);
+    settingsText = await storage.readText(DATA_LAYOUT.settings);
+    settingsJournal(scope).clear(held.stamp);
   }
   const settings = normalizeSettings(parseJson(settingsText) ?? DEFAULT_SETTINGS);
   const sessionText = await storage.readText(DATA_LAYOUT.session);
-  const session = GameSession.fromState(parseJson(sessionText));
+  const raw = parseJson(sessionText) as { deleted?: boolean; sessionGeneration?: number } | null;
+  const session = raw?.deleted ? null : GameSession.fromState(raw);
+  if (session) generations.set(session, raw?.sessionGeneration ?? stampOf(sessionText));
   return {
     settings,
     session,
@@ -114,15 +130,31 @@ export async function saveSettings(
   await storage.writeTextAtomic(DATA_LAYOUT.settings, stamped(serializeSettings(settings), stamp));
 }
 
+/** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */
+function serializeSession(session: GameSession, stamp: number): string {
+  const generation = generations.get(session) ?? stamp;
+  generations.set(session, generation);
+  return JSON.stringify({ ...session.toState(), sessionGeneration: generation, savedAt: stamp });
+}
+
 export async function saveSession(
   storage: StorageAdapter,
   session: GameSession,
-  stamp = 0,
-): Promise<void> {
-  await storage.writeTextAtomic(
-    DATA_LAYOUT.session,
-    stamped(JSON.stringify(session.toState()), stamp),
-  );
+  stamp = Date.now(),
+): Promise<boolean> {
+  const text = serializeSession(session, stamp);
+  const generation = generations.get(session) ?? stamp;
+  return writeIfNewer(storage, DATA_LAYOUT.session, text, stamp, (stored) => {
+    const raw = parseJson(stored) as {
+      deleted?: boolean;
+      sessionGeneration?: number;
+    } | null;
+    const held = GameSession.fromState(raw);
+    if (held?.sessionId === session.sessionId && held.isFinished() && !session.isFinished())
+      return Infinity;
+    const floor = raw?.deleted ? stampOf(stored) : (raw?.sessionGeneration ?? 0);
+    return floor > generation ? Infinity : stampOf(stored);
+  });
 }
 
 interface QueueHooks {
@@ -138,25 +170,32 @@ export function settingsQueue(
   hooks: QueueHooks = {},
 ): SaveQueue<Settings> {
   return createSaveQueue<Settings>({
-    readStamp: async () => stampOf(await storage.readText(DATA_LAYOUT.settings)),
-    write: (value, stamp) => saveSettings(storage, value, stamp),
+    write: (value, stamp) =>
+      writeIfNewer(storage, DATA_LAYOUT.settings, stamped(serializeSettings(value), stamp), stamp),
     ...(scope ? { journal: settingsJournal(scope) } : {}),
     ...hooks,
   });
 }
 
-/** `null` removes session.json, in order with the saves around it. */
+/** `null` writes a tombstone, in order with the saves around it. */
 export function sessionQueue(
   storage: StorageAdapter,
   hooks: QueueHooks = {},
 ): SaveQueue<GameSession | null> {
   return createSaveQueue<GameSession | null>({
-    readStamp: async () => stampOf(await storage.readText(DATA_LAYOUT.session)),
-    write: (value, stamp) => (value ? saveSession(storage, value, stamp) : clearSession(storage)),
+    write: (value, stamp) =>
+      value ? saveSession(storage, value, stamp) : clearSession(storage, stamp),
     ...hooks,
   });
 }
 
-export async function clearSession(storage: StorageAdapter): Promise<void> {
-  await storage.remove(DATA_LAYOUT.session);
+export async function clearSession(storage: StorageAdapter, stamp?: number): Promise<boolean> {
+  const next =
+    stamp ?? Math.max(Date.now(), stampOf(await storage.readText(DATA_LAYOUT.session)) + 1);
+  return writeIfNewer(
+    storage,
+    DATA_LAYOUT.session,
+    JSON.stringify({ savedAt: next, deleted: true }),
+    next,
+  );
 }

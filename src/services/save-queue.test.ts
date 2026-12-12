@@ -24,7 +24,6 @@ describe("save queue", () => {
     let inFlight = 0;
     let maxInFlight = 0;
     const queue = createSaveQueue<number>({
-      readStamp: async () => 0,
       write: async (value) => {
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
@@ -50,7 +49,6 @@ describe("save queue", () => {
     const errors: unknown[] = [];
     let saved = 0;
     const queue = createSaveQueue<number>({
-      readStamp: async () => 0,
       write: async (value) => {
         if (fail) throw new Error("disk full");
         stored.push(value);
@@ -72,7 +70,6 @@ describe("save queue", () => {
     let fail = true;
     const stored: number[] = [];
     const queue = createSaveQueue<number>({
-      readStamp: async () => 0,
       write: async (value) => {
         if (fail) throw new Error("x");
         stored.push(value);
@@ -91,7 +88,6 @@ describe("save queue", () => {
     const door = gate();
     const held = new Map<number, number>();
     const queue = createSaveQueue<number>({
-      readStamp: async () => 0,
       write: async () => door.wait(),
       journal: {
         put: (stamp, value) => void held.set(stamp, value),
@@ -119,13 +115,13 @@ describe("two tabs over one store", () => {
   test("a stale delayed write never overwrites a newer one", async () => {
     const storage = new MemoryStorage();
     const slowRead = gate();
-    let reads = 0;
+    let writes = 0;
     const tabAStorage = Object.create(storage) as MemoryStorage;
     // Tab A's second stamp check runs only after tab B has committed.
-    tabAStorage.readText = async (path) => {
-      reads += 1;
-      if (reads === 2) await slowRead.wait();
-      return storage.readText(path);
+    tabAStorage.writeTextIfNewer = async (...args) => {
+      writes += 1;
+      if (writes === 2) await slowRead.wait();
+      return storage.writeTextIfNewer(...args);
     };
     let superseded = 0;
     const tabA = settingsQueue(tabAStorage, undefined, { onSuperseded: () => (superseded += 1) });
@@ -176,7 +172,7 @@ describe("settings journal", () => {
   test("a journaled value newer than the file is replayed on load, then dropped", async () => {
     const storage = new MemoryStorage();
     const failing = Object.create(storage) as MemoryStorage;
-    failing.writeTextAtomic = async () => {
+    failing.writeTextIfNewer = async () => {
       throw new Error("page died");
     };
     const queue = settingsQueue(failing, "local");

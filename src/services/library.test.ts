@@ -255,3 +255,15 @@ describe("workspace persistence", () => {
     });
   });
 });
+
+test("a library rename cannot resurrect a session deleted after the redirect read", async () => {
+  const { storage, first } = await withSession();
+  const racing = Object.create(storage) as MemoryStorage;
+  racing.writeTextIfNewer = async (...args) => {
+    await clearSession(storage);
+    return storage.writeTextIfNewer(...args);
+  };
+  await new QuizLibrary(racing).save({ ...first.quiz, title: "Renamed" }, first.id);
+  expect((await loadWorkspace(storage)).session).toBeNull();
+  expect(JSON.parse((await storage.readText("session.json")) ?? "null").deleted).toBe(true);
+});

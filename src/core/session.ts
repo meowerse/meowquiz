@@ -344,6 +344,7 @@ export class GameSession {
 
   static fromState(raw: unknown): GameSession | null {
     if (typeof raw !== "object" || raw === null) return null;
+    if ((raw as { deleted?: unknown }).deleted === true) return null;
     const state = raw as Partial<SessionState>;
     if (state.schema !== 1) return null;
     if (typeof state.sessionId !== "string" || typeof state.quizId !== "string") return null;

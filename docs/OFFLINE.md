@@ -106,3 +106,9 @@ site is installed to the Home Screen or Dock: keep a backup copy.
 Check on the live site that `caches.keys()` lists a `meowquiz-*` cache holding every
 file of `sw.js`. If a Cloudflare feature rewrites HTML, the byte check fails every
 install and the app silently never goes offline.
+
+Editor edits are backed up locally after 900 ms idle and on blur or leaving the page. The
+header reports saving, saved locally, or a retryable failure. After a reload/discard, reopening
+the same quiz offers **Recover / Discard draft**; neither choice silently replaces the stored
+quiz. Explicit Save commits the quiz. These recovery drafts belong to this browser profile
+and account space and are not included in portable backups. Clearing site data also clears drafts.

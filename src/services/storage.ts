@@ -31,6 +31,19 @@ export class TauriStorage implements StorageAdapter {
     await this.writeBytesAtomic(path, new TextEncoder().encode(contents));
   }
 
+  async writeTextIfNewer(
+    path: string,
+    contents: string,
+    stamp: number,
+    readStamp: (text: string | null) => number,
+  ): Promise<boolean> {
+    // Desktop atomic rename prevents torn files, but this comparison is NOT cross-process CAS.
+    // Multiple desktop processes need a Rust-side lock before sharing a portable data root.
+    if (readStamp(await this.readText(path)) >= stamp) return false;
+    await this.writeTextAtomic(path, contents);
+    return true;
+  }
+
   async readBytes(path: string): Promise<Uint8Array | null> {
     const bytes = await this.invoke<number[] | null>("read_bytes", {
       path: assertSafePath(path),

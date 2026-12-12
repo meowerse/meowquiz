@@ -239,6 +239,39 @@ test.describe("running game", () => {
     await page.reload();
     await expect(page.getByTestId("question-stage")).toBeVisible();
     expect(path(page)).toBe("/play");
+    const before = await gameState(page);
+    await page.goBack();
+    await expect(leave(page)).toBeVisible();
+    await leave(page).getByRole("button", { name: "Продолжить игру" }).click();
+    await expect(page.getByTestId("question-stage")).toBeVisible();
+    expect(await gameState(page)).toBe(before);
+    await page.goBack();
+    await expect(leave(page)).toBeVisible();
+    await leave(page).getByRole("button", { name: "Сохранить и выйти" }).click();
+    await expect(page.getByTestId("resume-game")).toBeVisible();
+  });
+
+  test("Back from a restored /play in a fresh tab asks before leaving", async ({
+    page,
+    context,
+  }) => {
+    await startGame(page);
+    await expect.poll(() => savedText(page)).toContain('"open":{');
+    await page.close();
+    const tab = await context.newPage();
+    await tab.goto("/play");
+    await expect(tab.getByTestId("question-stage")).toBeVisible();
+    await tab.reload();
+    await expect(tab.getByTestId("question-stage")).toBeVisible();
+    const before = await gameState(tab);
+    await tab.goBack();
+    await expect(leave(tab)).toBeVisible();
+    await leave(tab).getByRole("button", { name: "Продолжить игру" }).click();
+    expect(await gameState(tab)).toBe(before);
+    await tab.goBack();
+    await expect(leave(tab)).toBeVisible();
+    await leave(tab).getByRole("button", { name: "Сохранить и выйти" }).click();
+    await expect(tab.getByTestId("resume-game")).toBeVisible();
   });
 
   test("the in-app menu button and browser Back leave to the same place", async ({ page }) => {

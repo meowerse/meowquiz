@@ -22,6 +22,19 @@ export class MemoryStorage implements StorageAdapter {
     this.files.set(assertSafePath(path), new TextEncoder().encode(contents));
   }
 
+  async writeTextIfNewer(
+    path: string,
+    contents: string,
+    stamp: number,
+    readStamp: (text: string | null) => number,
+  ): Promise<boolean> {
+    const safe = assertSafePath(path);
+    const bytes = this.files.get(safe);
+    if (readStamp(bytes ? new TextDecoder().decode(bytes) : null) >= stamp) return false;
+    this.files.set(safe, new TextEncoder().encode(contents));
+    return true;
+  }
+
   async readBytes(path: string): Promise<Uint8Array | null> {
     return this.files.get(assertSafePath(path)) ?? null;
   }

@@ -246,6 +246,13 @@ export function createNavigator(env: HistoryEnv) {
         } else this.replace(fallback);
       });
     },
+    /** A restored game opened as the first entry needs an in-app Back target to guard. */
+    anchor(fallback: Route): void {
+      if (cur.idx !== 0 || pendingPops > 0) return;
+      env.replace(stateOf({ idx: 0, layers: 0 }), pathOf(fallback));
+      cur = { idx: 1, layers: 0 };
+      env.push(stateOf(cur), pathOf(route));
+    },
     setGuard(
       blocks: ((target: Route | null) => boolean) | null,
       ask: () => void = () => undefined,

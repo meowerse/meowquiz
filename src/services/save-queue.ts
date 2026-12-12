@@ -18,9 +18,8 @@ export interface Journal<T> {
 }
 
 export interface SaveQueueOptions<T> {
-  /** Stamp currently stored on disk (0 when none). */
-  readStamp: () => Promise<number>;
-  write: (value: T, stamp: number) => Promise<void>;
+  /** The backend compares and commits atomically; false means another writer won. */
+  write: (value: T, stamp: number) => Promise<boolean | void>;
   /** Called with the error, and with `null` once a retry succeeds. */
   onError?: (error: unknown) => void;
   onSaved?: () => void;
@@ -52,12 +51,11 @@ export function createSaveQueue<T>(options: SaveQueueOptions<T>): SaveQueue<T> {
       const job = pending;
       pending = null;
       try {
-        if ((await options.readStamp()) > job.stamp) {
+        if ((await options.write(job.value, job.stamp)) === false) {
           options.journal?.clear(job.stamp);
           options.onSuperseded?.();
           continue;
         }
-        await options.write(job.value, job.stamp);
         known = Math.max(known, job.stamp);
         options.journal?.clear(job.stamp);
         if (failed && !pending) options.onSaved?.();

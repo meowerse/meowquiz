@@ -304,6 +304,13 @@ function HostApp({
         const restored = moved ? null : workspace.session;
         if (nav.route().name === "play") {
           if (restored) {
+            nav.anchor(HOME);
+            // Install before exposing the restored game, including its first post-reload frame.
+            if (!restored.isFinished())
+              nav.setGuard(
+                () => true,
+                () => setLeaveAsk(true),
+              );
             setSession(restored);
             setSavedSession(null);
             bump();
@@ -735,7 +742,12 @@ function HostApp({
 
   const restart = (): void => {
     if (!session) return;
-    session.restart();
+    setSession(
+      GameSession.create(
+        session.quiz,
+        session.teams.map((team) => team.name),
+      ),
+    );
     setVerdict(null);
     bump();
   };

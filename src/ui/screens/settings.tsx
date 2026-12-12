@@ -195,7 +195,7 @@ export function SettingsDialog({
   const backgroundInput = useRef<HTMLInputElement>(null);
   const restoreInput = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
-  const { storage } = useServices();
+  const { storage, cloud } = useServices();
   const [tab, setTab] = useState<TabId>(lastTab);
   const [wide, setWide] = useState(() => globalThis.matchMedia("(min-width: 720px)").matches);
   const [dataSeen, setDataSeen] = useState(false);
@@ -433,7 +433,9 @@ export function SettingsDialog({
       if (!bytes) throw new Error(t("settings.backupMissing"));
       await onBeforeRestore();
       await afterRestore(
-        await (await import("../../services/backup")).restoreBackup(storage, bytes),
+        await (
+          await import("../../services/backup")
+        ).restoreBackup(storage, bytes, cloud?.sub ?? "local"),
       );
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
@@ -457,7 +459,7 @@ export function SettingsDialog({
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
-      await afterRestore(await backup.restoreBackup(storage, bytes));
+      await afterRestore(await backup.restoreBackup(storage, bytes, cloud?.sub ?? "local"));
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
     } finally {

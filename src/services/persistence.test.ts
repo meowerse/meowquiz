@@ -3,11 +3,18 @@ import { DATA_LAYOUT } from "../contracts/storage";
 import { createDemoQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { MemoryStorage } from "./memory";
-import { clearSession, loadWorkspace, saveSession, saveSettings } from "./persistence";
+import {
+  clearSession,
+  loadWorkspace,
+  saveSession,
+  saveSettings,
+  sessionQueue,
+  stampOf,
+} from "./persistence";
 import { DEFAULT_SETTINGS } from "../core/settings";
 
 describe("unfinished game storage", () => {
-  test("deleting the saved game removes only session.json", async () => {
+  test("deleting the saved game keeps a tombstone and all other files", async () => {
     const storage = new MemoryStorage();
     await storage.writeTextAtomic("quizzes/q1.mquiz", "quiz");
     await storage.writeBytesAtomic("media/a.png", new Uint8Array([1]));
@@ -17,9 +24,10 @@ describe("unfinished game storage", () => {
 
     await clearSession(storage);
 
-    expect([...storage.files.keys()].toSorted()).toEqual(
-      before.filter((path) => path !== DATA_LAYOUT.session),
-    );
+    expect([...storage.files.keys()].toSorted()).toEqual(before);
+    expect(JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "null")).toMatchObject({
+      deleted: true,
+    });
     expect((await loadWorkspace(storage)).session).toBeNull();
   });
 
@@ -40,4 +48,52 @@ describe("unfinished game storage", () => {
     expect(loaded?.teams[0]?.score).toBe(score);
     expect(loaded?.teams[1]?.score).toBe(0);
   });
+});
+
+test("delete rejects both delayed writes and later edits from an older open copy; new games work", async () => {
+  const storage = new MemoryStorage();
+  const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+  await saveSession(storage, game, 100);
+  const stale = (await loadWorkspace(storage)).session;
+  if (!stale) throw new Error("missing saved game");
+  await clearSession(storage, 200);
+  expect(await saveSession(storage, stale, 150)).toBe(false);
+  expect(await saveSession(storage, stale, 300)).toBe(false);
+  expect((await loadWorkspace(storage)).session).toBeNull();
+  expect(stampOf(await storage.readText(DATA_LAYOUT.session))).toBe(200);
+  const fresh = GameSession.create(createDemoQuiz(), ["C", "D"]);
+  expect(await saveSession(storage, fresh, 400)).toBe(true);
+  expect(await saveSession(storage, stale, 500)).toBe(false);
+  expect((await loadWorkspace(storage)).session?.sessionId).toBe(fresh.sessionId);
+});
+
+test("a finished game cannot be overwritten by an unfinished open copy", async () => {
+  const storage = new MemoryStorage();
+  const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+  await saveSession(storage, game, 100);
+  const stale = (await loadWorkspace(storage)).session;
+  if (!stale) throw new Error("missing saved game");
+  game.finishEarly();
+  await saveSession(storage, game, 200);
+  expect(await saveSession(storage, stale, 300)).toBe(false);
+  expect((await loadWorkspace(storage)).session?.isFinished()).toBe(true);
+});
+
+test("equal stamps keep the first writer and notify the losing queue", async () => {
+  const storage = new MemoryStorage();
+  let superseded = 0;
+  const a = sessionQueue(storage);
+  const b = sessionQueue(storage, { onSuperseded: () => superseded++ });
+  const realNow = Date.now;
+  Date.now = () => 100;
+  try {
+    a.save(GameSession.create(createDemoQuiz(), ["A", "B"]));
+    await a.flush();
+    b.save(GameSession.create(createDemoQuiz(), ["C", "D"]));
+    await b.flush();
+  } finally {
+    Date.now = realNow;
+  }
+  expect((await loadWorkspace(storage)).session?.teams[0]?.name).toBe("A");
+  expect(superseded).toBe(1);
 });
