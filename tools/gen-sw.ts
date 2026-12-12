@@ -6,6 +6,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { ROUTE_TABLE } from "../src/ui/routes";
+
+/** In-app routes served by the index.html shell (home has its own NAV rows; remote has remote.html). */
+const APP_PATTERNS = ROUTE_TABLE.filter((row) => row.name !== "home" && row.name !== "remote").map(
+  (row) => row.pattern,
+);
 
 /** Never precached: the worker itself and host config files (dotfiles are skipped too). */
 const SKIP = new Set(["/sw.js", "/_headers", "/_redirects"]);
@@ -52,6 +58,9 @@ const KNOWN = new Set(FILES);
 // Cloudflare redirects /x.html to /x; fetch the canonical URL so the stored response is a plain 200.
 const urlOf = (path) => (path === "/index.html" ? "/" : path.endsWith(".html") ? path.slice(0, -5) : path);
 const NAV = { "/": "/index.html", "/index": "/index.html", "/index.html": "/index.html", "/viewer": "/viewer.html", "/viewer/": "/viewer.html", "/viewer.html": "/viewer.html", "/remote": "/remote.html", "/remote/": "/remote.html", "/remote.html": "/remote.html" };
+// SPA routes (library, editor, setup, play) answer with the cached shell, offline included.
+const APP = ${JSON.stringify(APP_PATTERNS)}.map((pattern) => new RegExp("^" + pattern.replace(":ref", "[^/]+") + "/?$"));
+const shellOf = (pathname) => NAV[pathname] ?? (APP.some((route) => route.test(pathname)) ? "/index.html" : pathname);
 const hex = (buffer) => Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, "0")).join("");
 
 // Install fails (old version keeps working) if any file is missing, redirected, or not
@@ -99,7 +108,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  const path = request.mode === "navigate" ? (NAV[url.pathname] ?? url.pathname) : url.pathname;
+  const path = request.mode === "navigate" ? shellOf(url.pathname) : url.pathname;
   // Unknown paths (404s, other routes) stay ordinary network requests.
   if (!KNOWN.has(path)) return;
   event.respondWith(

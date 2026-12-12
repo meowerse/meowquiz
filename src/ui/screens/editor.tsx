@@ -19,6 +19,7 @@ import {
 import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
+import { editorDrafts, type EditorDraft } from "../../services/editor-drafts";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
 import { plainText } from "../../core/rich-text";
@@ -37,6 +38,8 @@ import {
 import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
+import { nav } from "../navigation-react";
+import { quizRef } from "../routes";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("op.actionFailed");
@@ -54,7 +57,25 @@ function fieldKey(
 /** Soft readability hint for a projector; the document size cap stays the only hard bound. */
 const LONG_OPTION_CHARS = 60;
 
-export function Editor({ onClose }: { onClose: () => void }) {
+export function Editor({
+  onClose,
+  initialRef,
+  onRoute,
+  onUnknown,
+}: {
+  onClose: () => void;
+  /** Opaque ref of the quiz named by the URL (`/editor/:ref`); null on `/library`. */
+  initialRef: string | null;
+  /** The open quiz changed: keep the URL in step (null = none / a new draft). */
+  onRoute: (id: string | null) => void;
+  /** The URL names a quiz that does not exist. */
+  onUnknown: () => void;
+}) {
+  // Callbacks by ref: the host re-renders on every route change and must not re-run the opener.
+  const routeRef = useRef(onRoute);
+  routeRef.current = onRoute;
+  const unknownRef = useRef(onUnknown);
+  unknownRef.current = onUnknown;
   const { storage, cloud } = useServices();
   // Cloud space: stable uid file names; every save schedules a sync push (spec 2.8).
   const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
@@ -75,16 +96,35 @@ export function Editor({ onClose }: { onClose: () => void }) {
   useEffect(() => () => void handle.current?.release(), []);
   const [summaries, setSummaries] = useState<QuizSummary[]>([]);
   const [draft, setDraft] = useState<Quiz | null>(null);
+  const [draftStore] = useState(() => editorDrafts(cloud?.key ?? "local"));
+  const revisionRef = useRef("");
+  const [recovery, setRecovery] = useState<{ id: string; held: EditorDraft } | null>(null);
+  const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
   const [previousId, setPreviousId] = useState("");
   const [mediaId, setMediaId] = useState("");
   const [activeTheme, setActiveTheme] = useState(0);
   const [dirty, setDirty] = useState(false);
+  // Synchronous mirror of `dirty` plus an edit counter: a save that finishes after the user typed
+  // more must not overwrite the newer draft or clear its dirty flag.
+  const dirtyRef = useRef(false);
+  const editVer = useRef(0);
+  const markDirty = (): void => {
+    editVer.current += 1;
+    dirtyRef.current = true;
+    setDraftStatus("saving");
+    setDirty(true);
+  };
+  const markClean = (): void => {
+    dirtyRef.current = false;
+    setDirty(false);
+  };
   const [notice, setNotice] = useState<{
     message: string;
     tone: "info" | "success" | "danger";
   } | null>(null);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  const saveFailed = useRef(false);
   const [confirm, setConfirm] = useState<{
     title: string;
     message: string;
@@ -169,29 +209,55 @@ export function Editor({ onClose }: { onClose: () => void }) {
       }
       lastTarget.current = null;
       setRemoved(null); // the remembered option belongs to one quiz position
+      revisionRef.current = JSON.stringify(quiz);
+      try {
+        const held = draftStore.read(id);
+        if (held && JSON.stringify(held.quiz) !== JSON.stringify(quiz)) setRecovery({ id, held });
+      } catch {
+        setDraftStatus("error");
+      }
       setDraft(cloneQuiz(quiz));
       setPreviousId(id);
       setMediaId(id);
       setActiveTheme(0);
+      dirtyRef.current = false;
       setDirty(false);
+      routeRef.current(id);
     },
-    [library, attach, detach],
+    [library, attach, detach, draftStore],
   );
 
+  // The URL decides which quiz opens, once; later route changes come from here, not from outside.
+  const startRef = useRef(initialRef);
+  // openQuiz changes identity whenever the cloud handle does (every parent render): the opener
+  // must run once, or an unrelated re-render would reopen the quiz over the user's edits.
+  const openRef = useRef(openQuiz);
+  openRef.current = openQuiz;
   useEffect(() => {
     let active = true;
     void refresh().then((list) => {
-      const first = list[0];
-      if (active && first) void openQuiz(first.id);
+      if (!active) return;
+      if (startRef.current === null) {
+        try {
+          const held = draftStore.read("");
+          if (held) setRecovery({ id: "", held });
+        } catch {
+          setDraftStatus("error");
+        }
+        return;
+      }
+      const wanted = list.find((item) => quizRef(item.id) === startRef.current);
+      if (wanted) void openRef.current(wanted.id);
+      else unknownRef.current();
     });
     return () => {
       active = false;
     };
-  }, [refresh, openQuiz]);
+  }, [refresh, draftStore]);
 
   const updateDraft = (next: Quiz): void => {
     setDraft(next);
-    setDirty(true);
+    markDirty();
   };
 
   const updateQuestion = (
@@ -217,7 +283,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
         ),
       };
     });
-    setDirty(true);
+    markDirty();
   };
 
   /** Every structural option change makes the remembered caret stale (it is positional). */
@@ -318,8 +384,17 @@ export function Editor({ onClose }: { onClose: () => void }) {
     return { ...target, start: remembered.start, end: remembered.end };
   };
 
-  const save = async (): Promise<void> => {
-    if (!draft || saving) return;
+  // One save at a time: a second request (Ctrl+S, Back) joins the one in flight.
+  const saveRun = useRef<Promise<boolean> | null>(null);
+  const save = (): Promise<boolean> =>
+    (saveRun.current ??= runSave().finally(() => {
+      saveRun.current = null;
+    }));
+  const runSave = async (): Promise<boolean> => {
+    if (!draft) return false;
+    const startedAt = editVer.current;
+    const capturedId = previousId;
+    persistNow.current();
     setSaving(true);
     try {
       let saved: { quiz: Quiz; id: string };
@@ -333,22 +408,148 @@ export function Editor({ onClose }: { onClose: () => void }) {
       } else {
         saved = await library.save(draft, previousId, previousId ? "" : mediaId);
       }
-      setDraft(saved.quiz);
+      saveFailed.current = false;
+      // The durable quiz write succeeded. Remove only the captured content's recovery copy.
+      try {
+        draftStore.clear(capturedId, draft);
+      } catch {
+        // storage blocked: the durable save still stands
+      }
+      revisionRef.current = JSON.stringify(saved.quiz);
       setPreviousId(saved.id);
       setMediaId(saved.id);
-      setDirty(false);
+      // Typing during the save: keep the newer draft (still dirty); only the saved id carries over.
+      if (editVer.current === startedAt) {
+        setDraft(saved.quiz);
+        markClean();
+        setDraftStatus("saved");
+      } else {
+        // Rename/save may change the uid: immediately move subsequent typing to its new slot.
+        const latest = latestDraft.current;
+        let draftStored = true;
+        if (latest) {
+          try {
+            draftStore.put(saved.id, {
+              quiz: latest,
+              revision: revisionRef.current,
+              savedAt: Date.now(),
+              mediaId: saved.id,
+            });
+            if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
+          } catch {
+            // The durable save already succeeded, but the newer typing has no local copy.
+            draftStored = false;
+          }
+        }
+        setDraftStatus(draftStored ? "saved" : "error");
+      }
+      routeRef.current(saved.id);
       setNotice(
         conflicted
           ? { message: t("library.editorConflictSaved"), tone: "info" }
           : { message: t("editor.saved"), tone: "success" },
       );
       await refresh();
+      return true;
     } catch (error) {
+      saveFailed.current = true;
+      setDraftStatus("error");
       setNotice({ message: messageOf(error), tone: "danger" });
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  /** Closes the open quiz for real: a deep-linked editor stays mounted on /library. */
+  const closeEditor = async (): Promise<void> => {
+    await detach();
+    setDraft(null);
+    setPreviousId("");
+    setMediaId("");
+    markClean();
+    onClose();
+  };
+  // Always the newest render's save: a leave that waited on a save must save the latest draft.
+  const saveNow = useRef(save);
+  saveNow.current = save;
+  const leaving = useRef(false);
+  /** Back, in the app or in the browser: save pending changes, then return; a failed save stays. */
+  const leave = async (): Promise<void> => {
+    if (leaving.current) return;
+    leaving.current = true;
+    persistNow.current();
+    try {
+      // Typing during a save leaves the draft dirty again: save until clean or a save fails.
+      let saved = true;
+      while (saved && (saveRun.current || dirtyRef.current)) {
+        saved = await (saveRun.current ?? saveNow.current());
+      }
+      // Release the cloud handle before the page changes: the engine may push as soon as it is free.
+      if (saved) return await closeEditor();
+      setConfirm({
+        title: t("editor.leaveTitle"),
+        message: t("editor.unsavedLost"),
+        run: closeEditor,
+      });
+    } finally {
+      leaving.current = false;
+    }
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  useEffect(() => {
+    nav.setGuard(
+      () => dirtyRef.current,
+      () => void leaveRef.current(),
+    );
+    return () => nav.setGuard(null);
+  }, []);
+
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
+  const persistNow = useRef<() => void>(() => undefined);
+  persistNow.current = () => {
+    if (!dirtyRef.current || !draft || recovery) return;
+    try {
+      draftStore.put(previousId, {
+        quiz: draft,
+        revision: revisionRef.current,
+        savedAt: Date.now(),
+        mediaId,
+      });
+      setDraftStatus(saveFailed.current ? "error" : "saved");
+    } catch {
+      setDraftStatus("error");
+    }
+  };
+  useEffect(() => {
+    if (!dirty || !draft || recovery) return undefined;
+    const timer = setTimeout(() => persistNow.current(), 900);
+    return () => clearTimeout(timer);
+  }, [draft, dirty, recovery]);
+
+  // The synchronous local journal survives tab discard; unload remains a secondary guard.
+  useEffect(() => {
+    const flush = (): void => persistNow.current();
+    const ask = (event: BeforeUnloadEvent): void => {
+      flush();
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    globalThis.addEventListener("beforeunload", ask);
+    globalThis.addEventListener("blur", flush);
+    document.addEventListener("visibilitychange", flush);
+    globalThis.addEventListener("pagehide", flush);
+    return () => {
+      flush();
+      globalThis.removeEventListener("beforeunload", ask);
+      globalThis.removeEventListener("blur", flush);
+      document.removeEventListener("visibilitychange", flush);
+      globalThis.removeEventListener("pagehide", flush);
+    };
+  }, []);
 
   const saveRef = useRef<() => void>(() => undefined);
   saveRef.current = () => void save();
@@ -371,7 +572,8 @@ export function Editor({ onClose }: { onClose: () => void }) {
     setPreviousId("");
     setMediaId(`draft-${newSessionId()}`);
     setActiveTheme(0);
-    setDirty(true);
+    markDirty();
+    routeRef.current(null);
     setNotice({ message: t("editor.newDraft"), tone: "info" });
   };
 
@@ -401,11 +603,12 @@ export function Editor({ onClose }: { onClose: () => void }) {
             setDraft(null);
             setPreviousId("");
             setMediaId("");
-            setDirty(false);
+            markClean();
             setNotice({ message: t("editor.deleted"), tone: "info" });
             const list = await refresh();
             const first = list[0];
             if (first) await openQuiz(first.id);
+            else routeRef.current(null);
           })
           .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
       },
@@ -613,6 +816,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
   return (
     <main
       className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
+      onBlur={() => persistNow.current()}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -626,21 +830,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
       onDrop={(event) => void onDropImage(event)}
     >
       <header className="toolbar">
-        <Button
-          variant="ghost"
-          icon="back"
-          onClick={() => {
-            if (dirty) {
-              setConfirm({
-                title: t("editor.leaveTitle"),
-                message: t("editor.unsavedLost"),
-                run: onClose,
-              });
-            } else {
-              onClose();
-            }
-          }}
-        >
+        <Button variant="ghost" icon="back" onClick={() => void leave()}>
           {t("board.menu")}
         </Button>
         <div className="toolbar-title-group">
@@ -652,6 +842,27 @@ export function Editor({ onClose }: { onClose: () => void }) {
           ) : null}
         </div>
         <div className="toolbar-actions">
+          {draft ? (
+            <span role="status" data-testid="editor-draft-status">
+              {t(
+                draftStatus === "saving" || saving
+                  ? "editor.draftSaving"
+                  : draftStatus === "error"
+                    ? "editor.draftError"
+                    : "editor.draftSaved",
+              )}
+            </span>
+          ) : null}
+          {draftStatus === "error" ? (
+            <Button
+              onClick={() => {
+                persistNow.current();
+                void save();
+              }}
+            >
+              {t("editor.draftRetry")}
+            </Button>
+          ) : null}
           <Button
             variant="primary"
             icon="check"
@@ -968,7 +1179,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                       },
                                 ),
                               });
-                              setDirty(true);
+                              markDirty();
                             }}
                           />
                           <IconButton
@@ -989,7 +1200,7 @@ export function Editor({ onClose }: { onClose: () => void }) {
                                       },
                                 ),
                               });
-                              setDirty(true);
+                              markDirty();
                             }}
                           />
                           <IconButton
@@ -1432,6 +1643,29 @@ export function Editor({ onClose }: { onClose: () => void }) {
         aria-hidden="true"
       />
 
+      <ConfirmDialog
+        open={recovery !== null}
+        tone="primary"
+        title={t("editor.recoverTitle")}
+        message={t("editor.recoverBody")}
+        confirmLabel={t("editor.recover")}
+        cancelLabel={t("editor.discardDraft")}
+        initialFocus="confirm"
+        onConfirm={() => {
+          if (!recovery) return;
+          setDraft(cloneQuiz(recovery.held.quiz));
+          setPreviousId(recovery.id);
+          setMediaId(recovery.held.mediaId);
+          revisionRef.current = recovery.held.revision;
+          setRecovery(null);
+          markDirty();
+        }}
+        onCancel={() => {
+          if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
+          setRecovery(null);
+        }}
+        onDismiss={() => setRecovery(null)}
+      />
       <ConfirmDialog
         open={confirm !== null}
         title={confirm?.title ?? ""}

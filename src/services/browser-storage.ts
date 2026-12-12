@@ -81,6 +81,28 @@ export class BrowserStorage implements StorageAdapter {
     });
   }
 
+  async writeTextIfNewer(
+    path: string,
+    contents: string,
+    stamp: number,
+    readStamp: (text: string | null) => number,
+  ): Promise<boolean> {
+    const safe = assertSafePath(path);
+    // The get and put share one readwrite transaction, serialized across all same-origin tabs.
+    return this.run("readwrite", async (store) => {
+      const entry = await request<Entry | undefined>(store.get(safe));
+      const text =
+        entry?.kind === "text"
+          ? entry.text
+          : entry?.kind === "bytes"
+            ? new TextDecoder().decode(entry.bytes)
+            : null;
+      if (readStamp(text) >= stamp) return false;
+      await request(store.put({ kind: "text", text: contents } satisfies Entry, safe));
+      return true;
+    });
+  }
+
   async readBytes(path: string): Promise<Uint8Array | null> {
     const entry = await this.run(
       "readonly",

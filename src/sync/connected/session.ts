@@ -149,7 +149,7 @@ export async function completeSignIn(root: StorageAdapter): Promise<SignInReturn
   const query = new URLSearchParams(location.search);
   const denied = query.get("preview") === "denied";
   const failed = query.has("auth") || denied;
-  if (failed) history.replaceState(null, "", location.pathname);
+  if (failed) history.replaceState(history.state, "", location.pathname);
   if (!raw) return null;
   if (denied) return "denied";
   if (failed || !(await loadSession(root))) return "failed";

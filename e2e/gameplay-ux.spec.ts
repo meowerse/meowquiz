@@ -47,9 +47,8 @@ test("timer autostart: visible read-delay, then it runs on its own; nothing is r
   await expect(viewer.getByTestId("viewer-answer")).toHaveCount(0);
   await expect(page.getByTestId("host-answer-state")).toHaveText("Не видно зрителям");
 
-  // A reload resumes the same running timer.
+  // A reload on /play restores the game with the same running timer.
   await page.reload();
-  await page.getByRole("button", { name: "Продолжить" }).click();
   await expect(page.getByTestId("operator-timer")).toContainText(/0:(2\d)/);
 });
 
@@ -85,6 +84,7 @@ async function leaveGameUnfinished(page: Page): Promise<void> {
   await page.getByTestId("verdict-correct").click();
   await page.getByRole("button", { name: "Дальше" }).click();
   await page.getByRole("button", { name: "Меню" }).click();
+  await page.getByRole("button", { name: "Сохранить и выйти" }).click();
   await expect(page.getByTestId("resume-game")).toBeVisible();
 }
 

@@ -4,6 +4,8 @@ import type { SyncEngine, SyncStatus } from "../../services/library-sync";
 export interface CloudHandle {
   engine: SyncEngine;
   sub: string;
+  /** Account cache key (`accounts/<k>/`): the device-local namespace, never the raw subject. */
+  key: string;
   status: SyncStatus;
   pending: number;
 }

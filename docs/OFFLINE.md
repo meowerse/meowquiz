@@ -13,6 +13,16 @@ projector (`/viewer`), the editor and settings.
 - Requests are answered cache-first. `/`, `/index`, `/viewer`, `/viewer/` and
   `/viewer` map to the precached HTML. Unknown paths, non-GET and cross-origin
   requests go to the network.
+- In-app routes (`/library`, `/editor/<ref>`, `/setup`, `/play`; table in `src/ui/routes.ts`) are
+  navigations answered with the cached `index.html` shell, offline included. `/remote` keeps its own
+  HTML. The worker never answers `/api/**` or a missing asset.
+- Production (Cloudflare Workers Assets, `not_found_handling: "none"`): `public/_redirects` holds the
+  same routes as `200` rewrites to `/`, so a reload or deep link online gets the shell. It is an
+  explicit list, never a catch-all: `/api/auth/*`, `/api/rooms*` and missing assets still 404
+  (`tools/routes.test.ts`, `e2e/navigation.spec.ts`). The rewrite target `/` and the
+  `drop-trailing-slash` interaction can only be confirmed on a real deploy (not verified here).
+- Tauri is expected to serve `index.html` for every route through its asset protocol (SPA fallback);
+  this is not verified (the desktop build was not run and the Tauri source was not checked). History API navigation is the same in WebView2.
 - Registered only in production web builds (not `vite dev`, not Tauri).
 
 ## Updates
@@ -96,3 +106,9 @@ site is installed to the Home Screen or Dock: keep a backup copy.
 Check on the live site that `caches.keys()` lists a `meowquiz-*` cache holding every
 file of `sw.js`. If a Cloudflare feature rewrites HTML, the byte check fails every
 install and the app silently never goes offline.
+
+Editor edits are backed up locally after 900 ms idle and on blur or leaving the page. The
+header reports saving, saved locally, or a retryable failure. After a reload/discard, reopening
+the same quiz offers **Recover / Discard draft**; neither choice silently replaces the stored
+quiz. Explicit Save commits the quiz. These recovery drafts belong to this browser profile
+and account space and are not included in portable backups. Clearing site data also clears drafts.

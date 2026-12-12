@@ -296,3 +296,29 @@ describe("import copy (design 5.1)", () => {
     expect(await new QuizLibrary(root).load(saved.id)).not.toBeNull();
   });
 });
+
+test("removing an account space also clears its editor drafts", async () => {
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    get length() {
+      return store.size;
+    },
+    key: (index: number) => [...store.keys()][index] ?? null,
+  };
+  const { editorDrafts } = await import("./editor-drafts");
+  const quiz = createBlankQuiz("Draft");
+  const k = await accountKey("acct_alice");
+  const bob = await accountKey("acct_bob");
+  editorDrafts(k).put("uid", { quiz, revision: "r", savedAt: 1, mediaId: "uid" });
+  editorDrafts(bob).put("uid", { quiz, revision: "r", savedAt: 2, mediaId: "uid" });
+  await removeSpace(new MemoryStorage(), k);
+  expect(editorDrafts(k).read("uid")).toBeNull();
+  expect(editorDrafts(bob).read("uid")).not.toBeNull();
+});

@@ -189,7 +189,11 @@ describe("quiz library", () => {
 describe("workspace persistence", () => {
   test("settings round-trip with defaults for missing fields", async () => {
     const storage = new MemoryStorage();
-    expect(await loadWorkspace(storage)).toEqual({ settings: DEFAULT_SETTINGS, session: null });
+    expect(await loadWorkspace(storage)).toEqual({
+      settings: DEFAULT_SETTINGS,
+      session: null,
+      stamps: { settings: 0, session: 0 },
+    });
     await saveSettings(storage, { ...DEFAULT_SETTINGS, themeMode: "light", teamCount: 4 });
     const workspace = await loadWorkspace(storage);
     expect(workspace.settings.themeMode).toBe("light");
@@ -250,4 +254,16 @@ describe("workspace persistence", () => {
       expect(await storage.list("media/Другой")).toEqual([]);
     });
   });
+});
+
+test("a library rename cannot resurrect a session deleted after the redirect read", async () => {
+  const { storage, first } = await withSession();
+  const racing = Object.create(storage) as MemoryStorage;
+  racing.writeTextIfNewer = async (...args) => {
+    await clearSession(storage);
+    return storage.writeTextIfNewer(...args);
+  };
+  await new QuizLibrary(racing).save({ ...first.quiz, title: "Renamed" }, first.id);
+  expect((await loadWorkspace(storage)).session).toBeNull();
+  expect(JSON.parse((await storage.readText("session.json")) ?? "null").deleted).toBe(true);
 });

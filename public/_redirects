@@ -1,0 +1,7 @@
+# SPA routes: the app shell answers a reload or deep link on these paths only (200 rewrite).
+# Never a catch-all: /api/*, /api/auth/* callbacks and missing assets must still 404.
+# Keep in step with src/ui/routes.ts (tools/routes.test.ts checks it).
+/library / 200
+/setup / 200
+/play / 200
+/editor/* / 200

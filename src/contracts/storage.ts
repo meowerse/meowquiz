@@ -11,6 +11,13 @@ export interface StorageAdapter {
   info(): Promise<StorageInfo>;
   readText(path: string): Promise<string | null>;
   writeTextAtomic(path: string, contents: string): Promise<void>;
+  /** Compare and write in one transaction when supported; equal stamps keep the first value. */
+  writeTextIfNewer?(
+    path: string,
+    contents: string,
+    stamp: number,
+    readStamp: (text: string | null) => number,
+  ): Promise<boolean>;
   readBytes(path: string): Promise<Uint8Array | null>;
   writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void>;
   remove(path: string): Promise<void>;

@@ -5,7 +5,7 @@ import type { VerdictInfo } from "../contracts/session";
 import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
-import { clearSession, loadWorkspace, saveSession, saveSettings } from "../services/persistence";
+import { dropJournal, loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
 import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
@@ -46,6 +46,8 @@ import { ServicesProvider } from "./services-context";
 import { getLanguage, setLanguagePref, t } from "../i18n";
 import { useLanguage } from "../i18n/react";
 import type { HostProps } from "./library/cloud";
+import { HOME, nav, useHistoryLayer, useNavIdle, useRoute } from "./navigation-react";
+import { type Route, quizRef } from "./routes";
 
 // The editor is only reached by explicit navigation (screen === "editor"), so it loads on demand.
 const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.Editor })));
@@ -154,7 +156,12 @@ function HostApp({
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [selectedId, setSelectedId] = useState("");
-  const [screen, setScreen] = useState<"menu" | "teams" | "editor" | "connect">("menu");
+  // Pages (library, editor, setup, play) are routes; only the connect screen is a local layer.
+  const [screen, setScreen] = useState<"menu" | "connect">("menu");
+  const route = useRoute();
+  const navIdle = useNavIdle();
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  useHistoryLayer(screen === "connect", () => setScreen("menu"));
   const [connect, setConnect] = useState<{
     quiz: Quiz | null;
     intent: SignInReturn;
@@ -174,7 +181,54 @@ function HostApp({
   const [viewerConnected, setViewerConnected] = useState(false);
   const [presenterPref, setPresenterPref] = useState(readPresenter);
   const [, setThemeTick] = useState(0);
-  const writes = useRef<Promise<void>>(Promise.resolve());
+  // Ordered, coalescing, stamped saves (services/save-queue.ts); a failure is shown, never hidden.
+  const scope = cloud?.sub ?? "local";
+  const reloadSettingsRef = useRef<() => void>(() => undefined);
+  const [queues] = useState(() => {
+    const failure = { message: "" };
+    const hooks = {
+      onError: (error: unknown) => {
+        failure.message = t("op.saveFailed", { reason: messageOf(error) });
+        setNotice({ message: failure.message, tone: "danger" });
+      },
+      // Clears only the save-failure notice, never an unrelated error.
+      onSaved: () => {
+        const mine = failure.message;
+        setNotice((current) => (current?.message === mine ? null : current));
+      },
+    };
+    return {
+      settings: settingsQueue(storage, scope, {
+        ...hooks,
+        onSuperseded: () => reloadSettingsRef.current(),
+      }),
+      session: sessionQueue(storage, hooks),
+    };
+  });
+  const flushSaves = useCallback(
+    () =>
+      Promise.all([queues.settings.flush(), queues.session.flush()]).then((done) =>
+        done.every(Boolean),
+      ),
+    [queues],
+  );
+  // A page change drains the queues too (nothing waits for an unload).
+  const pageName = route.name;
+  useEffect(() => {
+    void flushSaves();
+  }, [pageName, flushSaves]);
+  // A hidden or closing page drains the queues (the settings journal covers a write that dies).
+  useEffect(() => {
+    const onHide = (): void => {
+      if (document.visibilityState !== "visible") void flushSaves();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    globalThis.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      globalThis.removeEventListener("pagehide", onHide);
+    };
+  }, [flushSaves]);
   const viewerOpening = useRef(false);
   const openProjectorRef = useRef<() => void>(() => undefined);
   const sessionRef = useRef<GameSession | null>(null);
@@ -185,7 +239,7 @@ function HostApp({
   // The tile of the question in play: the morph target when the board comes back.
   const lastTile = useRef<[number, number] | null>(null);
   const dialogsOpen = useRef(false);
-  dialogsOpen.current = settingsOpen || scoresOpen;
+  dialogsOpen.current = settingsOpen || scoresOpen || leaveAsk;
   const viewerRef = useRef(viewerConnected);
   viewerRef.current = viewerConnected;
 
@@ -232,8 +286,10 @@ function HostApp({
         const godot = await importGodotUserData();
         const migration = await migrateLegacyData(storage);
         // Settings first: the saved language decides which demo set is seeded.
-        const workspace = await loadWorkspace(storage);
+        const workspace = await loadWorkspace(storage, scope);
         if (!active) return;
+        queues.settings.seed(workspace.stamps.settings);
+        queues.session.seed(workspace.stamps.session);
         setLanguagePref(workspace.settings.language);
         // A cloud space is never seeded: every device would mint its own demo uid and sync a duplicate.
         const list = cloud ? await library.list() : await library.ensureDemo();
@@ -244,7 +300,25 @@ function HostApp({
           ? await import("../sync/connected/promotion").then((m) => m.readPromotion(storage))
           : null;
         setPromotion(moved);
-        setSavedSession(moved ? null : workspace.session);
+        // Reload (or Back from /remote) on /play: restore the saved game, or go home if none.
+        const restored = moved ? null : workspace.session;
+        if (nav.route().name === "play") {
+          if (restored) {
+            nav.anchor(HOME);
+            // Install before exposing the restored game, including its first post-reload frame.
+            if (!restored.isFinished())
+              nav.setGuard(
+                () => true,
+                () => setLeaveAsk(true),
+              );
+            setSession(restored);
+            setSavedSession(null);
+            bump();
+          } else {
+            nav.replace(HOME);
+            setSavedSession(null);
+          }
+        } else setSavedSession(restored);
         const totalImported = migration.imported.length + (godot?.quizzes ?? 0);
         if (totalImported > 0) {
           setNotice({
@@ -306,13 +380,8 @@ function HostApp({
   ]);
 
   useEffect(() => {
-    if (!session) return;
-    writes.current = writes.current
-      .then(() => saveSession(storage, session))
-      .catch((error: unknown) => {
-        setNotice({ message: messageOf(error), tone: "danger" });
-      });
-  }, [session, version, storage]);
+    if (session) queues.session.save(session);
+  }, [session, version, queues]);
 
   useEffect(() => {
     applyAppearance(
@@ -440,14 +509,14 @@ function HostApp({
           windowY: geometry.y,
         };
         setSettings(next);
-        void saveSettings(storage, next).catch(() => undefined);
+        queues.settings.save(next);
       })();
     }, 2000);
     return () => {
       active = false;
       globalThis.clearInterval(timer);
     };
-  }, [ready, storage]);
+  }, [ready, queues]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -518,9 +587,7 @@ function HostApp({
   const updateSettings = (next: Settings): void => {
     if (next.language !== settingsRef.current.language) setLanguagePref(next.language);
     setSettings(next);
-    void saveSettings(storage, next).catch((error: unknown) =>
-      setNotice({ message: messageOf(error), tone: "danger" }),
-    );
+    queues.settings.save(next);
   };
 
   // Fullscreen/monitor changes from Settings apply to an already open projector,
@@ -547,7 +614,10 @@ function HostApp({
 
   /** Re-reads everything after a backup restore (or a manual data change). */
   const reloadWorkspace = async (): Promise<void> => {
-    const [workspace, list] = await Promise.all([loadWorkspace(storage), library.list()]);
+    dropJournal(scope);
+    const [workspace, list] = await Promise.all([loadWorkspace(storage, scope), library.list()]);
+    queues.settings.seed(workspace.stamps.settings);
+    queues.session.seed(workspace.stamps.session);
     setLanguagePref(workspace.settings.language);
     setSettings(workspace.settings);
     setSavedSession(workspace.session);
@@ -560,10 +630,23 @@ function HostApp({
     setNotice({ message: t("op.dataRestored"), tone: "success" });
   };
 
+  // Another tab wrote newer settings: show what is on disk, never a value that is not.
+  reloadSettingsRef.current = () => {
+    void loadWorkspace(storage, scope).then((workspace) => {
+      queues.settings.seed(workspace.stamps.settings);
+      setLanguagePref(workspace.settings.language);
+      setSettings(workspace.settings);
+      setNotice({ message: t("op.changedElsewhere"), tone: "info" });
+    });
+  };
+
   /** The promotion record changed: a record hides the local game; none brings the save back. */
   const refreshPromotion = async (): Promise<void> => {
     const { readPromotion } = await import("../sync/connected/promotion");
-    const [moved, workspace] = await Promise.all([readPromotion(storage), loadWorkspace(storage)]);
+    const [moved, workspace] = await Promise.all([
+      readPromotion(storage),
+      loadWorkspace(storage, scope),
+    ]);
     setPromotion(moved);
     if (moved) setSession(null);
     // The ref, not the render closure: a game started meanwhile must not be shadowed by the old save.
@@ -599,7 +682,7 @@ function HostApp({
         return;
       }
       setPendingQuiz(quiz);
-      setScreen("teams");
+      nav.push({ name: "setup" });
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
@@ -612,17 +695,18 @@ function HostApp({
     setSavedSession(null);
     setVerdict(null);
     setPendingQuiz(null);
-    setScreen("menu");
+    // The setup page is replaced, not left behind: Back from the game never lands on a stale setup.
+    nav.replace({ name: "play" });
     bump();
     updateSettings({ ...settings, lastQuizId: next.quiz.id, teamCount: names.length });
   };
 
-  const toMenu = (): void => {
+  /** The game stays on disk and offered on the menu; used by every way of leaving /play. */
+  const leaveGame = (): void => {
     if (session) setSavedSession(session);
     setSession(null);
     setVerdict(null);
     setScoresOpen(false);
-    setScreen("menu");
     bump();
   };
 
@@ -630,18 +714,40 @@ function HostApp({
     setSession(null);
     setSavedSession(null);
     setVerdict(null);
-    setScreen("menu");
     bump();
-    writes.current = writes.current
-      .then(() => clearSession(storage))
-      .catch((error: unknown) => {
-        setNotice({ message: messageOf(error), tone: "danger" });
-      });
+    queues.session.save(null);
+    nav.back(HOME);
   };
+
+  // The route is the source of truth for the page: keep state consistent with it once settled.
+  useEffect(() => {
+    if (!ready || !navIdle) return;
+    if (route.name !== "setup" && pendingQuiz) setPendingQuiz(null);
+    else if (route.name === "setup" && !pendingQuiz) nav.replace(HOME);
+    else if (route.name === "play" && !session) nav.replace(HOME);
+    else if (route.name !== "play" && session) leaveGame();
+    else if (route.name === "remote" && !__MQ_CONNECTED__) nav.replace(HOME);
+  });
+
+  // A running game asks before browser Back leaves it; Back never changes game progress.
+  const running = session !== null && route.name === "play" && session.stage !== "results";
+  useEffect(() => {
+    if (!running) return undefined;
+    nav.setGuard(
+      () => true,
+      () => setLeaveAsk(true),
+    );
+    return () => nav.setGuard(null);
+  }, [running]);
 
   const restart = (): void => {
     if (!session) return;
-    session.restart();
+    setSession(
+      GameSession.create(
+        session.quiz,
+        session.teams.map((team) => team.name),
+      ),
+    );
     setVerdict(null);
     bump();
   };
@@ -734,11 +840,23 @@ function HostApp({
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
 
-      {screen === "editor" ? (
+      {route.name === "library" || route.name === "editor" ? (
         <Suspense fallback={null}>
           <Editor
+            initialRef={route.name === "editor" ? (route.ref ?? null) : null}
+            onRoute={(id) => {
+              // An unchanged route must not replace: that would close unrelated open dialogs.
+              const next: Route = id ? { name: "editor", ref: quizRef(id) } : { name: "library" };
+              if (next.name !== route.name || (next.name === "editor" && next.ref !== route.ref))
+                nav.replace(next);
+            }}
+            onUnknown={() => {
+              nav.replace({ name: "library" });
+              setNotice({ message: t("nav.unknownQuiz"), tone: "info" });
+            }}
             onClose={() => {
-              setScreen("menu");
+              // a deep-linked quiz closes to the library list; the list itself closes home
+              nav.back(route.name === "editor" ? { name: "library" } : HOME);
               void refreshQuizzes();
             }}
           />
@@ -755,17 +873,17 @@ function HostApp({
             onPromotion={() => void refreshPromotion()}
           />
         </Suspense>
-      ) : screen === "teams" && pendingQuiz ? (
+      ) : route.name === "setup" && pendingQuiz ? (
         <TeamSetup
           quizTitle={pendingQuiz.title}
           teamCount={settings.teamCount}
           onBack={() => {
             setPendingQuiz(null);
-            setScreen("menu");
+            nav.back(HOME);
           }}
           onStart={beginGame}
         />
-      ) : session ? (
+      ) : session && route.name === "play" ? (
         stage === "question" ? (
           <Question
             session={session}
@@ -857,7 +975,7 @@ function HostApp({
               session.adjustTeamScore(index, delta);
               bump();
             }}
-            onMenu={toMenu}
+            onMenu={() => setLeaveAsk(true)}
             onOpenViewer={devicesEntry}
             onSettings={() => setSettingsOpen(true)}
             onScores={() => setScoresOpen(true)}
@@ -888,7 +1006,13 @@ function HostApp({
             teamCount={settings.teamCount}
             onTeamCount={(count) => updateSettings({ ...settings, teamCount: count })}
             onStart={() => void startGame()}
-            onEditor={() => setScreen("editor")}
+            onEditor={() => {
+              // The menu shows the first quiz while nothing is selected yet (cloud lists fill late).
+              const target = quizzes.some((quiz) => quiz.id === selectedId)
+                ? selectedId
+                : (quizzes[0]?.id ?? "");
+              nav.push(target ? { name: "editor", ref: quizRef(target) } : { name: "library" });
+            }}
             onOpenViewer={devicesEntry}
             viewerConnected={viewerConnected}
             resume={
@@ -904,6 +1028,7 @@ function HostApp({
               if (!savedSession) return;
               setSession(savedSession);
               setSavedSession(null);
+              nav.push({ name: "play" });
               bump();
             }}
             // Finish: results screen, scores kept (saved again by the session effect).
@@ -912,16 +1037,13 @@ function HostApp({
               savedSession.finishEarly();
               setSession(savedSession);
               setSavedSession(null);
+              nav.push({ name: "play" });
               bump();
             }}
             // Delete: session.json only; quizzes, media and settings are never touched.
             onDelete={() => {
               setSavedSession(null);
-              writes.current = writes.current
-                .then(() => clearSession(storage))
-                .catch((error: unknown) =>
-                  setNotice({ message: messageOf(error), tone: "danger" }),
-                );
+              queues.session.save(null);
             }}
             onSettings={() => setSettingsOpen(true)}
             onFullscreen={() => {
@@ -983,6 +1105,23 @@ function HostApp({
         }}
       />
 
+      <ConfirmDialog
+        open={leaveAsk}
+        tone="primary"
+        title={t("nav.leaveGame.title")}
+        message={t("nav.leaveGame.message")}
+        confirmLabel={t("nav.leaveGame.save")}
+        cancelLabel={t("nav.leaveGame.keep")}
+        onCancel={() => setLeaveAsk(false)}
+        onConfirm={() => {
+          setLeaveAsk(false);
+          // A failed write keeps the player in the game; the save-failure notice says why.
+          void flushSaves().then((saved) => {
+            if (saved) nav.back(HOME);
+          });
+        }}
+      />
+
       <ScoreDialog
         open={scoresOpen}
         session={session}
@@ -1001,8 +1140,11 @@ function HostApp({
         onChange={updateSettings}
         onToggleViewer={openProjector}
         onRestored={reloadWorkspace}
-        onBeforeRestore={() => writes.current}
-        onClose={() => setSettingsOpen(false)}
+        onBeforeRestore={async () => void (await flushSaves())}
+        onClose={() => {
+          setSettingsOpen(false);
+          void flushSaves();
+        }}
       />
     </ServicesProvider>
   );

@@ -177,8 +177,21 @@ test("navigations map to the precached html; unknown paths and other methods pas
     "/viewer.html?x=1#h",
     "/remote",
     "/remote/",
+    "/library",
+    "/editor/abc12",
+    "/setup",
+    "/play",
   ])
     expect(responds("https://x.test" + path)).toBe(true);
+  // Route look-alikes, auth callbacks and missing assets are never answered with the shell.
+  for (const path of [
+    "/editor",
+    "/editor/a/b",
+    "/playlist",
+    "/api/auth/callback",
+    "/assets/missing.js",
+  ])
+    expect(responds("https://x.test" + path)).toBe(false);
   expect(responds("https://x.test/assets/a.js", "no-cors")).toBe(true);
   expect(responds("https://x.test/nope")).toBe(false);
   // Connected mode: the room API (HTTP and WebSocket upgrade) is never cached or answered by the worker.

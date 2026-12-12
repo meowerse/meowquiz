@@ -17,7 +17,7 @@ import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { downloadBytes } from "../../services/shell";
 import { formatBytes } from "../../services/stats";
 import { t, tn } from "../../i18n";
-import { Button, ConfirmDialog, useDialogDismiss } from "../components";
+import { Button, ConfirmDialog, LockedHint, useDialogDismiss } from "../components";
 
 type Notify = (n: { message: string; tone: "info" | "success" | "danger" } | null) => void;
 
@@ -100,7 +100,16 @@ function PanelDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const dismiss = useDialogDismiss(onClose, locked);
+  const [hint, setHint] = useState("");
+  const dismiss = useDialogDismiss(
+    onClose,
+    locked ? t("library.lockedBusy") : false,
+    open,
+    setHint,
+  );
+  useEffect(() => {
+    if (!locked) setHint("");
+  }, [locked]);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -121,6 +130,7 @@ function PanelDialog({
           {t("library.title")}
         </h2>
         {open ? children : null}
+        <LockedHint message={hint} />
         <div className="dialog-actions">
           <Button variant="ghost" onClick={onClose}>
             {t("library.close")}
@@ -424,7 +434,16 @@ export function SignOutDialog(props: {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const messageId = useId();
-  const dismiss = useDialogDismiss(props.onCancel, busy);
+  const [hint, setHint] = useState("");
+  const dismiss = useDialogDismiss(
+    props.onCancel,
+    busy ? t("library.lockedSigningOut") : false,
+    props.open,
+    setHint,
+  );
+  useEffect(() => {
+    if (!busy) setHint("");
+  }, [busy]);
 
   useEffect(() => {
     const d = ref.current;
@@ -506,6 +525,7 @@ export function SignOutDialog(props: {
           </p>
         )}
         {discard ? <p className="dialog-message">{t("library.signOutDiscardConfirm")}</p> : null}
+        <LockedHint message={hint} />
         <div className="dialog-actions">
           <Button variant="ghost" disabled={busy} onClick={props.onCancel}>
             {t("library.cancel")}

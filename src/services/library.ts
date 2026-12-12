@@ -13,6 +13,7 @@ import {
 } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { GameSession } from "../core/session";
+import { writeIfNewer, stampOf } from "./persistence";
 import { clearMediaCache } from "./media";
 import { t } from "../i18n";
 
@@ -76,7 +77,15 @@ async function redirectSession(storage: StorageAdapter, from: string, to: string
   const state = JSON.parse(text) as { quizId?: unknown };
   if (state.quizId !== from) return;
   state.quizId = to;
-  await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(state));
+  // Only redirect the exact snapshot read above: a concurrent delete/new game wins.
+  const stamp = Math.max(Date.now(), stampOf(text) + 1);
+  await writeIfNewer(
+    storage,
+    DATA_LAYOUT.session,
+    JSON.stringify({ ...state, savedAt: stamp }),
+    stamp,
+    (current) => (current === text ? 0 : Infinity),
+  );
 }
 
 export interface LibraryOptions {

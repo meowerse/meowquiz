@@ -77,7 +77,8 @@ async function visit(page: Page): Promise<void> {
   await page.getByTestId("editor-save").click();
   await expect(page.getByText("Набор сохранён")).toBeVisible();
   await expect.poll(() => activeState(page)).toBe("activated");
-  await page.reload();
+  // Back to the menu through a fresh load (a reload would stay on the editor route).
+  await page.goto("/");
   await expect
     .poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)))
     .toBe(true);
@@ -140,6 +141,7 @@ test("build B installs during a game, waits, and applies from the menu with one 
   // Back to the menu: the notice appears, and a lazy screen of A still opens.
   await page.getByRole("button", { name: "К полю" }).click();
   await page.getByRole("button", { name: "Меню" }).click();
+  await page.getByRole("button", { name: "Сохранить и выйти" }).click();
   await expect(page.getByTestId("update-notice")).toContainText("Доступна новая версия");
   await page.getByTestId("open-editor").click();
   await expect(page.getByTestId("editor-title")).toBeVisible();

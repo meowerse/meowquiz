@@ -23,9 +23,6 @@ const VIEWPORTS = [
 ];
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-// shortcut: axe is skipped on boards with an answered tile: the projector's faded answered value
-// (`.is-answered > .board-value`, 2.71:1) fails identically on origin/main 0e8c827; geometry still
-// runs. Revisit with the follow-up that fixes it.
 async function clean(page: Page, axe = true, fit = true): Promise<void> {
   await settled(page);
   await expectTouchClean(page);
@@ -104,14 +101,12 @@ for (const viewport of VIEWPORTS) {
       await page.getByRole("button", { name: "Передать ход: Команда 12" }).click();
       await page.getByTestId("tile-0-0").click();
       await expect(viewer.getByTestId("viewer-question")).toBeVisible();
-      // shortcut: light-theme `.button-success > span` contrast (4.17:1) with a projector connected
-      // also fails on origin/main 0e8c827; revisit with the follow-up that fixes it.
-      await clean(page, theme === "dark");
+      await clean(page);
       await clean(viewer);
       await page.getByTestId("reveal-answer").click();
       await page.getByTestId("verdict-correct").click();
       await settled(page);
-      await clean(page, false);
+      await clean(page);
       await page.getByTestId("verdict-bar").getByRole("button", { name: "Дальше" }).click();
       await expect(viewer.getByTestId("viewer-board")).toBeVisible();
       await expect(viewer.locator(".scoreboard-item")).toHaveCount(12);
@@ -125,7 +120,7 @@ for (const viewport of VIEWPORTS) {
       await clean(page);
       await page.getByRole("button", { name: "Готово" }).click();
       await expect(viewer.locator(".scoreboard-item").nth(6)).toContainText("100");
-      await clean(viewer, false);
+      await clean(viewer);
 
       // Finish: results and the audience results list 12 rows.
       await page.getByTestId("tile-0-1").click();
@@ -152,24 +147,7 @@ test("the menu team stepper reaches 12, steps back and survives a reload", async
   await plus.click();
   await expect(stepper.locator("output")).toHaveText("12");
   await expect(plus).toBeDisabled();
-  // Completion signal: the stored settings file holds 12 before the reload.
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          new Promise<string>((resolve) => {
-            const open = indexedDB.open("meowquiz");
-            open.onsuccess = () => {
-              const get = open.result
-                .transaction("files")
-                .objectStore("files")
-                .get("settings.json");
-              get.onsuccess = () => resolve(JSON.stringify(get.result));
-            };
-          }),
-      ),
-    )
-    .toContain('teamCount\\":12');
+  // No completion signal on purpose: the save queue and its journal make an immediate reload safe.
   await page.reload();
   await expect(page.getByRole("group", { name: "Команды" }).locator("output")).toHaveText("12");
   await page.getByTestId("start-game").click();

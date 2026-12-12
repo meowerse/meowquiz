@@ -20,7 +20,7 @@ export function ScoreDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [confirmFinish, setConfirmFinish] = useState(false);
-  const dismiss = useDialogDismiss(onClose);
+  const dismiss = useDialogDismiss(onClose, false, open);
 
   useEffect(() => {
     const dialog = ref.current;

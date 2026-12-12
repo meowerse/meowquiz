@@ -198,7 +198,20 @@ We intentionally use **compact UTF-8 JSON** (`JSON.stringify(data)`) instead of 
 - **Duplicate**: `duplicate_quiz(id)` deep-clones the quiz with a unique `"<title> (копия)"` / `"<title> (копия N)"` title, copies `media/<id>`, writes JSON atomically (removing copied media on JSON write failure), emits `quizzes_changed`, and returns `data = new_id`.
 - **Delete**: `delete_quiz(id)` removes both `quizzes/<id>.json` and `media/<id>/` recursively and invalidates both quiz and texture caches.
 
-### Settings Write Debouncing
+### Web/desktop save queue (`src/services/save-queue.ts`)
+
+`settings.json` and `session.json` are written through one ordered, coalescing queue each: writes
+never overlap, a burst keeps only the newest value, the final value is always committed, a failed
+write stays pending and is reported (never shown as saved) and retried by the next save or flush.
+Each write stamps the file with `savedAt` (`max(now, storedStamp + 1, lastStamp + 1)`, assigned when
+the value is produced); a write older than the stamp on disk (another tab saved later) is dropped and
+the app reloads what is on disk. `savedAt` is ignored by readers and carried by backups. A
+synchronous `localStorage` journal (`meowquiz:journal:<scope>`, settings only, scoped per data root)
+survives a reload that kills an in-flight IndexedDB transaction and is replayed on the next load if
+newer; a restore drops it. The queues are flushed on `visibilitychange`/`pagehide`, when Settings
+closes, and before a restore.
+
+### Settings Write Debouncing (Godot, historical)
 
 High-frequency UI controls call `Saves.schedule_settings_save()`, which arms a one-shot `0.4s` timer (`PROCESS_MODE_ALWAYS`) to coalesce bursts (e.g., 25 slider updates → 1 disk write). Discrete actions call `Saves.save_settings()` immediately, canceling any pending timer. Pending debounced writes are flushed on `NOTIFICATION_WM_CLOSE_REQUEST`, `_exit_tree()`, and `NOTIFICATION_PREDELETE`.
 
@@ -228,3 +241,45 @@ Benchmarked on Windows (Godot 4.7.2 console, headless, `tools/verify_persistence
 - **Verification**:
   - `godot --headless --path . --script res://tools/verify_persistence.gd` (82 assertions, isolated in `user://__persistence_test__/`)
   - `godot --headless --path . --script res://tools/verify_media.gd` (92 assertions + benchmarks, isolated in `user://__media_test__/`)
+
+## Web ordered writes and deleted sessions
+
+Settings and sessions carry a monotonic `savedAt` stamp. BrowserStorage compares the stored
+stamp and writes the candidate in one IndexedDB readwrite transaction; equal stamps retain the
+first committed value. The queue coalesces intermediate values, serializes writes, retains a
+failed candidate for retry, and reports superseded candidates. Scoped cloud adapters forward
+this capability into their own data root. MemoryStorage performs the comparison synchronously.
+Tauri uses atomic file replacement but its TypeScript comparison is not a cross-process lock;
+multiple desktop processes must not share a portable root until a Rust-side lock is added.
+
+Deleting a game writes `{ "savedAt": <stamp>, "deleted": true }` to `session.json` instead of
+removing it. This is the deletion form of the stamped session envelope; it is not a schema-1
+game. Readers treat it as no game, but preserve its stamp as the next queue's floor. Live games
+also carry an optional `sessionGeneration` (its first save stamp), preserved on load; this
+prevents a previously loaded game's later edits from replacing a tombstone or a newer game.
+Finishing a game advances its generation once, so a copy loaded before the verdict can never
+reopen it, while the tab that finished it may still undo its final answer and save the unfinished
+game. A restart creates a new game identity. Legacy sessions without a generation use their saved
+stamp on load.
+
+Reader/writer audit: workspace loading and promotion use the guarded persistence service;
+`GameSession.fromState` rejects tombstones, covering library media retention and promotion
+readers. A library rename redirects only its exact session snapshot through CAS. Backups
+round-trip tombstones as opaque root files; restore clears the affected scope's settings journal
+before writing. Storage stats measure quiz/media/background directories, so do not count the
+root tombstone; legacy import excludes `session.json`; account spaces preserve the same
+behavior through the scoped adapter. Runtime UI fixtures use stamped snapshots or tombstones.
+
+Session saves still write the whole game (including its quiz), with no compact checkpoint or
+session journal redesign. The 32-bit FNV-1a URL quiz reference is unchanged; replacing it with a
+persistent random id is deferred to the public-library batch.
+
+Editor recovery drafts are local only: `meowquiz:editor-draft:<scope>:<quiz uid/ref>` in
+localStorage contains the quiz, base revision snapshot, timestamp and media id. A blank quiz
+uses the `new` slot. Writes debounce for 900 ms and flush on blur, page hide and before leaving.
+Reopening offers recovery/discard without changing the stored quiz. A successful explicit save
+clears only its exact captured content; typing during a save remains recoverable. Drafts are
+excluded from backup/export and cloud sync. Esc, backdrop and Back dismiss the recovery prompt
+and keep the draft; only the explicit Discard button deletes it. A later edit of the same quiz
+replaces that kept draft without asking again. Browser storage quota failures remain visible with
+retry; the unload prompt remains a secondary protection.

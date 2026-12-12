@@ -13,6 +13,7 @@ import {
  */
 export function scoped(base: StorageAdapter, prefix: string): StorageAdapter {
   const root = assertSafePath(prefix);
+  const conditionalWrite = base.writeTextIfNewer?.bind(base);
   const at = (path: string): string => `${root}/${assertSafePath(path)}`;
   return {
     info: async (): Promise<StorageInfo> => ({
@@ -21,6 +22,16 @@ export function scoped(base: StorageAdapter, prefix: string): StorageAdapter {
     }),
     readText: (path) => base.readText(at(path)),
     writeTextAtomic: (path, contents) => base.writeTextAtomic(at(path), contents),
+    ...(conditionalWrite
+      ? {
+          writeTextIfNewer: (
+            path: string,
+            contents: string,
+            stamp: number,
+            readStamp: (text: string | null) => number,
+          ) => conditionalWrite(at(path), contents, stamp, readStamp),
+        }
+      : {}),
     readBytes: (path) => base.readBytes(at(path)),
     writeBytesAtomic: (path, bytes) => base.writeBytesAtomic(at(path), bytes),
     remove: (path) => base.remove(at(path)),

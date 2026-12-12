@@ -19,6 +19,7 @@ import { parseRichText } from "../core/rich-text";
 import { readMediaBlob } from "../services/media";
 import { Icon, type IconName } from "./icons";
 import { MediaSourceContext } from "./services-context";
+import { useHistoryLayer } from "./navigation-react";
 import { t } from "../i18n";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "success";
@@ -219,13 +220,34 @@ function InlineImage({
 /**
  * The one dismiss behaviour of every modal <dialog>: Esc and a backdrop click call `onDismiss`.
  * A backdrop click needs press AND release on the backdrop, so selecting text in a field and
- * letting go outside never closes it. `locked` (unsaved input, work in flight) ignores both and
- * nudges the panel instead; the global reduced-motion rule flattens the nudge.
+ * letting go outside never closes it. `locked` (unsaved input, work in flight; a string is the
+ * message to show) ignores Esc, backdrop and browser Back, nudges the panel (flattened by reduced
+ * motion) and reports through `onBlocked` so the dialog can show a visible aria-live line.
+ * While `open`, the dialog owns one history entry: Back closes only the topmost dialog.
  */
-export function useDialogDismiss(onDismiss: () => void, locked = false) {
+export function useDialogDismiss(
+  onDismiss: () => void,
+  locked: boolean | string = false,
+  open = true,
+  onBlocked?: (message: string) => void,
+) {
   const pressed = useRef(false);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const blocked = (): void => {
+    onBlocked?.(typeof locked === "string" ? locked : t("ui.locked.wait"));
+  };
+  const blockedRef = useRef(blocked);
+  blockedRef.current = blocked;
+  useHistoryLayer(
+    open,
+    onDismiss,
+    () => Boolean(lockedRef.current),
+    () => blockedRef.current(),
+  );
   const dismiss = (dialog: HTMLDialogElement): void => {
     if (!locked) return onDismiss();
+    blocked();
     dialog.classList.remove("is-nudged");
     void dialog.offsetWidth;
     dialog.classList.add("is-nudged");
@@ -249,6 +271,15 @@ export function useDialogDismiss(onDismiss: () => void, locked = false) {
       if (event.target === event.currentTarget) event.currentTarget.classList.remove("is-nudged");
     },
   };
+}
+
+/** The visible, announced reason a locked dialog ignored Esc / the backdrop / Back. Always mounted: screen readers skip a live region inserted together with its text. */
+export function LockedHint({ message }: { message: string | null }) {
+  return (
+    <p className="dialog-locked" role="status" aria-live="polite">
+      {message}
+    </p>
+  );
 }
 
 /** Full-viewport preview for inline question/answer images. */
@@ -334,6 +365,8 @@ export function ConfirmDialog({
   tone = "danger",
   onConfirm,
   onCancel,
+  onDismiss,
+  initialFocus = "cancel",
 }: {
   open: boolean;
   title: string;
@@ -343,12 +376,17 @@ export function ConfirmDialog({
   tone?: "danger" | "primary";
   onConfirm: () => void;
   onCancel: () => void;
+  /** Esc, backdrop or Back: a non-committal close. Defaults to onCancel. */
+  onDismiss?: () => void;
+  /** Non-destructive dialogs may focus their action: Enter then never runs the destructive one. */
+  initialFocus?: "cancel" | "confirm";
 }) {
   const titleId = useId();
   const messageId = useId();
   const ref = useRef<HTMLDialogElement>(null);
-  const dismiss = useDialogDismiss(onCancel);
+  const dismiss = useDialogDismiss(onDismiss ?? onCancel, false, open);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -356,13 +394,13 @@ export function ConfirmDialog({
     if (open && !dialog.open) {
       dialog.returnValue = "";
       dialog.showModal();
-      cancelRef.current?.focus();
+      (initialFocus === "confirm" ? confirmRef.current : cancelRef.current)?.focus();
     } else if (!open && dialog.open) {
       // Never let a stale "ok" from a previous confirmation run the action again.
       dialog.returnValue = "cancel";
       dialog.close();
     }
-  }, [open]);
+  }, [open, initialFocus]);
 
   return (
     <dialog
@@ -395,6 +433,7 @@ export function ConfirmDialog({
             {cancelLabel}
           </button>
           <button
+            ref={confirmRef}
             type="submit"
             value="ok"
             className={`button ${tone === "danger" ? "button-danger" : "button-primary"}`}

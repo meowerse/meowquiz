@@ -27,7 +27,7 @@ import {
   loadStorageStats,
   type StorageStats,
 } from "../../services/stats";
-import { Button, ConfirmDialog, useDialogDismiss } from "../components";
+import { Button, ConfirmDialog, LockedHint, useDialogDismiss } from "../components";
 import { useServices } from "../services-context";
 import { t, tn, type LanguagePref } from "../../i18n";
 
@@ -195,7 +195,7 @@ export function SettingsDialog({
   const backgroundInput = useRef<HTMLInputElement>(null);
   const restoreInput = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
-  const { storage } = useServices();
+  const { storage, cloud } = useServices();
   const [tab, setTab] = useState<TabId>(lastTab);
   const [wide, setWide] = useState(() => globalThis.matchMedia("(min-width: 720px)").matches);
   const [dataSeen, setDataSeen] = useState(false);
@@ -205,8 +205,19 @@ export function SettingsDialog({
   const [resetOpen, setResetOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "export" | "import">("");
   // A backup or restore in flight must finish; every other change applies instantly.
-  const dismiss = useDialogDismiss(onClose, busy !== "");
-  const keysDismiss = useDialogDismiss(() => setKeysOpen(false));
+  const [hint, setHint] = useState("");
+  const dismiss = useDialogDismiss(
+    onClose,
+    busy === ""
+      ? false
+      : t(busy === "export" ? "settings.lockedSaving" : "settings.lockedRestoring"),
+    open,
+    setHint,
+  );
+  const keysDismiss = useDialogDismiss(() => setKeysOpen(false), false, keysOpen);
+  useEffect(() => {
+    if (busy === "") setHint("");
+  }, [busy]);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [stats, setStats] = useState<StorageStats | null>(null);
@@ -422,7 +433,9 @@ export function SettingsDialog({
       if (!bytes) throw new Error(t("settings.backupMissing"));
       await onBeforeRestore();
       await afterRestore(
-        await (await import("../../services/backup")).restoreBackup(storage, bytes),
+        await (
+          await import("../../services/backup")
+        ).restoreBackup(storage, bytes, cloud?.sub ?? "local"),
       );
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
@@ -446,7 +459,7 @@ export function SettingsDialog({
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
-      await afterRestore(await backup.restoreBackup(storage, bytes));
+      await afterRestore(await backup.restoreBackup(storage, bytes, cloud?.sub ?? "local"));
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
     } finally {
@@ -498,6 +511,7 @@ export function SettingsDialog({
             <h2 id="settings-title" className="dialog-title">
               {t("ui.settings")}
             </h2>
+            <LockedHint message={hint} />
             <div className="settings-header-actions">
               <Button
                 variant="ghost"

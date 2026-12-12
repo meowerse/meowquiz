@@ -11,6 +11,7 @@ import {
   type RoomSeed,
 } from "./api";
 import { RemoteSession } from "./remote-session";
+import { t } from "../../i18n";
 import { wsUrl } from "./config";
 
 /**
@@ -120,7 +121,9 @@ export async function beginPromotion(
     return existing;
   }
   game.pauseTimer(now); // the running timer stops here and is not seeded (design: timer idle in the room)
-  await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(game.toState(now)));
+  const { saveSession, stampOf } = await import("../../services/persistence");
+  const stamp = Math.max(now, stampOf(await storage.readText(DATA_LAYOUT.session)) + 1);
+  if (!(await saveSession(storage, game, stamp))) throw new Error(t("op.changedElsewhere"));
   const attempt = newCreateAttempt();
   const record: Promotion = {
     v: 1,

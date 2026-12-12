@@ -25,6 +25,7 @@ import { useStagedView } from "../motion";
 import { MediaSourceContext, useServices } from "../services-context";
 import { createMediaSource } from "../../sync/connected/media";
 import { Sheet } from "../sheet";
+import { nav } from "../navigation-react";
 import { RoomPanel, type RoomAsk } from "./remote-room";
 
 const LETTERS = OPTION_LETTERS;
@@ -271,6 +272,17 @@ function RemoteRoom({
   const isOperator = snap.self !== null && snap.operatorId === snap.self.deviceId;
   const live = snap.link === "live";
   const off = snap.pending || !live;
+  // Leaving the controller never ends the room: ask first, in the app and in the browser alike.
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  const roomEnded = snap.link === "ended";
+  useEffect(() => {
+    if (roomEnded) return undefined;
+    nav.setGuard(
+      () => true,
+      () => setLeaveAsk(true),
+    );
+    return () => nav.setGuard(null);
+  }, [roomEnded]);
 
   if (snap.link === "ended") {
     return (
@@ -330,12 +342,25 @@ function RemoteRoom({
 
   return (
     <MediaSourceContext.Provider value={media}>
+      <ConfirmDialog
+        open={leaveAsk}
+        tone="primary"
+        title={t("nav.leaveController.title")}
+        message={t("nav.leaveController.message")}
+        confirmLabel={t("nav.leaveController.leave")}
+        cancelLabel={t("nav.leaveController.keep")}
+        onCancel={() => setLeaveAsk(false)}
+        onConfirm={() => {
+          setLeaveAsk(false);
+          onMenu();
+        }}
+      />
       <main className="app remote-app" data-testid="remote-page">
         <header className="remote-head">
           <IconButton
             name="back"
             label={t("team.back")}
-            onClick={onMenu}
+            onClick={() => setLeaveAsk(true)}
             data-testid="remote-menu"
           />
           <div className="remote-title">

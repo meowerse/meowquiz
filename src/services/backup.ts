@@ -191,6 +191,7 @@ async function dropTransferredRecord(storage: StorageAdapter): Promise<void> {
 export async function restoreBackup(
   storage: StorageAdapter,
   archive: Uint8Array,
+  scope = "local",
 ): Promise<RestoreResult> {
   if (archive.byteLength === 0 || archive.byteLength > MAX_BACKUP) {
     throw new Error(t("err.archiveEmptyOrHuge"));
@@ -251,6 +252,9 @@ export async function restoreBackup(
     if (!files[name]) throw new Error(t("err.archiveMissingFile", { name }));
   }
 
+  // A deliberate restore supersedes this scope's pending pre-restore journal.
+  const { dropJournal } = await import("./persistence");
+  if (manifest.files.includes(DATA_LAYOUT.settings)) dropJournal(scope);
   let quizzes = 0;
   for (const name of manifest.files) {
     const bytes = files[name];

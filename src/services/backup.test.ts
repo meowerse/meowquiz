@@ -203,3 +203,31 @@ describe("portable backup", () => {
     expect((await loadWorkspace(target)).session?.quiz.id).toBe("Игра");
   });
 });
+
+test("backup round-trips a session tombstone without creating a resumable game", async () => {
+  const source = seeded();
+  await source.writeTextAtomic("session.json", JSON.stringify({ savedAt: 123, deleted: true }));
+  const target = new MemoryStorage();
+  await restoreBackup(target, (await exportBackup(source)).bytes);
+  expect((await loadWorkspace(target)).session).toBeNull();
+  expect((await loadWorkspace(target)).stamps.session).toBe(123);
+});
+
+test("restore supersedes a pending settings journal", async () => {
+  const journal = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (key: string) => journal.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      journal.set(key, value);
+    },
+    removeItem: (key: string) => {
+      journal.delete(key);
+    },
+  };
+  const { settingsJournal } = await import("./persistence");
+  const { DEFAULT_SETTINGS } = await import("../core/settings");
+  settingsJournal("restore-test").put(Date.now() + 100000, { ...DEFAULT_SETTINGS, teamCount: 12 });
+  const target = new MemoryStorage();
+  await restoreBackup(target, (await exportBackup(seeded())).bytes, "restore-test");
+  expect((await loadWorkspace(target, "restore-test")).settings.teamCount).toBe(4);
+});

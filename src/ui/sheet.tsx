@@ -22,7 +22,7 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const dismiss = useDialogDismiss(onClose);
+  const dismiss = useDialogDismiss(onClose, false, open);
 
   useEffect(() => {
     const dialog = ref.current;

@@ -133,8 +133,14 @@ Switches are real `role="switch"` buttons; theme choice is a segmented control.
   field and releasing outside keeps it open). Only the top dialog receives either. A locked dialog
   ignores both and nudges its panel (flattened by reduced motion); destructive confirms are
   `role="alertdialog"` and focus «Отмена» first. No swipe gesture exists, none is added.
+- Browser Back (the mouse Back button): an open dialog owns one history entry (`useDialogDismiss`
+  `open`, `src/ui/navigation.ts`), so Back closes only the topmost one and closing it any other way
+  pops the entry; Forward never reopens it. A locked dialog ignores Back like Esc. Every locked dialog
+  says why in a visible `aria-live` line («Восстанавливаем резервную копию. Подождите.»); the shake
+  alone is invisible under reduced motion. Locks are bounded by the operation (network calls time out
+  after 30 s and clear the busy state), never by letting the dialog be abandoned mid-restore.
 
-| Dialog                                                                            | Where                       | Esc / backdrop                                       | Locked while                                                        | Close control   |
+| Dialog                                                                            | Where                       | Esc / backdrop / browser Back                        | Locked while                                                        | Close control   |
 | --------------------------------------------------------------------------------- | --------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------- | --------------- |
 | Settings                                                                          | `screens/settings.tsx`      | closes                                               | backup / restore running (Esc/backdrop only; «Готово» still closes) | «Готово»        |
 | Shortcuts sheet                                                                   | settings (nested)           | closes only itself                                   | never                                                               | «Закрыть»       |
@@ -152,6 +158,35 @@ so no dialog holds unsaved text today; a new one must pass its dirty state as `l
 - The answer never exists in the audience payload before reveal; this is
   enforced by the discriminated `SessionView` type and Playwright.
 - Custom colours are contrast-nudged; sampled canvases are unit-tested.
+
+## 8a. Navigation
+
+Real URLs (no hash) from the table in `src/ui/routes.ts`: `/` home, `/library` quiz list (editor
+with no quiz open), `/editor/<ref>` (`ref` = opaque hash of the quiz id, never its title),
+`/setup`, `/play`, `/remote`; `/viewer` stays its own HTML entry. The audience window never uses
+the router. Settings and every dialog have no URL. History state holds only counters
+(`{mq, idx, layers}`); URLs and state never carry credentials, questions, answers, team names or titles.
+
+| From               | Browser Back / Forward                                                             |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| open dialog        | closes the topmost dialog only                                                     |
+| editor             | saves pending changes, then returns; a failed save stays and offers «leave anyway» |
+| setup              | previous page                                                                      |
+| running local game | «Выйти из игры? Ваш прогресс сохранён» (Продолжить игру / Сохранить и выйти)       |
+| results            | leaves; the finished game stays saved                                              |
+| `/remote` room     | «Выйти из пульта?»: the room stays open                                            |
+| home               | normal browser navigation                                                          |
+
+Back/Forward never change game progress: opening a question, reveal, scoring and next question keep
+the single `/play` entry; Undo stays the only reversal. Forward never re-enters a game that is not
+in memory (stale `/play` and `/setup` entries go home). Reload on `/play` restores the saved game
+(home if none); an unknown `/editor/<ref>` opens `/library` with a notice. The app's own Menu/Back
+buttons are the same history step as the browser's, and the in-game Menu asks the same leave question.
+Editor limits: unsaved edits are protected by a `beforeunload` prompt and a best-effort save when
+the page is hidden; there is no local draft journal (a draft is whole question texts), so a write
+killed by an unload can still lose the last edits. A save that finishes while the user types keeps
+the newer text and leaves it dirty. Browser Back after a reload on `/play` is a full page load of
+the previous entry (the game is saved), so it does not ask.
 
 ## 9. Do not
 

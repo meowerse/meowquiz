@@ -4,6 +4,7 @@ import type { Quiz } from "../contracts/quiz";
 import { cloneQuiz, parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { normalizeSettings, serializeSettings } from "../core/settings";
+import { stamped, stampOf } from "./persistence";
 import type { QuizLibrary } from "./library";
 import { t } from "../i18n";
 
@@ -99,7 +100,8 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
       const text = await storage.readText(DATA_LAYOUT.settings);
       const raw = parseJson(text);
       if (isRecord(raw)) {
-        const canonical = serializeSettings(normalizeSettings(raw));
+        // Canonical form keeps the save-queue stamp: it is not a legacy difference.
+        const canonical = stamped(serializeSettings(normalizeSettings(raw)), stampOf(text));
         if (canonical !== text) {
           await storage.writeTextAtomic(DATA_LAYOUT.settings, canonical);
           report.settings = true;
