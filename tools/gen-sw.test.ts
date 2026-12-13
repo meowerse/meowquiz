@@ -178,6 +178,7 @@ test("navigations map to the precached html; unknown paths and other methods pas
     "/remote",
     "/remote/",
     "/library",
+    "/discover?p=p_0123456789abcdef0123456789abcdef",
     "/editor/abc12",
     "/setup",
     "/play",
@@ -237,7 +238,7 @@ test("private room images never enter the shared worker cache: the fetch handler
   const caches = {
     open: async () => ({ put: (k: string) => puts.push(k), match: async () => undefined }),
   };
-  new Function("self", "caches", source)(self, caches);
+  new Function("self", "caches", "fetch", source)(self, caches, async () => new Response("a"));
   const ask = (path: string): boolean => {
     let handled = false;
     handlers["fetch"]?.({

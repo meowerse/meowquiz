@@ -1,3 +1,4 @@
+import type { Quiz } from "../../contracts/quiz";
 import { useState } from "react";
 import { getLanguage, t } from "../../i18n";
 import {
@@ -28,9 +29,9 @@ interface Props {
   publishSource?: Source;
   signedIn: boolean;
   onClose: () => void;
-  onPlay: (pid: string) => Promise<void>;
-  onCopy: (pid: string) => Promise<void>;
-  onSignIn: () => void;
+  onPlay: (quiz: Quiz) => void;
+  onCopy: (quiz: Quiz) => Promise<void>;
+  onSignIn: (pid?: string) => void;
 }
 export default function PublicLibrary(props: Props) {
   const source = props.signedIn ? props.publishSource : undefined;
@@ -44,6 +45,7 @@ export default function PublicLibrary(props: Props) {
     go("preview");
   };
   const [usageRevision, updateUsage] = useState(0);
+  const signIn = () => props.onSignIn(view === "preview" ? pid : undefined);
   const account = props.signedIn ? (
     <Load key={view === "mine" ? usageRevision : "account"} read={publicApi.me}>
       {(me) => (
@@ -71,10 +73,10 @@ export default function PublicLibrary(props: Props) {
       )}
     </Load>
   ) : (
-    <Button onClick={props.onSignIn}>{t("pub.signIn")}</Button>
+    <Button onClick={signIn}>{t("pub.signIn")}</Button>
   );
   return (
-    <SignInContext value={props.onSignIn}>
+    <SignInContext value={signIn}>
       <section className="pub" data-testid="public-library">
         <header className="pub-row">
           <h1>{t("pub.title")}</h1>
@@ -324,7 +326,14 @@ function Details({ item, props }: { item: Preview; props: Props }) {
         <Action>
           {(run) => (
             <div className="pub-row">
-              <Button variant="primary" onClick={() => run(() => props.onPlay(item.pid))}>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  run(async () =>
+                    props.onPlay(parseQuiz((await openPublic(item.pid, "play")).doc, item.pid)),
+                  )
+                }
+              >
                 {t("pub.play")}
               </Button>
               <Button
@@ -342,9 +351,17 @@ function Details({ item, props }: { item: Preview; props: Props }) {
                 {t("pub.download")}
               </Button>
               {props.signedIn ? (
-                <Button onClick={() => run(() => props.onCopy(item.pid))}>{t("pub.copy")}</Button>
+                <Button
+                  onClick={() =>
+                    run(async () =>
+                      props.onCopy(parseQuiz((await openPublic(item.pid, "copy")).doc)),
+                    )
+                  }
+                >
+                  {t("pub.copy")}
+                </Button>
               ) : (
-                <Button onClick={props.onSignIn}>{t("pub.signCopy")}</Button>
+                <Button onClick={() => props.onSignIn(item.pid)}>{t("pub.signCopy")}</Button>
               )}
             </div>
           )}

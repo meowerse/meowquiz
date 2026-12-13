@@ -18,6 +18,8 @@ import {
 } from "../../services/library-spaces";
 import { accountKey, accountRoot, scoped } from "../../services/scoped-storage";
 import { t } from "../../i18n";
+import { nav } from "../navigation-react";
+import type { Source } from "../../services/public-api";
 import { Notice } from "../components";
 import type { CloudHandle, HostProps } from "./cloud";
 import { LibraryBar, LibraryPanel, SignOutDialog } from "./library-panel";
@@ -75,6 +77,7 @@ export default function LibraryShell({
     pending: 0,
   });
   const [notice, setNotice] = useState<{ message: string; tone: Tone } | null>(null);
+  const [publishSource, setPublishSource] = useState<Source>();
   const [panel, setPanel] = useState(false);
   const [signOut, setSignOut] = useState(false);
   // What the Online panel wants done once the shell's sign-out finished (clear its own state).
@@ -192,6 +195,17 @@ export default function LibraryShell({
       ? { engine, sub: identity.sub, key: identity.k, ...status }
       : undefined;
   const hostStorage = cloud && space ? space : storage;
+  const signIn = (href: string) =>
+    void settlePendingLogout(storage).then((ok) =>
+      ok
+        ? location.assign(href)
+        : setNotice({ message: t("library.signOutPending"), tone: "danger" }),
+    );
+  const discover = (source?: Source) => {
+    setPublishSource(source);
+    setPanel(false);
+    nav.push({ name: "discover" });
+  };
   const bar = (
     <LibraryBar
       signedIn={identity?.signedIn ?? false}
@@ -201,13 +215,8 @@ export default function LibraryShell({
       pending={status.pending}
       onView={(v) => void switchTo(v)}
       onOpen={() => setPanel(true)}
-      onSignIn={(href) =>
-        void settlePendingLogout(storage).then((ok) =>
-          ok
-            ? location.assign(href)
-            : setNotice({ message: t("library.signOutPending"), tone: "danger" }),
-        )
-      }
+      onSignIn={signIn}
+      onDiscover={() => discover()}
     />
   );
 
@@ -221,6 +230,24 @@ export default function LibraryShell({
           storage: hostStorage,
           cloud,
           bar,
+          discovery: {
+            signedIn: Boolean(identity?.signedIn && engine),
+            ...(publishSource ? { publishSource } : {}),
+            onSignIn: (pid) => {
+              const back = pid && /^p_[0-9a-f]{32}$/.test(pid) ? "/discover?p=" + pid : "/discover";
+              signIn(`/api/auth/login?return=${encodeURIComponent(back)}`);
+            },
+            onCopy: async (quiz) => {
+              if (!engine || !identity?.signedIn) throw new Error();
+              const { id } = await engine.userLibrary().save(quiz);
+              await engine.syncNow();
+              setNotice(
+                (await engine.cleanRevision(id))
+                  ? { message: t("library.importDone", { n: 1 }), tone: "success" }
+                  : { message: t("library.pending", { n: 1 }), tone: "info" },
+              );
+            },
+          },
           requestSignOut:
             identity && engine && space
               ? (after) => {
@@ -241,6 +268,7 @@ export default function LibraryShell({
           setPanel(false);
           setSignOut(true);
         }}
+        onPublish={discover}
         onChanged={() => setListRev((r) => r + 1)}
         notify={setNotice}
       />

@@ -1,6 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { contentHash } from "../src/core/content-hash";
-import { cloudView, newProfile, openPanel, ORIGIN, signIn, syncNow, watchErrors } from "./helpers";
+import {
+  as,
+  cloudView,
+  newProfile,
+  openPanel,
+  ORIGIN,
+  signIn,
+  syncNow,
+  titles,
+  watchErrors,
+} from "./helpers";
 
 test("publish unlisted, list, preview, download, play anonymously, report and copy privately", async ({
   browser,
@@ -8,8 +18,9 @@ test("publish unlisted, list, preview, download, play anonymously, report and co
   const owner = await newProfile(browser);
   const guest = await newProfile(browser);
   const reader = await newProfile(browser);
+  const mod = await newProfile(browser);
   const problems: string[] = [];
-  for (const { page } of [owner, guest, reader]) watchErrors(page, problems);
+  for (const { page } of [owner, guest, reader, mod]) watchErrors(page, problems);
   try {
     const page = owner.page;
     await signIn(page, "public-owner");
@@ -95,8 +106,20 @@ test("publish unlisted, list, preview, download, play anonymously, report and co
     expect(JSON.stringify(payload.doc)).not.toContain("PRIVATE_MARKER");
     await expect(discover.getByTestId("team-name-0")).toBeVisible();
     await expect(discover.locator("body")).not.toContainText("ANSWER_MARKER");
-    await signIn(reader.page, "public-reader");
+    await discover.getByTestId("team-name-0").fill("Альфа");
+    await discover.getByTestId("team-name-1").fill("Бета");
+    await discover.getByTestId("start-quiz").click();
+    await discover.getByTestId("tile-0-0").click();
+    const viewer = await guest.context.newPage();
+    await viewer.goto("/viewer");
+    await expect(viewer.getByTestId("viewer-question")).toContainText("QUESTION_MARKER");
+    await expect(viewer.locator("body")).not.toContainText("ANSWER_MARKER");
+    await discover.getByTestId("reveal-answer").click();
+    await expect(viewer.getByTestId("viewer-answer")).toContainText("ANSWER_MARKER");
+    await as(reader.page, "public-reader");
     await reader.page.goto(link);
+    await reader.page.getByRole("article").getByRole("button", { name: /Войти/ }).click();
+    await expect(reader.page).toHaveURL(link);
     await reader.page.getByText("Пожаловаться на набор").click();
     await reader.page.locator('[name="category"]').selectOption("spam");
     await reader.page.getByRole("button", { name: "Отправить" }).click();
@@ -111,8 +134,43 @@ test("publish unlisted, list, preview, download, play anonymously, report and co
         );
       })
       .toBe(true);
+    await expect(reader.page.getByRole("button", { name: "Модерация" })).toHaveCount(0);
+    await reader.page.goto("/");
+    await expect(reader.page.getByTestId("space-device")).toHaveAttribute("aria-pressed", "true");
+    expect(await titles(reader.page)).not.toContain(title);
+    await cloudView(reader.page);
+    await expect.poll(() => titles(reader.page)).toContain(title);
+
+    await signIn(mod.page, "public-mod");
+    await mod.page.getByRole("button", { name: "Публичная библиотека" }).click();
+    await mod.page.getByRole("button", { name: "Модерация" }).click();
+    await mod.page
+      .getByRole("article")
+      .filter({ hasText: title })
+      .getByRole("button", { name: "Рассмотреть" })
+      .click();
+    await expect(mod.page.locator("body")).not.toContainText("ANSWER_MARKER");
+    await mod.page.getByRole("button", { name: "Открыть версию 1 с ответами" }).click();
+    await expect(mod.page.locator("pre")).toContainText("ANSWER_MARKER");
+    await expect(mod.page.locator("pre")).not.toContainText("PRIVATE_MARKER");
+    await expect(mod.page.locator('option[value="ban_publisher"]')).toHaveCount(0);
+    await mod.page.locator('[name="action"]').selectOption("dismiss");
+    await mod.page.locator('[name="reason"]').selectOption("spam");
+    await mod.page.getByRole("button", { name: "Подтвердить решение" }).click();
+    await mod.page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Подтвердить решение" })
+      .click();
+    await expect(mod.page.getByText(/Отклонена/)).toBeVisible();
+    await mod.page.getByRole("button", { name: "К очереди" }).click();
+    await expect(mod.page.getByText("Нет обращений на рассмотрении.")).toBeVisible();
     expect(problems).toEqual([]);
   } finally {
-    await Promise.all([owner.context.close(), guest.context.close(), reader.context.close()]);
+    await Promise.all([
+      owner.context.close(),
+      guest.context.close(),
+      reader.context.close(),
+      mod.context.close(),
+    ]);
   }
 });

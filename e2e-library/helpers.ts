@@ -1,7 +1,7 @@
 import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 export const IMAGE = "fixtures/pixel.png";
-export const ORIGIN = "http://127.0.0.1:4181";
+export const ORIGIN = `http://127.0.0.1:${process.env["MQ_LIBRARY_PORT"] ?? "4181"}`;
 
 /** Fails the journey on uncaught page errors; the expected 401 probe of a signed-out session is fine. */
 export function watchErrors(page: Page, problems: string[]): void {

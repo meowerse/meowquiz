@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { Source } from "../../services/public-api";
 import type { StorageAdapter } from "../../contracts/storage";
 import { createHttpApi } from "../../services/library-api";
 import { hostAvailable } from "../../sync/connected/config";
-import { forgetSession } from "../../sync/connected/session";
+import { forgetSession, loadSession } from "../../sync/connected/session";
 import type { SyncEngine, SyncStatus } from "../../services/library-sync";
 import {
   exportCloudLibrary,
@@ -38,6 +39,7 @@ export function LibraryBar(props: {
   pending: number;
   onView: (v: "device" | "cloud") => void;
   onOpen: () => void;
+  onDiscover: () => void;
   /** Leaves for the sign-in once a queued logout is settled (see `settlePendingLogout`). */
   onSignIn: (href: string) => void;
 }) {
@@ -79,6 +81,7 @@ export function LibraryBar(props: {
           {t("library.signIn")}
         </a>
       )}
+      {__MQ_PUBLIC__ && <Button onClick={props.onDiscover}>{t("pub.title")}</Button>}
       <Button variant="ghost" onClick={props.onOpen} data-testid="library-open">
         {t("library.open")}
       </Button>
@@ -150,6 +153,7 @@ export function LibraryPanel(props: {
   signedIn: boolean;
   onSignOut: () => void;
   onChanged: () => void;
+  onPublish: (source: Source) => void;
   notify: Notify;
 }) {
   const { root, space, engine, notify } = props;
@@ -159,6 +163,7 @@ export function LibraryPanel(props: {
   const [removeOriginal, setRemoveOriginal] = useState(false);
   const [inCloud, setInCloud] = useState<Set<string>>(new Set());
   const [historyOf, setHistoryOf] = useState("");
+  const [source, setSource] = useState<Source | null>(null);
   const [revs, setRevs] = useState<{ rev: number; bytes: number }[]>([]);
   const [locked, setLocked] = useState<{ spaces: number; quizzes: number; bytes: number } | null>(
     null,
@@ -212,9 +217,15 @@ export function LibraryPanel(props: {
 
   const showHistory = (uid: string): Promise<void> =>
     run(async () => {
+      setSource(null);
       setHistoryOf(uid);
       const r = await engine?.history(uid);
       setRevs(r?.ok ? r.value : []);
+      if (__MQ_PUBLIC__ && props.signedIn && engine && r?.ok) {
+        const clean = await engine.cleanRevision(uid);
+        if (clean && r.value.some((row) => row.rev === clean.rev && row.hash === clean.hash))
+          setSource(clean);
+      }
     });
 
   const restore = (rev: number): Promise<void> =>
@@ -229,12 +240,10 @@ export function LibraryPanel(props: {
 
   const startOnline = (rev: number): Promise<void> =>
     run(async () => {
-      const [{ startFromRevision }, { loadSession }, { writeStored, errorText }] =
-        await Promise.all([
-          import("../../sync/connected/revision-start"),
-          import("../../sync/connected/session"),
-          import("../../sync/connected/stored"),
-        ]);
+      const [{ startFromRevision }, { writeStored, errorText }] = await Promise.all([
+        import("../../sync/connected/revision-start"),
+        import("../../sync/connected/stored"),
+      ]);
       const auth = await loadSession(root);
       if (!auth) throw new Error(t("connect.err.auth"));
       try {
@@ -330,7 +339,7 @@ export function LibraryPanel(props: {
           <ul className="library-list">
             {cloudQuizzes.map((q) => (
               <li key={q.id}>
-                <Button variant="ghost" onClick={() => void showHistory(q.id)}>
+                <Button variant="ghost" disabled={busy} onClick={() => void showHistory(q.id)}>
                   {q.title}
                 </Button>
               </li>
@@ -347,6 +356,27 @@ export function LibraryPanel(props: {
                     <Button variant="ghost" disabled={busy} onClick={() => void restore(r.rev)}>
                       {t("library.restore")}
                     </Button>
+                    {__MQ_PUBLIC__ &&
+                      props.signedIn &&
+                      source?.uid === historyOf &&
+                      source.rev === r.rev && (
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              const clean = await engine.cleanRevision(historyOf);
+                              if (clean?.rev === source.rev && clean.hash === source.hash)
+                                props.onPublish(clean);
+                              else {
+                                setSource(null);
+                                notify({ message: t("pub.conflict"), tone: "danger" });
+                              }
+                            })
+                          }
+                        >
+                          {t("pub.publish")}
+                        </Button>
+                      )}
                     {__MQ_CONNECTED__ && hostAvailableNow ? (
                       <Button
                         variant="ghost"

@@ -18,6 +18,12 @@ export interface HostProps {
    * ROOT storage, clears the identity). `after` runs once it is done. Absent while no account space exists.
    */
   requestSignOut?: ((after: () => void) => void) | undefined;
+  discovery?: {
+    signedIn: boolean;
+    publishSource?: import("../../services/public-api").Source;
+    onSignIn: (pid?: string) => void;
+    onCopy: (quiz: import("../../contracts/quiz").Quiz) => Promise<void>;
+  };
   /** Rendered above the menu while no game is running (space switch, sync status, library button). */
   bar?: import("react").ReactNode;
 }
