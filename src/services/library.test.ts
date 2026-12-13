@@ -118,6 +118,17 @@ describe("quiz library", () => {
     expect(await storage.readBytes(`media/${existing.id}/existing.webp`)).toEqual(bytes(3));
   });
 
+  test("case-only rename reserves a different saved game's media", async () => {
+    const storage = new MemoryStorage();
+    const lib = new QuizLibrary(storage);
+    const first = await lib.save(quizWithImage("quiz"));
+    await storage.writeBytesAtomic("media/Quiz/pic.webp", bytes(1));
+    await storage.writeBytesAtomic("media/quiz/pic.webp", bytes(2));
+    const saved = await lib.save({ ...first.quiz, title: "Quiz" }, first.id);
+    expect(saved.id).toBe("Quiz (2)");
+    expect(await storage.readBytes("media/Quiz/pic.webp")).toEqual(bytes(1));
+  });
+
   test("case-only rename keeps one quiz file and its media", async () => {
     const storage = new MemoryStorage();
     const library = new QuizLibrary(storage);

@@ -10,8 +10,8 @@ import {
   type SyncEntry,
   type SyncState,
 } from "../contracts/library";
-import { canonicalQuizText, contentHash } from "../core/content-hash";
-import { isReadOnly, parseQuiz, serializeQuizText, sortValue } from "../core/quiz";
+import { contentHash } from "../core/content-hash";
+import { isReadOnly, parseQuiz, serializeQuizText, losslessQuiz } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
 import { accountKey } from "./scoped-storage";
@@ -202,8 +202,7 @@ export class SyncEngine {
     if (text === null) return null;
     try {
       const raw: unknown = JSON.parse(text);
-      if (JSON.stringify(sortValue(raw)) === canonicalQuizText(raw))
-        return { hash: await contentHash(raw), text };
+      if (losslessQuiz(raw)) return { hash: await contentHash(raw), text };
     } catch {
       // A damaged file is present, never a pending deletion.
     }
@@ -780,7 +779,7 @@ export class SyncEngine {
     if (move === undefined || !this.o.deviceStorage) return;
     delete this.state.moves[uid];
     const lib = new QuizLibrary(this.o.deviceStorage);
-    const now = await lib.load(move.id);
+    const now = await lib.loadLossless(move.id);
     // Edited on this device since the import was recorded: the original is the only copy of that edit.
     if (now && (await contentHash(now)) === move.hash) await lib.remove(move.id);
   }

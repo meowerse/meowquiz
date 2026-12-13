@@ -276,6 +276,32 @@ async function importAndSync(edit: boolean) {
 }
 
 describe("I-6: import-as-move never removes an edited device original", () => {
+  test("unknown device fields survive deduplicated moves and changes before acknowledgement", async () => {
+    for (const key of ["other", "__proto__"]) {
+      const root = new MemoryStorage();
+      const a = device(makeLibrary(), { deviceStorage: root });
+      const original = await new QuizLibrary(root).save(createBlankQuiz("Original"));
+      const path = `quizzes/${original.id}.json`;
+      const opts = {
+        root,
+        space: a.storage,
+        engine: a.engine,
+        localIds: [original.id],
+        removeOriginal: true,
+      };
+      await importToCloud(opts);
+      const modified = JSON.stringify({
+        ...JSON.parse((await root.readText(path)) ?? "{}"),
+        [key]: "keep",
+      });
+      await root.writeTextAtomic(path, modified);
+      await a.engine.syncNow();
+      expect(await root.readText(path)).toBe(modified);
+      await expect(importToCloud(opts)).rejects.toThrow();
+      expect(await root.readText(path)).toBe(modified);
+    }
+  });
+
   test("untouched original: removed after the first push", async () => {
     const { rootLib } = await importAndSync(false);
     expect((await rootLib.list()).length).toBe(0);

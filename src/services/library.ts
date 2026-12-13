@@ -4,6 +4,7 @@ import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { makeId, MAX_ID_LENGTH } from "../core/ids";
 import {
   cloneQuiz,
+  losslessQuiz,
   createDemoQuiz,
   isPlayable,
   isReadOnly,
@@ -145,6 +146,18 @@ export class QuizLibrary {
       .toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
   }
 
+  async loadLossless(id: string): Promise<Quiz | null> {
+    if (makeId(id) !== id) return null;
+    const text = await this.storage.readText(quizPath(id));
+    if (text === null) return null;
+    try {
+      const raw: unknown = JSON.parse(text);
+      return losslessQuiz(raw) ? parseQuiz(raw, id) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async load(id: string): Promise<Quiz | null> {
     const text = await this.storage.readText(quizPath(id));
     if (text === null) return null;
@@ -196,9 +209,12 @@ export class QuizLibrary {
     let suffix = 2;
     while (
       !this.options.stableIds &&
-      id.toLowerCase() !== previous.toLowerCase() &&
-      ((await this.exists(id)) ||
-        (await this.storage.list(`${DATA_LAYOUT.media}/${id}`)).length > 0)
+      id !== previous &&
+      (id.toLowerCase() === previous.toLowerCase()
+        ? (await this.storage.list(DATA_LAYOUT.quizzes)).includes(`${id}.json`) ||
+          (await this.storage.list(DATA_LAYOUT.media)).includes(id)
+        : (await this.exists(id)) ||
+          (await this.storage.list(`${DATA_LAYOUT.media}/${id}`)).length > 0)
     ) {
       // A plain `title (n)` can truncate back to the same 80-char id forever;
       // reserve room for the suffix so every attempt is a new filename.

@@ -223,13 +223,16 @@ export async function importToCloud(opts: {
   );
   const uids: string[] = [];
   for (const id of localIds) {
-    const quiz = await rootLib.load(id);
-    if (!quiz) continue;
+    const quiz = await rootLib.loadLossless(id);
+    if (!quiz) throw new Error(t("err.quizJsonCorrupt"));
     if (blockedOnline(quiz)) throw new Error(t("online.textOnly"));
     const hash = await contentHash(quiz);
     const existing = known.get(hash);
     if (existing) {
-      if (removeOriginal) await rootLib.remove(id);
+      if (removeOriginal) {
+        const current = await rootLib.loadLossless(id);
+        if (current && (await contentHash(current)) === hash) await rootLib.remove(id);
+      }
       uids.push(existing);
       continue;
     }
@@ -251,7 +254,7 @@ export async function inCloudIds(
   const rootLib = new QuizLibrary(root);
   const out = new Set<string>();
   for (const { id } of await rootLib.list()) {
-    const quiz = await rootLib.load(id);
+    const quiz = await rootLib.loadLossless(id);
     if (quiz && heads.has(await contentHash(quiz))) out.add(id);
   }
   return out;
