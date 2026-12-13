@@ -15,7 +15,7 @@ export async function as(page: Page, sub: string): Promise<void> {
 /** Signs in through the real BFF flow against the fake Auth (the issuer redirect is answered in-process). */
 export async function signIn(page: Page, sub: string): Promise<void> {
   await as(page, sub);
-  await page.goto("/");
+  await page.goto(process.env["VITE_MQ_OPEN"] === "1" ? "/" : "/?preview=1");
   await page.getByTestId("library-signin").click();
   await expect(page.getByTestId("space-cloud")).toBeEnabled();
 }

@@ -38,6 +38,18 @@ test("finishing an earlier save cannot clear subsequent typing; discard clears t
   expect(drafts.read("uid")).toBeNull();
 });
 
+test("legacy blank drafts and a local quiz named new use independent slots", () => {
+  const drafts = editorDrafts("local");
+  const older = { quiz: createBlankQuiz("Blank"), revision: "", mediaId: "draft-old", savedAt: 1 };
+  localStorage.setItem("meowquiz:editor-draft:local:new", JSON.stringify(older));
+  expect(drafts.read("new")).toBeNull();
+  drafts.put("new", { ...older, mediaId: "new", quiz: createBlankQuiz("new") });
+  expect(drafts.read("")?.mediaId).toBe("draft-old");
+  expect(drafts.read("new")?.mediaId).toBe("new");
+  drafts.clear("", older.quiz);
+  expect(drafts.ids()).toEqual(["new"]);
+});
+
 test("signing an account out of this device clears only that account's drafts", () => {
   const store = new Map<string, string>();
   (globalThis as unknown as { localStorage: unknown }).localStorage = {

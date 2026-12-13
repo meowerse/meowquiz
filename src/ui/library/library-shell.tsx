@@ -39,6 +39,7 @@ function noticeFor(event: SyncEvent): { message: string; tone: Tone } | null {
     case "unlinked":
       return { message: t("library.unlinked"), tone: "info" };
     case "not-synced":
+      if (event.code === "TEXT_ONLY") return { message: t("online.textOnly"), tone: "danger" };
       return { message: t("library.notSynced", { reason: event.code }), tone: "danger" };
     default:
       return null;

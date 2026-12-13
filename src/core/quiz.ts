@@ -205,10 +205,15 @@ export function serializeQuizText(quiz: Quiz): string {
   return JSON.stringify(sortValue(serializeQuiz(quiz)));
 }
 
+/** Can the current editor round-trip every field, including unusual JSON keys? */
+export function losslessQuiz(raw: unknown): boolean {
+  return JSON.stringify(sortValue(raw)) === serializeQuizText(parseQuiz(raw, "q"));
+}
+
 function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortValue);
   if (!isRecord(value)) return value;
-  const sorted: Record<string, unknown> = {};
+  const sorted: Record<string, unknown> = Object.create(null);
   for (const key of Object.keys(value).toSorted()) sorted[key] = sortValue(value[key]);
   return sorted;
 }

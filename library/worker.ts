@@ -15,7 +15,7 @@ import {
   type BffDeps,
 } from "./bff/session";
 import { SessionStore } from "./bff/session-store";
-import { Library, type Failure, type Outcome } from "./core";
+import { Library, TEXT_ONLY_FAILURE, type Failure, type Outcome } from "./core";
 import type { Env } from "./env";
 import { Budget, runLifecycleJobs, runPurge, runRevoke, type JobDeps } from "./lifecycle/jobs";
 import { handleEvent, handleLogout, type ReceiverDeps } from "./lifecycle/receiver";
@@ -64,6 +64,8 @@ export function erasureFor(env: Env): Erasure | null {
 export function configProblems(env: Env): string[] {
   const dev = isDev(env);
   const out: string[] = [];
+  if (env.TEXT_ONLY !== "1" && !env.BLOB) out.push("BLOB");
+  if (env.TEXT_ONLY !== "1" && env.TEXT_ONLY_RECEIPT) out.push("TEXT_ONLY_RECEIPT");
   const app = httpsOrigin(env.APP_ORIGIN, dev);
   if (!app) out.push("APP_ORIGIN");
   const lc = httpsOrigin(env.LIFECYCLE_ORIGIN, dev);
@@ -135,7 +137,7 @@ export function buildLibrary(env: Env): Library {
   if (!erasure) throw new Error("erasure not configured");
   return new Library({
     store: new LibraryStore(env.DB, erasure),
-    blob: r2Blob(env.BLOB),
+    blob: env.TEXT_ONLY === "1" ? null : r2Blob(env),
     now: () => Date.now(),
     randomHex: (n) =>
       Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) =>
@@ -184,12 +186,15 @@ export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
   const publicErase = publicEraser(env);
   return {
     db: env.DB,
-    blob: r2Blob(env.BLOB),
+    blob: env.TEXT_ONLY === "1" ? null : r2Blob(env),
     ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
     publicErase,
+    storageConflict: !!(env.BLOB || env.PUB_KEY_SECRET),
+    textOnlyReceipt: env.TEXT_ONLY_RECEIPT ?? "",
     // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
     deletePins: async (sub) => {
-      await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
+      if (env.TEXT_ONLY !== "1")
+        await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
     },
     now,
   };
@@ -249,6 +254,9 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
     const jobs = jobDeps(env, now);
     const deps: ReceiverDeps = {
       db: env.DB,
+      textOnly: jobs.blob === null,
+      storageConflict: !!jobs.storageConflict,
+      textOnlyReceipt: jobs.textOnlyReceipt ?? "",
       erasure,
       issuer,
       clientId: env.OIDC_CLIENT_ID,
@@ -365,6 +373,12 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
     } catch {
       return bad();
     }
+  });
+
+  app.use(`${v1}/media/*`, async (c, next) => {
+    if (c.env.TEXT_ONLY === "1") return failure(TEXT_ONLY_FAILURE);
+    await next();
+    return undefined;
   });
 
   app.post(`${v1}/media/missing`, async (c) => {
@@ -585,6 +599,7 @@ export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   const lib = buildLibrary(env);
   if (budget.take()) await new LibraryStore(env.DB, erasure).pruneTombstones(Date.now());
   if (deps && budget.take()) await deps.store.deleteExpired(Date.now());
+  if (env.TEXT_ONLY === "1") return; // no media GC or public ledger
   const rows = Math.min(GC_MAX, budget.remaining() - GC_FIXED);
   if (rows >= 1 && budget.take(GC_FIXED + rows)) await lib.gc(rows);
   // Last and on what is left of the shared budget (it charges its worst case per step and stops when out).

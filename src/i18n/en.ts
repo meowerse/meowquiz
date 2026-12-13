@@ -315,6 +315,9 @@ export const en: Record<MsgKey, string> = {
   "editor.draftError": "Could not save",
   "editor.draftRetry": "Retry",
   "editor.recoverTitle": "Recover draft?",
+  "editor.recoverNew": "You have an unsaved new quiz “{title}” on this device.",
+  "editor.recoverDeleted":
+    "The original quiz is gone. You can recover “{title}” and save it as a new quiz.",
   "editor.recoverBody":
     "This quiz has a local draft. Recover it or discard it and keep the saved quiz.",
   "editor.recover": "Recover",
@@ -822,6 +825,8 @@ export const en: Record<MsgKey, string> = {
   "library.open": "Library",
   "library.close": "Close",
   "library.importTitle": "Add to cloud",
+  "online.textOnly":
+    "Only quizzes without images can sync or play online. Remove the images, or use “This device” to edit and play offline.",
   "library.importHint":
     "The selected quizzes are copied into this account's cloud library. The originals stay on this device.",
   "library.importRemove": "Remove the originals from this device after upload",
@@ -869,6 +874,12 @@ export const en: Record<MsgKey, string> = {
   "library.signOutSynced":
     "Everything is synced. The cloud quizzes will be removed from this device; local quizzes stay.",
   "library.signOutUnsynced": "There are unsynced changes: {n}. What should happen to them?",
+  "library.signOutDrafts":
+    "Unsaved drafts are included. Keep an independent copy to save them on this device. Sync and export only include saved quizzes.",
+  "library.signOutCopyFailed":
+    "Could not save all copies. You are still signed in and your drafts are intact.",
+  "library.signOutScanFailed":
+    "Could not check for unsaved changes. Try syncing again or keep the account data locked.",
   "library.signOutKeepLocked": "Keep locked",
   "library.signOutKeepCopy": "Keep an independent copy",
   "library.signOutDiscard": "Discard and remove",

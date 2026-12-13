@@ -118,6 +118,17 @@ describe("quiz library", () => {
     expect(await storage.readBytes(`media/${existing.id}/existing.webp`)).toEqual(bytes(3));
   });
 
+  test("case-only rename reserves a different saved game's media", async () => {
+    const storage = new MemoryStorage();
+    const lib = new QuizLibrary(storage);
+    const first = await lib.save(quizWithImage("quiz"));
+    await storage.writeBytesAtomic("media/Quiz/pic.webp", bytes(1));
+    await storage.writeBytesAtomic("media/quiz/pic.webp", bytes(2));
+    const saved = await lib.save({ ...first.quiz, title: "Quiz" }, first.id);
+    expect(saved.id).toBe("Quiz (2)");
+    expect(await storage.readBytes("media/Quiz/pic.webp")).toEqual(bytes(1));
+  });
+
   test("case-only rename keeps one quiz file and its media", async () => {
     const storage = new MemoryStorage();
     const library = new QuizLibrary(storage);
@@ -218,6 +229,26 @@ describe("workspace persistence", () => {
   });
 
   describe("saved session media", () => {
+    test("a failed same-title copy cannot remove an existing game image", async () => {
+      const { storage, library, first } = await withSession();
+      await library.remove(first.id);
+      await storage.writeBytesAtomic("media/draft-copy/pic.webp", bytes(9));
+      storage.writeTextAtomic = async () => {
+        throw new Error("disk full");
+      };
+      await expect(library.save(first.quiz, "", "draft-copy")).rejects.toThrow("disk full");
+      expect(await storage.readBytes(`media/${first.id}/pic.webp`)).toEqual(bytes(1, 2, 3));
+    });
+
+    test("saving an orphan as a new text quiz keeps the original game media", async () => {
+      const { storage, library, first } = await withSession();
+      await library.remove(first.id);
+      const copy = await library.save(createBlankQuiz("Recovered"), "", first.id);
+      expect(copy.id).not.toBe(first.id);
+      expect((await loadWorkspace(storage)).session?.quiz.id).toBe(first.id);
+      expect(await storage.readBytes(`media/${first.id}/pic.webp`)).toEqual(bytes(1, 2, 3));
+    });
+
     test("renaming the quiz moves media and redirects the saved game", async () => {
       const { storage, library, first } = await withSession();
       await library.save({ ...first.quiz, title: "Игра 2" }, first.id);

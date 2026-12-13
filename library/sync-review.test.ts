@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { contentHash } from "../src/core/content-hash";
 import { createBlankQuiz } from "../src/core/quiz";
 import { QuizLibrary } from "../src/services/library";
-import { importToCloud } from "../src/services/library-spaces";
+import { importToCloud, keepIndependentCopies } from "../src/services/library-spaces";
 import { MemoryStorage } from "../src/services/memory";
 import type { Res, SyncApi } from "../src/contracts/library";
 import { Library } from "./core";
@@ -72,6 +72,61 @@ describe("C-1: read-only and empty gen are never an empty account", () => {
 });
 
 describe("C-2: sign-out never drops local-only data silently", () => {
+  test("an invalid uppercase extension preserves exact bytes, attachments and existing device copies", async () => {
+    const a = device(makeLibrary());
+    const root = new MemoryStorage();
+    root.info = async () => ({ root: "test", portable: false, fallback: false });
+    await root.writeTextAtomic("quizzes/recovered-saved.json", "existing");
+    await a.storage.writeTextAtomic("quizzes/saved.JSON", "uppercase");
+    await a.storage.writeTextAtomic("quizzes/saved.json", "lowercase");
+    await a.storage.writeBytesAtomic("media/saved/a.png", PNG);
+    const changes = await a.engine.unsynced();
+    const ids = await keepIndependentCopies(root, a.storage, changes, "k");
+    expect(ids).toHaveLength(2);
+    expect(
+      await Promise.all(ids.map((id) => root.readText(`quizzes/${id}.json`))).then((v) =>
+        v.toSorted(),
+      ),
+    ).toEqual(["lowercase", "uppercase"]);
+    expect(await root.readText("quizzes/recovered-saved.json")).toBe("existing");
+    for (const id of ids) expect(await root.readBytes(`media/${id}/a.png`)).toEqual(PNG);
+  });
+
+  test("damaged parseable quizzes and repeated extensions are copied without overwrites", async () => {
+    const a = device(makeLibrary());
+    const root = new MemoryStorage();
+    root.info = async () => ({ root: "test", portable: false, fallback: false });
+    const damaged = '{"themes":"recover me","extra":true}';
+    await a.storage.writeTextAtomic(`quizzes/${A}.json`, damaged);
+    await a.storage.writeTextAtomic("quizzes/x.json.json.JSON", "broken");
+    await root.writeTextAtomic("quizzes/recovered-x.json.json", "untouched");
+    const ids = await keepIndependentCopies(root, a.storage, await a.engine.unsynced(), "k");
+    expect(await root.readText("quizzes/recovered-x.json.json")).toBe("untouched");
+    expect(await Promise.all(ids.map((id) => root.readText(`quizzes/${id}.json`)))).toEqual(
+      expect.arrayContaining([damaged, "broken"]),
+    );
+  });
+
+  test("lossy local documents survive remote edits and tombstones without pushing", async () => {
+    for (const remove of [false, true]) {
+      const server = makeLibrary();
+      const a = device(server),
+        b = device(server);
+      await a.write(A, "Original", "text");
+      await a.engine.syncNow();
+      await b.engine.start();
+      const raw = JSON.stringify({ ...JSON.parse((await a.read(A)) ?? "{}"), unknown: "keep" });
+      await a.storage.writeTextAtomic(`quizzes/${A}.json`, raw);
+      if (remove) await b.engine.userLibrary().remove(A);
+      else await b.write(A, "Changed", "changed");
+      await b.engine.syncNow();
+      await a.engine.syncNow();
+      expect(await a.read(A)).toBe(raw);
+      expect((await a.engine.unsynced())[0]?.kind).toBe("invalid");
+      expect(a.faults.puts).toBe(1);
+    }
+  });
+
   test("detached, corrupt and non-uid files are counted as unsynced", async () => {
     const server = makeLibrary();
     const a = device(server);
@@ -221,6 +276,69 @@ async function importAndSync(edit: boolean) {
 }
 
 describe("I-6: import-as-move never removes an edited device original", () => {
+  test("unknown device fields survive deduplicated moves and changes before acknowledgement", async () => {
+    for (const key of ["other", "__proto__"]) {
+      const root = new MemoryStorage();
+      const a = device(makeLibrary(), { deviceStorage: root });
+      const original = await new QuizLibrary(root).save(createBlankQuiz("Original"));
+      const path = `quizzes/${original.id}.json`;
+      const opts = {
+        root,
+        space: a.storage,
+        engine: a.engine,
+        localIds: [original.id],
+        removeOriginal: true,
+      };
+      await importToCloud(opts);
+      const modified = JSON.stringify({
+        ...JSON.parse((await root.readText(path)) ?? "{}"),
+        [key]: "keep",
+      });
+      await root.writeTextAtomic(path, modified);
+      await a.engine.syncNow();
+      expect(await root.readText(path)).toBe(modified);
+      await expect(importToCloud(opts)).rejects.toThrow();
+      expect(await root.readText(path)).toBe(modified);
+    }
+  });
+
+  test("a changed answer, staged replacement or legacy move never authorizes removal", async () => {
+    for (const mode of ["answer", "replacement", "legacy", "same"]) {
+      const root = new MemoryStorage();
+      const lib = new QuizLibrary(root);
+      const a = device(makeLibrary(), { deviceStorage: root });
+      const quiz = createBlankQuiz("Answers");
+      const theme = quiz.themes[0];
+      if (!theme) throw new Error("missing theme");
+      const choice = {
+        type: "choice" as const,
+        text: "Question",
+        options: ["A", "B", "C", "D"],
+        correctIndex: 1,
+      };
+      theme.questions[0] = choice;
+      const { id } = await lib.save(quiz);
+      const [importedUid] = await importToCloud({
+        root,
+        space: a.storage,
+        engine: a.engine,
+        localIds: [id],
+        removeOriginal: true,
+      });
+      if (!importedUid) throw new Error("missing import");
+      if (mode === "answer") {
+        theme.questions[0] = { ...choice, correctIndex: 2 };
+        await lib.save(quiz, id);
+      }
+      if (mode === "replacement") await a.write(importedUid, "Replacement", "other");
+      if (mode === "legacy") delete a.engine.syncState.moves[importedUid]?.wire;
+      await a.engine.syncNow();
+      expect(await lib.exists(id)).toBe(mode !== "same");
+      if (mode === "answer")
+        expect((await lib.load(id))?.themes[0]?.questions[0]).toMatchObject({ correctIndex: 2 });
+    }
+  });
+
   test("untouched original: removed after the first push", async () => {
     const { rootLib } = await importAndSync(false);
     expect((await rootLib.list()).length).toBe(0);

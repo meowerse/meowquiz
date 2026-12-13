@@ -21,6 +21,11 @@ git fetch -q origin
 [ -z "$(git status --porcelain)" ] || fail "working tree not clean"
 [ -n "${CLOUDFLARE_API_TOKEN:-}" ] && [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || fail "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set"
 ! grep -q "REPLACE_WITH" library/wrangler.jsonc || fail "library/wrangler.jsonc still has the D1 database_id placeholder (docs/LIBRARY-DEPLOY.md section 1)"
+# The production UI and library must agree about media support.
+grep -qE '^[[:space:]]*"TEXT_ONLY":[[:space:]]*"1"' library/wrangler.jsonc || fail "expected text-only production library"
+if grep -qE '^[[:space:]]*"r2_buckets"' library/wrangler.jsonc; then
+  fail "text-only production must not bind R2"
+fi
 # Committed-config invariants (a stray edit must not ship a test-mode or open-by-default release).
 grep -qE '"ENVIRONMENT":[[:space:]]*"production"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ENVIRONMENT is not production"
 grep -qE '"ROOM_AUTH":[[:space:]]*"bff"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ROOM_AUTH is not bff"
@@ -28,11 +33,11 @@ if grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:' library/wrangler.jsonc; t
   grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:[[:space:]]*"closed"' library/wrangler.jsonc || fail "library/wrangler.jsonc: committed PREVIEW_MODE is not closed"
 fi
 SECRETS="$($WR secret list --format json -c library/wrangler.jsonc)" || fail "cannot list library secrets"
-for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY ERASURE_PEPPER PREVIEW_MODE PREVIEW_ALLOWLIST; do
+for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY ERASURE_PEPPER TEXT_ONLY_RECEIPT PREVIEW_MODE PREVIEW_ALLOWLIST; do
   grep -q "\"$name\"" <<<"$SECRETS" || fail "library secret $name is not set (names only are checked)"
 done
 bun install --frozen-lockfile
-bun run build:production # a red build stops here, before any deploy
+VITE_MQ_OPEN="${VITE_MQ_OPEN:-0}" bun run build:production # a red build stops here, before any deploy
 
 # smoke METHOD PATH WANT_STATUS WANT_BODY_FRAGMENT [JSON_BODY]: retried 6 x 5 s (a new version takes seconds to propagate)
 smoke() {

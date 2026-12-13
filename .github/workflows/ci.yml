@@ -112,6 +112,9 @@ jobs:
       - run: bun run check
       - if: needs.changes.outputs.web == 'true'
         run: bun run build
+      - name: Verify production build excludes test sign-in
+        if: needs.changes.outputs.web == 'true'
+        run: VITE_MQ_OPEN=1 bun run build:production
 
   web-test:
     needs: changes
@@ -131,7 +134,7 @@ jobs:
           mkdir -p /tmp/test-logs
           mapfile -t fast_rooms < <(find rooms -name '*.test.ts' ! -name 'leak.test.ts' ! -name 'e2e.test.ts' | sort)
 
-          bun test src ./tools/ "${fast_rooms[@]}" > /tmp/test-logs/unit.log 2>&1 &
+          bun test src ./tools/ ./library/ "${fast_rooms[@]}" > /tmp/test-logs/unit.log 2>&1 &
           p_unit=$!
           bun test rooms/leak.test.ts > /tmp/test-logs/leak.log 2>&1 &
           p_leak=$!
@@ -211,6 +214,8 @@ jobs:
         run: bunx playwright install chromium --only-shell
       - name: Library journey (build with library flag, chromium)
         run: bun run library:e2e
+      - name: Text-only library without object storage
+        run: bun run library:text
 
   web-e2e-connected:
     needs: changes

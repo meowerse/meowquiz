@@ -1,3 +1,4 @@
+import { textOnly } from "../../services/text-only";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
@@ -57,6 +58,17 @@ function fieldKey(
 /** Soft readability hint for a projector; the document size cap stays the only hard bound. */
 const LONG_OPTION_CHARS = 60;
 
+// A deleted cloud quiz keeps its journal key and media, but must save under a fresh uid.
+interface DraftSource {
+  id: string;
+  orphan?: boolean;
+}
+
+interface Recovery extends DraftSource {
+  held: EditorDraft;
+  fromNew?: boolean;
+}
+
 export function Editor({
   onClose,
   initialRef,
@@ -98,9 +110,10 @@ export function Editor({
   const [draft, setDraft] = useState<Quiz | null>(null);
   const [draftStore] = useState(() => editorDrafts(cloud?.key ?? "local"));
   const revisionRef = useRef("");
-  const [recovery, setRecovery] = useState<{ id: string; held: EditorDraft } | null>(null);
+  const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
-  const [previousId, setPreviousId] = useState("");
+  const [source, setSource] = useState<DraftSource>({ id: "" });
+  const previousId = source.orphan ? "" : source.id;
   const [mediaId, setMediaId] = useState("");
   const [activeTheme, setActiveTheme] = useState(0);
   const [dirty, setDirty] = useState(false);
@@ -130,6 +143,7 @@ export function Editor({
     message: string;
     run: () => void;
   } | null>(null);
+  const imagesBlocked = Boolean(cloud && textOnly);
   const [pendingImage, setPendingImage] = useState<{
     theme: number;
     question: number;
@@ -200,6 +214,15 @@ export function Editor({
       } else quiz = await library.load(id);
       if (!quiz) {
         await detach();
+        // A sync may have deleted the quiz between listing it and opening its handle.
+        if (opened?.text === null) {
+          try {
+            const held = draftStore.read(id);
+            if (held) setRecovery({ id, held, orphan: true });
+          } catch {
+            setDraftStatus("error");
+          }
+        }
         return;
       }
       if (isReadOnly(quiz)) {
@@ -212,12 +235,12 @@ export function Editor({
       revisionRef.current = JSON.stringify(quiz);
       try {
         const held = draftStore.read(id);
-        if (held && JSON.stringify(held.quiz) !== JSON.stringify(quiz)) setRecovery({ id, held });
+        if (held && JSON.stringify(held.quiz) !== revisionRef.current) setRecovery({ id, held });
       } catch {
         setDraftStatus("error");
       }
       setDraft(cloneQuiz(quiz));
-      setPreviousId(id);
+      setSource({ id });
       setMediaId(id);
       setActiveTheme(0);
       dirtyRef.current = false;
@@ -229,31 +252,42 @@ export function Editor({
 
   // The URL decides which quiz opens, once; later route changes come from here, not from outside.
   const startRef = useRef(initialRef);
+  const cloudSpace = Boolean(cloud);
   // openQuiz changes identity whenever the cloud handle does (every parent render): the opener
   // must run once, or an unrelated re-render would reopen the quiz over the user's edits.
   const openRef = useRef(openQuiz);
   openRef.current = openQuiz;
   useEffect(() => {
     let active = true;
-    void refresh().then((list) => {
+    void refresh().then(async (list) => {
       if (!active) return;
-      if (startRef.current === null) {
-        try {
-          const held = draftStore.read("");
-          if (held) setRecovery({ id: "", held });
-        } catch {
-          setDraftStatus("error");
-        }
-        return;
+      if (startRef.current !== null) {
+        const wanted = list.find((item) => quizRef(item.id) === startRef.current);
+        if (wanted) await openRef.current(wanted.id);
+        else unknownRef.current();
       }
-      const wanted = list.find((item) => quizRef(item.id) === startRef.current);
-      if (wanted) void openRef.current(wanted.id);
-      else unknownRef.current();
+      // The menu usually opens a saved quiz. Drafts without a list entry still need a way in.
+      if (!active || dirtyRef.current) return;
+      try {
+        const missing = cloudSpace
+          ? draftStore.ids().filter((id) => id && !list.some((item) => item.id === id))
+          : [];
+        const target = missing.find((id) => quizRef(id) === startRef.current);
+        // New has its own button. Give a deleted quiz priority if both drafts exist.
+        for (const id of [...(target ? [target] : []), ...missing, ""]) {
+          const held = draftStore.read(id);
+          if (!held) continue;
+          setRecovery((current) => current ?? { id, held, orphan: Boolean(id) });
+          break;
+        }
+      } catch {
+        setDraftStatus("error");
+      }
     });
     return () => {
       active = false;
     };
-  }, [refresh, draftStore]);
+  }, [refresh, draftStore, cloudSpace]);
 
   const updateDraft = (next: Quiz): void => {
     setDraft(next);
@@ -391,9 +425,9 @@ export function Editor({
       saveRun.current = null;
     }));
   const runSave = async (): Promise<boolean> => {
-    if (!draft) return false;
+    if (!draft || recovery) return false;
     const startedAt = editVer.current;
-    const capturedId = previousId;
+    const capturedId = source.id;
     persistNow.current();
     setSaving(true);
     try {
@@ -416,7 +450,7 @@ export function Editor({
         // storage blocked: the durable save still stands
       }
       revisionRef.current = JSON.stringify(saved.quiz);
-      setPreviousId(saved.id);
+      setSource({ id: saved.id });
       setMediaId(saved.id);
       // Typing during the save: keep the newer draft (still dirty); only the saved id carries over.
       if (editVer.current === startedAt) {
@@ -465,7 +499,7 @@ export function Editor({
   const closeEditor = async (): Promise<void> => {
     await detach();
     setDraft(null);
-    setPreviousId("");
+    setSource({ id: "" });
     setMediaId("");
     markClean();
     onClose();
@@ -512,7 +546,7 @@ export function Editor({
   persistNow.current = () => {
     if (!dirtyRef.current || !draft || recovery) return;
     try {
-      draftStore.put(previousId, {
+      draftStore.put(source.id, {
         quiz: draft,
         revision: revisionRef.current,
         savedAt: Date.now(),
@@ -565,11 +599,25 @@ export function Editor({
   }, []);
 
   const runNewQuiz = (): void => {
+    // Dismissing recovery (Escape, backdrop or Back) never authorises replacing the new slot.
+    if (!dirty || source.id) {
+      try {
+        const held = draftStore.read("");
+        if (held) {
+          setRecovery({ id: "", held, fromNew: true });
+          return;
+        }
+      } catch {
+        setDraftStatus("error");
+        return;
+      }
+    }
     lastTarget.current = null;
     setRemoved(null); // the remembered option belongs to one quiz position
     void detach();
+    revisionRef.current = "";
     setDraft(createBlankQuiz());
-    setPreviousId("");
+    setSource({ id: "" });
     setMediaId(`draft-${newSessionId()}`);
     setActiveTheme(0);
     markDirty();
@@ -601,7 +649,7 @@ export function Editor({
           .then(async () => {
             await detach();
             setDraft(null);
-            setPreviousId("");
+            setSource({ id: "" });
             setMediaId("");
             markClean();
             setNotice({ message: t("editor.deleted"), tone: "info" });
@@ -720,6 +768,7 @@ export function Editor({
   ): Promise<void> => {
     if (!draft) return;
     try {
+      if (imagesBlocked) throw new Error(t("online.textOnly"));
       const imported = await importImage(
         storage,
         mediaId || previousId || makeId(draft.title),
@@ -980,6 +1029,7 @@ export function Editor({
         </aside>
 
         <section className="editor-main">
+          {imagesBlocked ? <p className="field-hint">{t("online.textOnly")}</p> : null}
           {cloud && previousId && cloud.engine.remoteChanged(previousId) ? (
             <p className="field-hint" role="status" data-testid="editor-remote">
               {t("library.editorRemote")}
@@ -1269,6 +1319,7 @@ export function Editor({
                         <Button
                           variant="ghost"
                           icon="image"
+                          disabled={imagesBlocked}
                           onClick={() => {
                             setPendingImage(
                               withCaret({
@@ -1331,6 +1382,7 @@ export function Editor({
                             />
                             <IconButton
                               name="image"
+                              disabled={imagesBlocked}
                               label={t("editor.answerImageN", { questionIndex: questionIndex + 1 })}
                               onClick={() => {
                                 setPendingImage(
@@ -1432,6 +1484,7 @@ export function Editor({
                                 />
                                 <IconButton
                                   name="image"
+                                  disabled={imagesBlocked}
                                   label={t("editor.optionImageN", { optionIndex: optionIndex + 1 })}
                                   onClick={() => {
                                     setPendingImage(
@@ -1647,22 +1700,42 @@ export function Editor({
         open={recovery !== null}
         tone="primary"
         title={t("editor.recoverTitle")}
-        message={t("editor.recoverBody")}
+        message={
+          recovery?.orphan
+            ? t("editor.recoverDeleted", { title: recovery.held.quiz.title })
+            : recovery?.id === ""
+              ? t("editor.recoverNew", { title: recovery.held.quiz.title })
+              : t("editor.recoverBody")
+        }
         confirmLabel={t("editor.recover")}
         cancelLabel={t("editor.discardDraft")}
         initialFocus="confirm"
         onConfirm={() => {
           if (!recovery) return;
-          setDraft(cloneQuiz(recovery.held.quiz));
-          setPreviousId(recovery.id);
-          setMediaId(recovery.held.mediaId);
-          revisionRef.current = recovery.held.revision;
+          const { id, held, orphan } = recovery;
+          if (!id || orphan) {
+            void detach();
+            routeRef.current(null);
+          } else if (handle.current && held.revision !== revisionRef.current) {
+            // A recovered draft predates the file we opened. Force the engine's conflict-copy
+            // path even if the file stays unchanged from now until Save.
+            handle.current.openHash = "";
+            setNotice({ message: t("library.editorRemote"), tone: "info" });
+          }
+          lastTarget.current = null;
+          setRemoved(null);
+          setActiveTheme(0);
+          setDraft(cloneQuiz(held.quiz));
+          setSource({ id, orphan: Boolean(orphan) });
+          setMediaId(held.mediaId);
+          revisionRef.current = held.revision;
           setRecovery(null);
           markDirty();
         }}
         onCancel={() => {
           if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
           setRecovery(null);
+          if (recovery?.fromNew) runNewQuiz();
         }}
         onDismiss={() => setRecovery(null)}
       />

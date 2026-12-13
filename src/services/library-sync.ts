@@ -1,3 +1,4 @@
+import { blockedOnline, textOnly } from "./text-only";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import {
   isUid,
@@ -10,9 +11,17 @@ import {
   type SyncState,
 } from "../contracts/library";
 import { contentHash } from "../core/content-hash";
-import { isReadOnly, parseQuiz, serializeQuizText } from "../core/quiz";
+import {
+  isReadOnly,
+  parseQuiz,
+  serializeQuiz,
+  serializeQuizText,
+  losslessQuiz,
+} from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
+import { accountKey } from "./scoped-storage";
+import { editorDrafts } from "./editor-drafts";
 import { QuizLibrary } from "./library";
 
 /**
@@ -89,8 +98,10 @@ class Retry extends Error {
 class NeedReset extends Error {}
 
 export interface Unsynced {
+  /** Preserve the original spelling of non-canonical and unreadable files for sign-out recovery. */
+  filename?: string;
   uid: string;
-  kind: "dirty" | "new" | "delete" | "detached" | "invalid";
+  kind: "dirty" | "new" | "delete" | "detached" | "invalid" | "draft";
 }
 
 export interface EditorHandle {
@@ -105,6 +116,7 @@ export class SyncEngine {
   readonly library: QuizLibrary;
   private readonly o: Required<Pick<EngineOptions, "now" | "scheduler" | "random" | "mintUid">> &
     EngineOptions;
+  private readonly drafts: Promise<ReturnType<typeof editorDrafts>>;
   private state: SyncState;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly open = new Map<string, EditorHandle>();
@@ -126,15 +138,28 @@ export class SyncEngine {
       ...options,
     };
     this.state = emptyState(options.sub);
+    this.drafts = accountKey(options.sub).then(editorDrafts);
     // The engine's own library never triggers a push: its writes are remote or conflict results.
-    this.library = new QuizLibrary(options.storage, { stableIds: true, mintId: this.o.mintUid });
+    this.library = new QuizLibrary(options.storage, {
+      stableIds: true,
+      mintId: this.o.mintUid,
+      heldDraft: this.heldDraft,
+    });
   }
+
+  // Read at pruning time, including startup reconciliation before the editor has mounted.
+  private readonly heldDraft = async (uid: string) => {
+    const draft = (await this.drafts).read(uid);
+    return draft?.mediaId === uid ? draft.quiz : null;
+  };
 
   /** The library the UI uses: stable ids, saves schedule a push. */
   userLibrary(): QuizLibrary {
     return new QuizLibrary(this.o.storage, {
       stableIds: true,
       mintId: this.o.mintUid,
+      cloudWrite: true,
+      heldDraft: this.heldDraft,
       onChange: () => this.schedulePush(),
     });
   }
@@ -176,14 +201,18 @@ export class SyncEngine {
     await this.o.storage.writeTextAtomic(SYNC_FILE, JSON.stringify(this.state));
   }
 
-  private async fileHash(uid: string): Promise<{ hash: string; text: string } | null> {
+  private async fileHash(
+    uid: string,
+  ): Promise<{ hash: string; text: string; invalid?: boolean } | null> {
     const text = await this.o.storage.readText(quizPath(uid));
     if (text === null) return null;
     try {
-      return { hash: await contentHash(JSON.parse(text)), text };
+      const raw: unknown = JSON.parse(text);
+      if (losslessQuiz(raw)) return { hash: await contentHash(raw), text };
     } catch {
-      return null; // corrupt files are left alone, never pushed
+      // A damaged file is present, never a pending deletion.
     }
+    return { hash: "", text, invalid: true };
   }
 
   private async uids(): Promise<string[]> {
@@ -286,9 +315,13 @@ export class SyncEngine {
     }
   }
 
-  /** dirty + new + pending deletes: what sign-out must warn about. */
+  /** A saved file and its recovery draft can both be unique. Only files enter the push queue. */
   unsynced(): Promise<Unsynced[]> {
-    return this.run(() => this.unsyncedNow());
+    return this.run(async () => {
+      const changes = await this.unsyncedNow();
+      for (const uid of (await this.drafts).ids()) changes.push({ uid, kind: "draft" });
+      return changes;
+    });
   }
 
   /**
@@ -305,12 +338,12 @@ export class SyncEngine {
     for (const name of names) {
       const uid = name.slice(0, -5);
       if (!isUid(uid) || !name.endsWith(".json")) {
-        out.push({ uid, kind: "invalid" });
+        out.push({ uid, kind: "invalid", filename: name });
         continue;
       }
       files.add(uid);
       const f = await this.fileHash(uid);
-      if (!f) out.push({ uid, kind: "invalid" });
+      if (!f || f.invalid) out.push({ uid, kind: "invalid", filename: name });
       else if (this.state.detached[uid] !== undefined) out.push({ uid, kind: "detached" });
       else {
         const entry = this.state.entries[uid];
@@ -374,7 +407,8 @@ export class SyncEngine {
       const lib = this.userLibrary();
       if (previousId && handle && handle.uid === previousId) {
         const now = await this.fileHash(previousId);
-        if ((now?.hash ?? null) !== handle.openHash) {
+        if (now?.invalid || (now?.hash ?? null) !== handle.openHash) {
+          lib.assertWritable(draft);
           // Media first; never `draftMediaId`: that would delete the original's media folder.
           const copyUid = this.o.mintUid();
           for (const name of await this.o.storage.list(mediaDir(previousId))) {
@@ -462,6 +496,7 @@ export class SyncEngine {
     const entry = this.state.entries[uid];
     if (!entry) return;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (head && f && head.hash === f.hash) return this.link(uid, head); // R3
     const clean = f !== null && f.hash === entry.baseHash;
     if (head && !genChanged && clean && head.rev >= entry.baseRev) {
@@ -491,6 +526,7 @@ export class SyncEngine {
     if (this.state.detached[uid] !== undefined) return;
     if (!entry) {
       const f = await this.fileHash(uid);
+      if (f?.invalid) return this.detach(uid, "invalid local document");
       if (f !== null && f.hash === head.hash) return this.link(uid, head); // R3: lost ack / crashed sidecar write
       if (this.open.has(uid)) {
         // R1: the editor owns the file. A base of rev 0 makes the next push a conflict that parks here too.
@@ -506,6 +542,7 @@ export class SyncEngine {
     }
     if (head.rev <= entry.baseRev) return;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (!f) {
       // R4: a pending local delete loses to a remote edit
       await this.download(uid);
@@ -543,6 +580,7 @@ export class SyncEngine {
   ): Promise<void> {
     if (!entry) return;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (!f) {
       delete this.state.entries[uid]; // we deleted it too
       return;
@@ -618,6 +656,7 @@ export class SyncEngine {
     if (!entry || !remote) return;
     delete entry.remote;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (remote.hash === "") {
       if (!f || f.hash === entry.baseHash) return this.removeLocal(uid);
       return this.editBeatsDelete(uid);
@@ -638,7 +677,7 @@ export class SyncEngine {
       if (this.state.detached[uid] !== undefined) continue;
       const entry = this.state.entries[uid];
       const f = await this.fileHash(uid);
-      if (!f) continue;
+      if (!f || f.invalid) continue;
       if (entry && f.hash === entry.baseHash) continue;
       if (await this.pushOne(uid, entry?.baseRev ?? 0, f)) pushed = true;
     }
@@ -658,6 +697,7 @@ export class SyncEngine {
     const doc = JSON.parse(f.text) as unknown;
     const quiz = parseQuiz(doc, uid);
     if (isReadOnly(quiz)) return false; // newer-format content: this client downloads it, never pushes it
+    if (blockedOnline(doc)) return this.markNotSynced(uid, "TEXT_ONLY");
     const names = refsFromQuiz(quiz);
     if (names.some((n) => !MEDIA_NAME.test(n))) {
       if (this.open.has(uid)) return false; // normalising writes the file: not while it is open (R1)
@@ -666,7 +706,7 @@ export class SyncEngine {
       return this.pushOne(uid, baseRev, fixed);
     }
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const missing = (await this.need(this.o.api.missing(names))).missing;
+      const missing = textOnly ? [] : (await this.need(this.o.api.missing(names))).missing;
       for (const name of missing) {
         const bytes = await this.o.storage.readBytes(`${mediaDir(uid)}/${name}`);
         if (!bytes) return this.markNotSynced(uid, "MEDIA_MISSING");
@@ -676,7 +716,7 @@ export class SyncEngine {
       if (r.ok) {
         this.notSynced.delete(uid);
         this.state.entries[uid] = { baseRev: r.value.head.rev, baseHash: f.hash };
-        await this.afterCreate(uid);
+        await this.afterCreate(uid, r.value.head.hash, f.hash);
         await this.save();
         this.lastPush = this.o.now();
         return true;
@@ -740,14 +780,16 @@ export class SyncEngine {
     return true;
   }
 
-  private async afterCreate(uid: string): Promise<void> {
+  private async afterCreate(uid: string, acknowledged: string | null, sent: string): Promise<void> {
     const move = this.state.moves[uid];
     if (move === undefined || !this.o.deviceStorage) return;
     delete this.state.moves[uid];
+    // Legacy move hashes were computed from runtime objects and may omit choice answers.
+    if (!move.wire || acknowledged !== move.hash || sent !== move.hash) return;
     const lib = new QuizLibrary(this.o.deviceStorage);
-    const now = await lib.load(move.id);
+    const now = await lib.loadLossless(move.id);
     // Edited on this device since the import was recorded: the original is the only copy of that edit.
-    if (now && (await contentHash(now)) === move.hash) await lib.remove(move.id);
+    if (now && (await contentHash(serializeQuiz(now))) === move.hash) await lib.remove(move.id);
   }
 
   private async pushDelete(uid: string): Promise<boolean> {
@@ -824,7 +866,7 @@ export class SyncEngine {
     return this.run(async () => {
       const entry = this.state.entries[uid];
       const f = await this.fileHash(uid);
-      if (!entry || !f) return "failed";
+      if (!entry || !f || f.invalid) return "failed";
       if (this.open.has(uid)) return "open";
       if (f.hash !== entry.baseHash) return "dirty";
       const r = await this.o.api.restore(uid, this.state.gen, { rev, baseRev: entry.baseRev });
@@ -837,7 +879,7 @@ export class SyncEngine {
   /** Records that `localId` (device space) moves into cloud quiz `uid` after the first push (import). */
   async recordMove(uid: string, localId: string, hash: string): Promise<void> {
     await this.run(async () => {
-      this.state.moves[uid] = { id: localId, hash };
+      this.state.moves[uid] = { id: localId, hash, wire: true };
       await this.save();
     });
   }

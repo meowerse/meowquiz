@@ -53,6 +53,10 @@ const env: Env = {
   BFF_TOKEN_KEY: `k1:${Buffer.alloc(32, 7).toString("base64url")}`,
   PREVIEW_MODE: "open",
 };
+if (process.env["VITE_MQ_TEXT_ONLY"] === "1") {
+  env.TEXT_ONLY = "1";
+  delete env.BLOB;
+}
 const app = createApp(() => ({ waitUntil: () => undefined }));
 const log: string[] = [];
 let readOnly = false;

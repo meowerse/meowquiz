@@ -4,7 +4,14 @@ import { MemoryBlob } from "./blob";
 import { randomB64, sha256Text } from "./bff/crypto";
 import { SessionStore } from "./bff/session-store";
 import type { Env } from "./env";
-import { checkSessions, createApp, resolvePrincipal } from "./worker";
+import {
+  buildLibrary,
+  checkSessions,
+  createApp,
+  readRoomMedia,
+  resolvePrincipal,
+  runCron,
+} from "./worker";
 import { SUB, body, doc, uidOf } from "./test-harness";
 import { newTestDb } from "./test-d1";
 
@@ -343,5 +350,66 @@ describe("media (C09)", () => {
     // a re-upload after collection works again
     expect((await lib.putMedia(SUB, name, PNG, sha)).ok).toBe(true);
     expect((await lib.put(SUB, uidOf(2), gen, await body(withImage, 0))).ok).toBe(true);
+  });
+});
+
+describe("text-only Worker", () => {
+  test("production supports sessions, private text revisions and empty room pins without R2", async () => {
+    const s = await setup();
+    delete s.env.BLOB;
+    Object.assign(s.env, {
+      TEXT_ONLY: "1",
+      ENVIRONMENT: "production",
+      LIFECYCLE_ORIGIN: "https://lc.test",
+      ERASURE_PEPPER: `v1:${randomB64(32)}`,
+    });
+    const cookie = await s.login(SUB);
+    const ctx = { waitUntil: () => undefined };
+    expect((await resolvePrincipal(s.env, ctx, cookie, APP)).ok).toBe(true);
+    const { gen } = (await (await s.call("/changes", cookie)).json()) as { gen: string };
+    const path = `/quizzes/${uidOf(1)}`;
+    const put = async (text: string, rev: number) =>
+      s.call(`${path}?gen=${gen}`, cookie, {
+        method: "PUT",
+        body: await body(doc("Quiz", text), rev),
+      });
+    expect((await put("hello", 0)).status).toBe(200);
+    expect((await put("again", 1)).status).toBe(200);
+    const restore = () =>
+      s.call(`${path}/restore?gen=${gen}`, cookie, {
+        method: "POST",
+        body: JSON.stringify({ rev: 1, baseRev: 2 }),
+      });
+    expect((await restore()).status).toBe(200);
+    expect((await s.call(path, cookie)).status).toBe(200);
+    const name = `${"a".repeat(24)}.png`;
+    for (const r of [
+      await put(`[[img:${name}]]`, 3),
+      await s.call("/media/missing", cookie, { method: "POST" }),
+      await s.call(`/media/${name}`, cookie, { method: "PUT" }),
+      await s.call(`/media/${name}`, cookie),
+    ]) {
+      expect(r.status).toBe(422);
+      expect(await r.json()).toEqual({ code: "QUIZ_INVALID", detail: "text_only" });
+    }
+    expect((await s.call("/media/missing", null, { method: "POST" })).status).toBe(401);
+    s.db.prepare("UPDATE revisions SET refs = ? WHERE rev = 1").run(JSON.stringify([name]));
+    expect((await restore()).status).toBe(422);
+    expect((await s.call(`${path}?rev=1`, cookie)).status).toBe(422);
+    const lib = buildLibrary(s.env);
+    expect(await lib.pinMedia(SUB, "room", [], 1)).toEqual({ ok: true });
+    expect(await lib.pinMedia(SUB, "room", [name], 1)).toEqual({
+      ok: false,
+      code: "MEDIA_MISSING",
+      missing: [name],
+    });
+    expect(await readRoomMedia(s.env, SUB, name)).toBeNull();
+    await lib.unpinMedia("room");
+    Object.assign(s.env, { PUBLIC_LIBRARY: "1", PUBLIC_MEDIA: "1", PUB_KEY_SECRET: "test" });
+    expect((await s.app.request(`${APP}/api/library/public/v1/discover`, {}, s.env)).status).toBe(
+      404,
+    );
+    await runCron(s.env, ctx);
+    expect(s.db.query("SELECT * FROM state").all()).toEqual([]);
   });
 });

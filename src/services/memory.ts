@@ -10,7 +10,7 @@ export class MemoryStorage implements StorageAdapter {
   readonly files = new Map<string, Uint8Array>();
 
   async info(): Promise<StorageInfo> {
-    return { root: "memory", portable: false, fallback: true };
+    return { root: "memory", portable: false, fallback: true, volatile: true };
   }
 
   async readText(path: string): Promise<string | null> {

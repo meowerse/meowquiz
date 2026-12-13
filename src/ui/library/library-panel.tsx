@@ -1,10 +1,11 @@
+import { textOnly } from "../../services/text-only";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Source } from "../../services/public-api";
 import type { StorageAdapter } from "../../contracts/storage";
 import { createHttpApi } from "../../services/library-api";
 import { hostAvailable } from "../../sync/connected/config";
 import { forgetSession, loadSession } from "../../sync/connected/session";
-import type { SyncEngine, SyncStatus } from "../../services/library-sync";
+import type { SyncEngine, SyncStatus, Unsynced } from "../../services/library-sync";
 import {
   exportCloudLibrary,
   importToCloud,
@@ -68,7 +69,7 @@ export function LibraryBar(props: {
       <span className="library-status" role="status" data-testid="library-status">
         {props.hasSpace ? statusText(props.status, props.pending) : null}
       </span>
-      {props.signedIn ? null : (
+      {props.signedIn || !hostAvailable() ? null : (
         <a
           className="button button-secondary"
           href={login}
@@ -285,6 +286,7 @@ export function LibraryPanel(props: {
         <section className="library-section" aria-label={t("library.importTitle")}>
           <h3>{t("library.importTitle")}</h3>
           <p className="field-hint">{t("library.importHint")}</p>
+          {textOnly ? <p className="field-hint">{t("online.textOnly")}</p> : null}
           {local.length === 0 ? <p className="field-hint">{t("library.importNone")}</p> : null}
           <ul className="library-list">
             {local.map((q) => (
@@ -292,6 +294,7 @@ export function LibraryPanel(props: {
                 <label>
                   <input
                     type="checkbox"
+                    disabled={q.blockedOnline}
                     checked={picked.has(q.id)}
                     onChange={(e) =>
                       setPicked((prev) => {
@@ -458,7 +461,9 @@ export function SignOutDialog(props: {
   onDone: () => void;
 }) {
   const { root, space, engine, k } = props;
-  const [unsynced, setUnsynced] = useState<{ uid: string; kind: string }[] | null>(null);
+  const [unsynced, setUnsynced] = useState<Unsynced[] | null>(null);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const [scanFailed, setScanFailed] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
@@ -475,16 +480,26 @@ export function SignOutDialog(props: {
     if (!busy) setHint("");
   }, [busy]);
 
+  const scan = useCallback(async () => {
+    setScanFailed(false);
+    setCopyFailed(false);
+    setUnsynced(null);
+    try {
+      setUnsynced(await engine.unsynced());
+    } catch {
+      setScanFailed(true);
+    }
+  }, [engine]);
+
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (props.open && !d.open) {
       d.showModal();
-      setUnsynced(null);
       setDiscard(false);
-      void engine.unsynced().then(setUnsynced);
+      void scan();
     } else if (!props.open && d.open) d.close();
-  }, [props.open, engine]);
+  }, [props.open, scan]);
 
   const finish = async (mode: "remove" | "lock"): Promise<void> => {
     setBusy(true);
@@ -500,7 +515,7 @@ export function SignOutDialog(props: {
     setBusy(true);
     try {
       await engine.syncNow();
-      setUnsynced(await engine.unsynced());
+      await scan();
     } finally {
       setBusy(false);
     }
@@ -509,11 +524,19 @@ export function SignOutDialog(props: {
   const keepCopy = async (): Promise<void> => {
     setBusy(true);
     try {
-      await keepIndependentCopies(
-        root,
-        space,
-        (unsynced ?? []).filter((u) => u.kind !== "delete").map((u) => u.uid),
-      );
+      // Drain pending sync before reading the files. Keep it stopped through cache removal.
+      await engine.stop();
+      const current = await engine.unsynced();
+      // A sync while the dialog was open may have changed which files the user chose.
+      if (JSON.stringify(current) !== JSON.stringify(unsynced)) {
+        setUnsynced(current);
+        throw new Error(t("library.signOutCopyFailed"));
+      }
+      await keepIndependentCopies(root, space, current, k);
+    } catch {
+      setCopyFailed(true);
+      await engine.start();
+      return;
     } finally {
       setBusy(false);
     }
@@ -543,7 +566,7 @@ export function SignOutDialog(props: {
         </h2>
         {unsynced === null ? (
           <p id={messageId} className="dialog-message">
-            {t("library.syncing")}
+            {t(scanFailed ? "library.signOutScanFailed" : "library.syncing")}
           </p>
         ) : clean ? (
           <p id={messageId} className="dialog-message">
@@ -554,6 +577,10 @@ export function SignOutDialog(props: {
             {t("library.signOutUnsynced", { n: unsynced.length })}
           </p>
         )}
+        {unsynced?.some((u) => u.kind === "draft") ? (
+          <p className="dialog-message">{t("library.signOutDrafts")}</p>
+        ) : null}
+        {copyFailed ? <p role="alert">{t("library.signOutCopyFailed")}</p> : null}
         {discard ? <p className="dialog-message">{t("library.signOutDiscardConfirm")}</p> : null}
         <LockedHint message={hint} />
         <div className="dialog-actions">
@@ -569,7 +596,7 @@ export function SignOutDialog(props: {
             >
               {t("library.signOutConfirm")}
             </Button>
-          ) : unsynced ? (
+          ) : unsynced || scanFailed ? (
             <>
               <Button disabled={busy} onClick={() => void syncAgain()}>
                 {t("library.syncNow")}
@@ -578,7 +605,7 @@ export function SignOutDialog(props: {
                 {t("library.signOutExport")}
               </Button>
               <Button
-                disabled={busy}
+                disabled={busy || scanFailed}
                 onClick={() => void keepCopy()}
                 data-testid="signout-keepcopy"
               >
@@ -594,7 +621,7 @@ export function SignOutDialog(props: {
               </Button>
               <Button
                 variant="danger"
-                disabled={busy}
+                disabled={busy || scanFailed}
                 onClick={() => (discard ? void finish("remove") : setDiscard(true))}
                 data-testid="signout-discard"
               >
