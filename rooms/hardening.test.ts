@@ -100,10 +100,14 @@ describe("configuration files", () => {
     expect(vars(prod)["ENVIRONMENT"]).toBe("production");
     expect(vars(prod)["ALLOWED_ORIGINS"]).toBe("https://quiz.alxnko.dev");
     expect(prod["services"]).toEqual([{ binding: "SESSION", service: "meowquiz-library" }]);
-    // The library owns the two other path families: no pattern is shared.
+    // The library owns two app paths and the dedicated lifecycle host.
     const lib = read("library/wrangler.jsonc");
     const libPatterns = (lib["routes"] as { pattern: string }[]).map((r) => r.pattern).toSorted();
-    expect(libPatterns).toEqual(["quiz.alxnko.dev/api/auth/*", "quiz.alxnko.dev/api/library/*"]);
+    expect(libPatterns).toEqual([
+      "quiz-lc.alxnko.dev",
+      "quiz.alxnko.dev/api/auth/*",
+      "quiz.alxnko.dev/api/library/*",
+    ]);
   });
 
   test("no committed config enables synthetic identities", () => {
