@@ -7,15 +7,15 @@ export const savedText = (page: Page) =>
     () =>
       new Promise<string>((resolve, reject) => {
         const open = indexedDB.open("meowquiz");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
+        open.addEventListener("error", () => reject(open.error));
+        open.addEventListener("success", () => {
           const get = open.result.transaction("files").objectStore("files").get("session.json");
           open.result.close();
-          get.onerror = () => reject(get.error);
-          get.onsuccess = () => {
+          get.addEventListener("error", () => reject(get.error));
+          get.addEventListener("success", () => {
             resolve((get.result as { text?: string } | undefined)?.text ?? "{}");
-          };
-        };
+          });
+        });
       }),
   );
 
