@@ -17,7 +17,9 @@ let search = "";
 let respond: (init?: RequestInit) => Promise<Response> = async () =>
   new Response("{}", { status: 401 });
 
+let originalFetch: typeof fetch;
 beforeEach(() => {
+  originalFetch = globalThis.fetch;
   store.clear();
   assigned.length = 0;
   search = "";
@@ -39,6 +41,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  globalThis.fetch = originalFetch;
   Reflect.deleteProperty(globalThis, "location");
   Reflect.deleteProperty(globalThis, "sessionStorage");
   Reflect.deleteProperty(globalThis, "history");

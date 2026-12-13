@@ -1140,6 +1140,7 @@ async function countedCron(s: Awaited<ReturnType<typeof setup>>): Promise<number
           : v;
       },
     });
+  if (!s.env.BLOB) throw new Error("expected media fixture");
   const realDb = s.env.DB;
   const db = {
     prepare: (sql: string) => {
@@ -1456,5 +1457,162 @@ describe("public library under the keyed erasure record (real ERASURE_PEPPER)", 
     expect(s.db.query("SELECT v FROM state WHERE k = 'pub_purge_mark'").get()).toEqual({
       v: `${s.clock.now - 5000}:${A}`,
     });
+  });
+});
+
+describe("D1-only storage lifecycle", () => {
+  test("a missing bucket fails closed unless text-only is explicit", async () => {
+    const s = await setup();
+    const env = prod(s.env);
+    delete env.BLOB;
+    const { requireConfigured } = await import("./worker");
+    for (const mode of ["0", "true", ""]) {
+      env.TEXT_ONLY = mode;
+      expect((await s.app.request(`${APP}/api/auth/session`, {}, env)).status).toBe(503);
+      expect(() => requireConfigured(env)).toThrow();
+      expect(() => jobDeps(env)).toThrow();
+    }
+  });
+
+  test("purges text, waits for rooms and settles without a bucket", async () => {
+    const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+    delete s.env.BLOB;
+    const lib = buildLibrary(s.env);
+    expect((await lib.put(A, uidOf(1), await gen(lib, A), await body(doc(), 0))).ok).toBe(true);
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.count("quizzes", A)).toBe(0);
+    expect(s.job(A)).toEqual({ phase: "settle", cursor: "rooms" });
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+  });
+
+  test("an unmarked legacy orphan or a restored receipt cannot silently pass settlement", async () => {
+    const s = await setup();
+    s.blob.objects.set(`${await accountPrefix(A)}m/orphan.png`, PNG);
+    delete s.env.BLOB;
+    s.env.TEXT_ONLY = "1";
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("r2");
+    s.clock.now += SETTLE_MS;
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+    for (const receipt of ["", "y".repeat(43)]) {
+      s.env.TEXT_ONLY_RECEIPT = receipt;
+      s.db.exec("UPDATE lifecycle_jobs SET phase = 'settle', next_at = 0");
+      await s.cron();
+      expect(s.job(A)?.phase).toBe("settle");
+      expect(await s.objects(A)).toBe(1);
+    }
+  });
+
+  test("upload counters and historical pins block receiver and resumed purges even with matching receipts", async () => {
+    for (const prior of [
+      "uploads_today",
+      "upload_bytes_today",
+      "media_bytes",
+      "media_count",
+      "pin",
+    ]) {
+      const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+      delete s.env.BLOB;
+      s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+      if (prior === "pin") {
+        // No other evidence, even the account itself is absent.
+        s.db.prepare("INSERT INTO room_pins VALUES ('prior', ?, 'x.png', 1)").run(A);
+      } else {
+        s.db
+          .prepare(`INSERT INTO accounts (sub, gen, created_at, ${prior}) VALUES (?, 'test', 0, 1)`)
+          .run(A);
+      }
+      // Unknown subjects normally have no job. A contradiction applies to the entire installation.
+      expect((await s.postEvent(await s.t.purge(B))).status).toBe(202);
+      await s.settle();
+      expect(s.job(B)?.phase).toBe("r2");
+      expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+      await s.settle();
+      expect(s.job(A)?.phase).toBe("r2");
+      const lib = buildLibrary(s.env);
+      await lib.unpinMedia("prior");
+      await lib.deletePins(A);
+      s.clock.now += SETTLE_MS;
+      for (const phase of ["d1", "settle"]) {
+        s.db
+          .prepare("UPDATE lifecycle_jobs SET phase = ?, next_at = 0 WHERE sub = ?")
+          .run(phase, A);
+        await s.cron();
+        expect(s.job(A)?.phase).toBe(phase);
+        expect(s.count(prior === "pin" ? "room_pins" : "accounts", A)).toBe(1);
+      }
+    }
+  });
+
+  test("another account deleting its last historical media revision cannot unblock purge", async () => {
+    const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+    delete s.env.BLOB;
+    s.db.prepare("INSERT INTO state VALUES ('text_only_receipt',?)").run("x".repeat(43));
+    const lib = buildLibrary(s.env);
+    const g = await gen(lib, B);
+    expect((await lib.put(B, uidOf(1), g, await body(doc(), 0))).ok).toBe(true);
+    s.db.exec(`UPDATE revisions SET refs='["prior.png"]'`);
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("r2");
+    expect((await lib.remove(B, uidOf(1), 1, g)).ok).toBe(true);
+    expect(s.count("revisions", B)).toBe(0);
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("r2");
+  });
+
+  test("private refs and public media balances survive Phase A as evidence, including resumed jobs", async () => {
+    for (const sql of [
+      `INSERT INTO revisions VALUES (?, 'q', 1, 'hash', '{}', '["pic.png"]', 1, 0)`,
+      "INSERT INTO pub_publishers (sub,created_at,media_bytes) VALUES (?,0,1)",
+      "INSERT INTO state VALUES ('pub_media_bytes','1')",
+    ]) {
+      const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+      delete s.env.BLOB;
+      s.db.prepare("INSERT INTO state VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+      s.db.prepare(sql).run(...(sql.includes("?") ? [A] : []));
+      expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+      await s.settle();
+      expect(s.job(A)?.phase).toBe("r2");
+      s.clock.now += SETTLE_MS;
+      s.db.exec("UPDATE lifecycle_jobs SET phase = 'settle', next_at = 0");
+      await s.cron();
+      expect(s.job(A)?.phase).toBe("settle");
+    }
+  });
+
+  test("media, public history or an orphaned write keep even resumed jobs pending", async () => {
+    for (const prior of ["media", "public", "orphan", "bound"]) {
+      const s = await setup();
+      if (prior === "media") {
+        await s.seed(A);
+        s.db.exec("DELETE FROM state");
+      }
+      if (prior === "public") listing(s, "p1", A);
+      if (prior === "orphan") {
+        const { r2Blob } = await import("./blob");
+        await r2Blob(s.env).put("pub-ledger/test", PNG, await hexOf(PNG));
+      }
+      s.env.TEXT_ONLY = "1";
+      s.env.TEXT_ONLY_RECEIPT = "x".repeat(43);
+      s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+      if (prior !== "bound") delete s.env.BLOB;
+      expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+      await s.settle();
+      expect(s.job(A)?.phase).toBe("r2");
+      s.clock.now += SETTLE_MS;
+      for (const phase of ["d1", "settle"]) {
+        s.db.prepare("UPDATE lifecycle_jobs SET phase = ?, next_at = 0").run(phase);
+        await s.cron();
+        expect(s.job(A)?.phase).toBe(phase);
+      }
+      if (prior === "media") expect(s.count("media", A)).toBe(1);
+    }
   });
 });

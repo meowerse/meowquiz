@@ -32,19 +32,49 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
 
 ## 1. Owner actions before the first deploy (in order)
 
-1. Enable R2.
-2. Create the resources with the jurisdiction, then paste the printed `database_id` into
-   `library/wrangler.jsonc` (replacing `REPLACE_WITH_D1_CREATE_OUTPUT`) and commit it:
+1. Production currently runs without R2. The library has `TEXT_ONLY=1`, the production
+   frontend build has `VITE_MQ_TEXT_ONLY=1` and the Worker has no `BLOB` binding. This
+   mode is only for a deployment that has **never** used object storage. Check the
+   database and prior deployments before initial activation. Never use it to recover
+   from a bucket outage. Local images continue to work. Connected games and private
+   sync accept text quizzes only. Keep public publishing disabled.
+2. For a fresh install, create the EU database once and commit its ID in
+   `library/wrangler.jsonc`. The production database already exists.
 
    ```sh
    WR="bunx wrangler@4.171.1"
    $WR d1 create meowquiz-library --jurisdiction=eu
-   $WR r2 bucket create meowquiz-library --jurisdiction eu
-   $WR r2 bucket list --jurisdiction eu     # VERIFY the bucket is listed
    ```
 
-   For D1 the config `jurisdiction` only applies to auto-provisioning: the location comes ONLY from the
-   `--jurisdiction=eu` flag (confirm it in the create output). UNVERIFIED: free-tier availability.
+   To add images later, obtain billing approval first, provision the private EU bucket
+   with `$WR r2 bucket create meowquiz-library --jurisdiction eu`, and bind it as
+   `BLOB` with EU jurisdiction. In a reviewed release remove both text-only flags
+   and replace the deploy guard with a check for the binding. Deploy the Worker first.
+   Verify upload, authorized reads, room pins and erasure before deploying the UI.
+   Once the bucket has been used, roll back with a media-capable Worker only.
+
+   **Bootstrap before the deploy script checks its secrets.** For a new database, apply
+   the additive schema first with `$WR d1 migrations apply meowquiz-library --remote -c library/wrangler.jsonc`.
+   This creates `state`. For an existing database, check `$WR d1 migrations list meowquiz-library --remote -c library/wrangler.jsonc`
+   and verify the schema and migration history before applying outstanding migrations.
+   Stop on drift or untracked tables. The production database was provisioned ahead
+   of the first Worker deployment. Reuse its existing receipt and Worker secret.
+
+   Issue a receipt only once, before first use of a new or already provisioned **empty**
+   installation. Independently verify the database was never restored, all application
+   tables are empty, and the account's bucket inventory and deployment history confirm
+   that no version ever used object storage. Empty tables alone cannot establish this.
+   If history is unknown, the database was used, or a previous receipt is missing or
+   mismatched, stop. Reconcile storage with the owner and keep erasure jobs pending.
+   Never issue or replace a receipt during restore or to unblock a pending job.
+
+   For an eligible installation generate 32 random bytes, encoded as unpadded base64url.
+   Insert the value into D1 `state` as `text_only_receipt` using a parameterized insert
+   without upsert. Set the identical value as the Worker secret `TEXT_ONLY_RECEIPT` via
+   standard input before running the deploy script. Keep it out of arguments and logs.
+   Confirm the secret name and a single receipt row of length 43 without printing the value.
+   Before provisioning R2, permanently remove the secret and state row and exclude
+   all pre-transition text-only Worker versions from rollback, including after D1 restore.
 
 3. Secrets on the library Worker (names are checked by the script, values never):
 
@@ -70,7 +100,7 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
 bun run deploy:production      # scripts/deploy-production.sh
 ```
 
-Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the four secret names,
+Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the six secret names,
 frozen install, `bun run build:production`) -> library (`d1 migrations apply --remote`, deploy, smoke) -> rooms
 (deploy, smoke `/api/rooms/mine` 401 and `/api/join` 400) -> frontend (deploy, smoke `/`, `/remote`, `/viewer`)
 -> prints the SHA and the three version ids for the wave ledger. Each smoke retries 6 x 5 s; a failure stops

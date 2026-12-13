@@ -34,5 +34,5 @@ const previewSeen = capturePreview();
 
 /** Host sign-in is a browser redirect: the desktop webview has no registered return URL. */
 export function hostAvailable(): boolean {
-  return !isTauri() && (__MQ_SYNTHETIC__ || previewSeen);
+  return !isTauri() && (__MQ_SYNTHETIC__ || import.meta.env.VITE_MQ_OPEN === "1" || previewSeen);
 }

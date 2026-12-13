@@ -1,3 +1,4 @@
+import { storageUncertain } from "./jobs";
 import { readLimited } from "../body";
 import type { D1Like, D1Stmt } from "../d1";
 import type { Erasure } from "../erasure";
@@ -22,6 +23,10 @@ import { LifecycleTokenError, verifyLogoutToken, verifySecurityEvent } from "./t
  */
 export interface ReceiverDeps {
   db: D1Like;
+  /** Keep an open job even without an account row when storage history is uncertain. */
+  textOnly?: boolean;
+  storageConflict?: boolean;
+  textOnlyReceipt?: string;
   erasure: Erasure;
   issuer: string;
   clientId: string;
@@ -176,6 +181,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
   if (await seen(d, event.jti)) return respond(202, {});
   const now = d.now();
   const { sub } = event;
+  const needsPurge = d.textOnly ? `${KNOWN} OR ${storageUncertain("?4")}` : KNOWN;
   await d.db.batch([
     // A purge for an account whose job finished reopens it (a D1 restore may have brought data back).
     stmt(
@@ -187,10 +193,11 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     stmt(
       d,
       `INSERT OR IGNORE INTO lifecycle_jobs (id, kind, sub, phase, cursor, created_at, updated_at)
-         SELECT ?2, 'purge', ?1, 'r2', NULL, ?3, ?3 WHERE ${KNOWN}`,
+         SELECT ?2, 'purge', ?1, 'r2', NULL, ?3, ?3 WHERE ${needsPurge}`,
       sub,
       `job_${d.randomHex(16)}`,
       now,
+      ...(d.textOnly ? [d.storageConflict ? "" : (d.textOnlyReceipt ?? "")] : []),
     ),
     stmt(
       d,
@@ -200,7 +207,18 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     ),
     // R9: tombstone, never delete, so the next request answers 410 ACCOUNT_GONE.
     stmt(d, "UPDATE sessions SET revoked_at = ?, refresh_enc = '' WHERE sub = ?", now, sub),
-    stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub),
+    // A text-only deployment cannot create pins. Keep unexpected rows as evidence until R2 is reconciled.
+    ...(d.textOnly ? [] : [stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub)]),
+    // Phase A removes the publisher. Preserve evidence of an unexpected media balance atomically.
+    ...(d.textOnly
+      ? [
+          stmt(
+            d,
+            "INSERT OR IGNORE INTO state (k,v) SELECT 'r2_used','1' FROM pub_publishers WHERE sub = ? AND media_bytes <> 0",
+            sub,
+          ),
+        ]
+      : []),
     ...((await d.publicErase?.(sub, now)) ?? []),
     stmt(
       d,

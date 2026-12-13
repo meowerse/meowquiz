@@ -1,3 +1,5 @@
+import type { Env } from "./env";
+
 /** Object storage port (R2 in production). Keys are `lib/<sha256(sub)[0:32]>/m/<name>`. */
 export interface BlobStore {
   /** Verifies `sha256` (full hex) when the backend can; a mismatch throws. */
@@ -33,9 +35,17 @@ export interface R2Like {
   delete(keys: string[]): Promise<void>;
 }
 
-export function r2Blob(bucket: R2Like): BlobStore {
+export function r2Blob(env: Env): BlobStore {
+  const bucket = env.BLOB;
+  if (!bucket || env.TEXT_ONLY === "1" || env.TEXT_ONLY_RECEIPT) throw new Error("R2 unavailable");
+  let recorded = false;
   return {
     put: async (key, bytes, sha256) => {
+      // Record use BEFORE any object (including a ledger entry) can outlive its D1 transaction.
+      if (!recorded) {
+        await env.DB.prepare("INSERT OR IGNORE INTO state (k, v) VALUES ('r2_used', '1')").run();
+        recorded = true;
+      }
       await bucket.put(key, bytes, { sha256 });
     },
     get: async (key) => {

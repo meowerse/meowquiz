@@ -102,7 +102,7 @@ export interface SyncState {
   detached: Record<string, string>;
   /** uid -> local device quiz id to remove after the first successful push (import = move). */
   /** import-as-move: cloud uid -> the device original and its content hash when recorded (I-6). */
-  moves: Record<string, { id: string; hash: string }>;
+  moves: Record<string, { id: string; hash: string; wire?: true }>;
 }
 
 /** `accounts/state.json`: which space is active and which are locked on this device. */

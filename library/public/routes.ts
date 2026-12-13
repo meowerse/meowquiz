@@ -40,7 +40,7 @@ const plain404 = (): Response =>
 export type Mode = "off" | "allowlist" | "open";
 /** `PUBLIC_LIBRARY`: `0` (default, anything unknown) | `allowlist` | `1`. A missing PUB_KEY_SECRET fails closed. */
 export function modeOf(env: Env): Mode {
-  if (!env.PUB_KEY_SECRET) return "off";
+  if (env.TEXT_ONLY === "1" || !env.PUB_KEY_SECRET) return "off";
   return env.PUBLIC_LIBRARY === "1"
     ? "open"
     : env.PUBLIC_LIBRARY === "allowlist"
@@ -80,7 +80,7 @@ export function buildPublic(
 ): PublicLibrary {
   return new PublicLibrary({
     d1: env.DB,
-    blob: r2Blob(env.BLOB),
+    blob: r2Blob(env),
     now,
     erasure,
     randomHex: (n) =>
@@ -116,7 +116,8 @@ export async function runPublicCron(
   erasure: Erasure,
   take: (n: number) => boolean = () => true,
 ): Promise<void> {
-  if (!env.PUB_KEY_SECRET) return;
+  if (env.TEXT_ONLY === "1" || !env.PUB_KEY_SECRET) return;
+  if (!take(1)) return; // reserve the first R2 write’s D1 marker
   const lib = buildPublic(env, erasure);
   // Own try: a purge row that keeps failing must not skip the sweep, replay and housekeeping.
   try {

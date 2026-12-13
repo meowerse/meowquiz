@@ -1,6 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { createQuiz, newProfile, openPanel, signIn, watchErrors } from "./helpers";
 
+test("the library sign-in entry follows the build and preview preference", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("library-bar")).toBeVisible();
+  await expect(page.getByTestId("library-signin")).toHaveCount(
+    process.env["VITE_MQ_OPEN"] === "1" ? 1 : 0,
+  );
+  await page.goto("/?preview=1");
+  await expect(page.getByTestId("library-signin")).toBeVisible();
+});
+
 // Shared modal behaviour in the library build: the panel, the sign-out dialog and the Devices sheet.
 const scrim = { x: 8, y: 8 };
 

@@ -1,3 +1,4 @@
+import { textOnly } from "../../services/text-only";
 import type { SyncApi } from "../../contracts/library";
 import type { Quiz } from "../../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../../contracts/storage";
@@ -62,6 +63,7 @@ export async function uploadMissingMedia(
   quiz: Pick<Quiz, "id">,
   missing: string[],
 ): Promise<boolean> {
+  if (textOnly) return false;
   for (const name of missing) {
     const bytes = await storage.readBytes(`${DATA_LAYOUT.media}/${makeId(quiz.id)}/${name}`);
     if (!bytes) return false;

@@ -195,6 +195,7 @@ export async function importQuizBundle(
     throw new Error(t("err.quizJsonCorrupt"));
   }
   const quiz = parseQuiz(quizRaw, safeId(manifest.id || manifest.title));
+  library.assertWritable(quiz);
   if (validateStructure(quiz).length > 0) throw new Error(t("err.bundleQuizInvalid"));
   const refs = refsFromQuiz(quiz);
   const declared = new Set(manifest.media);
