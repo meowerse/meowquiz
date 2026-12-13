@@ -28,6 +28,13 @@ import { contentHash } from "../core/content-hash";
 const UID = `q_${"a".repeat(32)}`;
 const bytes = (...v: number[]): Uint8Array => new Uint8Array(v);
 
+// Simulate an IndexedDB-backed device for independent copy tests.
+class TestDevice extends MemoryStorage {
+  override async info() {
+    return { ...(await super.info()), volatile: false };
+  }
+}
+
 async function cloudSpace(root: MemoryStorage, k: string) {
   const space = scoped(root, accountRoot(k));
   const lib = new QuizLibrary(space, { stableIds: true, mintId: () => UID });
@@ -128,9 +135,9 @@ describe("spaces, sign-out policy (2.9)", () => {
   });
 
   test("keep independent copy: an ordinary title-id quiz with its images and no link", async () => {
-    const root = new MemoryStorage();
+    const root = new TestDevice();
     const { space } = await cloudSpace(root, "k1");
-    const [id] = await keepIndependentCopies(root, space, [UID]);
+    const [id] = await keepIndependentCopies(root, space, [{ uid: UID, kind: "new" }], "k1");
     expect(id).toBe("Облако");
     expect(await root.readBytes("media/Облако/aaaaaaaaaaaaaaaaaaaaaaaa.png")).toEqual(
       bytes(1, 2, 3),
@@ -227,11 +234,39 @@ describe("review fixes", () => {
   });
 
   test("keep independent copy never drops a corrupt or non-uid file (C-2)", async () => {
-    const root = new MemoryStorage();
+    const root = new TestDevice();
     const space = scoped(root, accountRoot("k"));
     await space.writeTextAtomic("quizzes/broken.json", "{not json");
-    expect(await keepIndependentCopies(root, space, ["broken"])).toEqual(["recovered-broken"]);
+    expect(
+      await keepIndependentCopies(
+        root,
+        space,
+        [{ uid: "broken", kind: "invalid", filename: "broken.json" }],
+        "k",
+      ),
+    ).toEqual(["recovered-broken"]);
     expect(await root.readText("quizzes/recovered-broken.json")).toBe("{not json");
+  });
+
+  test("missing sources and volatile copies cannot authorize removing the cloud cache", async () => {
+    const root = new TestDevice();
+    const { space } = await cloudSpace(root, "k1");
+    const saved = { uid: UID, kind: "new" } as const;
+    await expect(
+      keepIndependentCopies(new MemoryStorage(), space, [saved], "k1"),
+    ).rejects.toThrow();
+    await expect(
+      keepIndependentCopies(
+        root,
+        space,
+        [saved, { uid: "gone", kind: "invalid", filename: "gone.JSON" }],
+        "k1",
+      ),
+    ).rejects.toThrow();
+    await expect(
+      keepIndependentCopies(root, space, [{ uid: "", kind: "draft" }], "k1"),
+    ).rejects.toThrow();
+    expect(await space.readText(`quizzes/${UID}.json`)).not.toBeNull();
   });
 });
 

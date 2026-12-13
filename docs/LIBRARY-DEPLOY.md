@@ -53,11 +53,26 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
    Verify upload, authorized reads, room pins and erasure before deploying the UI.
    Once the bucket has been used, roll back with a media-capable Worker only.
 
-   Before activation verify the D1 and account deployment history independently.
-   Only on a fresh, never media-enabled installation, generate a random 32-byte
-   base64url receipt without padding. Install it once in D1 `state` under
-   `text_only_receipt` and as the Worker secret `TEXT_ONLY_RECEIPT`. Keep the value
-   out of logs. Never issue one during a restore. Mismatches keep erasure jobs open.
+   **Bootstrap before the deploy script checks its secrets.** For a new database, apply
+   the additive schema first with `$WR d1 migrations apply meowquiz-library --remote -c library/wrangler.jsonc`.
+   This creates `state`. For an existing database, check `$WR d1 migrations list meowquiz-library --remote -c library/wrangler.jsonc`
+   and verify the schema and migration history before applying outstanding migrations.
+   Stop on drift or untracked tables. The production database was provisioned ahead
+   of the first Worker deployment. Reuse its existing receipt and Worker secret.
+
+   Issue a receipt only once, before first use of a new or already provisioned **empty**
+   installation. Independently verify the database was never restored, all application
+   tables are empty, and the account's bucket inventory and deployment history confirm
+   that no version ever used object storage. Empty tables alone cannot establish this.
+   If history is unknown, the database was used, or a previous receipt is missing or
+   mismatched, stop. Reconcile storage with the owner and keep erasure jobs pending.
+   Never issue or replace a receipt during restore or to unblock a pending job.
+
+   For an eligible installation generate 32 random bytes, encoded as unpadded base64url.
+   Insert the value into D1 `state` as `text_only_receipt` using a parameterized insert
+   without upsert. Set the identical value as the Worker secret `TEXT_ONLY_RECEIPT` via
+   standard input before running the deploy script. Keep it out of arguments and logs.
+   Confirm the secret name and a single receipt row of length 43 without printing the value.
    Before provisioning R2, permanently remove the secret and state row and exclude
    all pre-transition text-only Worker versions from rollback, including after D1 restore.
 

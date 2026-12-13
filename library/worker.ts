@@ -193,7 +193,8 @@ export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
     textOnlyReceipt: env.TEXT_ONLY_RECEIPT ?? "",
     // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
     deletePins: async (sub) => {
-      await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
+      if (env.TEXT_ONLY !== "1")
+        await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
     },
     now,
   };

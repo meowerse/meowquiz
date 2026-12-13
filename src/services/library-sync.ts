@@ -92,6 +92,8 @@ class Retry extends Error {
 class NeedReset extends Error {}
 
 export interface Unsynced {
+  /** Preserve the original spelling of non-canonical and unreadable files for sign-out recovery. */
+  filename?: string;
   uid: string;
   kind: "dirty" | "new" | "delete" | "detached" | "invalid" | "draft";
 }
@@ -326,12 +328,12 @@ export class SyncEngine {
     for (const name of names) {
       const uid = name.slice(0, -5);
       if (!isUid(uid) || !name.endsWith(".json")) {
-        out.push({ uid, kind: "invalid" });
+        out.push({ uid, kind: "invalid", filename: name });
         continue;
       }
       files.add(uid);
       const f = await this.fileHash(uid);
-      if (!f) out.push({ uid, kind: "invalid" });
+      if (!f) out.push({ uid, kind: "invalid", filename: name });
       else if (this.state.detached[uid] !== undefined) out.push({ uid, kind: "detached" });
       else {
         const entry = this.state.entries[uid];

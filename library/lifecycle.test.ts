@@ -1508,6 +1508,47 @@ describe("D1-only storage lifecycle", () => {
     }
   });
 
+  test("upload counters and historical pins block receiver and resumed purges even with matching receipts", async () => {
+    for (const prior of [
+      "uploads_today",
+      "upload_bytes_today",
+      "media_bytes",
+      "media_count",
+      "pin",
+    ]) {
+      const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+      delete s.env.BLOB;
+      s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+      if (prior === "pin") {
+        // No other evidence, even the account itself is absent.
+        s.db.prepare("INSERT INTO room_pins VALUES ('prior', ?, 'x.png', 1)").run(A);
+      } else {
+        s.db
+          .prepare(`INSERT INTO accounts (sub, gen, created_at, ${prior}) VALUES (?, 'test', 0, 1)`)
+          .run(A);
+      }
+      // Unknown subjects normally have no job. A contradiction applies to the entire installation.
+      expect((await s.postEvent(await s.t.purge(B))).status).toBe(202);
+      await s.settle();
+      expect(s.job(B)?.phase).toBe("r2");
+      expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+      await s.settle();
+      expect(s.job(A)?.phase).toBe("r2");
+      const lib = buildLibrary(s.env);
+      await lib.unpinMedia("prior");
+      await lib.deletePins(A);
+      s.clock.now += SETTLE_MS;
+      for (const phase of ["d1", "settle"]) {
+        s.db
+          .prepare("UPDATE lifecycle_jobs SET phase = ?, next_at = 0 WHERE sub = ?")
+          .run(phase, A);
+        await s.cron();
+        expect(s.job(A)?.phase).toBe(phase);
+        expect(s.count(prior === "pin" ? "room_pins" : "accounts", A)).toBe(1);
+      }
+    }
+  });
+
   test("media, public history or an orphaned write keep even resumed jobs pending", async () => {
     for (const prior of ["media", "public", "orphan", "bound"]) {
       const s = await setup();

@@ -9,7 +9,7 @@ import { contentHash } from "../core/content-hash";
 import { QuizLibrary } from "./library";
 import { postLogout } from "./library-api";
 import { exportBackup, type BackupResult } from "./backup";
-import { newUid, type SyncEngine } from "./library-sync";
+import { newUid, type SyncEngine, type Unsynced } from "./library-sync";
 import { MemoryStorage } from "./memory";
 import { accountRoot, scoped } from "./scoped-storage";
 import { clearEditorDrafts, editorDrafts } from "./editor-drafts";
@@ -148,31 +148,43 @@ export async function rekeyToTitleId(
 export async function keepIndependentCopies(
   root: StorageAdapter,
   space: StorageAdapter,
-  uids: string[],
-  draftScope?: string,
+  changes: Unsynced[],
+  draftScope: string,
 ): Promise<string[]> {
+  if ((await root.info()).volatile) throw new Error(t("library.signOutCopyFailed"));
+  const drafts = editorDrafts(draftScope);
   const ids: string[] = [];
-  if (draftScope) {
-    const drafts = editorDrafts(draftScope);
-    for (const uid of drafts.ids()) {
+  for (const { uid, kind, filename } of changes) {
+    if (kind === "delete") continue;
+    if (kind === "draft") {
       const draft = drafts.read(uid);
       if (!draft) throw new Error(t("library.signOutCopyFailed"));
       ids.push(await copyToDevice(space, draft.mediaId, draft.quiz, root));
+      continue;
     }
-  }
-  for (const uid of uids) {
-    const id = await rekeyToTitleId(space, uid, root);
-    if (id) {
+    if (kind !== "invalid") {
+      const id = await rekeyToTitleId(space, uid, root);
+      if (!id) throw new Error(t("library.signOutCopyFailed"));
       ids.push(id);
       continue;
     }
-    // Corrupt or non-uid file: never dropped silently. Copy the bytes so the user can repair them.
-    const bytes = await space.readBytes(`${DATA_LAYOUT.quizzes}/${uid}.json`);
-    if (bytes) {
-      const name = `recovered-${makeId(uid)}`;
-      await root.writeBytesAtomic(`${DATA_LAYOUT.quizzes}/${name}.json`, bytes);
-      ids.push(name);
+    // Do not parse, normalise or replace a different file when recovering damaged data.
+    if (!filename || filename.slice(0, -5) !== uid || !filename.toLowerCase().endsWith(".json"))
+      throw new Error(t("library.signOutCopyFailed"));
+    const bytes = await space.readBytes(`${DATA_LAYOUT.quizzes}/${filename}`);
+    if (!bytes) throw new Error(t("library.signOutCopyFailed"));
+    let name = makeId(`recovered-${uid}`);
+    if (await new QuizLibrary(root).exists(name)) name = `recovered-${newSessionId()}`;
+    if (uid) {
+      const dir = `${DATA_LAYOUT.media}/${uid}`;
+      for (const file of await space.list(dir)) {
+        const data = await space.readBytes(`${dir}/${file}`);
+        if (!data) throw new Error(t("library.signOutCopyFailed"));
+        await root.writeBytesAtomic(`${DATA_LAYOUT.media}/${name}/${file}`, data);
+      }
     }
+    await root.writeBytesAtomic(`${DATA_LAYOUT.quizzes}/${name}.json`, bytes);
+    ids.push(name);
   }
   return ids;
 }

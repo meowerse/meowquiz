@@ -39,6 +39,9 @@ export const SETTLE_MS = 10 * 60_000;
 export const storageUncertain = (parameter: "?1" | "?4") => `NOT EXISTS (
             SELECT 1 FROM state WHERE k = 'text_only_receipt' AND length(v) = 43 AND v = ${parameter})
           OR EXISTS (SELECT 1 FROM state WHERE k = 'r2_used')
+          OR EXISTS (SELECT 1 FROM accounts WHERE uploads_today <> 0 OR upload_bytes_today <> 0
+                     OR media_count <> 0 OR media_bytes <> 0)
+          OR EXISTS (SELECT 1 FROM room_pins)
           OR EXISTS (SELECT 1 FROM media) OR EXISTS (SELECT 1 FROM media_refs)
           OR EXISTS (SELECT 1 FROM pub_listings) OR EXISTS (SELECT 1 FROM pub_media)
           OR EXISTS (SELECT 1 FROM pub_mod_log)`;

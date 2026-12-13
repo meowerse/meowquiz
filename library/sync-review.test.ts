@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { contentHash } from "../src/core/content-hash";
 import { createBlankQuiz } from "../src/core/quiz";
 import { QuizLibrary } from "../src/services/library";
-import { importToCloud } from "../src/services/library-spaces";
+import { importToCloud, keepIndependentCopies } from "../src/services/library-spaces";
 import { MemoryStorage } from "../src/services/memory";
 import type { Res, SyncApi } from "../src/contracts/library";
 import { Library } from "./core";
@@ -72,6 +72,26 @@ describe("C-1: read-only and empty gen are never an empty account", () => {
 });
 
 describe("C-2: sign-out never drops local-only data silently", () => {
+  test("an invalid uppercase extension preserves exact bytes, attachments and existing device copies", async () => {
+    const a = device(makeLibrary());
+    const root = new MemoryStorage();
+    root.info = async () => ({ root: "test", portable: false, fallback: false });
+    await root.writeTextAtomic("quizzes/recovered-saved.json", "existing");
+    await a.storage.writeTextAtomic("quizzes/saved.JSON", "uppercase");
+    await a.storage.writeTextAtomic("quizzes/saved.json", "lowercase");
+    await a.storage.writeBytesAtomic("media/saved/a.png", PNG);
+    const changes = await a.engine.unsynced();
+    const ids = await keepIndependentCopies(root, a.storage, changes, "k");
+    expect(ids).toHaveLength(2);
+    expect(
+      await Promise.all(ids.map((id) => root.readText(`quizzes/${id}.json`))).then((v) =>
+        v.toSorted(),
+      ),
+    ).toEqual(["lowercase", "uppercase"]);
+    expect(await root.readText("quizzes/recovered-saved.json")).toBe("existing");
+    for (const id of ids) expect(await root.readBytes(`media/${id}/a.png`)).toEqual(PNG);
+  });
+
   test("detached, corrupt and non-uid files are counted as unsynced", async () => {
     const server = makeLibrary();
     const a = device(server);

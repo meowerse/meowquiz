@@ -5,6 +5,8 @@ export interface StorageInfo {
   root: string;
   portable: boolean;
   fallback: boolean;
+  /** Writes are lost on reload. This adapter cannot hold an independent recovery copy. */
+  volatile?: boolean;
 }
 
 export interface StorageAdapter {

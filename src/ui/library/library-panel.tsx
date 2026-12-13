@@ -67,7 +67,7 @@ export function LibraryBar(props: {
       <span className="library-status" role="status" data-testid="library-status">
         {props.hasSpace ? statusText(props.status, props.pending) : null}
       </span>
-      {props.signedIn ? null : (
+      {props.signedIn || !hostAvailable() ? null : (
         <a
           className="button button-secondary"
           href={login}
@@ -492,14 +492,18 @@ export function SignOutDialog(props: {
   const keepCopy = async (): Promise<void> => {
     setBusy(true);
     try {
-      await keepIndependentCopies(
-        root,
-        space,
-        (unsynced ?? []).filter((u) => u.kind !== "delete" && u.kind !== "draft").map((u) => u.uid),
-        k,
-      );
+      // Drain pending sync before reading the files. Keep it stopped through cache removal.
+      await engine.stop();
+      const current = await engine.unsynced();
+      // A sync while the dialog was open may have changed which files the user chose.
+      if (JSON.stringify(current) !== JSON.stringify(unsynced)) {
+        setUnsynced(current);
+        throw new Error(t("library.signOutCopyFailed"));
+      }
+      await keepIndependentCopies(root, space, current, k);
     } catch {
       setCopyFailed(true);
+      await engine.start();
       return;
     } finally {
       setBusy(false);

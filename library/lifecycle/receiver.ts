@@ -207,7 +207,8 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     ),
     // R9: tombstone, never delete, so the next request answers 410 ACCOUNT_GONE.
     stmt(d, "UPDATE sessions SET revoked_at = ?, refresh_enc = '' WHERE sub = ?", now, sub),
-    stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub),
+    // A text-only deployment cannot create pins. Keep unexpected rows as evidence until R2 is reconciled.
+    ...(d.textOnly ? [] : [stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub)]),
     ...((await d.publicErase?.(sub, now)) ?? []),
     stmt(
       d,
