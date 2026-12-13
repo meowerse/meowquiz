@@ -1475,7 +1475,8 @@ describe("D1-only storage lifecycle", () => {
   });
 
   test("purges text, waits for rooms and settles without a bucket", async () => {
-    const s = await setup({ TEXT_ONLY: "1" });
+    const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
     delete s.env.BLOB;
     const lib = buildLibrary(s.env);
     expect((await lib.put(A, uidOf(1), await gen(lib, A), await body(doc(), 0))).ok).toBe(true);
@@ -1486,6 +1487,25 @@ describe("D1-only storage lifecycle", () => {
     s.clock.now += SETTLE_MS;
     await s.cron();
     expect(s.job(A)?.phase).toBe("done");
+  });
+
+  test("an unmarked legacy orphan or a restored receipt cannot silently pass settlement", async () => {
+    const s = await setup();
+    s.blob.objects.set(`${await accountPrefix(A)}m/orphan.png`, PNG);
+    delete s.env.BLOB;
+    s.env.TEXT_ONLY = "1";
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("r2");
+    s.clock.now += SETTLE_MS;
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+    for (const receipt of ["", "y".repeat(43)]) {
+      s.env.TEXT_ONLY_RECEIPT = receipt;
+      s.db.exec("UPDATE lifecycle_jobs SET phase = 'settle', next_at = 0");
+      await s.cron();
+      expect(s.job(A)?.phase).toBe("settle");
+      expect(await s.objects(A)).toBe(1);
+    }
   });
 
   test("media, public history or an orphaned write keep even resumed jobs pending", async () => {
@@ -1501,6 +1521,8 @@ describe("D1-only storage lifecycle", () => {
         await r2Blob(s.env).put("pub-ledger/test", PNG, await hexOf(PNG));
       }
       s.env.TEXT_ONLY = "1";
+      s.env.TEXT_ONLY_RECEIPT = "x".repeat(43);
+      s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run("x".repeat(43));
       if (prior !== "bound") delete s.env.BLOB;
       expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
       await s.settle();

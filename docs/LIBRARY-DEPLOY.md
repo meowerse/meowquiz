@@ -53,6 +53,14 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
    Verify upload, authorized reads, room pins and erasure before deploying the UI.
    Once the bucket has been used, roll back with a media-capable Worker only.
 
+   Before activation verify the D1 and account deployment history independently.
+   Only on a fresh, never media-enabled installation, generate a random 32-byte
+   base64url receipt without padding. Install it once in D1 `state` under
+   `text_only_receipt` and as the Worker secret `TEXT_ONLY_RECEIPT`. Keep the value
+   out of logs. Never issue one during a restore. Mismatches keep erasure jobs open.
+   Before provisioning R2, permanently remove the secret and state row and exclude
+   all pre-transition text-only Worker versions from rollback, including after D1 restore.
+
 3. Secrets on the library Worker (names are checked by the script, values never):
 
    ```sh
@@ -77,7 +85,7 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
 bun run deploy:production      # scripts/deploy-production.sh
 ```
 
-Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the five secret names,
+Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the six secret names,
 frozen install, `bun run build:production`) -> library (`d1 migrations apply --remote`, deploy, smoke) -> rooms
 (deploy, smoke `/api/rooms/mine` 401 and `/api/join` 400) -> frontend (deploy, smoke `/`, `/remote`, `/viewer`)
 -> prints the SHA and the three version ids for the wave ledger. Each smoke retries 6 x 5 s; a failure stops

@@ -131,6 +131,7 @@ export function Editor({
     message: string;
     run: () => void;
   } | null>(null);
+  const imagesBlocked = Boolean(cloud && textOnly);
   const [pendingImage, setPendingImage] = useState<{
     theme: number;
     question: number;
@@ -721,6 +722,7 @@ export function Editor({
   ): Promise<void> => {
     if (!draft) return;
     try {
+      if (imagesBlocked) throw new Error(t("online.textOnly"));
       const imported = await importImage(
         storage,
         mediaId || previousId || makeId(draft.title),
@@ -981,7 +983,7 @@ export function Editor({
         </aside>
 
         <section className="editor-main">
-          {cloud && textOnly ? <p className="field-hint">{t("online.textOnly")}</p> : null}
+          {imagesBlocked ? <p className="field-hint">{t("online.textOnly")}</p> : null}
           {cloud && previousId && cloud.engine.remoteChanged(previousId) ? (
             <p className="field-hint" role="status" data-testid="editor-remote">
               {t("library.editorRemote")}
@@ -1271,6 +1273,7 @@ export function Editor({
                         <Button
                           variant="ghost"
                           icon="image"
+                          disabled={imagesBlocked}
                           onClick={() => {
                             setPendingImage(
                               withCaret({
@@ -1333,6 +1336,7 @@ export function Editor({
                             />
                             <IconButton
                               name="image"
+                              disabled={imagesBlocked}
                               label={t("editor.answerImageN", { questionIndex: questionIndex + 1 })}
                               onClick={() => {
                                 setPendingImage(
@@ -1434,6 +1438,7 @@ export function Editor({
                                 />
                                 <IconButton
                                   name="image"
+                                  disabled={imagesBlocked}
                                   label={t("editor.optionImageN", { optionIndex: optionIndex + 1 })}
                                   onClick={() => {
                                     setPendingImage(

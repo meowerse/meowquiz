@@ -1,4 +1,4 @@
-import { R2_HISTORY } from "./jobs";
+import { storageUncertain } from "./jobs";
 import { readLimited } from "../body";
 import type { D1Like, D1Stmt } from "../d1";
 import type { Erasure } from "../erasure";
@@ -26,6 +26,7 @@ export interface ReceiverDeps {
   /** Keep an open job even without an account row when storage history is uncertain. */
   textOnly?: boolean;
   storageConflict?: boolean;
+  textOnlyReceipt?: string;
   erasure: Erasure;
   issuer: string;
   clientId: string;
@@ -180,7 +181,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
   if (await seen(d, event.jti)) return respond(202, {});
   const now = d.now();
   const { sub } = event;
-  const needsPurge = d.textOnly ? (d.storageConflict ? "1" : `${KNOWN} OR ${R2_HISTORY}`) : KNOWN;
+  const needsPurge = d.textOnly ? `${KNOWN} OR ${storageUncertain("?4")}` : KNOWN;
   await d.db.batch([
     // A purge for an account whose job finished reopens it (a D1 restore may have brought data back).
     stmt(
@@ -196,6 +197,7 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
       sub,
       `job_${d.randomHex(16)}`,
       now,
+      ...(d.textOnly ? [d.storageConflict ? "" : (d.textOnlyReceipt ?? "")] : []),
     ),
     stmt(
       d,

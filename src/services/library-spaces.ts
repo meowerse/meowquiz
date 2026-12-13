@@ -1,8 +1,10 @@
 import { blockedOnline } from "./text-only";
 import { t } from "../i18n";
-import { makeId } from "../core/ids";
+import { makeId, newSessionId } from "../core/ids";
+import type { Quiz } from "../contracts/quiz";
 import type { DeviceState } from "../contracts/library";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
+import { refsFromQuiz } from "../core/rich-text";
 import { contentHash } from "../core/content-hash";
 import { QuizLibrary } from "./library";
 import { postLogout } from "./library-api";
@@ -10,7 +12,7 @@ import { exportBackup, type BackupResult } from "./backup";
 import { newUid, type SyncEngine } from "./library-sync";
 import { MemoryStorage } from "./memory";
 import { accountRoot, scoped } from "./scoped-storage";
-import { clearEditorDrafts } from "./editor-drafts";
+import { clearEditorDrafts, editorDrafts } from "./editor-drafts";
 
 /**
  * Device-level policy for the two spaces (spec 2.7-2.9): *This device* is the root storage and is
@@ -106,20 +108,40 @@ async function copyMedia(
   }
 }
 
-/**
- * Re-keys one cloud quiz (file named by uid) into an ordinary title-id quiz in `target`: media
- * go to `media/<uid>/`, then the target library's draft-media path moves them to the title id and
- * resolves collisions, as `bundles.ts` does on import. No uid, no link.
- */
+/** Only carry media owned by this version. A saved quiz and its draft can share a folder. */
+async function copyToDevice(
+  space: StorageAdapter,
+  mediaId: string,
+  quiz: Quiz,
+  target: StorageAdapter,
+): Promise<string> {
+  // Stage separately: even a uid can be the title of an existing device quiz.
+  const stage = `draft-${newSessionId()}`;
+  try {
+    const from = `${DATA_LAYOUT.media}/${makeId(mediaId)}`;
+    const refs = new Set(refsFromQuiz(quiz));
+    // A hand-typed token may never have had an attachment. Preserve the text either way.
+    for (const file of await space.list(from)) {
+      if (!refs.has(file)) continue;
+      const bytes = await space.readBytes(`${from}/${file}`);
+      if (!bytes) throw new Error(t("err.imageNotFound", { file }));
+      await target.writeBytesAtomic(`${DATA_LAYOUT.media}/${stage}/${file}`, bytes);
+    }
+    const title = quiz.title.trim() || t("quiz.newTitle");
+    return (await new QuizLibrary(target).save({ ...quiz, title }, "", stage)).id;
+  } catch (error) {
+    await target.remove(`${DATA_LAYOUT.media}/${stage}`);
+    throw error;
+  }
+}
+
 export async function rekeyToTitleId(
   space: StorageAdapter,
   uid: string,
   target: StorageAdapter,
 ): Promise<string | null> {
   const quiz = await new QuizLibrary(space, { stableIds: true }).load(uid);
-  if (!quiz) return null;
-  await copyMedia(space, `${DATA_LAYOUT.media}/${uid}`, target, `${DATA_LAYOUT.media}/${uid}`);
-  return (await new QuizLibrary(target).save(quiz, "", uid)).id;
+  return quiz ? copyToDevice(space, uid, quiz, target) : null;
 }
 
 /** "Keep independent local copy": the chosen cloud quizzes become ordinary *This device* quizzes. */
@@ -127,8 +149,17 @@ export async function keepIndependentCopies(
   root: StorageAdapter,
   space: StorageAdapter,
   uids: string[],
+  draftScope?: string,
 ): Promise<string[]> {
   const ids: string[] = [];
+  if (draftScope) {
+    const drafts = editorDrafts(draftScope);
+    for (const uid of drafts.ids()) {
+      const draft = drafts.read(uid);
+      if (!draft) throw new Error(t("library.signOutCopyFailed"));
+      ids.push(await copyToDevice(space, draft.mediaId, draft.quiz, root));
+    }
+  }
   for (const uid of uids) {
     const id = await rekeyToTitleId(space, uid, root);
     if (id) {

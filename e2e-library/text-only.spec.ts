@@ -17,7 +17,12 @@ test("text-only cloud keeps local images, blocks media uploads and syncs text", 
   test.skip(process.env["VITE_MQ_TEXT_ONLY"] !== "1", "Requires the text-only library build");
   const problems: string[] = [];
   watchErrors(page, problems);
-  await page.goto("/?preview=1");
+  const creates: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === "/api/rooms")
+      creates.push(request.url());
+  });
+  await page.goto("/");
   await signIn(page, "text-only");
   await createQuiz(page, "С картинкой", "Вопрос", true);
   await createQuiz(page, "Без картинки", "Текст");
@@ -56,6 +61,7 @@ test("text-only cloud keeps local images, blocks media uploads and syncs text", 
   await syncNow(page);
   const log = await serverLog(page);
   expect(log.filter((line) => line.startsWith("PUT /api/library/v1/quizzes/"))).toHaveLength(2);
-  expect(log.filter((line) => line.includes("/media/") || line === "POST /api/rooms")).toEqual([]);
+  expect(log.filter((line) => line.includes("/media/"))).toEqual([]);
+  expect(creates).toEqual([]);
   expect(problems).toEqual([]);
 });

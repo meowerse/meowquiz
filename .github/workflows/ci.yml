@@ -112,6 +112,9 @@ jobs:
       - run: bun run check
       - if: needs.changes.outputs.web == 'true'
         run: bun run build
+      - name: Verify production build excludes test sign-in
+        if: needs.changes.outputs.web == 'true'
+        run: VITE_MQ_OPEN=1 bun run build:production
 
   web-test:
     needs: changes

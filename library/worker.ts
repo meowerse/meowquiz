@@ -65,6 +65,7 @@ export function configProblems(env: Env): string[] {
   const dev = isDev(env);
   const out: string[] = [];
   if (env.TEXT_ONLY !== "1" && !env.BLOB) out.push("BLOB");
+  if (env.TEXT_ONLY !== "1" && env.TEXT_ONLY_RECEIPT) out.push("TEXT_ONLY_RECEIPT");
   const app = httpsOrigin(env.APP_ORIGIN, dev);
   if (!app) out.push("APP_ORIGIN");
   const lc = httpsOrigin(env.LIFECYCLE_ORIGIN, dev);
@@ -189,6 +190,7 @@ export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
     ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
     publicErase,
     storageConflict: !!(env.BLOB || env.PUB_KEY_SECRET),
+    textOnlyReceipt: env.TEXT_ONLY_RECEIPT ?? "",
     // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
     deletePins: async (sub) => {
       await env.DB.prepare("DELETE FROM room_pins WHERE sub = ?").bind(sub).run();
@@ -253,6 +255,7 @@ export function createApp(ctxOf: (c: Context) => Ctx, opts: AppOptions = {}): Ap
       db: env.DB,
       textOnly: jobs.blob === null,
       storageConflict: !!jobs.storageConflict,
+      textOnlyReceipt: jobs.textOnlyReceipt ?? "",
       erasure,
       issuer,
       clientId: env.OIDC_CLIENT_ID,

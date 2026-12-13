@@ -7,6 +7,8 @@ export interface Env {
   DB: D1Like;
   /** "1" asserts this D1 database has never used R2, including the public ledger. */
   TEXT_ONLY?: string;
+  /** Independent provisioning receipt. Retire permanently before the first R2 binding. */
+  TEXT_ONLY_RECEIPT?: string;
   BLOB?: R2Like;
   /** Service binding to the rooms Worker (account removal, O3). Added after rooms exists (see LIBRARY-DEPLOY). */
   ROOMS?: RoomsLifecycle;

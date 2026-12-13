@@ -95,6 +95,8 @@ export interface LibraryOptions {
   stableIds?: boolean;
   /** Restrict user writes only. Existing cloud files can still be read and backed up. */
   cloudWrite?: boolean;
+  /** The account journal can still own images after a remote edit or deletion. */
+  heldDraft?: (id: string) => Promise<Quiz | null>;
   /** Id for a save with no previous id (stable mode only). */
   mintId?: () => string;
   /** Fires after a successful `save` or `remove`; the cloud sync only uses it to schedule a push. */
@@ -157,6 +159,22 @@ export class QuizLibrary {
     return (await this.storage.readText(quizPath(id))) !== null;
   }
 
+  /** Check before staging attachments as well as at the final write boundary. */
+  assertWritable(quiz: Quiz): void {
+    if (this.options.cloudWrite && blockedOnline(quiz)) throw new Error(t("online.textOnly"));
+  }
+
+  private async prune(id: string, keep: Set<string>): Promise<void> {
+    const draft = await this.options.heldDraft?.(id);
+    if (draft) {
+      for (const name of refsFromQuiz(draft)) keep.add(name);
+    }
+    const dir = `${DATA_LAYOUT.media}/${id}`;
+    for (const name of await this.storage.list(dir)) {
+      if (!keep.has(name)) await this.storage.remove(`${dir}/${name}`);
+    }
+  }
+
   /**
    * Saves a quiz under an id derived from its title, resolving collisions.
    * `draftMediaId` is the media folder owned by a brand-new draft; the editor
@@ -164,7 +182,7 @@ export class QuizLibrary {
    * media that belongs to an existing quiz with the same title.
    */
   async save(quiz: Quiz, previousId = "", draftMediaId = ""): Promise<{ quiz: Quiz; id: string }> {
-    if (this.options.cloudWrite && blockedOnline(quiz)) throw new Error(t("online.textOnly"));
+    this.assertWritable(quiz);
     const baseTitle = quiz.title.trim();
     if (!baseTitle) throw new Error(t("err.titleRequired"));
     const previous = previousId ? makeId(previousId) : "";
@@ -250,9 +268,7 @@ export class QuizLibrary {
       if (held && (held.quizId === previous || held.quizId === id)) {
         for (const name of held.refs) keep.add(name);
       }
-      for (const name of await this.storage.list(`${DATA_LAYOUT.media}/${id}`)) {
-        if (!keep.has(name)) await this.storage.remove(`${DATA_LAYOUT.media}/${id}/${name}`);
-      }
+      await this.prune(id, keep);
     } catch {
       // Pruning is best-effort; a failed orphan removal must not fail the save.
     }
@@ -278,11 +294,8 @@ export class QuizLibrary {
     await this.storage.remove(quizPath(id));
     // A saved game of this quiz stays playable: keep only the images it uses.
     const held = await readHeldSession(this.storage);
-    if (held?.quizId === mediaId) {
-      for (const name of await this.storage.list(`${DATA_LAYOUT.media}/${mediaId}`)) {
-        if (!held.refs.has(name))
-          await this.storage.remove(`${DATA_LAYOUT.media}/${mediaId}/${name}`);
-      }
+    if (held?.quizId === mediaId || this.options.heldDraft) {
+      await this.prune(mediaId, held?.quizId === mediaId ? held.refs : new Set());
     } else {
       await this.storage.remove(`${DATA_LAYOUT.media}/${mediaId}`);
     }

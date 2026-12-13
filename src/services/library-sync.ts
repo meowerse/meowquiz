@@ -14,6 +14,8 @@ import { contentHash } from "../core/content-hash";
 import { isReadOnly, parseQuiz, serializeQuizText } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
+import { accountKey } from "./scoped-storage";
+import { editorDrafts } from "./editor-drafts";
 import { QuizLibrary } from "./library";
 
 /**
@@ -91,7 +93,7 @@ class NeedReset extends Error {}
 
 export interface Unsynced {
   uid: string;
-  kind: "dirty" | "new" | "delete" | "detached" | "invalid";
+  kind: "dirty" | "new" | "delete" | "detached" | "invalid" | "draft";
 }
 
 export interface EditorHandle {
@@ -106,6 +108,7 @@ export class SyncEngine {
   readonly library: QuizLibrary;
   private readonly o: Required<Pick<EngineOptions, "now" | "scheduler" | "random" | "mintUid">> &
     EngineOptions;
+  private readonly drafts: Promise<ReturnType<typeof editorDrafts>>;
   private state: SyncState;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly open = new Map<string, EditorHandle>();
@@ -127,9 +130,20 @@ export class SyncEngine {
       ...options,
     };
     this.state = emptyState(options.sub);
+    this.drafts = accountKey(options.sub).then(editorDrafts);
     // The engine's own library never triggers a push: its writes are remote or conflict results.
-    this.library = new QuizLibrary(options.storage, { stableIds: true, mintId: this.o.mintUid });
+    this.library = new QuizLibrary(options.storage, {
+      stableIds: true,
+      mintId: this.o.mintUid,
+      heldDraft: this.heldDraft,
+    });
   }
+
+  // Read at pruning time, including startup reconciliation before the editor has mounted.
+  private readonly heldDraft = async (uid: string) => {
+    const draft = (await this.drafts).read(uid);
+    return draft?.mediaId === uid ? draft.quiz : null;
+  };
 
   /** The library the UI uses: stable ids, saves schedule a push. */
   userLibrary(): QuizLibrary {
@@ -137,6 +151,7 @@ export class SyncEngine {
       stableIds: true,
       mintId: this.o.mintUid,
       cloudWrite: true,
+      heldDraft: this.heldDraft,
       onChange: () => this.schedulePush(),
     });
   }
@@ -288,9 +303,13 @@ export class SyncEngine {
     }
   }
 
-  /** dirty + new + pending deletes: what sign-out must warn about. */
+  /** A saved file and its recovery draft can both be unique. Only files enter the push queue. */
   unsynced(): Promise<Unsynced[]> {
-    return this.run(() => this.unsyncedNow());
+    return this.run(async () => {
+      const changes = await this.unsyncedNow();
+      for (const uid of (await this.drafts).ids()) changes.push({ uid, kind: "draft" });
+      return changes;
+    });
   }
 
   /**
@@ -377,6 +396,7 @@ export class SyncEngine {
       if (previousId && handle && handle.uid === previousId) {
         const now = await this.fileHash(previousId);
         if ((now?.hash ?? null) !== handle.openHash) {
+          lib.assertWritable(draft);
           // Media first; never `draftMediaId`: that would delete the original's media folder.
           const copyUid = this.o.mintUid();
           for (const name of await this.o.storage.list(mediaDir(previousId))) {

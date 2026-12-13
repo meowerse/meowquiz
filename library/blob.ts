@@ -37,7 +37,7 @@ export interface R2Like {
 
 export function r2Blob(env: Env): BlobStore {
   const bucket = env.BLOB;
-  if (!bucket || env.TEXT_ONLY === "1") throw new Error("R2 unavailable");
+  if (!bucket || env.TEXT_ONLY === "1" || env.TEXT_ONLY_RECEIPT) throw new Error("R2 unavailable");
   let recorded = false;
   return {
     put: async (key, bytes, sha256) => {

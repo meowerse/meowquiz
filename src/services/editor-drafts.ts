@@ -12,16 +12,20 @@ export interface EditorDraft {
 const draftPrefix = (scope: string): string =>
   `meowquiz:editor-draft:${encodeURIComponent(scope)}:`;
 
+function draftKeys(prefix: string): string[] {
+  const keys: string[] = [];
+  if (typeof localStorage === "undefined") return keys;
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(prefix)) keys.push(key);
+  }
+  return keys;
+}
+
 /** Signing an account out of the device removes its unsaved drafts with the rest of its cache. */
 export function clearEditorDrafts(scope: string): void {
   try {
-    const prefix = draftPrefix(scope);
-    const keys: string[] = [];
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index);
-      if (key?.startsWith(prefix)) keys.push(key);
-    }
-    for (const key of keys) localStorage.removeItem(key);
+    for (const key of draftKeys(draftPrefix(scope))) localStorage.removeItem(key);
   } catch {
     // storage blocked: nothing was stored either
   }
@@ -31,7 +35,14 @@ export function editorDrafts(scope: string) {
   const prefix = draftPrefix(scope);
   const key = (id: string): string => `${prefix}${encodeURIComponent(id || "new")}`;
   return {
+    ids(): string[] {
+      return draftKeys(prefix).map((name) => {
+        const id = decodeURIComponent(name.slice(prefix.length));
+        return id === "new" ? "" : id;
+      });
+    },
     read(id: string): EditorDraft | null {
+      if (typeof localStorage === "undefined") return null;
       const text = localStorage.getItem(key(id));
       if (!text) return null;
       try {

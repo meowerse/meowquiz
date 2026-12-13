@@ -16,6 +16,7 @@ export interface JobDeps {
   blob: BlobStore | null;
   /** A binding or public key contradicts a never-provisioned deployment. */
   storageConflict?: boolean;
+  textOnlyReceipt?: string;
   /** Service binding `ROOMS`; absent until the second deploy (see docs/LIBRARY-DEPLOY.md). */
   rooms?: RoomsLifecycle;
   deletePins(sub: string): Promise<void>;
@@ -33,8 +34,11 @@ const CHUNK = 1000;
  * a final prefix sweep (a request is long over by then).
  */
 export const SETTLE_MS = 10 * 60_000;
-// Legacy deployments predate the marker. Any evidence of prior use contradicts TEXT_ONLY.
-export const R2_HISTORY = `EXISTS (SELECT 1 FROM state WHERE k = 'r2_used')
+// This receipt is provisioned once on a verified empty database, outside migrations.
+// A D1 restore cannot restore the matching Worker secret after the move to R2.
+export const storageUncertain = (parameter: "?1" | "?4") => `NOT EXISTS (
+            SELECT 1 FROM state WHERE k = 'text_only_receipt' AND length(v) = 43 AND v = ${parameter})
+          OR EXISTS (SELECT 1 FROM state WHERE k = 'r2_used')
           OR EXISTS (SELECT 1 FROM media) OR EXISTS (SELECT 1 FROM media_refs)
           OR EXISTS (SELECT 1 FROM pub_listings) OR EXISTS (SELECT 1 FROM pub_media)
           OR EXISTS (SELECT 1 FROM pub_mod_log)`;
@@ -198,7 +202,13 @@ async function purge(d: JobDeps, sub: string, budget: Budget): Promise<boolean> 
     // predate the write marker. Never treat an inaccessible prefix as an empty one.
     if (d.blob === null) {
       if (!budget.take()) return false;
-      if (d.storageConflict || (await d.db.prepare(`SELECT 1 WHERE ${R2_HISTORY}`).first()))
+      if (
+        d.storageConflict ||
+        (await d.db
+          .prepare(`SELECT 1 WHERE ${storageUncertain("?1")}`)
+          .bind(d.textOnlyReceipt ?? "")
+          .first())
+      )
         throw new Error("R2 history");
     }
     if (phase === "r2" && (await sweepR2(d, sub, budget))) await save("d1", cursor);

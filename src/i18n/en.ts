@@ -751,6 +751,12 @@ export const en: Record<MsgKey, string> = {
   "library.signOutSynced":
     "Everything is synced. The cloud quizzes will be removed from this device; local quizzes stay.",
   "library.signOutUnsynced": "There are unsynced changes: {n}. What should happen to them?",
+  "library.signOutDrafts":
+    "Unsaved drafts are included. Keep an independent copy to save them on this device. Sync and export only include saved quizzes.",
+  "library.signOutCopyFailed":
+    "Could not save all copies. You are still signed in and your drafts are intact.",
+  "library.signOutScanFailed":
+    "Could not check for unsaved changes. Try syncing again or keep the account data locked.",
   "library.signOutKeepLocked": "Keep locked",
   "library.signOutKeepCopy": "Keep an independent copy",
   "library.signOutDiscard": "Discard and remove",

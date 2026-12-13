@@ -19,11 +19,14 @@ holds an HttpOnly `__Host-mq_sid` cookie. Deploy and rollback: `docs/LIBRARY-DEP
 
 ## Browser build
 
-`bun run build:production` (`VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1`) is the single production build.
+`bun run build:production` (`VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 VITE_MQ_TEXT_ONLY=1`) is the single production build.
+The current D1-only deployment supports text quizzes and rejects room media. Media-enabled
+installations require the R2 binding and a matching frontend build, as described in LIBRARY-DEPLOY.md.
 Nothing about sign-in is configured at build time. Sign-in is a top-level redirect to
 `/api/auth/login?return=...` (`fresh=1` forces a new password entry for the owner seat). The CSP has no Auth
 origin: Auth is reached by redirects and by the library Worker only.
 
+For public activation set `VITE_MQ_OPEN=1` for the production build after server acceptance.
 During the preview phase the server gate (`PREVIEW_MODE`, `PREVIEW_ALLOWLIST` on the library Worker) is the
 control; the sign-in entry is additionally hidden unless the browser visited `/?preview=1`.
 
