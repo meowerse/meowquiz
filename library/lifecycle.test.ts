@@ -1549,6 +1549,24 @@ describe("D1-only storage lifecycle", () => {
     }
   });
 
+  test("another account deleting its last historical media revision cannot unblock purge", async () => {
+    const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+    delete s.env.BLOB;
+    s.db.prepare("INSERT INTO state VALUES ('text_only_receipt',?)").run("x".repeat(43));
+    const lib = buildLibrary(s.env);
+    const g = await gen(lib, B);
+    expect((await lib.put(B, uidOf(1), g, await body(doc(), 0))).ok).toBe(true);
+    s.db.exec(`UPDATE revisions SET refs='["prior.png"]'`);
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("r2");
+    expect((await lib.remove(B, uidOf(1), 1, g)).ok).toBe(true);
+    expect(s.count("revisions", B)).toBe(0);
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("r2");
+  });
+
   test("private refs and public media balances survive Phase A as evidence, including resumed jobs", async () => {
     for (const sql of [
       `INSERT INTO revisions VALUES (?, 'q', 1, 'hash', '{}', '["pic.png"]', 1, 0)`,

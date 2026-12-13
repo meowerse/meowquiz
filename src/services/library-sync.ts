@@ -195,14 +195,19 @@ export class SyncEngine {
     await this.o.storage.writeTextAtomic(SYNC_FILE, JSON.stringify(this.state));
   }
 
-  private async fileHash(uid: string): Promise<{ hash: string; text: string } | null> {
+  private async fileHash(
+    uid: string,
+  ): Promise<{ hash: string; text: string; invalid?: boolean } | null> {
     const text = await this.o.storage.readText(quizPath(uid));
     if (text === null) return null;
     try {
-      return { hash: await contentHash(JSON.parse(text)), text };
+      const raw: unknown = JSON.parse(text);
+      if (JSON.stringify(sortValue(raw)) === canonicalQuizText(raw))
+        return { hash: await contentHash(raw), text };
     } catch {
-      return null; // corrupt files are left alone, never pushed
+      // A damaged file is present, never a pending deletion.
     }
+    return { hash: "", text, invalid: true };
   }
 
   private async uids(): Promise<string[]> {
@@ -333,10 +338,7 @@ export class SyncEngine {
       }
       files.add(uid);
       const f = await this.fileHash(uid);
-      // Parsing tolerates damaged documents by dropping unknown fields. Keep the original bytes.
-      const raw: unknown = f ? JSON.parse(f.text) : null;
-      if (!f || JSON.stringify(sortValue(raw)) !== canonicalQuizText(raw))
-        out.push({ uid, kind: "invalid", filename: name });
+      if (!f || f.invalid) out.push({ uid, kind: "invalid", filename: name });
       else if (this.state.detached[uid] !== undefined) out.push({ uid, kind: "detached" });
       else {
         const entry = this.state.entries[uid];
@@ -400,7 +402,7 @@ export class SyncEngine {
       const lib = this.userLibrary();
       if (previousId && handle && handle.uid === previousId) {
         const now = await this.fileHash(previousId);
-        if ((now?.hash ?? null) !== handle.openHash) {
+        if (now?.invalid || (now?.hash ?? null) !== handle.openHash) {
           lib.assertWritable(draft);
           // Media first; never `draftMediaId`: that would delete the original's media folder.
           const copyUid = this.o.mintUid();
@@ -489,6 +491,7 @@ export class SyncEngine {
     const entry = this.state.entries[uid];
     if (!entry) return;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (head && f && head.hash === f.hash) return this.link(uid, head); // R3
     const clean = f !== null && f.hash === entry.baseHash;
     if (head && !genChanged && clean && head.rev >= entry.baseRev) {
@@ -518,6 +521,7 @@ export class SyncEngine {
     if (this.state.detached[uid] !== undefined) return;
     if (!entry) {
       const f = await this.fileHash(uid);
+      if (f?.invalid) return this.detach(uid, "invalid local document");
       if (f !== null && f.hash === head.hash) return this.link(uid, head); // R3: lost ack / crashed sidecar write
       if (this.open.has(uid)) {
         // R1: the editor owns the file. A base of rev 0 makes the next push a conflict that parks here too.
@@ -533,6 +537,7 @@ export class SyncEngine {
     }
     if (head.rev <= entry.baseRev) return;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (!f) {
       // R4: a pending local delete loses to a remote edit
       await this.download(uid);
@@ -570,6 +575,7 @@ export class SyncEngine {
   ): Promise<void> {
     if (!entry) return;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (!f) {
       delete this.state.entries[uid]; // we deleted it too
       return;
@@ -645,6 +651,7 @@ export class SyncEngine {
     if (!entry || !remote) return;
     delete entry.remote;
     const f = await this.fileHash(uid);
+    if (f?.invalid) return this.detach(uid, "invalid local document");
     if (remote.hash === "") {
       if (!f || f.hash === entry.baseHash) return this.removeLocal(uid);
       return this.editBeatsDelete(uid);
@@ -665,7 +672,7 @@ export class SyncEngine {
       if (this.state.detached[uid] !== undefined) continue;
       const entry = this.state.entries[uid];
       const f = await this.fileHash(uid);
-      if (!f) continue;
+      if (!f || f.invalid) continue;
       if (entry && f.hash === entry.baseHash) continue;
       if (await this.pushOne(uid, entry?.baseRev ?? 0, f)) pushed = true;
     }
@@ -836,7 +843,7 @@ export class SyncEngine {
     return this.run(async () => {
       const entry = this.state.entries[uid];
       const f = await this.fileHash(uid);
-      if (!entry || !f) return "failed";
+      if (!entry || !f || f.invalid) return "failed";
       if (this.open.has(uid)) return "open";
       if (f.hash !== entry.baseHash) return "dirty";
       const r = await this.o.api.restore(uid, this.state.gen, { rev, baseRev: entry.baseRev });

@@ -197,7 +197,8 @@ export class QuizLibrary {
     while (
       !this.options.stableIds &&
       id.toLowerCase() !== previous.toLowerCase() &&
-      (await this.exists(id))
+      ((await this.exists(id)) ||
+        (await this.storage.list(`${DATA_LAYOUT.media}/${id}`)).length > 0)
     ) {
       // A plain `title (n)` can truncate back to the same 80-char id forever;
       // reserve room for the suffix so every attempt is a new filename.

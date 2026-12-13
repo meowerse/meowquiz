@@ -218,6 +218,17 @@ describe("workspace persistence", () => {
   });
 
   describe("saved session media", () => {
+    test("a failed same-title copy cannot remove an existing game image", async () => {
+      const { storage, library, first } = await withSession();
+      await library.remove(first.id);
+      await storage.writeBytesAtomic("media/draft-copy/pic.webp", bytes(9));
+      storage.writeTextAtomic = async () => {
+        throw new Error("disk full");
+      };
+      await expect(library.save(first.quiz, "", "draft-copy")).rejects.toThrow("disk full");
+      expect(await storage.readBytes(`media/${first.id}/pic.webp`)).toEqual(bytes(1, 2, 3));
+    });
+
     test("saving an orphan as a new text quiz keeps the original game media", async () => {
       const { storage, library, first } = await withSession();
       await library.remove(first.id);

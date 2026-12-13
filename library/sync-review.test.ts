@@ -107,6 +107,26 @@ describe("C-2: sign-out never drops local-only data silently", () => {
     );
   });
 
+  test("lossy local documents survive remote edits and tombstones without pushing", async () => {
+    for (const remove of [false, true]) {
+      const server = makeLibrary();
+      const a = device(server),
+        b = device(server);
+      await a.write(A, "Original", "text");
+      await a.engine.syncNow();
+      await b.engine.start();
+      const raw = JSON.stringify({ ...JSON.parse((await a.read(A)) ?? "{}"), unknown: "keep" });
+      await a.storage.writeTextAtomic(`quizzes/${A}.json`, raw);
+      if (remove) await b.engine.userLibrary().remove(A);
+      else await b.write(A, "Changed", "changed");
+      await b.engine.syncNow();
+      await a.engine.syncNow();
+      expect(await a.read(A)).toBe(raw);
+      expect((await a.engine.unsynced())[0]?.kind).toBe("invalid");
+      expect(a.faults.puts).toBe(1);
+    }
+  });
+
   test("detached, corrupt and non-uid files are counted as unsynced", async () => {
     const server = makeLibrary();
     const a = device(server);

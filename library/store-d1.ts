@@ -101,6 +101,17 @@ export class LibraryStore {
     return this.d1.prepare(sql).bind(...(highest > 0 ? values.slice(0, highest) : values));
   }
 
+  // Preserve legacy evidence before trimming history or tombstoning a quiz, in the same batch.
+  private rememberMedia(sub: string, uid: string): D1Stmt {
+    return this.stmt(
+      `INSERT OR IGNORE INTO state (k,v) SELECT 'r2_used','1'
+      WHERE EXISTS (SELECT 1 FROM revisions WHERE sub=?1 AND uid=?2 AND refs <> '[]')
+         OR EXISTS (SELECT 1 FROM media_refs WHERE sub=?1 AND uid=?2)`,
+      sub,
+      uid,
+    );
+  }
+
   async account(sub: string): Promise<Account | null> {
     return this.stmt("SELECT * FROM accounts WHERE sub = ?", sub).first<Account>();
   }
@@ -284,6 +295,7 @@ export class LibraryStore {
            updated_at = ?3, deleted_at = NULL
          WHERE sub = ?2 AND uid = ?4 AND rev = ?5 AND deleted_at IS NULL AND ${GUARDS} AND ${refsOk}`;
     await this.d1.batch([
+      this.rememberMedia(a.sub, a.uid),
       bind(step1),
       this.stmt(
         `INSERT OR IGNORE INTO revisions (sub, uid, rev, content_hash, doc, refs, bytes, created_at)
@@ -365,6 +377,7 @@ export class LibraryStore {
         `UPDATE accounts SET doc_bytes = doc_bytes - (SELECT COALESCE(SUM(bytes), 0) FROM revisions WHERE sub = ?2 AND uid = ?4)
          WHERE sub = ?2 AND ${p}`,
       ),
+      this.rememberMedia(sub, uid),
       bind(`DELETE FROM revisions WHERE sub = ?2 AND uid = ?4 AND ${p}`),
       bind(`DELETE FROM media_refs WHERE sub = ?2 AND uid = ?4 AND ${p}`),
       this.stmt(
