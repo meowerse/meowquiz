@@ -195,6 +195,9 @@ export const en: Record<MsgKey, string> = {
   "editor.draftError": "Could not save",
   "editor.draftRetry": "Retry",
   "editor.recoverTitle": "Recover draft?",
+  "editor.recoverNew": "You have an unsaved new quiz “{title}” on this device.",
+  "editor.recoverDeleted":
+    "The original quiz is gone. You can recover “{title}” and save it as a new quiz.",
   "editor.recoverBody":
     "This quiz has a local draft. Recover it or discard it and keep the saved quiz.",
   "editor.recover": "Recover",
