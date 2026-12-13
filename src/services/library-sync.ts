@@ -10,8 +10,8 @@ import {
   type SyncEntry,
   type SyncState,
 } from "../contracts/library";
-import { contentHash } from "../core/content-hash";
-import { isReadOnly, parseQuiz, serializeQuizText } from "../core/quiz";
+import { canonicalQuizText, contentHash } from "../core/content-hash";
+import { isReadOnly, parseQuiz, serializeQuizText, sortValue } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
 import { accountKey } from "./scoped-storage";
@@ -333,7 +333,10 @@ export class SyncEngine {
       }
       files.add(uid);
       const f = await this.fileHash(uid);
-      if (!f) out.push({ uid, kind: "invalid", filename: name });
+      // Parsing tolerates damaged documents by dropping unknown fields. Keep the original bytes.
+      const raw: unknown = f ? JSON.parse(f.text) : null;
+      if (!f || JSON.stringify(sortValue(raw)) !== canonicalQuizText(raw))
+        out.push({ uid, kind: "invalid", filename: name });
       else if (this.state.detached[uid] !== undefined) out.push({ uid, kind: "detached" });
       else {
         const entry = this.state.entries[uid];

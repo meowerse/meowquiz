@@ -1549,6 +1549,26 @@ describe("D1-only storage lifecycle", () => {
     }
   });
 
+  test("private refs and public media balances survive Phase A as evidence, including resumed jobs", async () => {
+    for (const sql of [
+      `INSERT INTO revisions VALUES (?, 'q', 1, 'hash', '{}', '["pic.png"]', 1, 0)`,
+      "INSERT INTO pub_publishers (sub,created_at,media_bytes) VALUES (?,0,1)",
+      "INSERT INTO state VALUES ('pub_media_bytes','1')",
+    ]) {
+      const s = await setup({ TEXT_ONLY: "1", TEXT_ONLY_RECEIPT: "x".repeat(43) });
+      delete s.env.BLOB;
+      s.db.prepare("INSERT INTO state VALUES ('text_only_receipt', ?)").run("x".repeat(43));
+      s.db.prepare(sql).run(...(sql.includes("?") ? [A] : []));
+      expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+      await s.settle();
+      expect(s.job(A)?.phase).toBe("r2");
+      s.clock.now += SETTLE_MS;
+      s.db.exec("UPDATE lifecycle_jobs SET phase = 'settle', next_at = 0");
+      await s.cron();
+      expect(s.job(A)?.phase).toBe("settle");
+    }
+  });
+
   test("media, public history or an orphaned write keep even resumed jobs pending", async () => {
     for (const prior of ["media", "public", "orphan", "bound"]) {
       const s = await setup();

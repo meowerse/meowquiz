@@ -209,6 +209,16 @@ export async function handleEvent(request: Request, d: ReceiverDeps): Promise<Re
     stmt(d, "UPDATE sessions SET revoked_at = ?, refresh_enc = '' WHERE sub = ?", now, sub),
     // A text-only deployment cannot create pins. Keep unexpected rows as evidence until R2 is reconciled.
     ...(d.textOnly ? [] : [stmt(d, "DELETE FROM room_pins WHERE sub = ?", sub)]),
+    // Phase A removes the publisher. Preserve evidence of an unexpected media balance atomically.
+    ...(d.textOnly
+      ? [
+          stmt(
+            d,
+            "INSERT OR IGNORE INTO state (k,v) SELECT 'r2_used','1' FROM pub_publishers WHERE sub = ? AND media_bytes <> 0",
+            sub,
+          ),
+        ]
+      : []),
     ...((await d.publicErase?.(sub, now)) ?? []),
     stmt(
       d,

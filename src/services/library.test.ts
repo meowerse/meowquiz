@@ -218,6 +218,15 @@ describe("workspace persistence", () => {
   });
 
   describe("saved session media", () => {
+    test("saving an orphan as a new text quiz keeps the original game media", async () => {
+      const { storage, library, first } = await withSession();
+      await library.remove(first.id);
+      const copy = await library.save(createBlankQuiz("Recovered"), "", first.id);
+      expect(copy.id).not.toBe(first.id);
+      expect((await loadWorkspace(storage)).session?.quiz.id).toBe(first.id);
+      expect(await storage.readBytes(`media/${first.id}/pic.webp`)).toEqual(bytes(1, 2, 3));
+    });
+
     test("renaming the quiz moves media and redirects the saved game", async () => {
       const { storage, library, first } = await withSession();
       await library.save({ ...first.quiz, title: "Игра 2" }, first.id);

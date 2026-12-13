@@ -174,7 +174,12 @@ export async function keepIndependentCopies(
     const bytes = await space.readBytes(`${DATA_LAYOUT.quizzes}/${filename}`);
     if (!bytes) throw new Error(t("library.signOutCopyFailed"));
     let name = makeId(`recovered-${uid}`);
-    if (await new QuizLibrary(root).exists(name)) name = `recovered-${newSessionId()}`;
+    // Check exactly the path we write. Applying makeId twice can strip another .json suffix.
+    while (
+      (await root.readBytes(`${DATA_LAYOUT.quizzes}/${name}.json`)) !== null ||
+      (await root.list(`${DATA_LAYOUT.media}/${name}`)).length
+    )
+      name = `recovered-${newSessionId()}`;
     if (uid) {
       const dir = `${DATA_LAYOUT.media}/${uid}`;
       for (const file of await space.list(dir)) {

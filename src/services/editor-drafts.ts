@@ -33,16 +33,30 @@ export function clearEditorDrafts(scope: string): void {
 
 export function editorDrafts(scope: string) {
   const prefix = draftPrefix(scope);
-  const key = (id: string): string => `${prefix}${encodeURIComponent(id || "new")}`;
+  // Empty suffix is reserved for an untitled draft. Older builds used "new", also a valid quiz ID.
+  const key = (id: string): string => `${prefix}${encodeURIComponent(id)}`;
+  function migrateBlank(): void {
+    if (typeof localStorage === "undefined") return;
+    const old = localStorage.getItem(key("new"));
+    if (!old) return;
+    let mediaId: unknown;
+    try {
+      mediaId = JSON.parse(old)?.mediaId;
+    } catch {
+      return;
+    }
+    if (typeof mediaId !== "string" || mediaId === "new") return;
+    if (localStorage.getItem(key("")) === null) localStorage.setItem(key(""), old);
+    if (localStorage.getItem(key("")) === old) localStorage.removeItem(key("new"));
+  }
   return {
     ids(): string[] {
-      return draftKeys(prefix).map((name) => {
-        const id = decodeURIComponent(name.slice(prefix.length));
-        return id === "new" ? "" : id;
-      });
+      migrateBlank();
+      return draftKeys(prefix).map((name) => decodeURIComponent(name.slice(prefix.length)));
     },
     read(id: string): EditorDraft | null {
       if (typeof localStorage === "undefined") return null;
+      if (!id || id === "new") migrateBlank();
       const text = localStorage.getItem(key(id));
       if (!text) return null;
       try {
@@ -60,6 +74,7 @@ export function editorDrafts(scope: string) {
       }
     },
     put(id: string, draft: EditorDraft): void {
+      if (!id || id === "new") migrateBlank();
       localStorage.setItem(key(id), JSON.stringify(draft));
     },
     /** A save may only clear the exact content it captured, never subsequent typing. */

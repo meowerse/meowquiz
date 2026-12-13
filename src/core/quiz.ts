@@ -205,7 +205,7 @@ export function serializeQuizText(quiz: Quiz): string {
   return JSON.stringify(sortValue(serializeQuiz(quiz)));
 }
 
-function sortValue(value: unknown): unknown {
+export function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortValue);
   if (!isRecord(value)) return value;
   const sorted: Record<string, unknown> = {};

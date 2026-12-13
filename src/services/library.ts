@@ -276,7 +276,12 @@ export class QuizLibrary {
       // Before the old media folder goes away, so a crash never strands the session.
       await redirectSession(this.storage, previous, id);
     }
-    if (copyMedia) {
+    // A recovered orphan may share its original UID with a resumable game.
+    if (
+      copyMedia &&
+      (previous || held?.quizId !== sourceMedia) &&
+      !(this.options.stableIds && !previous && !sourceMedia.startsWith("draft-"))
+    ) {
       // Only delete a folder this save owns (the previous quiz, or an explicit
       // draft media id). Never delete another quiz's media.
       await this.storage.remove(`${DATA_LAYOUT.media}/${sourceMedia}`);

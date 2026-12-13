@@ -41,6 +41,10 @@ export const storageUncertain = (parameter: "?1" | "?4") => `NOT EXISTS (
           OR EXISTS (SELECT 1 FROM state WHERE k = 'r2_used')
           OR EXISTS (SELECT 1 FROM accounts WHERE uploads_today <> 0 OR upload_bytes_today <> 0
                      OR media_count <> 0 OR media_bytes <> 0)
+          OR EXISTS (SELECT 1 FROM revisions WHERE refs <> '[]')
+          OR EXISTS (SELECT 1 FROM pub_versions)
+          OR EXISTS (SELECT 1 FROM pub_publishers WHERE media_bytes <> 0)
+          OR EXISTS (SELECT 1 FROM state WHERE k = 'pub_media_bytes' AND v <> '0')
           OR EXISTS (SELECT 1 FROM room_pins)
           OR EXISTS (SELECT 1 FROM media) OR EXISTS (SELECT 1 FROM media_refs)
           OR EXISTS (SELECT 1 FROM pub_listings) OR EXISTS (SELECT 1 FROM pub_media)

@@ -24,6 +24,7 @@ test("text-only cloud keeps local images, blocks media uploads and syncs text", 
   });
   await page.goto("/");
   await signIn(page, "text-only");
+  await serverLog(page, true); // isolate this journey from preceding recovery writes
   await createQuiz(page, "С картинкой", "Вопрос", true);
   await createQuiz(page, "Без картинки", "Текст");
   await openPanel(page);

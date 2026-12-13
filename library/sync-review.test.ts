@@ -92,6 +92,21 @@ describe("C-2: sign-out never drops local-only data silently", () => {
     for (const id of ids) expect(await root.readBytes(`media/${id}/a.png`)).toEqual(PNG);
   });
 
+  test("damaged parseable quizzes and repeated extensions are copied without overwrites", async () => {
+    const a = device(makeLibrary());
+    const root = new MemoryStorage();
+    root.info = async () => ({ root: "test", portable: false, fallback: false });
+    const damaged = '{"themes":"recover me","extra":true}';
+    await a.storage.writeTextAtomic(`quizzes/${A}.json`, damaged);
+    await a.storage.writeTextAtomic("quizzes/x.json.json.JSON", "broken");
+    await root.writeTextAtomic("quizzes/recovered-x.json.json", "untouched");
+    const ids = await keepIndependentCopies(root, a.storage, await a.engine.unsynced(), "k");
+    expect(await root.readText("quizzes/recovered-x.json.json")).toBe("untouched");
+    expect(await Promise.all(ids.map((id) => root.readText(`quizzes/${id}.json`)))).toEqual(
+      expect.arrayContaining([damaged, "broken"]),
+    );
+  });
+
   test("detached, corrupt and non-uid files are counted as unsynced", async () => {
     const server = makeLibrary();
     const a = device(server);
