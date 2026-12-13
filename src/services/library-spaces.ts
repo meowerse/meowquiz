@@ -5,6 +5,7 @@ import type { Quiz } from "../contracts/quiz";
 import type { DeviceState } from "../contracts/library";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { refsFromQuiz } from "../core/rich-text";
+import { serializeQuiz } from "../core/quiz";
 import { contentHash } from "../core/content-hash";
 import { QuizLibrary } from "./library";
 import { postLogout } from "./library-api";
@@ -226,12 +227,13 @@ export async function importToCloud(opts: {
     const quiz = await rootLib.loadLossless(id);
     if (!quiz) throw new Error(t("err.quizJsonCorrupt"));
     if (blockedOnline(quiz)) throw new Error(t("online.textOnly"));
-    const hash = await contentHash(quiz);
+    const hash = await contentHash(serializeQuiz(quiz));
     const existing = known.get(hash);
     if (existing) {
       if (removeOriginal) {
         const current = await rootLib.loadLossless(id);
-        if (current && (await contentHash(current)) === hash) await rootLib.remove(id);
+        if (current && (await contentHash(serializeQuiz(current))) === hash)
+          await rootLib.remove(id);
       }
       uids.push(existing);
       continue;
@@ -255,7 +257,7 @@ export async function inCloudIds(
   const out = new Set<string>();
   for (const { id } of await rootLib.list()) {
     const quiz = await rootLib.loadLossless(id);
-    if (quiz && heads.has(await contentHash(quiz))) out.add(id);
+    if (quiz && heads.has(await contentHash(serializeQuiz(quiz)))) out.add(id);
   }
   return out;
 }

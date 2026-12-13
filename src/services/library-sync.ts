@@ -11,7 +11,13 @@ import {
   type SyncState,
 } from "../contracts/library";
 import { contentHash } from "../core/content-hash";
-import { isReadOnly, parseQuiz, serializeQuizText, losslessQuiz } from "../core/quiz";
+import {
+  isReadOnly,
+  parseQuiz,
+  serializeQuiz,
+  serializeQuizText,
+  losslessQuiz,
+} from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
 import { accountKey } from "./scoped-storage";
@@ -710,7 +716,7 @@ export class SyncEngine {
       if (r.ok) {
         this.notSynced.delete(uid);
         this.state.entries[uid] = { baseRev: r.value.head.rev, baseHash: f.hash };
-        await this.afterCreate(uid);
+        await this.afterCreate(uid, r.value.head.hash, f.hash);
         await this.save();
         this.lastPush = this.o.now();
         return true;
@@ -774,14 +780,16 @@ export class SyncEngine {
     return true;
   }
 
-  private async afterCreate(uid: string): Promise<void> {
+  private async afterCreate(uid: string, acknowledged: string | null, sent: string): Promise<void> {
     const move = this.state.moves[uid];
     if (move === undefined || !this.o.deviceStorage) return;
     delete this.state.moves[uid];
+    // Legacy move hashes were computed from runtime objects and may omit choice answers.
+    if (!move.wire || acknowledged !== move.hash || sent !== move.hash) return;
     const lib = new QuizLibrary(this.o.deviceStorage);
     const now = await lib.loadLossless(move.id);
     // Edited on this device since the import was recorded: the original is the only copy of that edit.
-    if (now && (await contentHash(now)) === move.hash) await lib.remove(move.id);
+    if (now && (await contentHash(serializeQuiz(now))) === move.hash) await lib.remove(move.id);
   }
 
   private async pushDelete(uid: string): Promise<boolean> {
@@ -855,7 +863,7 @@ export class SyncEngine {
   /** Records that `localId` (device space) moves into cloud quiz `uid` after the first push (import). */
   async recordMove(uid: string, localId: string, hash: string): Promise<void> {
     await this.run(async () => {
-      this.state.moves[uid] = { id: localId, hash };
+      this.state.moves[uid] = { id: localId, hash, wire: true };
       await this.save();
     });
   }

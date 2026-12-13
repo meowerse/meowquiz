@@ -302,6 +302,43 @@ describe("I-6: import-as-move never removes an edited device original", () => {
     }
   });
 
+  test("a changed answer, staged replacement or legacy move never authorizes removal", async () => {
+    for (const mode of ["answer", "replacement", "legacy", "same"]) {
+      const root = new MemoryStorage();
+      const lib = new QuizLibrary(root);
+      const a = device(makeLibrary(), { deviceStorage: root });
+      const quiz = createBlankQuiz("Answers");
+      const theme = quiz.themes[0];
+      if (!theme) throw new Error("missing theme");
+      const choice = {
+        type: "choice" as const,
+        text: "Question",
+        options: ["A", "B", "C", "D"],
+        correctIndex: 1,
+      };
+      theme.questions[0] = choice;
+      const { id } = await lib.save(quiz);
+      const [importedUid] = await importToCloud({
+        root,
+        space: a.storage,
+        engine: a.engine,
+        localIds: [id],
+        removeOriginal: true,
+      });
+      if (!importedUid) throw new Error("missing import");
+      if (mode === "answer") {
+        theme.questions[0] = { ...choice, correctIndex: 2 };
+        await lib.save(quiz, id);
+      }
+      if (mode === "replacement") await a.write(importedUid, "Replacement", "other");
+      if (mode === "legacy") delete a.engine.syncState.moves[importedUid]?.wire;
+      await a.engine.syncNow();
+      expect(await lib.exists(id)).toBe(mode !== "same");
+      if (mode === "answer")
+        expect((await lib.load(id))?.themes[0]?.questions[0]).toMatchObject({ correctIndex: 2 });
+    }
+  });
+
   test("untouched original: removed after the first push", async () => {
     const { rootLib } = await importAndSync(false);
     expect((await rootLib.list()).length).toBe(0);
