@@ -113,16 +113,18 @@ owner step: `printf allowlist | $WR secret put PREVIEW_MODE -c library/wrangler.
 Auth CORS: `quiz.alxnko.dev` is NOT added to Auth's credentialed CORS. Browsers reach Auth only by top-level
 redirects; the library Worker reaches it server to server.
 
-### 2a. Lifecycle receiver (activation, after the first deploy; NOT part of `deploy:production`)
+### 2a. Lifecycle receiver and fresh installation order
 
-Code: `library/lifecycle/{token,receiver,jobs}.ts`. The first deploy ships the receivers dark: they answer 404
-until `LIBRARY_LIFECYCLE_RECEIVER=1`, and nothing routes `/oidc/*` to the Worker (the routes cover only
-`/api/auth/*` and `/api/library/*`). Activation is ordered; every step is owner or Auth-side:
+Production bootstrapped the library, rooms and frontend at `c5d2197` with access closed.
+The current library configuration assumes the rooms Worker exists. For a fresh installation,
+first deploy the library without the ROOMS service binding, lifecycle Custom Domain and
+LIBRARY_LIFECYCLE_RECEIVER flag. Keep PREVIEW_MODE closed. Deploy rooms against that library,
+confirm Auth registration as described below, then deploy the full library configuration.
+Routine deployments retain the binding and receiver.
 
 1. Migration `0003_lifecycle_receiver.sql` (final number: it was edited in place before any D1 was provisioned, so no database has an older 0003) is applied by the normal
    `d1 migrations apply`. The purge/revoke jobs need it: without it a received event fails with a 5xx and Auth retries.
-2. Rooms exists (deployed after the library). Then a SECOND library deploy adds the three entries documented as
-   comments at the end of `library/wrangler.jsonc`: the `ROOMS` service binding (`meowquiz-rooms`, default
+2. Once rooms exists, the second library deployment uses the three active entries in `library/wrangler.jsonc`: the `ROOMS` service binding (`meowquiz-rooms`, default
    entrypoint), the Custom Domain of the lifecycle host (owner question 10, default `quiz-lc.alxnko.dev`; a
    Custom Domain, not a route: Auth's same-zone `fetch` cannot reach a Worker route) and the flag var. On that host
    the Worker answers ONLY `POST /oidc/backchannel-logout` and `POST /oidc/security-events`; `/api/*` is 404 there.

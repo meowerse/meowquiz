@@ -44,18 +44,22 @@ describe("removeAccountRooms (O3 delivery)", () => {
     expect(pins).toBe(0);
   });
 
-  test("C2 wired: the receiver's jobs call removeAccountRooms; the ROOMS binding is NOT active in wrangler.jsonc until the documented second deploy", async () => {
-    const { readFileSync } = await import("node:fs");
-    const dir = new URL(".", import.meta.url).pathname;
-    expect(readFileSync(`${dir}lifecycle/jobs.ts`, "utf8")).toContain("removeAccountRooms(");
-    // The first library deploy cannot bind a Worker that does not exist yet (rooms is deployed AFTER
-    // the library): the binding lives only in a comment until docs/LIBRARY-DEPLOY.md step "second deploy".
-    const active = readFileSync(`${dir}wrangler.jsonc`, "utf8")
-      .split("\n")
-      .filter((line) => !line.trim().startsWith("//"))
-      .join("\n");
-    expect(active).not.toContain('"ROOMS"');
-    expect(active).not.toContain('"services"');
+  test("production routes lifecycle events to the library and binds room cleanup", async () => {
+    const config = Bun.JSONC.parse(
+      await Bun.file(new URL("./wrangler.jsonc", import.meta.url)).text(),
+    );
+    expect(config).toMatchObject({
+      services: [{ binding: "ROOMS", service: "meowquiz-rooms" }],
+      routes: expect.arrayContaining([{ pattern: "quiz-lc.alxnko.dev", custom_domain: true }]),
+      vars: {
+        LIFECYCLE_ORIGIN: "https://quiz-lc.alxnko.dev",
+        LIBRARY_LIFECYCLE_RECEIVER: "1",
+        TEXT_ONLY: "1",
+      },
+    });
+    expect(await Bun.file(new URL("./lifecycle/jobs.ts", import.meta.url)).text()).toContain(
+      "removeAccountRooms(",
+    );
   });
 
   test("a failing pin delete also throws", async () => {
