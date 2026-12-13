@@ -1,4 +1,4 @@
-import { expect, openSettings, test } from "./fixtures";
+import { expect, openSettings, savedText, test } from "./fixtures";
 
 test("after one visit the app, projector, editor and saved data work offline", async ({
   page,
@@ -53,7 +53,8 @@ test("after one visit the app, projector, editor and saved data work offline", a
   await expect(viewer.getByTestId("viewer-root")).toBeVisible();
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
 
-  // The saved session is restored by a reload on /play, offline too.
+  // The projector can show the question before the queued session write commits.
+  await expect.poll(() => savedText(page)).toContain('"open":{');
   await page.reload();
   await expect(page.getByTestId("question-stage")).toBeVisible();
   // App routes are served by the cached shell offline (deep link / reload).

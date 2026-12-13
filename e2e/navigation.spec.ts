@@ -1,25 +1,11 @@
 import type { Page } from "@playwright/test";
-import { expect, openMenu, openSettings, startGame, test } from "./fixtures";
+import { expect, openMenu, openSettings, savedText, startGame, test } from "./fixtures";
 
 const path = (page: Page): string => new URL(page.url()).pathname;
 const layers = (page: Page): Promise<number> =>
   page.evaluate(() => (history.state as { layers: number } | null)?.layers ?? 0);
 const settings = (page: Page) => page.getByRole("dialog", { name: "Настройки" });
 const leave = (page: Page) => page.getByRole("dialog", { name: "Выйти из игры?" });
-const savedText = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<string>((resolve) => {
-        const open = indexedDB.open("meowquiz");
-        open.onsuccess = () => {
-          const get = open.result.transaction("files").objectStore("files").get("session.json");
-          get.onsuccess = () => {
-            resolve((get.result as { text?: string } | undefined)?.text ?? "{}");
-            open.result.close();
-          };
-        };
-      }),
-  );
 
 /** The saved game without its stamps (they move on every write). */
 const gameState = async (page: Page): Promise<string> =>

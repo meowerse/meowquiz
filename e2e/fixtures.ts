@@ -1,6 +1,24 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { MANUAL_SETTINGS } from "./manual-settings";
 
+/** Read the committed game from IndexedDB independently of the projector snapshot. */
+export const savedText = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open("meowquiz");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction("files").objectStore("files").get("session.json");
+          open.result.close();
+          get.onerror = () => reject(get.error);
+          get.onsuccess = () => {
+            resolve((get.result as { text?: string } | undefined)?.text ?? "{}");
+          };
+        };
+      }),
+  );
+
 /** Waits for finite CSS animations so axe never scans a half-faded frame. */
 export async function settled(page: Page): Promise<void> {
   await page.evaluate(async () => {
