@@ -399,11 +399,11 @@ select.input {
 .stepper {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  gap: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--space-xxl);
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
 }
 
 .stepper .icon-button {
@@ -411,6 +411,11 @@ select.input {
   height: 44px;
   border: 0;
   background: transparent;
+}
+
+.stepper .icon-button:hover:not(:disabled) {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .stepper-value {
@@ -1891,6 +1896,7 @@ html[data-verdict-bar="true"] .app {
 }
 
 .quiz-list-title {
+  max-width: 100%;
   font-size: 14px;
   font-weight: 600;
   overflow: hidden;
@@ -1945,6 +1951,8 @@ html[data-verdict-bar="true"] .app {
 }
 
 .theme-tab {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -2364,9 +2372,9 @@ html[data-verdict-bar="true"] .app {
 }
 
 .settings-tab.is-active {
-  border-color: var(--line);
-  background: var(--raised);
-  color: var(--text);
+  background: color-mix(in srgb, var(--accent-text) 10%, var(--surface));
+  color: var(--accent-text);
+  font-weight: 700;
 }
 
 .settings-main {
@@ -2890,12 +2898,23 @@ input[type="range"] {
 /* ---------------------------------------------------------------- responsive */
 
 @media (max-width: 980px) {
+  /* A single page scroller keeps the library actions above the editor even
+     with the keyboard open or the toolbar wrapped. */
+  .editor-screen {
+    height: auto;
+  }
+
   .editor-grid {
     grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .editor-main {
+    overflow: visible;
   }
 
   .editor-sidebar {
-    max-height: none;
+    min-width: 0;
   }
 
   /* The list keeps room for ~3 rows so the set picker is never clipped behind the buttons. */
@@ -3468,6 +3487,15 @@ html {
 }
 
 /* Ghost toolbar buttons hug the content edge: text aligns with the cards. */
+.toolbar-actions .icon-button {
+  border-color: transparent;
+  border-radius: 50%;
+}
+
+.toolbar-actions .icon-button:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--text) 10%, var(--surface));
+}
+
 .toolbar .button-ghost {
   padding: 0 12px;
 }
@@ -3477,18 +3505,18 @@ html {
 }
 
 .button-secondary {
-  border-color: color-mix(in srgb, var(--control) 18%, var(--line));
-  background-color: color-mix(in srgb, var(--text) 4%, var(--surface));
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--text) 7%, var(--surface));
 }
 
 .button-secondary:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--text) 8%, var(--surface));
+  background-color: color-mix(in srgb, var(--text) 12%, var(--surface));
 }
 
 select.input {
   padding-right: 40px;
-  border-color: color-mix(in srgb, var(--control) 18%, var(--line));
-  background-color: color-mix(in srgb, var(--text) 4%, var(--surface));
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--text) 7%, var(--surface));
   background-image:
     linear-gradient(45deg, transparent 50%, var(--muted) 50%),
     linear-gradient(135deg, var(--muted) 50%, transparent 50%);
@@ -3601,17 +3629,22 @@ select.input:hover {
   color: var(--success);
 }
 
-/* ---- menu: identity + compact grouping */
-
+/* One launch column. Only custom photo backgrounds need a backing panel. */
 .app-menu {
   justify-content: center;
-  gap: clamp(12px, 2.4vh, 24px);
+  gap: clamp(var(--space-lg), 4vh, var(--space-xxl));
+  --launch-inset: clamp(0px, 4vw - 14px, var(--space-xl));
 }
 
 .app-menu > .toolbar,
 .app-menu > .menu-panel {
-  width: min(100%, 540px);
+  width: min(100%, 34rem);
   margin-inline: auto;
+}
+
+.app-menu > .toolbar {
+  padding-inline: var(--launch-inset);
+  gap: var(--space-sm);
 }
 
 .app-menu .menu-panel {
@@ -3619,30 +3652,220 @@ select.input:hover {
   padding-bottom: 0;
 }
 
-/* Brand with the quiet offline/update note directly under it. */
+.app-menu .launch-card {
+  border: 0;
+  background: color-mix(
+    in srgb,
+    var(--panel-surface) calc(var(--bg-image-opacity, 0) * 100%),
+    transparent
+  );
+  padding: calc(var(--bg-image-opacity, 0) * var(--space-lg)) var(--launch-inset);
+}
+
 .menu-heading {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
   min-width: 0;
+  --brand-offset: var(--space-xxxl);
 }
 
-.menu-heading .resume-head {
+.menu-heading > :is(.resume-head, .field-hint) {
+  margin-inline-start: var(--brand-offset);
   flex-wrap: wrap;
   justify-content: flex-start;
-  gap: 4px 8px;
+  gap: var(--space-xs) var(--space-sm);
 }
 
 .menu-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-sm);
 }
 
 .menu-brand .brand-name {
-  font-size: 20px;
-  letter-spacing: -0.01em;
+  font-size: clamp(1.375rem, 4vw, 1.75rem);
+  letter-spacing: -0.04em;
+}
+
+.app-menu .toolbar-actions {
+  gap: var(--space-xs);
+}
+
+.app-menu .toolbar-actions .icon-button {
+  background: transparent;
+  border-color: transparent;
+}
+
+.app-menu .launch-section {
+  gap: var(--space-lg);
+}
+
+/* The native select owns the entire hit area, including the details below its title. */
+.quiz-picker {
+  --pad: var(--space-lg);
+  --glyph: var(--space-xxxl);
+  --gutter: var(--space-lg);
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--glyph) minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: var(--gutter);
+  padding: var(--pad);
+  background: color-mix(in srgb, var(--text) 3%, var(--surface));
+  border-radius: calc(var(--radius-xl) + var(--space-xs));
+  color: var(--muted);
+  transition: background-color var(--motion-dur-fast);
+}
+
+.quiz-glyph {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--accent-text) 13%, transparent);
+  color: var(--accent-text);
+}
+
+.quiz-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.quiz-picker select.input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  opacity: 0;
+  z-index: 1;
+}
+
+.quiz-picker:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: var(--space-xs);
+}
+
+.quiz-title {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  font-size: clamp(1.125rem, 3.5vw, 1.375rem);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.quiz-picker .quiz-detail {
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.quiz-picker .hint {
+  color: var(--muted);
+  margin: 0;
+}
+
+.launch-row .field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-md);
+  font-size: 1rem;
+  letter-spacing: normal;
+  padding-inline-start: var(--space-lg);
+}
+
+.launch-row .field-label .icon {
+  color: var(--muted);
+}
+
+.launch-actions .button {
+  min-height: 52px;
+  border-radius: var(--radius-xl);
+  font-size: 1rem;
+  white-space: normal;
+}
+
+.launch-actions {
+  gap: var(--space-md);
+}
+
+@media (max-width: 480px) {
+  .quiz-picker {
+    --pad: var(--space-md);
+    --glyph: 40px;
+    --gutter: var(--space-md);
+  }
+
+  .quiz-glyph {
+    border-radius: var(--radius-lg);
+  }
+
+  .app-menu .toolbar-actions,
+  .menu-brand {
+    gap: 0;
+  }
+
+  .menu-brand .brand-cat {
+    width: 32px;
+  }
+
+  .menu-heading {
+    --brand-offset: var(--space-xxl);
+  }
+
+  .menu-brand .brand-name {
+    font-size: 1.25rem;
+  }
+
+  .launch-row .field-label {
+    padding-inline-start: var(--space-xs);
+    gap: var(--space-sm);
+  }
+
+  .launch-actions .button,
+  .resume-actions .button {
+    padding-inline: var(--space-sm);
+    font-size: 0.9375rem;
+    white-space: normal;
+  }
+}
+
+@media (max-height: 560px) {
+  .app-menu {
+    padding-block: var(--space-sm);
+    gap: var(--space-sm);
+  }
+
+  .app-menu .launch-section {
+    gap: var(--space-sm);
+  }
+
+  .app-menu .launch-actions .button {
+    min-height: 44px;
+  }
+}
+
+@media (hover: hover) {
+  .quiz-picker:hover,
+  .app-menu .toolbar-actions .icon-button:hover {
+    background: color-mix(in srgb, var(--text) 8%, var(--surface));
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .quiz-picker,
+  .stepper,
+  .button,
+  .icon-button,
+  .input {
+    border: 2px solid currentColor;
+  }
 }
 
 /* ---- question stage: anchored to the top so revealing never moves it */
@@ -3673,12 +3896,33 @@ select.input:hover {
   height: 52px;
 }
 
+@media (prefers-contrast: no-preference) and (forced-colors: none) {
+  .editor-sidebar,
+  .editor-screen .card,
+  .team-form .card {
+    border-radius: var(--radius-xl);
+    border-color: transparent;
+  }
+
+  .theme-tab:not(.is-active),
+  .editor-question-tools .icon-button {
+    border-color: transparent;
+  }
+
+  .theme-tab:hover,
+  .editor-question-tools .icon-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-text) 12%, var(--surface));
+  }
+}
+
 /* ---- editor library actions: labelled 2x2 */
 
 .editor-sidebar-actions .button-ghost {
   flex: 1 1 calc(50% - 4px);
   padding: 0 8px;
-  border-color: var(--line);
+  border-color: transparent;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 13px;
 }
 
@@ -3728,15 +3972,7 @@ html[data-verdict-bar="true"] .app {
 
   .app-menu > .toolbar,
   .app-menu > .menu-panel {
-    width: min(100%, 720px);
-  }
-
-  .menu-brand .brand-name {
-    font-size: 24px;
-  }
-
-  .launch-card {
-    padding: 36px;
+    width: min(100%, 40rem);
   }
 }
 
