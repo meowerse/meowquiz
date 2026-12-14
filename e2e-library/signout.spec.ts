@@ -30,7 +30,7 @@ async function signOutViaPanel(page: Page): Promise<void> {
 
 async function signedOutUi(page: Page): Promise<void> {
   await expect(page.getByTestId("library-signin")).toBeVisible();
-  await expect(page.getByTestId("space-cloud")).toBeDisabled();
+  await expect(page.getByTestId("quiz-location")).toHaveCount(0);
 }
 
 /** Opens the Online panel (Devices sheet) in a build with the connected entry points. */
@@ -145,7 +145,7 @@ test("another account signing in while the previous logout is pending: refused u
 
   await context.unroute(LOGOUT);
   await page.getByTestId("library-signin").click();
-  await expect(page.getByTestId("space-cloud")).toBeEnabled();
+  await expect(page.getByTestId("quiz-location")).toBeVisible();
   expect(
     ((await (await page.request.get("/api/auth/session")).json()) as { sub: string }).sub,
   ).toBe("bob");

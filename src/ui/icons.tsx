@@ -7,6 +7,7 @@ export type IconName =
   | "chevronLeft"
   | "chevronRight"
   | "chevronUp"
+  | "cloud"
   | "copy"
   | "download"
   | "eye"
@@ -48,6 +49,7 @@ const PATHS: Record<IconName, ReactNode> = {
   chevronRight: <path d="M9 6l6 6-6 6" />,
   chevronUp: <path d="M6 15l6-6 6 6" />,
   chevronDown: <path d="M6 9l6 6 6-6" />,
+  cloud: <path d="M6 19a5 5 0 0 1-1-9.9 7 7 0 0 1 13.5 1A4.5 4.5 0 0 1 18 19Z" />,
   copy: (
     <>
       <rect x="9" y="9" width="11" height="11" rx="1.5" />

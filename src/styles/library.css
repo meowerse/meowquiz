@@ -1,38 +1,38 @@
-/* Cloud library bar and panel (flag VITE_MQ_LIBRARY). Tokens only. */
-.library-bar {
+.library-bar,
+.library-destination,
+.quiz-location {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--raised);
+  gap: 6px 10px;
   color: var(--muted);
   font-size: 14px;
 }
-.library-bar .library-status {
-  margin-right: auto;
+.quiz-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
-.library-switch {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  overflow: hidden;
+.library-bar {
+  justify-content: flex-end;
 }
-.library-switch button {
-  padding: 6px 12px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
+.library-bar .library-status:empty {
+  display: none;
 }
-.library-switch button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-ink);
+.library-status {
+  flex: 1 1 10rem;
+  overflow-wrap: anywhere;
 }
-.library-switch button:disabled {
-  color: var(--muted);
-  cursor: not-allowed;
+.library-destination > .button {
+  flex: 1 1 auto;
+}
+.quiz-location {
+  gap: 6px;
+}
+.library-bar .button {
+  min-height: 44px;
 }
 .library-section {
   display: flex;

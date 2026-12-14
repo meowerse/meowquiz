@@ -123,7 +123,7 @@ test("a rejected image edit survives a restart, remote revision and independent 
   await menu.getByTestId("signout-keepcopy").click();
   await expect(menu.getByTestId("signout-dialog").getByRole("alert")).toBeVisible();
   await menu.getByTestId("signout-keepcopy").click();
-  await expect(menu.getByTestId("space-cloud")).toBeDisabled();
+  await expect(menu.getByTestId("library-signin")).toBeVisible();
   await menu.reload();
   await expect.poll(() => titles(menu)).toContain("Мой черновик");
   await menu.getByTestId("quiz-select").selectOption({ label: "Мой черновик · черновик" });
@@ -152,13 +152,13 @@ test("an unsaved new draft is locked to the returning account", async ({ page, c
   await next.goto("/");
   await signOutWithDraft(next);
   await next.getByTestId("signout-keeplocked").click();
-  await expect(next.getByTestId("space-cloud")).toBeDisabled();
+  await expect(next.getByTestId("library-signin")).toBeVisible();
   await signIn(next, "draft-stranger");
   await cloudView(next);
   await openPanel(next);
   await next.getByTestId("library-signout").click();
   await next.getByTestId("signout-confirm").click();
-  await expect(next.getByTestId("space-cloud")).toBeDisabled();
+  await expect(next.getByTestId("library-signin")).toBeVisible();
   await signIn(next, "draft-owner");
   await cloudView(next);
   await next.getByTestId("open-editor").click();

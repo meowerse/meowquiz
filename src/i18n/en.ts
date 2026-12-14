@@ -689,8 +689,9 @@ export const en: Record<MsgKey, string> = {
   // --- library (cloud library, F1)
   "library.title": "Cloud library",
   "library.spaceDevice": "This device",
+  "library.cloudSaved": "Saved to cloud",
   "library.spaceCloud": "Cloud",
-  "library.spaceLabel": "Work in",
+  "library.spaceLabel": "Save new quizzes to",
   "library.signIn": "Sign in to sync",
   "library.signOut": "Sign out",
   "library.syncing": "Syncing…",

@@ -689,8 +689,9 @@ export const ru = {
   // --- library (cloud library, F1)
   "library.title": "Облачная библиотека",
   "library.spaceDevice": "Это устройство",
+  "library.cloudSaved": "В облаке",
   "library.spaceCloud": "Облако",
-  "library.spaceLabel": "Где работать",
+  "library.spaceLabel": "Где сохранять новые наборы",
   "library.signIn": "Войти, чтобы синхронизировать",
   "library.signOut": "Выйти из аккаунта",
   "library.syncing": "Синхронизация…",

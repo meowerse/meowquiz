@@ -215,6 +215,23 @@ export class SyncEngine {
     return { hash: "", text, invalid: true };
   }
 
+  /** Only the exact locally stored revision acknowledged by this account gets a saved badge. */
+  isSavedRevision(uid: string): Promise<boolean> {
+    return this.run(async () => {
+      if (
+        this.stopped ||
+        !isUid(uid) ||
+        this.state.detached[uid] !== undefined ||
+        this.notSynced.has(uid)
+      )
+        return false;
+      const entry = this.state.entries[uid];
+      if (!entry || entry.remote || this.open.has(uid)) return false;
+      const file = await this.fileHash(uid);
+      return !!file && !file.invalid && file.hash === entry.baseHash;
+    });
+  }
+
   private async uids(): Promise<string[]> {
     const names = await this.o.storage.list(DATA_LAYOUT.quizzes);
     return names

@@ -177,13 +177,22 @@ export default function LibraryShell({
     };
   }, [identity, status.status]);
 
+  const [selection, setSelection] = useState<{ storage: StorageAdapter; id: string } | null>(null);
   const viewCloud = Boolean(identity && device?.active === identity.k);
   const switchTo = useCallback(
-    async (next: "device" | "cloud") => {
-      if (next === "cloud" && identity) setDevice(await activateSpace(storage, identity.k));
-      if (next === "device") setDevice(await viewDevice(storage));
+    async (next: "device" | "cloud", id = "") => {
+      const target = next === "cloud" ? space : storage;
+      if (!target || !identity || target === (viewCloud ? space : storage)) return;
+      try {
+        const dev =
+          next === "cloud" ? await activateSpace(storage, identity.k) : await viewDevice(storage);
+        setSelection({ storage: target, id });
+        setDevice(dev);
+      } catch {
+        setNotice({ message: t("library.offline"), tone: "danger" });
+      }
     },
-    [identity, storage],
+    [identity, storage, space, viewCloud],
   );
 
   if (!booted) return null;
@@ -197,10 +206,9 @@ export default function LibraryShell({
     <LibraryBar
       signedIn={identity?.signedIn ?? false}
       hasSpace={identity !== null}
-      view={cloud ? "cloud" : "device"}
+      hasLocked={Boolean(device?.locked.length)}
       status={status.status}
       pending={status.pending}
-      onView={(v) => void switchTo(v)}
       onOpen={() => setPanel(true)}
       onSignIn={(href) =>
         void settlePendingLogout(storage).then((ok) =>
@@ -220,6 +228,16 @@ export default function LibraryShell({
       <Fragment key={`${cloud ? `cloud:${identity?.k}` : "device"}:${listRev}`}>
         {renderHost({
           storage: hostStorage,
+          initialQuiz: selection?.storage === hostStorage ? selection.id : undefined,
+          otherLibrary:
+            space && engine && identity
+              ? {
+                  engine,
+                  storage: cloud ? storage : space,
+                  select: (id) => void switchTo(cloud ? "device" : "cloud", id),
+                  status: status.status,
+                }
+              : undefined,
           cloud,
           bar,
           requestSignOut:
@@ -232,6 +250,9 @@ export default function LibraryShell({
         })}
       </Fragment>
       <LibraryPanel
+        key={identity?.k ?? "signed-out"}
+        view={cloud ? "cloud" : "device"}
+        onView={(v) => void switchTo(v)}
         open={panel}
         onClose={() => setPanel(false)}
         root={storage}
@@ -259,6 +280,7 @@ export default function LibraryShell({
           onDone={() => {
             setSignOut(false);
             setIdentity(null);
+            setSelection(null);
             afterSignOut.current?.();
             afterSignOut.current = null;
             void readDevice(storage).then(setDevice);
