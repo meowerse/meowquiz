@@ -17,23 +17,25 @@ export async function signIn(page: Page, sub: string): Promise<void> {
   await as(page, sub);
   await page.goto(process.env["VITE_MQ_OPEN"] === "1" ? "/" : "/?preview=1");
   await page.getByTestId("library-signin").click();
-  await expect(page.getByTestId("space-cloud")).toBeEnabled();
+  await expect(page.getByTestId("quiz-location")).toBeVisible();
 }
 
 export async function cloudView(page: Page): Promise<void> {
+  await openPanel(page);
   await page.getByTestId("space-cloud").click();
-  await expect(page.getByTestId("space-cloud")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("quiz-select")).toHaveAttribute("data-source", "cloud");
 }
 
 export async function deviceView(page: Page): Promise<void> {
+  await openPanel(page);
   await page.getByTestId("space-device").click();
-  await expect(page.getByTestId("space-device")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("quiz-select")).toHaveAttribute("data-source", "device");
 }
 
 /** Menu titles without the "draft" suffix the menu adds to not-yet-playable sets. */
 export const titles = async (page: Page): Promise<string[]> =>
-  (await page.getByTestId("quiz-select").locator("option").allTextContents()).map((t) =>
-    t.replace(/ · черновик$/, ""),
+  (await page.getByTestId("quiz-select").locator("option:not([data-other])").allTextContents()).map(
+    (t) => t.replace(/ · черновик$/, ""),
   );
 
 /** New quiz in the current space through the real editor. `image` adds the fixture to question 1. */
@@ -43,8 +45,9 @@ export async function createQuiz(
   question: string,
   image = false,
 ): Promise<void> {
+  const hasSelection = Boolean(await page.getByTestId("quiz-select").inputValue());
   await page.getByTestId("open-editor").click();
-  await expect(page.getByTestId("editor-title")).toBeVisible();
+  if (hasSelection) await expect(page.getByTestId("editor-title")).toBeVisible();
   await page.getByTestId("editor-new").click();
   await page.getByTestId("editor-title").fill(title);
   await page.getByTestId("editor-question-1").fill(question);

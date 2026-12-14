@@ -1,9 +1,21 @@
 import { expect, test } from "@playwright/test";
-import { createQuiz, newProfile, openPanel, signIn, watchErrors } from "./helpers";
+import {
+  cloudView,
+  syncNow,
+  createQuiz,
+  newProfile,
+  openPanel,
+  signIn,
+  watchErrors,
+} from "./helpers";
 
 test("the library sign-in entry follows the build and preview preference", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByTestId("library-bar")).toBeVisible();
+  await expect(page.getByTestId("quiz-select")).toBeVisible();
+  await expect(page.getByTestId("library-open")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(
+    await page.evaluate(() => innerHeight),
+  );
   await expect(page.getByTestId("library-signin")).toHaveCount(
     process.env["VITE_MQ_OPEN"] === "1" ? 1 : 0,
   );
@@ -62,4 +74,58 @@ test("backdrop and Esc: idle dialogs close, a chosen import selection and the De
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await context.close();
+});
+
+test("one picker selects device and cloud quizzes without copying or mixing their edits", async ({
+  page,
+}) => {
+  await signIn(page, "picker");
+  await createQuiz(page, "На телефоне", "device question");
+  await openPanel(page);
+  await page.getByTestId("space-cloud").click();
+  const picker = page.getByTestId("quiz-select");
+  await expect(picker).toHaveAttribute("data-source", "cloud");
+  await createQuiz(page, "В сети", "cloud question");
+  await expect(picker.locator("optgroup")).toHaveCount(2);
+  for (const [name, source, text] of [
+    ["На телефоне", "device", "device question"],
+    ["В сети", "cloud", "cloud question"],
+  ] as const) {
+    const option = picker.locator("option").filter({ hasText: name });
+    await expect(option).toHaveCount(1);
+    await picker.selectOption({ label: await option.innerText() });
+    await expect(picker).toHaveAttribute("data-source", source);
+    await expect(picker.locator("option:checked")).toContainText(name);
+    await page.getByTestId("open-editor").click();
+    await expect(page.getByTestId("editor-question-1")).toHaveValue(text);
+    await page.getByRole("button", { name: "Меню" }).click();
+  }
+});
+
+test("first pull and remote deletion keep the selection in the active library", async ({
+  page,
+  browser,
+}) => {
+  const second = await newProfile(browser);
+  await signIn(page, "picker-refresh");
+  await cloudView(page);
+  const picker = page.getByTestId("quiz-select");
+  await expect(picker).toHaveValue("");
+  await signIn(second.page, "picker-refresh");
+  await cloudView(second.page);
+  await createQuiz(second.page, "Из облака", "first");
+  await syncNow(second.page);
+  await syncNow(page);
+  await expect(picker.locator("option:checked")).toContainText("Из облака");
+  await expect(picker).not.toHaveValue("");
+  await second.page.getByTestId("open-editor").click();
+  await second.page.getByRole("button", { name: "Удалить набор" }).click();
+  await second.page.getByRole("button", { name: "Подтвердить" }).click();
+  await expect(second.page.getByText("Набор удалён", { exact: true })).toBeVisible();
+  await second.page.getByRole("button", { name: "Меню" }).click();
+  await syncNow(second.page);
+  await syncNow(page);
+  await expect(picker).toHaveValue("");
+  await expect(picker).not.toContainText("Из облака");
+  await second.context.close();
 });

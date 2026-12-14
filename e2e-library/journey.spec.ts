@@ -104,7 +104,7 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
       timeout: 30_000,
     });
     await A.page.reload();
-    await expect(A.page.getByTestId("space-cloud")).toHaveAttribute("aria-pressed", "true");
+    await expect(A.page.getByTestId("quiz-select")).toHaveAttribute("data-source", "cloud");
     await expect.poll(() => titles(A.page)).toContain("Локальный один");
     // Playing needs a complete quiz; the journey's quizzes are drafts, so "plays it" is not covered here.
     await A.page.getByTestId("open-editor").click();
@@ -202,7 +202,7 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await expect(A.page.getByTestId("signout-unsynced")).toBeVisible();
     await A.page.getByTestId("signout-keeplocked").click();
     // every cloud quiz is hidden; This device quizzes remain
-    await expect(A.page.getByTestId("space-cloud")).toBeDisabled();
+    await expect(A.page.getByTestId("library-signin")).toBeVisible();
     expect(await titles(A.page)).toContain("Локальный два");
     expect((await titles(A.page)).join("|")).not.toContain("Локальный один");
     // C signs in on A's profile: none of A's data, nothing uploaded
@@ -212,9 +212,10 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await expect(A.page.getByTestId("library-signin")).toBeVisible();
     await serverLog(A.page, true);
     await A.page.getByTestId("library-signin").click();
-    await expect(A.page.getByTestId("space-cloud")).toBeEnabled();
+    await expect(A.page.getByTestId("quiz-location")).toBeVisible();
     await cloudView(A.page);
     expect((await titles(A.page)).join("|")).not.toContain("Локальный");
+    await expect(A.page.getByTestId("quiz-select")).not.toContainText("Локальный один");
     await deviceView(A.page);
     expect((await titles(A.page)).join("|")).not.toContain("Локальный один");
     expect((await serverLog(A.page)).filter((l) => l.startsWith("PUT")).length).toBe(0);
@@ -224,7 +225,7 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await A.page.getByTestId("library-signout").click();
     await A.page.getByTestId("signout-confirm").click();
     // onDone runs after the logout request: navigating earlier aborts it and carol stays signed in
-    await expect(A.page.getByTestId("space-cloud")).toBeDisabled();
+    await expect(A.page.getByTestId("library-signin")).toBeVisible();
     await signIn(A.page, "alice");
     await cloudView(A.page);
     await expect.poll(() => titles(A.page)).toContain("Локальный один");
@@ -232,7 +233,7 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
       timeout: 30_000,
     });
     await B.page.reload();
-    await B.page.getByTestId("space-cloud").click();
+    await cloudView(B.page);
     await B.page.getByTestId("open-editor").click();
     await B.page.getByTestId("editor-list").locator("button").first().click();
     const texts: string[] = [];
@@ -254,12 +255,10 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await A.page.getByTestId("library-signout").click();
     await expect(A.page.getByTestId("signout-unsynced")).toBeVisible();
     await A.page.getByTestId("signout-keepcopy").click();
-    await expect(A.page.getByTestId("space-cloud")).toBeDisabled();
+    await expect(A.page.getByTestId("library-signin")).toBeVisible();
     await expect.poll(() => titles(A.page)).toContain("Локальный один");
     // the cloud space is gone (nothing left locked) and the copy is an ordinary device quiz
-    await openPanel(A.page);
-    await expect(A.page.getByTestId("library-locked")).toHaveCount(0);
-    await closePanel(A.page);
+    await expect(A.page.getByTestId("library-open")).toHaveCount(0);
     await A.page.getByTestId("open-editor").click();
     await A.page
       .getByTestId("editor-list")

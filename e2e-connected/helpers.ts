@@ -71,6 +71,8 @@ export async function openConnect(page: Page): Promise<void> {
 export async function createRoom(page: Page): Promise<void> {
   await openConnect(page);
   await page.getByTestId("connect-signin").click();
+  await expect(page.getByTestId("connect-upload-body")).toBeVisible();
+  await expect(page.getByTestId("connect-upload-body")).not.toContainText(/картинки|images/i);
   await page.getByTestId("connect-upload").click();
   await page.waitForURL("**/remote");
   await expect(page.getByTestId("connect-link")).toHaveAttribute("data-state", "live");

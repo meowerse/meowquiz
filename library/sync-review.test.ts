@@ -361,3 +361,17 @@ describe("stop drains the queue", () => {
     await sync;
   });
 });
+
+test("the picker marks only the exact acknowledged revision as saved", async () => {
+  const a = device(makeLibrary());
+  await a.write(A, "Quiz", "first");
+  expect(await a.engine.isSavedRevision(A)).toBe(false);
+  await a.engine.syncNow();
+  expect(await a.engine.isSavedRevision(A)).toBe(true);
+  await a.write(A, "Quiz", "edited");
+  expect(await a.engine.isSavedRevision(A)).toBe(false);
+  await a.engine.syncNow();
+  expect(await a.engine.isSavedRevision(A)).toBe(true);
+  await a.engine.stop();
+  expect(await a.engine.isSavedRevision(A)).toBe(false);
+});

@@ -138,6 +138,8 @@ function HostApp({
   cloud,
   requestSignOut,
   bar,
+  otherLibrary,
+  initialQuiz,
   onRemote,
   startAt,
 }: HostProps & { onRemote: () => void; startAt: "connect" | undefined }) {
@@ -155,7 +157,7 @@ function HostApp({
   const [ready, setReady] = useState(false);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [selectedId, setSelectedId] = useState("");
+  const [selectedId, setSelectedId] = useState(initialQuiz ?? "");
   // Pages (library, editor, setup, play) are routes; only the connect screen is a local layer.
   const [screen, setScreen] = useState<"menu" | "connect">("menu");
   const route = useRoute();
@@ -255,9 +257,16 @@ function HostApp({
     document.querySelector<HTMLElement>("[data-testid=presenter-toggle]")?.focus();
   }, [presenter]);
 
+  const refreshGeneration = useRef(0);
   const refreshQuizzes = useCallback(async (): Promise<void> => {
+    const generation = ++refreshGeneration.current;
     try {
-      setQuizzes(await library.list());
+      const list = await library.list();
+      if (generation !== refreshGeneration.current) return;
+      setQuizzes(list);
+      setSelectedId((current) =>
+        list.some((q) => q.id === current) ? current : (list[0]?.id ?? ""),
+      );
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
@@ -329,7 +338,7 @@ function HostApp({
           setNotice({ message: t("op.legacySettings"), tone: "info" });
         }
         setSelectedId((current) => {
-          if (current) return current;
+          if (current && list.some((q) => q.id === current)) return current;
           const fromSettings = list.find((item) => item.id === workspace.settings.lastQuizId);
           return fromSettings?.id ?? list[0]?.id ?? "";
         });
@@ -988,7 +997,6 @@ function HostApp({
         )
       ) : (
         <>
-          {bar}
           {__MQ_CONNECTED__ && promotion ? (
             <Suspense fallback={null}>
               <MovedOnlineBanner
@@ -1000,6 +1008,9 @@ function HostApp({
             </Suspense>
           ) : null}
           <Menu
+            account={bar}
+            otherLibrary={otherLibrary}
+            inCloud={Boolean(cloud)}
             quizzes={quizzes}
             selectedId={selectedId}
             onSelect={setSelectedId}

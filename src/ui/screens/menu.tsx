@@ -1,8 +1,9 @@
-import { useState, useSyncExternalStore } from "react";
+import type { HostProps } from "../library/cloud";
+import { useEffect, type ReactNode, useState, useSyncExternalStore } from "react";
 import { QUIZ_LIMITS } from "../../contracts/quiz";
-import type { QuizSummary } from "../../services/library";
+import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
-import { BrandMark } from "../icons";
+import { BrandMark, Icon } from "../icons";
 import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
 import { deviceEntryLabel } from "../device-entry";
 import { t, type MsgKey } from "../../i18n";
@@ -64,6 +65,9 @@ function UpdateNotice() {
 }
 
 export function Menu({
+  account,
+  inCloud,
+  otherLibrary,
   quizzes,
   selectedId,
   onSelect,
@@ -80,6 +84,9 @@ export function Menu({
   onSettings,
   onFullscreen,
 }: {
+  account?: ReactNode;
+  inCloud: boolean;
+  otherLibrary?: HostProps["otherLibrary"];
   quizzes: QuizSummary[];
   selectedId: string;
   onSelect: (id: string) => void;
@@ -96,6 +103,47 @@ export function Menu({
   onSettings: () => void;
   onFullscreen: () => void;
 }) {
+  const [listing, setListing] = useState<{
+    source: NonNullable<HostProps["otherLibrary"]>["storage"];
+    items: QuizSummary[];
+  } | null>(null);
+  const alternate = otherLibrary?.storage;
+  const other = listing && listing.source === alternate ? listing.items : [];
+  const sync = inCloud ? undefined : otherLibrary?.status;
+  const engine = inCloud ? otherLibrary?.engine : undefined;
+  const [confirmed, setConfirmed] = useState<{ id: string; list: QuizSummary[] } | null>(null);
+  const state = otherLibrary?.status;
+  useEffect(() => {
+    if (!engine || !selectedId || state !== "idle") return;
+    let active = true;
+    void engine.isSavedRevision(selectedId).then(
+      (ok) => {
+        if (active) setConfirmed(ok ? { id: selectedId, list: quizzes } : null);
+      },
+      () => {
+        if (active) setConfirmed(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [engine, selectedId, quizzes, state]);
+  const saved = state === "idle" && confirmed?.id === selectedId && confirmed.list === quizzes;
+  useEffect(() => {
+    if (!alternate || sync === "syncing") return;
+    let active = true;
+    void new QuizLibrary(alternate, { stableIds: !inCloud }).list().then(
+      (items) => {
+        if (active) setListing({ source: alternate, items });
+      },
+      () => {
+        if (active) setListing(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [alternate, inCloud, sync]);
   const selected = quizzes.find((quiz) => quiz.id === selectedId) ?? null;
   // A saved unfinished game is overwritten by a new one: ask first.
   const [confirmNew, setConfirmNew] = useState(false);
@@ -186,23 +234,62 @@ export function Menu({
                 {t("menu.newGame")}
               </p>
             ) : null}
+            {account}
             <Field label={t("menu.quiz")}>
               <select
                 className="input"
-                value={selectedId}
-                onChange={(event) => onSelect(event.target.value)}
                 data-testid="quiz-select"
+                data-source={inCloud ? "cloud" : "device"}
+                value={selectedId}
+                onChange={(event) => {
+                  const option = event.target.selectedOptions[0];
+                  if (option?.dataset["other"] && otherLibrary)
+                    otherLibrary.select(option.dataset["other"]);
+                  else onSelect(event.target.value);
+                }}
               >
                 {quizzes.length === 0 ? <option value="">{t("menu.noQuizzes")}</option> : null}
-                {quizzes.map((quiz) => (
-                  <option key={quiz.id} value={quiz.id}>
-                    {quiz.title}
-                    {quiz.playable ? "" : t("editor.draftSuffix")}
-                  </option>
-                ))}
+                {([false, true] as const).map((isCloud) => {
+                  const inactive = isCloud !== inCloud;
+                  const items = inactive ? (otherLibrary ? other : []) : quizzes;
+                  const options = items.map((quiz) => (
+                    <option
+                      key={quiz.id}
+                      value={inactive ? "other:" + quiz.id : quiz.id}
+                      data-other={inactive ? quiz.id : undefined}
+                    >
+                      {quiz.title}
+                      {quiz.playable ? "" : t("editor.draftSuffix")}
+                    </option>
+                  ));
+                  return otherLibrary && items.length ? (
+                    <optgroup
+                      key={String(isCloud)}
+                      label={t(isCloud ? "library.spaceCloud" : "library.spaceDevice")}
+                    >
+                      {options}
+                    </optgroup>
+                  ) : (
+                    options
+                  );
+                })}
               </select>
             </Field>
-            <p className="hint">{selected ? selected.summary : t("menu.createInEditor")}</p>
+            <div className="quiz-detail">
+              <p className="hint">{selected ? selected.summary : t("menu.createInEditor")}</p>
+              {otherLibrary ? (
+                <span className="quiz-location" data-testid="quiz-location">
+                  <Icon name={inCloud ? (saved ? "check" : "cloud") : "monitor"} size={16} />
+                  {t(
+                    inCloud
+                      ? saved
+                        ? "library.cloudSaved"
+                        : "library.spaceCloud"
+                      : "library.spaceDevice",
+                  )}
+                </span>
+              ) : null}
+            </div>
 
             <div className="launch-row">
               <span className="field-label">{t("menu.teams")}</span>

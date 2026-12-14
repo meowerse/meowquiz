@@ -18,6 +18,7 @@ import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { downloadBytes } from "../../services/shell";
 import { formatBytes } from "../../services/stats";
 import { t, tn } from "../../i18n";
+import { Icon } from "../icons";
 import { Button, ConfirmDialog, LockedHint, useDialogDismiss } from "../components";
 
 type Notify = (n: { message: string; tone: "info" | "success" | "danger" } | null) => void;
@@ -30,40 +31,20 @@ const statusText = (status: SyncStatus, pending: number): string => {
   return pending > 0 ? t("library.pending", { n: pending }) : t("library.synced");
 };
 
-/** Space switch + sync status + the library button; shown above the menu, never during a game. */
+/** Account actions live inside the launch card. */
 export function LibraryBar(props: {
   signedIn: boolean;
   hasSpace: boolean;
-  view: "device" | "cloud";
+  hasLocked: boolean;
   status: SyncStatus;
   pending: number;
-  onView: (v: "device" | "cloud") => void;
   onOpen: () => void;
-  /** Leaves for the sign-in once a queued logout is settled (see `settlePendingLogout`). */
   onSignIn: (href: string) => void;
 }) {
+  if (!props.hasSpace && !props.hasLocked && !hostAvailable()) return null;
   const login = `/api/auth/login?return=${encodeURIComponent(location.pathname)}`;
   return (
     <div className="library-bar" data-testid="library-bar">
-      <div className="library-switch" role="group" aria-label={t("library.spaceLabel")}>
-        <button
-          type="button"
-          aria-pressed={props.view === "device"}
-          data-testid="space-device"
-          onClick={() => props.onView("device")}
-        >
-          {t("library.spaceDevice")}
-        </button>
-        <button
-          type="button"
-          aria-pressed={props.view === "cloud"}
-          disabled={!props.hasSpace}
-          data-testid="space-cloud"
-          onClick={() => props.onView("cloud")}
-        >
-          {t("library.spaceCloud")}
-        </button>
-      </div>
       <span className="library-status" role="status" data-testid="library-status">
         {props.hasSpace ? statusText(props.status, props.pending) : null}
       </span>
@@ -77,12 +58,15 @@ export function LibraryBar(props: {
             props.onSignIn(login);
           }}
         >
-          {t("library.signIn")}
+          <Icon name="cloud" size={18} />
+          {t("connect.signIn")}
         </a>
       )}
-      <Button variant="ghost" onClick={props.onOpen} data-testid="library-open">
-        {t("library.open")}
-      </Button>
+      {props.hasSpace || props.hasLocked ? (
+        <Button icon="cloud" variant="secondary" onClick={props.onOpen} data-testid="library-open">
+          {t("library.open")}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -143,6 +127,8 @@ function PanelDialog({
 }
 
 export function LibraryPanel(props: {
+  view: "device" | "cloud";
+  onView: (v: "device" | "cloud") => void;
   open: boolean;
   onClose: () => void;
   root: StorageAdapter;
@@ -151,6 +137,7 @@ export function LibraryPanel(props: {
   signedIn: boolean;
   onSignOut: () => void;
   onChanged: () => void;
+  onLockedRemoved: () => Promise<void>;
   notify: Notify;
 }) {
   const { root, space, engine, notify } = props;
@@ -267,6 +254,26 @@ export function LibraryPanel(props: {
     >
       {engine ? (
         <section className="library-section">
+          <h3>{t("library.spaceLabel")}</h3>
+          <p className="field-hint">{t("library.spaceHint")}</p>
+          <div className="library-destination">
+            {(["device", "cloud"] as const).map((v) => (
+              <Button
+                key={v}
+                disabled={busy || picked.size > 0}
+                data-testid={`space-${v}`}
+                icon={v === "cloud" ? "cloud" : "monitor"}
+                aria-pressed={props.view === v}
+                variant={props.view === v ? "primary" : "secondary"}
+                onClick={() => {
+                  props.onClose();
+                  props.onView(v);
+                }}
+              >
+                {t(v === "cloud" ? "library.spaceCloud" : "library.spaceDevice")}
+              </Button>
+            ))}
+          </div>
           <Button onClick={() => void engine.syncNow()}>{t("library.syncNow")}</Button>
         </section>
       ) : null}
@@ -399,6 +406,7 @@ export function LibraryPanel(props: {
               void run(async () => {
                 const { readDevice } = await import("../../services/library-spaces");
                 for (const k of (await readDevice(root)).locked) await removeSpace(root, k);
+                await props.onLockedRemoved();
                 await load();
               });
             }}
