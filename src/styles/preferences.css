@@ -356,3 +356,27 @@
     border: 2px solid currentColor;
   }
 }
+
+/* On short landscape windows the header and tab rows can consume the entire
+   sheet at large UI scales. Give the whole sheet one scroll area. */
+@media (max-height: 480px) {
+  .settings-dialog .settings-panel {
+    overflow-y: auto;
+    scroll-padding: var(--space-sm);
+  }
+
+  .settings-panel .settings-header,
+  .settings-panel .settings-layout,
+  .settings-main .settings-pane {
+    flex: none;
+  }
+
+  .settings-panel .settings-layout {
+    grid-template-rows: auto;
+    min-height: auto;
+  }
+
+  .settings-main .settings-pane {
+    overflow: visible;
+  }
+}

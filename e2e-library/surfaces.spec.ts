@@ -94,7 +94,51 @@ for (const locale of ["ru-RU", "en-US"]) {
       await expect(page.getByTestId("team-name-2")).toBeVisible();
       await page.getByTestId("start-quiz").click();
       await expect(page.getByTestId("tile-0-0")).toBeEnabled();
+      await page.setViewportSize({ width: 320, height: 640 });
+      const headings = page.locator(".board-header");
+      await expect(headings).toHaveCount(5);
+      expect(
+        await headings.evaluateAll((nodes) =>
+          nodes
+            .filter(
+              (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1,
+            )
+            .map((el) => el.textContent),
+        ),
+      ).toEqual([]);
       expect(problems).toEqual([]);
+    });
+
+    test("the counter and launch actions fit at maximum interface scale", async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.goto("/?preview=1");
+      await page.getByRole("button", { name: ru ? "Настройки" : "Settings", exact: true }).click();
+      await page.getByTestId("ui-scale").press("End");
+      await expect(page.getByTestId("ui-scale")).toHaveValue("1.4");
+      await page.setViewportSize({ width: 568, height: 320 });
+      await page.locator("#settings-tab-game").click();
+      await expect(page.getByTestId("timer-seconds")).toBeVisible();
+      await page.getByTestId("timer-seconds").click({ trial: true });
+      expect(
+        await page.locator(".settings-pane:visible").evaluate((el) => el.clientHeight),
+      ).toBeGreaterThan(88);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        320,
+      );
+      for (const control of await page.locator(".stepper button, .launch-actions button").all()) {
+        await expect(control).toBeVisible();
+        expect(
+          await control.evaluate(
+            (el) =>
+              el.scrollWidth <= el.clientWidth + 1 &&
+              el.getBoundingClientRect().right <= innerWidth,
+          ),
+        ).toBe(true);
+      }
     });
 
     test("another language's demo opens separately without replacing the saved set", async ({

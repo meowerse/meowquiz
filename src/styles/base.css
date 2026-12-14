@@ -3732,6 +3732,7 @@ select.input:hover {
 }
 
 .app-menu .menu-panel {
+  container: launch / inline-size;
   flex: none;
   padding-bottom: 0;
 }
@@ -3952,6 +3953,34 @@ select.input:hover {
   }
 }
 
+/* UI zoom can leave less space than viewport breakpoints suggest. */
+@container launch (max-width: 275px) {
+  .launch-actions,
+  .resume-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .launch-row {
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+  }
+
+  .quiz-picker {
+    grid-template-columns: minmax(0, 1fr) 22px;
+    gap: var(--space-xs);
+  }
+
+  .quiz-glyph,
+  .launch-row .field-label .icon {
+    display: none;
+  }
+
+  .quiz-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* ---- question stage: anchored to the top so revealing never moves it */
 
 .question-stage {
@@ -4090,7 +4119,7 @@ html[data-verdict-bar="true"] .app {
     padding: 2px;
     font-size: 9px;
     letter-spacing: 0;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     hyphens: auto;
   }
 
