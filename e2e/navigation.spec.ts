@@ -1,25 +1,11 @@
 import type { Page } from "@playwright/test";
-import { expect, openMenu, openSettings, startGame, test } from "./fixtures";
+import { expect, openMenu, openSettings, savedText, startGame, test } from "./fixtures";
 
 const path = (page: Page): string => new URL(page.url()).pathname;
 const layers = (page: Page): Promise<number> =>
   page.evaluate(() => (history.state as { layers: number } | null)?.layers ?? 0);
 const settings = (page: Page) => page.getByRole("dialog", { name: "Настройки" });
 const leave = (page: Page) => page.getByRole("dialog", { name: "Выйти из игры?" });
-const savedText = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<string>((resolve) => {
-        const open = indexedDB.open("meowquiz");
-        open.onsuccess = () => {
-          const get = open.result.transaction("files").objectStore("files").get("session.json");
-          get.onsuccess = () => {
-            resolve((get.result as { text?: string } | undefined)?.text ?? "{}");
-            open.result.close();
-          };
-        };
-      }),
-  );
 
 /** The saved game without its stamps (they move on every write). */
 const gameState = async (page: Page): Promise<string> =>
@@ -135,26 +121,39 @@ test.describe("pages", () => {
     await page.getByTestId("open-editor").click();
     const title = page.getByTestId("editor-title");
     await title.fill("Первый");
-    // Every write commits 800 ms late: a window to type into while the save is in flight.
+    // Hold only the first quiz write's completion until the next edit has landed.
+    // Reads and the save triggered by Back must run at their normal speed.
     await page.evaluate(() => {
-      const add = IDBTransaction.prototype.addEventListener;
-      IDBTransaction.prototype.addEventListener = function (
-        this: IDBTransaction,
-        type: string,
-        listener: EventListenerOrEventListenerObject,
-        options?: boolean | AddEventListenerOptions,
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (
+        this: IDBObjectStore,
+        value: unknown,
+        key?: IDBValidKey,
       ) {
-        if (type !== "complete") return add.call(this, type, listener, options);
-        const late: EventListener = (event) =>
-          setTimeout(() => {
-            if (typeof listener === "function") listener(event);
-            else listener.handleEvent(event);
-          }, 800);
-        return add.call(this, type, late, options);
-      } as typeof add;
+        const request = put.call(this, value, key);
+        if (this.name === "files" && typeof key === "string" && key.startsWith("quizzes/")) {
+          IDBObjectStore.prototype.put = put;
+          this.transaction.addEventListener(
+            "complete",
+            (event) => {
+              event.stopImmediatePropagation();
+              const tx = this.transaction;
+              Object.assign(window, {
+                releaseQuizSave: () => tx.dispatchEvent(new Event("complete")),
+              });
+            },
+            { once: true },
+          );
+        }
+        return request;
+      };
     });
     await page.getByTestId("editor-save").click();
+    await page.waitForFunction(() => "releaseQuizSave" in window);
     await title.fill("Первый и ещё");
+    await page.evaluate(() =>
+      (window as unknown as { releaseQuizSave: () => void }).releaseQuizSave(),
+    );
     await expect(page.getByText("Набор сохранён")).toBeVisible();
     // The finished save did not overwrite the newer text, and it is still unsaved work.
     await expect(title).toHaveValue("Первый и ещё");

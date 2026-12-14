@@ -1,4 +1,4 @@
-import { expect, openSettings, test } from "./fixtures";
+import { expect, openSettings, savedText, test } from "./fixtures";
 
 test("after one visit the app, projector, editor and saved data work offline", async ({
   page,
@@ -53,9 +53,16 @@ test("after one visit the app, projector, editor and saved data work offline", a
   await expect(viewer.getByTestId("viewer-root")).toBeVisible();
   await expect(viewer.getByTestId("viewer-question")).toBeVisible();
 
-  // The saved session is restored by a reload on /play, offline too.
+  // The projector can show the question before the queued session write commits.
+  await expect.poll(() => savedText(page)).toContain('"open":{');
+  const question = await viewer.getByTestId("viewer-question-text").innerText();
+  expect(question.trim()).not.toBe("");
   await page.reload();
-  await expect(page.getByTestId("question-stage")).toBeVisible();
+  // Once the projector reconnects, the private host view replaces the single-screen stage.
+  await expect(page.getByTestId("host-cockpit").getByRole("heading")).toHaveText(question);
+  await expect(page.getByTestId("host-answer")).toBeVisible();
+  await expect(viewer.getByTestId("viewer-question-text")).toHaveText(question);
+  await expect(viewer.getByTestId("viewer-answer")).toHaveCount(0);
   // App routes are served by the cached shell offline (deep link / reload).
   await page.goto("/library");
   await expect(page.getByTestId("editor-list")).toBeVisible();
