@@ -162,7 +162,7 @@ for (const locale of ["ru-RU", "en-US"]) {
       await expect(saved).toContainText(original);
       await page.getByTestId("editor-save").click();
       await expect(saved).toHaveCount(2);
-      await expect(page.getByTestId("editor-load-demo")).toHaveCount(0);
+      await expect(page.getByTestId("editor-load-demo")).toBeEnabled();
       await saved.filter({ hasText: original }).click();
       await expect(page.getByTestId("editor-title")).toHaveValue(original);
     });

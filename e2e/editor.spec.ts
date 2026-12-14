@@ -52,3 +52,100 @@ test("re-selecting the open quiz keeps unsaved edits", async ({ page }) => {
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(title).toHaveValue("Несохранённый");
 });
+
+test("Undo and redo include text and structural edits and stay within the saved revision", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  const question = page.getByTestId("editor-question-0");
+  const original = await question.inputValue();
+  const undo = page.getByTestId("editor-undo");
+  const redo = page.getByTestId("editor-redo");
+  const extra = page.getByTestId("editor-option-0-4");
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+
+  // A focused text field and toolbar actions participate in the same history.
+  await question.fill("Изменённый вопрос");
+  await question.press("Control+z");
+  await expect(question).toHaveValue(original);
+  await question.press("Control+Shift+z");
+  await expect(question).toHaveValue("Изменённый вопрос");
+  await page.getByTestId("editor-option-add-0").click();
+  await expect(extra).toBeVisible();
+  await undo.click();
+  await expect(extra).toHaveCount(0);
+  await expect(question).toHaveValue("Изменённый вопрос");
+  await redo.click();
+  await expect(extra).toBeVisible();
+  await undo.click();
+
+  await question.fill("Версия для сохранения");
+  await expect(redo).toBeDisabled();
+  await question.press("Control+s");
+  await expect(page.getByText("Набор сохранён", { exact: true })).toBeVisible();
+  await expect(undo).toBeDisabled();
+  await expect(redo).toBeDisabled();
+  await question.fill("Поздняя правка");
+  await undo.click();
+  await expect(question).toHaveValue("Версия для сохранения");
+  await expect(undo).toBeDisabled();
+});
+
+test("reset restores the entire quiz to the saved baseline and clears stale recovery", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  const title = page.getByTestId("editor-title");
+  const original = await title.inputValue();
+  const question = page.getByTestId("editor-question-0");
+  const originalQuestion = await question.inputValue();
+  await title.fill("Потерянное название");
+  await question.fill("Удалить все правки");
+  await page.getByTestId("editor-option-add-0").click();
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
+  await page.getByTestId("editor-reset").click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Отмена" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveValue("Потерянное название");
+  await page.getByTestId("editor-reset").click();
+  await dialog.getByRole("button", { name: "Подтвердить" }).click();
+  await expect(title).toHaveValue(original);
+  await expect(question).toHaveValue(originalQuestion);
+  await expect(page.getByTestId("editor-option-0-4")).toHaveCount(0);
+  await page.getByRole("button", { name: "Меню" }).click();
+  await expect(page.getByTestId("start-game")).toBeVisible();
+  await page.reload();
+  await page.getByTestId("open-editor").click();
+  await expect(title).toHaveValue(original);
+  await expect(page.getByRole("dialog", { name: "Восстановить черновик?" })).toHaveCount(0);
+});
+
+test("repairing a modified demo saves a fresh copy and leaves user edits intact", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  const title = page.getByTestId("editor-title");
+  const question = page.getByTestId("editor-question-0");
+  const original = await question.inputValue();
+  const savedList = page.getByTestId("editor-list");
+  await question.fill("Личная версия демо");
+  await page.getByTestId("editor-save").click();
+  await expect(page.getByText("Набор сохранён", { exact: true })).toBeVisible();
+  await page.getByTestId("editor-load-demo").click();
+  await expect(question).toHaveValue(original);
+  await expect(savedList.getByRole("button")).toHaveCount(1);
+  await page.getByTestId("editor-save").click();
+  await expect(title).toHaveValue("Демо-набор (2)");
+  await expect(savedList.getByRole("button")).toHaveCount(2);
+  await page.reload();
+  await savedList.getByText("Демо-набор", { exact: true }).click();
+  await expect(question).toHaveValue("Личная версия демо");
+  await savedList.getByText("Демо-набор (2)", { exact: true }).click();
+  await expect(question).toHaveValue(original);
+  await expect(page.getByTestId("editor-undo")).toBeDisabled();
+});
