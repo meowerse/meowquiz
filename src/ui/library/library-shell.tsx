@@ -263,6 +263,11 @@ export default function LibraryShell({
           setPanel(false);
           setSignOut(true);
         }}
+        onLockedRemoved={async () => {
+          const updated = await readDevice(storage);
+          setDevice(updated);
+          if (!identity && !updated.locked.length) setPanel(false);
+        }}
         onChanged={() => setListRev((r) => r + 1)}
         notify={setNotice}
       />

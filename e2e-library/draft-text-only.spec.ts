@@ -168,3 +168,29 @@ test("an unsaved new draft is locked to the returning account", async ({ page, c
     .click();
   await expect(next.getByTestId("editor-title")).toHaveValue("Только владельцу");
 });
+
+test("removing the final locked account closes the panel and removes the empty action", async ({
+  page,
+  context,
+}) => {
+  await signIn(page, "remove-last");
+  await cloudView(page);
+  await page.getByTestId("open-editor").click();
+  await page.getByTestId("editor-new").click();
+  await page.getByTestId("editor-title").fill("Черновик");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await page.close();
+  const next = await context.newPage();
+  await next.goto("/");
+  await signOutWithDraft(next);
+  await next.getByTestId("signout-keeplocked").click();
+  await expect(next.getByTestId("library-signin")).toBeVisible();
+  await openPanel(next);
+  await next
+    .getByTestId("library-locked")
+    .getByRole("button", { name: "Удалить с устройства" })
+    .click();
+  await next.getByRole("alertdialog").getByRole("button", { name: "Удалить с устройства" }).click();
+  await expect(next.getByTestId("library-panel")).toBeHidden();
+  await expect(next.getByTestId("library-open")).toHaveCount(0);
+});

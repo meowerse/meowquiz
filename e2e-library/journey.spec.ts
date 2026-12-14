@@ -215,6 +215,7 @@ test("library journey: sign in, import, sync, offline, conflict, history, export
     await expect(A.page.getByTestId("quiz-location")).toBeVisible();
     await cloudView(A.page);
     expect((await titles(A.page)).join("|")).not.toContain("Локальный");
+    await expect(A.page.getByTestId("quiz-select")).not.toContainText("Локальный один");
     await deviceView(A.page);
     expect((await titles(A.page)).join("|")).not.toContain("Локальный один");
     expect((await serverLog(A.page)).filter((l) => l.startsWith("PUT")).length).toBe(0);

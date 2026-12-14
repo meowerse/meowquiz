@@ -137,6 +137,7 @@ export function LibraryPanel(props: {
   signedIn: boolean;
   onSignOut: () => void;
   onChanged: () => void;
+  onLockedRemoved: () => Promise<void>;
   notify: Notify;
 }) {
   const { root, space, engine, notify } = props;
@@ -254,6 +255,7 @@ export function LibraryPanel(props: {
       {engine ? (
         <section className="library-section">
           <h3>{t("library.spaceLabel")}</h3>
+          <p className="field-hint">{t("library.spaceHint")}</p>
           <div className="library-destination">
             {(["device", "cloud"] as const).map((v) => (
               <Button
@@ -404,6 +406,7 @@ export function LibraryPanel(props: {
               void run(async () => {
                 const { readDevice } = await import("../../services/library-spaces");
                 for (const k of (await readDevice(root)).locked) await removeSpace(root, k);
+                await props.onLockedRemoved();
                 await load();
               });
             }}

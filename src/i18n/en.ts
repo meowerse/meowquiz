@@ -691,7 +691,9 @@ export const en: Record<MsgKey, string> = {
   "library.spaceDevice": "This device",
   "library.cloudSaved": "Saved to cloud",
   "library.spaceCloud": "Cloud",
-  "library.spaceLabel": "Save new quizzes to",
+  "library.spaceLabel": "Active library",
+  "library.spaceHint":
+    "Selecting a quiz switches libraries. Each has its own settings and saved game. New quizzes go to the active library.",
   "library.signIn": "Sign in to sync",
   "library.signOut": "Sign out",
   "library.syncing": "Syncing…",

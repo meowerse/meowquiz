@@ -691,7 +691,9 @@ export const ru = {
   "library.spaceDevice": "Это устройство",
   "library.cloudSaved": "В облаке",
   "library.spaceCloud": "Облако",
-  "library.spaceLabel": "Где сохранять новые наборы",
+  "library.spaceLabel": "Активная библиотека",
+  "library.spaceHint":
+    "Выбор набора меняет библиотеку. У каждой свои настройки, сохранённая игра и новые наборы.",
   "library.signIn": "Войти, чтобы синхронизировать",
   "library.signOut": "Выйти из аккаунта",
   "library.syncing": "Синхронизация…",

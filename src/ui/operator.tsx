@@ -257,9 +257,16 @@ function HostApp({
     document.querySelector<HTMLElement>("[data-testid=presenter-toggle]")?.focus();
   }, [presenter]);
 
+  const refreshGeneration = useRef(0);
   const refreshQuizzes = useCallback(async (): Promise<void> => {
+    const generation = ++refreshGeneration.current;
     try {
-      setQuizzes(await library.list());
+      const list = await library.list();
+      if (generation !== refreshGeneration.current) return;
+      setQuizzes(list);
+      setSelectedId((current) =>
+        list.some((q) => q.id === current) ? current : (list[0]?.id ?? ""),
+      );
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
