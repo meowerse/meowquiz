@@ -293,8 +293,6 @@
 
 .option-choice input[type="radio"] {
   margin: 0;
-  width: 20px;
-  height: 20px;
 }
 
 .option-choice input:checked + .option-letter {
