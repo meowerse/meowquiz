@@ -4,7 +4,7 @@ import { QUIZ_LIMITS } from "../../contracts/quiz";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
 import { applyUpdate, subscribeUpdate, updateState } from "../../services/sw-update";
 import { BrandMark, Icon } from "../icons";
-import { Button, Card, ConfirmDialog, Field, IconButton, Notice, Stepper } from "../components";
+import { Button, Card, ConfirmDialog, IconButton, Notice, Stepper } from "../components";
 import { deviceEntryLabel } from "../device-entry";
 import { t, type MsgKey } from "../../i18n";
 export { SettingsDialog } from "./settings";
@@ -62,6 +62,10 @@ function UpdateNotice() {
       </Button>
     </div>
   );
+}
+
+function quizTitle(quiz: QuizSummary): string {
+  return quiz.title + (quiz.playable ? "" : t("editor.draftSuffix"));
 }
 
 export function Menu({
@@ -157,7 +161,7 @@ export function Menu({
       <header className="toolbar">
         <div className="menu-heading">
           <div className="menu-brand">
-            <BrandMark size={32} />
+            <BrandMark size={40} />
             <h1 className="brand-name">MeowQuiz</h1>
           </div>
           <UpdateNotice />
@@ -228,71 +232,85 @@ export function Menu({
 
           {resume ? <div className="card-divider" role="separator" /> : null}
 
-          <section className="launch-section" aria-labelledby="new-game-heading">
+          <section
+            className="launch-section"
+            aria-labelledby={resume ? "new-game-heading" : undefined}
+          >
             {resume ? (
               <p className="eyebrow" id="new-game-heading">
                 {t("menu.newGame")}
               </p>
             ) : null}
-            {account}
-            <Field label={t("menu.quiz")}>
-              <select
-                className="input"
-                data-testid="quiz-select"
-                data-source={inCloud ? "cloud" : "device"}
-                value={selectedId}
-                onChange={(event) => {
-                  const option = event.target.selectedOptions[0];
-                  if (option?.dataset["other"] && otherLibrary)
-                    otherLibrary.select(option.dataset["other"]);
-                  else onSelect(event.target.value);
-                }}
-              >
-                {quizzes.length === 0 ? <option value="">{t("menu.noQuizzes")}</option> : null}
-                {([false, true] as const).map((isCloud) => {
-                  const inactive = isCloud !== inCloud;
-                  const items = inactive ? (otherLibrary ? other : []) : quizzes;
-                  const options = items.map((quiz) => (
-                    <option
-                      key={quiz.id}
-                      value={inactive ? "other:" + quiz.id : quiz.id}
-                      data-other={inactive ? quiz.id : undefined}
-                    >
-                      {quiz.title}
-                      {quiz.playable ? "" : t("editor.draftSuffix")}
-                    </option>
-                  ));
-                  return otherLibrary && items.length ? (
-                    <optgroup
-                      key={String(isCloud)}
-                      label={t(isCloud ? "library.spaceCloud" : "library.spaceDevice")}
-                    >
-                      {options}
-                    </optgroup>
-                  ) : (
-                    options
-                  );
-                })}
-              </select>
-            </Field>
-            <div className="quiz-detail">
-              <p className="hint">{selected ? selected.summary : t("menu.createInEditor")}</p>
-              {otherLibrary ? (
-                <span className="quiz-location" data-testid="quiz-location">
-                  <Icon name={inCloud ? (saved ? "check" : "cloud") : "monitor"} size={16} />
-                  {t(
-                    inCloud
-                      ? saved
-                        ? "library.cloudSaved"
-                        : "library.spaceCloud"
-                      : "library.spaceDevice",
-                  )}
+            <div className="quiz-picker">
+              <span className="quiz-glyph">
+                <Icon name="layers" size={26} />
+              </span>
+              <div className="quiz-copy">
+                <select
+                  aria-label={t("menu.quiz")}
+                  aria-describedby="quiz-detail"
+                  className="input"
+                  data-testid="quiz-select"
+                  data-source={inCloud ? "cloud" : "device"}
+                  value={selectedId}
+                  onChange={(event) => {
+                    const option = event.target.selectedOptions[0];
+                    if (option?.dataset["other"] && otherLibrary)
+                      otherLibrary.select(option.dataset["other"]);
+                    else onSelect(event.target.value);
+                  }}
+                >
+                  {quizzes.length === 0 ? <option value="">{t("menu.noQuizzes")}</option> : null}
+                  {([false, true] as const).map((isCloud) => {
+                    const inactive = isCloud !== inCloud;
+                    const items = inactive ? (otherLibrary ? other : []) : quizzes;
+                    const options = items.map((quiz) => (
+                      <option
+                        key={quiz.id}
+                        value={inactive ? "other:" + quiz.id : quiz.id}
+                        data-other={inactive ? quiz.id : undefined}
+                      >
+                        {quizTitle(quiz)}
+                      </option>
+                    ));
+                    return otherLibrary && items.length ? (
+                      <optgroup
+                        key={String(isCloud)}
+                        label={t(isCloud ? "library.spaceCloud" : "library.spaceDevice")}
+                      >
+                        {options}
+                      </optgroup>
+                    ) : (
+                      options
+                    );
+                  })}
+                </select>
+                <span className="quiz-title" aria-hidden="true">
+                  {selected ? quizTitle(selected) : t("menu.noQuizzes")}
                 </span>
-              ) : null}
+                <div className="quiz-detail" id="quiz-detail">
+                  <p className="hint">{selected ? selected.summary : t("menu.createInEditor")}</p>
+                  {otherLibrary ? (
+                    <span className="quiz-location" data-testid="quiz-location">
+                      <Icon name={inCloud ? (saved ? "check" : "cloud") : "monitor"} size={16} />
+                      {t(
+                        inCloud
+                          ? saved
+                            ? "library.cloudSaved"
+                            : "library.spaceCloud"
+                          : "library.spaceDevice",
+                      )}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <Icon name="chevronDown" size={22} />
             </div>
-
             <div className="launch-row">
-              <span className="field-label">{t("menu.teams")}</span>
+              <span className="field-label">
+                <Icon name="users" size={20} />
+                {t("menu.teams")}
+              </span>
               <Stepper
                 value={teamCount}
                 min={QUIZ_LIMITS.minTeams}
@@ -314,13 +332,14 @@ export function Menu({
               </Button>
               <Button
                 variant="secondary"
-                icon="settings"
+                icon="pencil"
                 onClick={onEditor}
                 data-testid="open-editor"
               >
                 {t("editor.title")}
               </Button>
             </div>
+            {account}
             {selected && !selected.playable ? (
               <Notice
                 inline

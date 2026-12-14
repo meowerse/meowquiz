@@ -13,6 +13,7 @@ export type IconName =
   | "eye"
   | "eyeOff"
   | "image"
+  | "layers"
   | "lock"
   | "maximize"
   | "minimize"
@@ -20,6 +21,7 @@ export type IconName =
   | "more"
   | "monitor"
   | "pause"
+  | "pencil"
   | "play"
   | "plus"
   | "refresh"
@@ -76,6 +78,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M21 16l-5-5-9 9" />
     </>
   ),
+  layers: (
+    <>
+      <path d="M11 2.7a2.2 2.2 0 0 1 2 0l8 4a.9.9 0 0 1 0 1.6l-8 4a2.2 2.2 0 0 1-2 0l-8-4a.9.9 0 0 1 0-1.6z" />
+      <path d="m2.5 12 8.5 4.25a2.2 2.2 0 0 0 2 0L21.5 12M2.5 16.5l8.5 4.25a2.2 2.2 0 0 0 2 0l8.5-4.25" />
+    </>
+  ),
   lock: (
     <>
       <rect x="5" y="11" width="14" height="10" rx="2" />
@@ -97,6 +105,7 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
     </>
   ),
+  pencil: <path d="M15 5l4 4M3 21l5-1L20.5 7.5a2.83 2.83 0 0 0-4-4L4 16z" />,
   play: <path d="M8 5l11 7-11 7V5z" />,
   plus: <path d="M12 5v14M5 12h14" />,
   refresh: (
