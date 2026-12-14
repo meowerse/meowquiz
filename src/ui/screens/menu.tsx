@@ -64,6 +64,10 @@ function UpdateNotice() {
   );
 }
 
+function quizTitle(quiz: QuizSummary): string {
+  return quiz.title + (quiz.playable ? "" : t("editor.draftSuffix"));
+}
+
 export function Menu({
   account,
   inCloud,
@@ -266,8 +270,7 @@ export function Menu({
                         value={inactive ? "other:" + quiz.id : quiz.id}
                         data-other={inactive ? quiz.id : undefined}
                       >
-                        {quiz.title}
-                        {quiz.playable ? "" : t("editor.draftSuffix")}
+                        {quizTitle(quiz)}
                       </option>
                     ));
                     return otherLibrary && items.length ? (
@@ -282,6 +285,9 @@ export function Menu({
                     );
                   })}
                 </select>
+                <span className="quiz-title" aria-hidden="true">
+                  {selected ? quizTitle(selected) : t("menu.noQuizzes")}
+                </span>
                 <div className="quiz-detail" id="quiz-detail">
                   <p className="hint">{selected ? selected.summary : t("menu.createInEditor")}</p>
                   {otherLibrary ? (
