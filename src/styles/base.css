@@ -2511,6 +2511,7 @@ html[data-verdict-bar="true"] .app {
 
 .segmented-option {
   min-height: 44px;
+  overflow-wrap: anywhere;
   border: 1px solid transparent;
   border-radius: calc(var(--radius-md) - 3px);
   background: transparent;
@@ -2518,6 +2519,35 @@ html[data-verdict-bar="true"] .app {
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
+}
+
+@media (max-width: 420px) {
+  .settings-header {
+    gap: var(--space-xs);
+    padding-block: var(--space-sm);
+  }
+
+  .settings-header-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .settings-header-actions .button {
+    white-space: normal;
+    padding-inline: var(--space-sm);
+  }
+
+  .settings-header-actions .settings-keys-button {
+    flex: 1;
+  }
+
+  [data-testid="language-segmented"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-testid="language-segmented"] > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .segmented-option:hover {
@@ -2896,6 +2926,21 @@ input[type="range"] {
 }
 
 /* ---------------------------------------------------------------- responsive */
+
+@media (min-width: 981px) and (max-height: 540px) {
+  .editor-sidebar {
+    overflow-y: auto;
+  }
+
+  .editor-sidebar > * {
+    flex-shrink: 0;
+  }
+
+  .editor-sidebar .quiz-list {
+    flex: none;
+    max-height: 184px;
+  }
+}
 
 @media (max-width: 980px) {
   /* A single page scroller keeps the library actions above the editor even

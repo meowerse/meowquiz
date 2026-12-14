@@ -98,6 +98,18 @@ for (const locale of ["en-US", "ru-RU"]) {
         await expect(next).toBeFocused();
       }
       await page.setViewportSize({ width: 320, height: 640 });
+      await page
+        .getByRole("button", { name: locale === "ru-RU" ? "Настройки" : "Settings", exact: true })
+        .click();
+      const languages = page.getByTestId("language-segmented");
+      await expect(languages).toBeVisible();
+      expect(
+        await languages
+          .locator("button")
+          .evaluateAll((buttons) => buttons.every((b) => b.scrollWidth <= b.clientWidth)),
+      ).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(languages).toBeHidden();
       await page.getByTestId("open-editor").click();
       await expect(page.locator(".editor-main")).toBeVisible();
       for (const button of await page.locator(".editor-sidebar-actions button").all()) {
@@ -106,6 +118,11 @@ for (const locale of ["en-US", "ru-RU"]) {
       expect(
         await page.locator(".editor-screen").evaluate((screen) => screen.scrollWidth <= innerWidth),
       ).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 360 });
+      await page.locator(".quiz-list-item").first().click({ trial: true });
+      for (const button of await page.locator(".editor-sidebar-actions button").all()) {
+        await button.click({ trial: true });
+      }
       expect(problems).toEqual([]);
     });
   });
