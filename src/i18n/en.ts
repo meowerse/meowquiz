@@ -215,6 +215,7 @@ export const en: Record<MsgKey, string> = {
   "editor.duplicate": "Duplicate",
   "editor.deleteQuiz": "Delete quiz",
   "editor.importLabel": "Import a quiz (.justquiz or old .json)",
+  "editor.loadDemo": "Open English demo",
   "editor.import": "Import",
   "editor.exportLabel": "Export .justquiz",
   "editor.export": "Export",
@@ -464,7 +465,7 @@ export const en: Record<MsgKey, string> = {
   "verdict.hold": "Stay here",
   "verdict.held": "Auto-return is off",
   "settings.verdictReturn": "Return to the board after a verdict",
-  "settings.verdictReturnOff": "Off (use the Next button)",
+  "settings.verdictReturnOff": "Manual",
   "settings.verdictReturnAfter": "After {seconds} s",
   "settings.verdictReturnHint":
     "After a verdict the board returns by itself and a countdown shows on the host and audience screens. Any host action cancels the return.",

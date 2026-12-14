@@ -75,7 +75,7 @@ export function Results({
       <section className="standings" aria-label={t("results.finalStandings")}>
         <ol className="standings-list" data-dense={rows.length > DENSE_TEAMS ? "true" : undefined}>
           {rows.map(({ team, rank }) => (
-            <li key={team.name} className="standings-row">
+            <li key={team.name} className="standings-row" data-winner={rank === 1 || undefined}>
               <span className="rank tabular">#{rank}</span>
               <TeamDot colorIndex={team.colorIndex} />
               <span className="standings-name">{team.name}</span>

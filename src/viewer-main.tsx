@@ -7,6 +7,7 @@ import { ServicesProvider } from "./ui/services-context";
 import { Viewer } from "./ui/screens/viewer";
 import { ConnectedViewer } from "./ui/screens/viewer-connected";
 import "./styles/base.css";
+import "./styles/play.css";
 
 initLanguage();
 

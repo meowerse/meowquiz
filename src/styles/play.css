@@ -1,0 +1,430 @@
+/* Host and projector share one visual grammar. The projector keeps its own type scale. */
+.board-screen:not(:has(.host-rail)) {
+  padding-bottom: clamp(12px, 2vh, 24px);
+}
+
+.board-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.board-progress .resume-progress {
+  width: clamp(52px, 6vw, 92px);
+  height: 4px;
+}
+
+.board-grid .board-header {
+  background: color-mix(
+    in srgb,
+    var(--panel-surface) calc(var(--bg-image-opacity, 0) * 100%),
+    transparent
+  );
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  hyphens: auto;
+}
+
+.board-screen .board-header {
+  font-size: clamp(14px, 1.3vw, 23px);
+  padding: 4px;
+  min-height: clamp(32px, 5vh, 54px);
+}
+
+.board-grid .board-tile {
+  border-color: transparent;
+  border-radius: clamp(10px, 1.25vw, 22px);
+  box-shadow: none;
+  container-type: size;
+}
+
+/* Both views expose zero-based row coordinates. Deepen the tint with the stakes. */
+.board-tile:is([data-tile$="-0"], [data-tile$="-1"]) {
+  --tier: 4%;
+}
+
+.board-tile:is([data-tile$="-2"], [data-tile$="-3"]) {
+  --tier: 9%;
+}
+
+.board-tile:not(.is-empty, .is-answered) {
+  background-color: color-mix(in srgb, var(--accent) var(--tier, 14%), var(--panel-raised));
+}
+
+.board-value {
+  font-weight: 720;
+  letter-spacing: -0.045em;
+}
+
+.board-screen .board-grid .board-value {
+  font-size: clamp(12px, min(21cqw, 48cqh), 60px);
+}
+
+.board-grid .board-tile.is-answered {
+  border: 1px solid transparent;
+  background-color: var(--panel-surface);
+}
+
+.board-grid .board-done {
+  position: static;
+  display: grid;
+  place-items: center;
+}
+
+.board-grid .board-done svg {
+  width: clamp(12px, min(22cqw, 48cqh), 52px);
+  height: auto;
+  stroke-width: 2.5;
+}
+
+/* Keep the value in the accessible tile label. A check replaces it on compact boards. */
+.board-tile.is-answered .board-value {
+  display: none;
+}
+
+@container (min-width: 155px) and (min-height: 76px) {
+  .board-grid .board-tile.is-answered .board-value {
+    display: block;
+    position: absolute;
+    inset: auto 12px 8px auto;
+    font-size: clamp(14px, 7cqw, 22px);
+    letter-spacing: 0;
+  }
+}
+
+.viewer .board-tile {
+  cursor: default;
+  pointer-events: none;
+}
+
+.board-grid button.board-tile:focus-visible:not(:disabled) {
+  background-color: var(--accent);
+  outline-offset: 2px;
+}
+
+.board-grid button.board-tile:focus-visible:not(:disabled) .board-value {
+  color: var(--accent-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .board-grid button.board-tile:hover:not(:disabled) {
+    background-color: var(--accent);
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  .board-grid button.board-tile:hover:not(:disabled) .board-value {
+    color: var(--accent-ink);
+  }
+}
+
+/* Keep a continuous score strip with just the team on turn highlighted. */
+.turn-chip,
+.host-rail,
+.host-team,
+.scoreboard-item,
+.host-rail .mini-button {
+  border-color: transparent;
+}
+
+.turn-chip {
+  background: var(--panel-surface);
+  max-width: 100%;
+}
+
+.turn-label,
+.host-rail-label {
+  color: var(--accent-text);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 0.92em;
+}
+
+.scoreboard-item,
+.host-rail {
+  background-color: var(--panel-surface);
+  border-radius: var(--radius-xl);
+}
+
+.scoreboard-item {
+  max-width: 100%;
+}
+
+.scoreboard-item.is-active,
+.host-team.is-active {
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel-surface));
+  border-color: transparent;
+  box-shadow: inset 0 -3px var(--control);
+}
+
+.host-team {
+  max-width: 100%;
+  border-radius: var(--radius-lg);
+  background: var(--panel-raised);
+}
+
+.host-team-pick,
+.turn-team,
+.viewer-status-row {
+  min-width: 0;
+}
+
+.host-team-score {
+  font-weight: 700;
+  color: var(--text);
+  margin-inline-end: 6px;
+}
+
+.host-rail .mini-button {
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  padding: 0 4px;
+}
+
+.host-rail .mini-button:hover,
+.host-team-pick:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  border-radius: var(--radius-sm);
+}
+
+/* Questions, options and the private presenter panel. */
+.question-text,
+.host-answer-text,
+.answer-text {
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+
+.question-screen .question-stage {
+  padding-block-start: clamp(20px, 6vh, 100px);
+}
+
+.question-screen .toolbar-title-group .hint,
+.cockpit-main > .eyebrow,
+.viewer-question > .eyebrow {
+  color: var(--accent-text);
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 650;
+}
+
+.option-card,
+.answer-panel,
+.host-card {
+  border-radius: var(--radius-xl);
+  border-color: transparent;
+}
+
+.option-card {
+  background-color: var(--panel-raised);
+  font-weight: 560;
+}
+
+.option-key {
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+button.option-card.is-picked,
+button.option-card:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel-surface));
+}
+
+button.option-card.is-picked .option-key {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.option-card:is(.is-correct, .is-wrong) {
+  border-color: transparent;
+  box-shadow: inset 4px 0 var(--outcome);
+}
+
+.is-correct {
+  --outcome: var(--success);
+}
+
+.is-wrong {
+  --outcome: var(--danger);
+}
+
+.option-card.is-dim {
+  opacity: 1;
+  color: var(--muted);
+  background: var(--panel-surface);
+}
+
+.option-outcome {
+  display: grid;
+  flex: none;
+  margin-left: auto;
+  color: var(--outcome);
+}
+
+.option-host-tag,
+.option-verdict,
+.host-card-state,
+.host-card-state.is-open {
+  border-color: transparent;
+  letter-spacing: 0;
+  text-transform: none;
+  background: var(--surface);
+}
+
+.host-card-state,
+.option-host-tag {
+  white-space: normal;
+}
+
+.host-card-actions .verdict-row {
+  flex-wrap: wrap;
+}
+
+.host-card-actions .verdict-row .button {
+  flex-basis: 8rem;
+  padding-inline: 8px;
+}
+
+.timer-group {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.timer-chip:not(.is-finished, .is-urgent) {
+  background: var(--panel-surface);
+  border-color: transparent;
+}
+
+/* Keep the outcome word, mark and score distinct, including without colour. */
+.verdict-screen {
+  background: color-mix(in srgb, var(--success) 8%, var(--bg));
+}
+
+.verdict-screen.is-wrong {
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg));
+}
+
+.verdict-screen .verdict-mark {
+  border-color: transparent;
+}
+
+.verdict-screen .verdict-headline {
+  text-transform: none;
+  letter-spacing: -0.04em;
+}
+
+.verdict-screen .verdict-award {
+  color: var(--text);
+}
+
+.verdict-screen:not(.is-embedded) {
+  overflow: auto;
+  justify-content: safe center;
+}
+
+.verdict-bar:is(.is-correct, .is-wrong) {
+  border-color: transparent;
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+}
+
+.verdict-bar-actions {
+  flex-wrap: wrap;
+}
+
+.verdict-bar-actions .button {
+  padding-inline: 12px;
+}
+
+.winner-block {
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel-surface));
+  border-color: transparent;
+  border-radius: var(--space-xl);
+}
+
+.winner-block .eyebrow,
+.winner-score {
+  color: var(--accent-text);
+  letter-spacing: -0.03em;
+}
+
+.winner-block .eyebrow {
+  font-size: 1rem;
+  text-transform: none;
+}
+
+.standings-row {
+  border: 0;
+  border-radius: var(--radius-lg);
+}
+
+.standings-row:nth-child(odd) {
+  background-color: var(--panel-surface);
+}
+
+.standings-row[data-winner] {
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel-surface));
+}
+
+.standings-row[data-winner] .rank {
+  font-weight: 750;
+  color: var(--text);
+}
+
+@media (max-width: 740px) {
+  .board-screen .board-header {
+    font-size: clamp(10px, 2.45vw, 14px);
+    padding: 2px;
+    max-height: none;
+  }
+
+  .board-screen .toolbar,
+  .question-screen .toolbar {
+    gap: 8px;
+  }
+
+  .board-screen .toolbar-actions,
+  .question-screen .toolbar-actions {
+    gap: 4px;
+  }
+
+  .verdict-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 70dvh;
+    overflow: auto;
+  }
+
+  .verdict-bar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .verdict-bar-actions .button {
+    padding-inline: 6px;
+  }
+
+  .results-screen .standings-list[data-dense] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .board-grid .board-tile:not(.is-empty),
+  .option-card,
+  .scoreboard-item.is-active,
+  .host-team.is-active,
+  .verdict-bar {
+    border: 2px solid currentColor;
+  }
+
+  .board-grid .board-tile.is-answered {
+    border-style: dashed;
+  }
+}

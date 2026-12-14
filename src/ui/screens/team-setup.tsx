@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { QUIZ_LIMITS } from "../../contracts/quiz";
-import { Button, Card, Stepper, TeamDot } from "../components";
+import { Button, Stepper, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
 
@@ -41,7 +41,7 @@ export function TeamSetup({
   };
 
   return (
-    <main className="app app-narrow">
+    <main className="app app-narrow team-setup">
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={onBack}>
           {t("team.back")}
@@ -50,17 +50,18 @@ export function TeamSetup({
       </header>
 
       <form ref={formRef} className="team-form" onSubmit={submit}>
-        <h1 className="title">{t("menu.teams")}</h1>
+        <div className="team-heading">
+          <h1 className="title">{t("menu.teams")}</h1>
 
-        <Stepper
-          label={t("team.count")}
-          value={names.length}
-          min={QUIZ_LIMITS.minTeams}
-          max={QUIZ_LIMITS.maxTeams}
-          onChange={resize}
-        />
-
-        <Card>
+          <Stepper
+            label={t("team.count")}
+            value={names.length}
+            min={QUIZ_LIMITS.minTeams}
+            max={QUIZ_LIMITS.maxTeams}
+            onChange={resize}
+          />
+        </div>
+        <div className="team-roster">
           {names.map((name, index) => (
             <label className="team-row" key={index}>
               <TeamDot colorIndex={index} />
@@ -79,7 +80,7 @@ export function TeamSetup({
               />
             </label>
           ))}
-        </Card>
+        </div>
 
         <div className="form-actions">
           <button type="submit" className="button button-primary" data-testid="start-quiz">

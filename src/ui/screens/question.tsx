@@ -301,6 +301,7 @@ export function Question({
             type="button"
             key={index}
             className={`option-card ${state}`.trim()}
+            aria-pressed={session.reveal ? undefined : state === "is-picked"}
             disabled={session.reveal}
             onClick={() => onPick(index)}
             data-testid={`option-${index}`}
@@ -311,7 +312,14 @@ export function Question({
             <span className="option-text">
               <RichText text={option} storage={storage} quizId={quiz.id} />
             </span>
-            {viewerConnected && index === choice.correctIndex ? (
+            {state === "is-correct" || state === "is-wrong" ? (
+              <span className="option-outcome">
+                <Icon name={state === "is-correct" ? "check" : "x"} size={22} />
+                <span className="visually-hidden">
+                  {state === "is-correct" ? t("verdict.correct") : t("question.wrong")}
+                </span>
+              </span>
+            ) : viewerConnected && index === choice.correctIndex ? (
               <span className="option-host-tag">{t("question.correctWord")}</span>
             ) : null}
           </button>
