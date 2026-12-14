@@ -1,4 +1,5 @@
-import { blockedOnline } from "../../services/text-only";
+import { imageRefs } from "../../core/rich-text";
+import { blockedOnline, textOnly } from "../../services/text-only";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QUIZ_LIMITS, type Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
@@ -404,6 +405,9 @@ function GoOnline({
       <h3 className="section-title">{t("dev.online.fresh")}</h3>
       <p data-testid="connect-upload-body">
         {t("connect.uploadBody", { title: source.title, count: tn("plural.questions", count) })}
+        {!textOnly && imageRefs(JSON.stringify(wire)).length
+          ? " " + t("connect.uploadImages")
+          : null}
       </p>
       <Stepper
         label={t("team.count")}

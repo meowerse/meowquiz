@@ -507,7 +507,8 @@ export const en: Record<MsgKey, string> = {
   "connect.signInFailed": "Sign-in failed. Please try again.",
   "connect.signOut": "Sign out",
   "connect.uploadBody":
-    'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it. Its images are sent to your library so displays can show them.',
+    'This version of the quiz "{title}" ({count}) will be uploaded to the server together with its answers and notes. Displays receive an answer only after you reveal it.',
+  "connect.uploadImages": "Its images are sent to your library so displays can show them.",
   "connect.teamLabel": "Team {index} name",
   "connect.uploading": "Uploading…",
   "connect.noQuiz": "Pick a quiz in the menu first.",
