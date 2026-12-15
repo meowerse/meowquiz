@@ -122,6 +122,7 @@ export const en: Record<MsgKey, string> = {
   "pub.error": "Request failed. Check your connection and try again.",
   "pub.contact": "Content and copyright · contact@alxnko.dev · Privacy · privacy@alxnko.dev",
   // --- Arena
+  "arenaUi.hostGame": "Host Arena",
   "arenaUi.title": "Arena",
   "arenaUi.options": "More options",
   "arenaUi.defaults": "Save as Arena defaults",

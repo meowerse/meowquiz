@@ -122,6 +122,7 @@ export const ru = {
   "pub.contact":
     "Контент и авторские права · contact@alxnko.dev · Конфиденциальность · privacy@alxnko.dev",
   // --- Arena
+  "arenaUi.hostGame": "Создать арену",
   "arenaUi.title": "Арена",
   "arenaUi.options": "Другие настройки",
   "arenaUi.defaults": "Сохранить как настройки Арены по умолчанию",

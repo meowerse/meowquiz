@@ -14,6 +14,7 @@ import { assembleResults } from "../../services/arena-results";
 import { ApiError } from "../../sync/connected/api";
 import { login, onSignOut } from "../../sync/connected/session";
 import { useServices } from "../services-context";
+import { nav } from "../navigation-react";
 import { Setup } from "./setup";
 import { Live } from "./live";
 import { Dashboard } from "./results";
@@ -228,6 +229,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
       if (mode === "host") {
         rememberSeat(key, null);
         socket.close();
+        nav.setGuard(null);
         onClose();
       }
     });
@@ -261,8 +263,20 @@ function Room({ quiz, mode, code, onClose }: Props) {
       e.returnValue = true;
     }
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [digest, secured]);
+    nav.setGuard(
+      () => true,
+      () => {
+        if (confirm(t("arenaUi.unsaved"))) {
+          nav.setGuard(null);
+          onClose();
+        }
+      },
+    );
+    return () => {
+      nav.setGuard(null);
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [digest, secured, onClose]);
   function leave() {
     if (digest && !secured && !confirm(t("arenaUi.unsaved"))) return;
     if ((!connection && !result) || viewer) {

@@ -350,7 +350,7 @@ export function Menu({
                   data-testid="arena-host"
                   onClick={() => nav.push({ name: "arena", ref: "host" })}
                 >
-                  {t("arenaUi.title")}
+                  {t("arenaUi.hostGame")}
                 </Button>
                 <Button
                   variant="ghost"

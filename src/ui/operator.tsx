@@ -866,7 +866,9 @@ function HostApp({
       ) : null}
 
       {__MQ_ARENA__ && hostAvailable() && route.name === "arena" && route.ref === "host" ? (
-        <ArenaEntry mode="host" library={library} selectedId={selectedId} />
+        <ServicesProvider storage={cloud && otherLibrary ? otherLibrary.storage : storage}>
+          <ArenaEntry mode="host" library={library} selectedId={selectedId} />
+        </ServicesProvider>
       ) : __MQ_PUBLIC__ && route.name === "discover" && discovery ? (
         <Suspense fallback={null}>
           <PublicLibrary
