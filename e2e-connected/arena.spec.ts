@@ -167,3 +167,116 @@ test("one classroom can join from one address and submit a simultaneous burst", 
   await page.getByTestId("arena-end").click();
   await expect(page.getByTestId("arena-results")).toBeVisible();
 });
+
+test("saving the previous game's results cannot claim the next snapshot", async ({ page }) => {
+  await signedInAs(page.context(), "arena-delay");
+  await page.goto("/");
+  await page.getByTestId("arena-host").click();
+  await page.getByTestId("arena-sign-in").click();
+  async function finish() {
+    await page.getByTestId("arena-create").click();
+    await expect(page.getByTestId("arena-code")).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await page.getByTestId("arena-end").click();
+    await expect(page.getByTestId("arena-results")).toBeVisible();
+  }
+  await finish();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (String(key).startsWith("arena-results/")) {
+        IDBObjectStore.prototype.put = put;
+        const tx = this.transaction;
+        const listen = tx.addEventListener.bind(tx);
+        tx.addEventListener = (type: string, cb: EventListener) => {
+          if (type !== "complete") return listen(type, cb);
+          listen(type, (e) => {
+            document.body.dataset.pendingSave = "true";
+            window.addEventListener("release-save", () => cb(e), { once: true });
+          });
+        };
+      }
+      return request;
+    };
+  });
+  await page.getByTestId("arena-save").click();
+  await expect(page.locator("body")).toHaveAttribute("data-pending-save", "true");
+  page.once("dialog", (d) => d.accept());
+  await page.locator(".arena header button").click();
+  await finish();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-save")));
+  // A subsequent successful IndexedDB transaction is a barrier for the save's read-back.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const open = indexedDB.open("meowquiz");
+      open.addEventListener("success", () => resolve(open.result));
+    });
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").count();
+      tx.addEventListener("complete", () => resolve());
+    });
+    db.close();
+  });
+  const warning = page.waitForEvent("dialog", { timeout: 5000 });
+  await Promise.all([
+    page.locator(".arena header button").click(),
+    warning.then((d) => d.dismiss()),
+  ]);
+  await expect(page.getByTestId("arena-results")).toBeVisible();
+  await page.getByTestId("arena-save").click();
+  await expect(page.getByTestId("arena-save")).toBeDisabled();
+});
+
+test("a second tab reuses the seat, a late player waits and expired seats clear offline", async ({
+  page,
+  browser,
+}) => {
+  await signedInAs(page.context(), "arena-tabs");
+  await page.goto("/");
+  await page.getByTestId("arena-host").click();
+  await page.getByTestId("arena-sign-in").click();
+  await page.getByTestId("arena-create").click();
+  const code = await page.getByTestId("arena-code").innerText();
+  const url = "/arena?code=" + code;
+  const guest = await browser.newContext();
+  const late = await browser.newPage({ viewport: { width: 320, height: 640 } });
+  try {
+    const first = await guest.newPage();
+    await first.goto(url);
+    await first.getByTestId("arena-join").click();
+    await expect(first.getByTestId("arena-name")).toBeVisible();
+    const second = await guest.newPage();
+    let joins = 0;
+    second.on("request", (r) => {
+      if (r.url().endsWith("/arena/join")) joins++;
+    });
+    await second.goto(url);
+    await expect(second.getByTestId("arena-name")).toBeVisible();
+    expect(joins).toBe(0);
+    await page.getByTestId("arena-start").click();
+    await expect(second.getByTestId("arena-option-0")).toBeEnabled();
+    await late.goto(url);
+    await late.getByTestId("arena-join").click();
+    await expect(late.getByTestId("arena-wait-next")).toBeVisible();
+    await expect(late.getByTestId("arena-option-0")).toHaveCount(0);
+    await second.evaluate((key) => {
+      const seat = JSON.parse(localStorage.getItem(key) ?? "null");
+      if (!(seat.expiresAt > Date.now())) throw Error("missing expiry");
+      localStorage.setItem(key, JSON.stringify({ ...seat, expiresAt: Date.now() - 1 }));
+    }, "mq:arena:join:" + code);
+    await second.route("**/api/rooms/**", (r) => r.abort());
+    await second.reload();
+    await expect(second.getByTestId("arena-join")).toBeVisible();
+    expect(
+      await second.evaluate((k) => localStorage.getItem(k), "mq:arena:join:" + code),
+    ).toBeNull();
+    page.once("dialog", (d) => d.accept());
+    await page.getByTestId("arena-end").click();
+    await expect(page.getByTestId("arena-results")).toBeVisible();
+  } finally {
+    await guest.close();
+    await late.close();
+  }
+});

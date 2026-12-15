@@ -45,7 +45,15 @@ export function Dashboard({
   const { storage } = useServices();
   const [tab, setTab] = useState<Tab>("summary");
   const [table, setTable] = useState<Table>("participants");
-  const [separator, setSeparator] = useState<"," | ";">(getLanguage() === "ru" ? ";" : ",");
+  const [separator, setSeparator] = useState<"," | ";">(() => {
+    try {
+      const last = localStorage.getItem("mq:arena:separator");
+      if (last === ";" || last === ",") return last;
+    } catch {
+      /* Optional preference. */
+    }
+    return getLanguage() === "ru" ? ";" : ",";
+  });
   const [notice, setNotice] = useState("");
   const [saved, setSaved] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
@@ -199,7 +207,15 @@ export function Dashboard({
             {t("arenaUi.separator")}
             <select
               value={separator}
-              onChange={(e) => setSeparator(e.target.value === ";" ? ";" : ",")}
+              onChange={(e) => {
+                const next = e.target.value === ";" ? ";" : ",";
+                setSeparator(next);
+                try {
+                  localStorage.setItem("mq:arena:separator", next);
+                } catch {
+                  /* Optional preference. */
+                }
+              }}
             >
               <option>;</option>
               <option>,</option>

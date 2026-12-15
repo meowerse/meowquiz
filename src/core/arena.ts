@@ -513,6 +513,7 @@ export class ArenaRound {
       const me: NonNullable<ArenaView["me"]> = {
         nick: p.nick,
         locked: p.locked || view.namesLocked,
+        eligible: p.firstQ <= this.index,
         stored: !!pending && !this.end,
       };
       if (pending && !this.end) me.answer = order.indexOf(pending[0]);

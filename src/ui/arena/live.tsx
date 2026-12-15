@@ -12,7 +12,15 @@ export const percent = (value: number | null) =>
 export const verdict = (value: boolean | null) =>
   value === null ? t("arenaUi.unanswered") : value ? t("arenaUi.correct") : t("arenaUi.incorrect");
 
-function Rename({ rename, player = false }: { rename: (nick: string) => void; player?: boolean }) {
+function Rename({
+  rename,
+  player = false,
+  busy = false,
+}: {
+  rename: (nick: string) => void;
+  player?: boolean;
+  busy?: boolean;
+}) {
   const [nick, set] = useState("");
   const result = validateNickname(nick);
   return (
@@ -20,7 +28,7 @@ function Rename({ rename, player = false }: { rename: (nick: string) => void; pl
       className="ar-row"
       onSubmit={(e) => {
         e.preventDefault();
-        if ("nick" in result) rename(result.nick);
+        if (!busy && "nick" in result) rename(result.nick);
       }}
     >
       <label>
@@ -33,8 +41,12 @@ function Rename({ rename, player = false }: { rename: (nick: string) => void; pl
           onChange={(e) => set(e.target.value)}
         />
       </label>
-      <button data-testid={player ? "arena-rename" : undefined} disabled={"reason" in result}>
-        {t("arenaUi.rename")}
+      <button
+        data-testid={player ? "arena-rename" : undefined}
+        disabled={busy || "reason" in result}
+        aria-busy={busy}
+      >
+        {busy ? t("arenaUi.renaming") : t("arenaUi.rename")}
       </button>
       {nick && "reason" in result && <p>{t("arenaUi.badName")}</p>}
       {player && <p>{t("arenaUi.privacy")}</p>}
@@ -265,12 +277,14 @@ export function Live({
   send,
   offset,
   pick,
+  renaming,
   stored,
 }: {
   state: ArenaState;
   send: Send;
   offset: number;
   pick: number | undefined;
+  renaming: boolean;
   stored: boolean;
 }) {
   const { view, role } = state;
@@ -301,7 +315,11 @@ export function Live({
           <>
             <h2>{t("arenaUi.waiting")}</h2>
             {!me.locked && (
-              <Rename player rename={(nick) => send({ t: "rename", nick, id: id() })} />
+              <Rename
+                player
+                busy={renaming}
+                rename={(nick) => send({ t: "rename", nick, id: id() })}
+              />
             )}
           </>
         ) : (
@@ -328,6 +346,8 @@ export function Live({
               ) : (
                 verdict(me.correct) + " +" + me.points
               )
+            ) : me && !me.eligible ? (
+              <strong data-testid="arena-wait-next">{t("arenaUi.waitNext")}</strong>
             ) : received ? (
               <strong data-testid="arena-stored">{t("arenaUi.stored")}</strong>
             ) : pick !== undefined ? (
@@ -352,7 +372,7 @@ export function Live({
                   )}
                 </>
               );
-              return me && phase === "open" ? (
+              return me?.eligible && phase === "open" ? (
                 <button
                   key={i}
                   data-testid={"arena-option-" + i}

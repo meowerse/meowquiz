@@ -10,7 +10,7 @@ import {
 import { ApiError } from "../sync/connected/api";
 import type { AuthSession } from "../sync/connected/session";
 
-export type Seat = Pick<ArenaJoined, "roomId" | "token"> & { owner?: boolean };
+export type Seat = Pick<ArenaJoined, "roomId" | "token"> & { owner?: boolean; expiresAt?: number };
 
 async function post<T>(
   path: string,
@@ -45,7 +45,13 @@ export function enterArena(code: string, viewer: boolean) {
 
 export function readSeat(key: string): Seat | null {
   try {
-    const seat = JSON.parse(sessionStorage.getItem("mq:arena:" + key) ?? "null");
+    const player = key.startsWith("join:");
+    const storage = player ? localStorage : sessionStorage;
+    const seat = JSON.parse(storage.getItem("mq:arena:" + key) ?? "null");
+    if (player && seat && (!Number.isSafeInteger(seat.expiresAt) || seat.expiresAt <= Date.now())) {
+      storage.removeItem("mq:arena:" + key);
+      return null;
+    }
     if (
       typeof seat?.roomId === "string" &&
       typeof seat.token === "string" &&
@@ -59,12 +65,18 @@ export function readSeat(key: string): Seat | null {
 }
 export function rememberSeat(key: string, seat: Seat | null) {
   try {
+    const storage = key.startsWith("join:") ? localStorage : sessionStorage;
     if (seat)
-      sessionStorage.setItem(
+      storage.setItem(
         "mq:arena:" + key,
-        JSON.stringify({ roomId: seat.roomId, token: seat.token, owner: seat.owner === true }),
+        JSON.stringify({
+          roomId: seat.roomId,
+          token: seat.token,
+          owner: seat.owner === true,
+          expiresAt: seat.expiresAt,
+        }),
       );
-    else sessionStorage.removeItem("mq:arena:" + key);
+    else storage.removeItem("mq:arena:" + key);
   } catch {
     /* The current socket can still reconnect in memory. */
   }

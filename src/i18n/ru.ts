@@ -122,6 +122,10 @@ export const ru = {
   "pub.contact":
     "Контент и авторские права · contact@alxnko.dev · Конфиденциальность · privacy@alxnko.dev",
   // --- Arena
+  "arenaUi.recoverOwner": "Восстановить доступ ведущего",
+  "arenaUi.revokeConfirm": "Отключить другие устройства владельца и восстановить доступ к комнате?",
+  "arenaUi.renaming": "Меняем имя…",
+  "arenaUi.waitNext": "Вы сможете отвечать со следующего вопроса.",
   "arenaUi.hostGame": "Создать арену",
   "arenaUi.title": "Арена",
   "arenaUi.options": "Другие настройки",

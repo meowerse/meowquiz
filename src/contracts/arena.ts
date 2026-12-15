@@ -104,6 +104,7 @@ export interface ArenaView {
   me?: {
     nick: string;
     locked: boolean;
+    eligible: boolean;
     stored: boolean;
     answer?: number;
     correct?: boolean;

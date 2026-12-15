@@ -149,6 +149,8 @@ test("server grace, assessment suppression, late join, skips, adjustments and ex
   for (const pid of ["a", "b"]) await game.join(pid, 0);
   game.command({ t: "arena_start", id: "s" }, 0);
   await game.join("late", 1);
+  expect(game.reconnect("late", 2)?.me?.eligible).toBeFalse();
+  expect(game.reconnect("a", 2)?.me?.eligible).toBeTrue();
   expect(game.answer("late", "q000", 0, 2)).toEqual({ reason: "denied" });
   expect(game.projector(2).question).toMatchObject({ letters: false, options: ["True", "False"] });
   const r = game.reconnect("a", 2)?.question?.options?.indexOf("False");

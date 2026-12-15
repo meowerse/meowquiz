@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Quiz } from "../../contracts/quiz";
 import type { ResultsSnapshot } from "../../contracts/arena";
 import type { ArenaClientFrame, ArenaState } from "../../contracts/arena-transport";
@@ -67,7 +67,17 @@ function Room({ quiz, mode, code, onClose }: Props) {
   const [offset, setOffset] = useState(0);
   const [result, setResult] = useState<ResultsSnapshot>();
   const [digest, setDigest] = useState("");
-  const [secured, setSecured] = useState(false);
+  const [savedKey, setSavedKey] = useState("");
+  const resultKey = result ? result.snapshotId + ":" + digest : "";
+  const activeResult = useRef("");
+  useLayoutEffect(() => {
+    activeResult.current = resultKey;
+    return () => {
+      activeResult.current = "";
+    };
+  }, [resultKey]);
+  const secured = !!resultKey && resultKey === savedKey;
+  const [renaming, setRenaming] = useState(false);
   const [gone, setGone] = useState(false);
   const [answer, setAnswer] = useState<{ q: string; r: number; stored: boolean }>();
   const link = useRef<ReturnType<typeof arenaLink> | null>(null);
@@ -165,6 +175,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
             break;
           }
           case "rename_rejected":
+            setRenaming(false);
             setError(
               frame.reason === "locked" || frame.reason === "limit"
                 ? t(`arenaUi.${frame.reason}`)
@@ -172,6 +183,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
             );
             break;
           case "renamed":
+            setRenaming(false);
             setState((prev) =>
               prev?.view.me
                 ? { ...prev, view: { ...prev.view, me: { ...prev.view.me, nick: frame.nick } } }
@@ -179,6 +191,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
             );
             break;
           case "error":
+            setRenaming(false);
             setError(t("arenaUi.error"));
             break;
           case "results_ready":
@@ -212,6 +225,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
         }
       },
       (closeCode) => {
+        setRenaming(false);
         setOnline(false);
         if (closeCode === 4001 || closeCode === 4002) rememberSeat(key, null);
         if (final) return;
@@ -248,12 +262,14 @@ function Room({ quiz, mode, code, onClose }: Props) {
     };
   }, [connection, mode]);
   function send(frame: ArenaClientFrame) {
+    if (frame.t === "rename" && renaming) return;
     if (frame.t === "answer" && pending.current) return;
     if (!link.current?.send(frame)) {
       setError(t("arenaUi.offline"));
       return;
     }
     setError("");
+    if (frame.t === "rename") setRenaming(true);
     if (frame.t === "answer") {
       pending.current = frame;
       setAnswer({ ...frame, stored: false });
@@ -296,7 +312,8 @@ function Room({ quiz, mode, code, onClose }: Props) {
     setOnline(false);
     setResult(undefined);
     setDigest("");
-    setSecured(false);
+    setSavedKey("");
+    setRenaming(false);
     setGone(false);
     setError("");
     setAnswer(undefined);
@@ -350,9 +367,12 @@ function Room({ quiz, mode, code, onClose }: Props) {
       )}
       {result ? (
         <Dashboard
+          key={resultKey}
           snapshot={result}
           secured={secured}
-          secure={() => setSecured(true)}
+          secure={() => {
+            if (activeResult.current === resultKey) setSavedKey(resultKey);
+          }}
           discard={
             digest &&
             !gone &&
@@ -369,6 +389,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
               state={state}
               offset={offset}
               send={send}
+              renaming={renaming}
               pick={answer?.r}
               stored={!!answer?.stored}
             />
