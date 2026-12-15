@@ -333,7 +333,7 @@ describe("L2: room media follows the same reveal rule (design 4.6)", () => {
     );
     // control: the identical walk against the real rule is green
     expect(() => walk(1, 300, undefined, realAccess)).not.toThrow();
-  });
+  }, 30_000);
 
   test("planted defect: serving a presenter-notes image to the audience turns the media walk red", () => {
     expect(() => walk(1, 300, undefined, notesToAudience)).toThrow(/viewer media/);

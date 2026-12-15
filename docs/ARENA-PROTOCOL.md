@@ -29,3 +29,11 @@ On completion, host end, idle or hard expiry, or owner close, call `snapshot` wi
 E2 must atomically persist the snapshot and delete live data and player credentials before final disconnect. Deliver only to owner and operator via results_ready and results_chunk (frames at most 64 KiB). Verify SHA-256 and durably save or explicitly export before results_ack. Match both ID and digest. Repeat matching acknowledgements retain the first claim time. Return RESULTS_MISMATCH on mismatch and results_gone after deletion. Delete 10 minutes after claim or explicit close, otherwise 24 hours after end bounded by 48 hours after room creation. Owner discard and account erasure delete immediately.
 
 Local imports go through `parseSnapshot` with a 2 MB limit. Use `csv` or `tsv` with raw cells including headers. Only finite numeric values bypass formula protection. Pass semicolon for Russian decimal comma and comma for English decimal point. No network, persistence, routes or UI are part of E1.
+
+## Connected implementation
+
+The browser uses `/arena?host=1` for setup, `/arena?code=…` for players and `/arena?viewer=…` for projectors. Only invitations belong in URLs. The device credential travels in the WebSocket subprotocol. The client waits for the authoritative state on reconnect before retrying an unconfirmed answer to the same open question.
+
+Use `GET /api/rooms/mine?mode=arena` and `POST /api/rooms/{id}/operators/self?mode=arena` to recover an Arena on the same account. Ordinary Board listings exclude Arena rooms. The Room rejects Board recovery against an Arena before any device revocation. Account erasure still covers both modes.
+
+The rooms Worker accepts new games only when `ARENA_ENABLED=1`. The connected UI additionally requires `VITE_MQ_ARENA=1`. See [capacity and launch checks](ARENA-CAPACITY.md).
