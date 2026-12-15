@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 // Library journey: the real library Worker app + BFF behind the static server (tools/library-e2e-api.ts)
 // with a fake Auth issuer, one origin. Run: bun run library:e2e
-const origin = "http://127.0.0.1:4181";
+const origin = `http://127.0.0.1:${process.env["MQ_LIBRARY_PORT"] ?? "4181"}`;
 export default defineConfig({
   testDir: "e2e-library",
   fullyParallel: false,
@@ -25,7 +25,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 60_000,
     env: {
-      PORT: "4181",
+      PORT: new URL(origin).port,
       DIST_DIR: resolve("dist-library"),
       MQ_API_MODULE: resolve("tools/library-e2e-api.ts"),
       E2E_ORIGIN: origin,

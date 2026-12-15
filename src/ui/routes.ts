@@ -5,7 +5,7 @@
  * `/results/:ref`) add a row here, a row to `public/_redirects`, and render it in the host app.
  * Routes carry names and opaque refs only: never titles, questions, answers or team names.
  */
-export type RouteName = "home" | "library" | "editor" | "setup" | "play" | "remote";
+export type RouteName = "home" | "discover" | "library" | "editor" | "setup" | "play" | "remote";
 
 export interface Route {
   name: RouteName;
@@ -15,6 +15,7 @@ export interface Route {
 
 export const ROUTE_TABLE: readonly { name: RouteName; pattern: string }[] = [
   { name: "home", pattern: "/" },
+  { name: "discover", pattern: "/discover" },
   { name: "library", pattern: "/library" },
   { name: "editor", pattern: "/editor/:ref" },
   { name: "setup", pattern: "/setup" },

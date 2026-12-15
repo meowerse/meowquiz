@@ -16,6 +16,11 @@ export default defineConfig({
     __MQ_CONNECTED__: JSON.stringify(process.env["VITE_MQ_CONNECTED"] === "1"),
     // Cloud library UI + client engine: OFF unless VITE_MQ_LIBRARY=1 (default OFF; the production
     // guard fails the build if /api/library or /api/auth strings ship while it is off).
+    __MQ_PUBLIC__: JSON.stringify(
+      process.env["VITE_MQ_LIBRARY"] === "1" &&
+        process.env["VITE_MQ_TEXT_ONLY"] !== "1" &&
+        process.env["VITE_MQ_PUBLIC"] === "1",
+    ),
     __MQ_LIBRARY__: JSON.stringify(process.env["VITE_MQ_LIBRARY"] === "1"),
   },
   build: {

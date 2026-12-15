@@ -858,6 +858,22 @@ export class SyncEngine {
     return { hash: await contentHash(JSON.parse(canonical)), text: canonical };
   }
 
+  /** Only offer publication from a closed file matching the acknowledged cloud revision. */
+  cleanRevision(uid: string) {
+    return this.run(async () => {
+      const entry = this.state.entries[uid];
+      if (!entry || this.state.detached[uid] !== undefined || this.open.has(uid)) return null;
+      const file = await this.fileHash(uid);
+      if (!file || file.hash !== entry.baseHash) return null;
+      return {
+        uid,
+        rev: entry.baseRev,
+        hash: entry.baseHash,
+        title: parseQuiz(JSON.parse(file.text)).title,
+      };
+    });
+  }
+
   /** Revision list of a cloud quiz (newest first). */
   history(
     uid: string,
