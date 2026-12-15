@@ -68,7 +68,15 @@ function start(url = "/", state: unknown = null) {
 
 describe("routes", () => {
   test("parse and print every route; unknown and API paths are not routes", () => {
-    for (const path of ["/", "/library", "/editor/abc", "/setup", "/play", "/remote"]) {
+    for (const path of [
+      "/",
+      "/library",
+      "/discover",
+      "/editor/abc",
+      "/setup",
+      "/play",
+      "/remote",
+    ]) {
       const route = parsePath(path);
       expect(route).not.toBeNull();
       expect(pathOf(route ?? { name: "home" })).toBe(path);

@@ -54,6 +54,7 @@ const Editor = lazy(() => import("./screens/editor").then((m) => ({ default: m.E
 
 // Cloud library (flag VITE_MQ_LIBRARY, default OFF): its own chunk, compiled out when off. The shell
 // owns sign-in state and the sync engine and renders HostApp over the right storage root.
+const PublicLibrary = __MQ_PUBLIC__ ? lazy(() => import("./screens/public-library")) : () => null;
 const LibraryShell = __MQ_LIBRARY__ ? lazy(() => import("./library/library-shell")) : () => null;
 
 // Connected mode (rooms, sign-in, QR) is its own chunk: the offline app never loads it unless the
@@ -137,6 +138,7 @@ function HostApp({
   storage,
   cloud,
   requestSignOut,
+  discovery,
   bar,
   otherLibrary,
   initialQuiz,
@@ -663,11 +665,16 @@ function HostApp({
   };
 
   /** A new game over a promotion: blocked while pending; a transferred one is forked after a confirm. */
+  const [publicGame, setPublicGame] = useState<Quiz | null>(null);
   const [forkAsk, setForkAsk] = useState(false);
 
-  const startGame = async (confirmedFork = false): Promise<void> => {
+  const startGame = async (confirmedFork = false, opened?: Quiz): Promise<void> => {
     if (promotion?.state === "pending") {
       setNotice({ message: t("promo.startBlocked"), tone: "danger" });
+      return;
+    }
+    if (opened && !confirmedFork && (promotion || (savedSession && !savedSession.isFinished()))) {
+      setPublicGame(opened);
       return;
     }
     if (promotion && !confirmedFork) {
@@ -678,6 +685,11 @@ function HostApp({
       const { forkLocally } = await import("../sync/connected/promotion");
       await forkLocally(storage);
       setPromotion(null);
+    }
+    if (opened) {
+      setPendingQuiz(opened);
+      nav.push({ name: "setup" });
+      return;
     }
     const summary = quizzes.find((quiz) => quiz.id === selectedId);
     if (!summary?.playable) {
@@ -735,6 +747,7 @@ function HostApp({
     else if (route.name === "setup" && !pendingQuiz) nav.replace(HOME);
     else if (route.name === "play" && !session) nav.replace(HOME);
     else if (route.name !== "play" && session) leaveGame();
+    else if (route.name === "discover" && !__MQ_PUBLIC__) nav.replace(HOME);
     else if (route.name === "remote" && !__MQ_CONNECTED__) nav.replace(HOME);
   });
 
@@ -849,7 +862,21 @@ function HostApp({
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
 
-      {route.name === "library" || route.name === "editor" ? (
+      {__MQ_PUBLIC__ && route.name === "discover" && discovery ? (
+        <Suspense fallback={null}>
+          <PublicLibrary
+            {...discovery}
+            initialPid={new URLSearchParams(location.search).get("p") ?? ""}
+            onClose={() => {
+              void refreshQuizzes();
+              nav.back(HOME);
+            }}
+            onPlay={(quiz) => {
+              if (nav.route() === route) void startGame(false, quiz);
+            }}
+          />
+        </Suspense>
+      ) : route.name === "library" || route.name === "editor" ? (
         <Suspense fallback={null}>
           <Editor
             initialRef={route.name === "editor" ? (route.ref ?? null) : null}
@@ -1104,15 +1131,19 @@ function HostApp({
       ) : null}
 
       <ConfirmDialog
-        open={forkAsk}
+        open={forkAsk || publicGame !== null}
         tone="primary"
-        title={t("promo.newConfirm.title")}
-        message={t("promo.newConfirm.message")}
+        title={t(promotion ? "promo.newConfirm.title" : "menu.startNewTitle")}
+        message={t(promotion ? "promo.newConfirm.message" : "menu.startNewBody")}
         confirmLabel={t("menu.newGame")}
-        onCancel={() => setForkAsk(false)}
+        onCancel={() => {
+          setForkAsk(false);
+          setPublicGame(null);
+        }}
         onConfirm={() => {
           setForkAsk(false);
-          void startGame(true);
+          setPublicGame(null);
+          void startGame(true, publicGame ?? undefined);
         }}
       />
 

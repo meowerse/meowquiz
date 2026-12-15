@@ -4,6 +4,28 @@ import { device, PNG, sha, uid } from "./test-sync";
 
 const A = uid(1);
 
+test("publication requires a closed, acknowledged and unchanged cloud file", async () => {
+  const a = device(makeLibrary());
+  await a.write(A, "Title", "question");
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+  await a.engine.syncNow();
+  expect(await a.engine.cleanRevision(A)).toEqual({
+    uid: A,
+    title: "Title",
+    rev: 1,
+    hash: a.engine.syncState.entries[A]?.baseHash ?? "",
+  });
+  const editor = await a.engine.openInEditor(A);
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+  await editor.release();
+  await a.write(A, "Changed", "question");
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+  await a.engine.syncNow();
+  expect((await a.engine.cleanRevision(A))?.rev).toBe(2);
+  await a.storage.remove(`quizzes/${A}.json`);
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+});
+
 describe("pull, push, media (C01, C02, journey 3-4)", () => {
   test("a quiz with an image reaches a second device byte-identical; media upload once", async () => {
     const server = makeLibrary();
