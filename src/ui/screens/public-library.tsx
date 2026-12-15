@@ -1,5 +1,5 @@
 import type { Quiz } from "../../contracts/quiz";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { getLanguage, t } from "../../i18n";
 import {
   categories,
@@ -31,7 +31,7 @@ interface Props {
   onClose: () => void;
   onPlay: (quiz: Quiz) => void;
   onCopy: (quiz: Quiz) => Promise<void>;
-  onSignIn: (pid?: string) => void;
+  onSignIn: (pid?: string, fresh?: boolean) => void;
 }
 export default function PublicLibrary(props: Props) {
   const source = props.signedIn ? props.publishSource : undefined;
@@ -45,7 +45,7 @@ export default function PublicLibrary(props: Props) {
     go("preview");
   };
   const [usageRevision, updateUsage] = useState(0);
-  const signIn = () => props.onSignIn(view === "preview" ? pid : undefined);
+  const signIn = (fresh: boolean) => props.onSignIn(view === "preview" ? pid : undefined, fresh);
   const account = props.signedIn ? (
     <Load key={view === "mine" ? usageRevision : "account"} read={publicApi.me}>
       {(me) => (
@@ -73,7 +73,7 @@ export default function PublicLibrary(props: Props) {
       )}
     </Load>
   ) : (
-    <Button onClick={signIn}>{t("pub.signIn")}</Button>
+    <Button onClick={() => signIn(false)}>{t("pub.signIn")}</Button>
   );
   return (
     <SignInContext value={signIn}>
@@ -121,7 +121,7 @@ export default function PublicLibrary(props: Props) {
                   defaultValue={filters.q}
                 />
               </label>
-              <Category value={filters.category} />
+              <Category allowAll value={filters.category} />
               <Language value={filters.language} />
               <Button type="submit" variant="primary">
                 {t("pub.find")}
@@ -196,12 +196,12 @@ export default function PublicLibrary(props: Props) {
   );
 }
 const field = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
-function Category({ value }: { value: string }) {
+function Category({ value, allowAll }: { value: string; allowAll?: boolean }) {
   return (
     <label>
       {t("pub.category")}
       <select className="input" name="category" defaultValue={value}>
-        {!value && <option value="">{t("pub.all")}</option>}
+        {allowAll && <option value="">{t("pub.all")}</option>}
         {categories.map((c) => (
           <option key={c} value={c}>
             {t(`pub.${c}`)}
@@ -305,6 +305,12 @@ function LinkField({ pid }: { pid: string }) {
   );
 }
 function Details({ item, props }: { item: Preview; props: Props }) {
+  const current = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    current.current = controller;
+    return () => controller.abort();
+  }, [item.pid, props.signedIn]);
   const [sent, setSent] = useState(false);
   return (
     <article className="pub-stack">
@@ -353,9 +359,12 @@ function Details({ item, props }: { item: Preview; props: Props }) {
               {props.signedIn ? (
                 <Button
                   onClick={() =>
-                    run(async () =>
-                      props.onCopy(parseQuiz((await openPublic(item.pid, "copy")).doc)),
-                    )
+                    run(async () => {
+                      const request = current.current;
+                      const opened = await openPublic(item.pid, "copy");
+                      if (request && !request.signal.aborted)
+                        await props.onCopy(parseQuiz(opened.doc));
+                    })
                   }
                 >
                   {t("pub.copy")}

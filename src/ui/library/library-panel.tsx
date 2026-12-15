@@ -44,7 +44,7 @@ export function LibraryBar(props: {
   /** Leaves for the sign-in once a queued logout is settled (see `settlePendingLogout`). */
   onSignIn: (href: string) => void;
 }) {
-  if (!props.hasSpace && !props.hasLocked && !hostAvailable()) return null;
+  if (!__MQ_PUBLIC__ && !props.hasSpace && !props.hasLocked && !hostAvailable()) return null;
   const login = `/api/auth/login?return=${encodeURIComponent(location.pathname)}`;
   return (
     <div className="library-bar" data-testid="library-bar">

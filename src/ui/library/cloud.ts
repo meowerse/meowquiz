@@ -30,7 +30,7 @@ export interface HostProps {
   discovery?: {
     signedIn: boolean;
     publishSource?: import("../../services/public-api").Source;
-    onSignIn: (pid?: string) => void;
+    onSignIn: (pid?: string, fresh?: boolean) => void;
     onCopy: (quiz: import("../../contracts/quiz").Quiz) => Promise<void>;
   };
   bar?: import("react").ReactNode;

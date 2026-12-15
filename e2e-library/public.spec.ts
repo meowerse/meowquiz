@@ -72,6 +72,10 @@ test("publish unlisted, list, preview, download, play anonymously, report and co
     const discover = guest.page;
     await discover.goto("/discover");
     const search = discover.getByRole("searchbox");
+    const category = discover.locator('select[name="category"]');
+    await category.selectOption({ index: 1 });
+    await discover.getByRole("button", { name: "Найти" }).click();
+    await category.selectOption("");
     await search.fill(title);
     const unlistedSearch = discover.waitForResponse((r) => r.url().includes("/public/v1/search?"));
     await discover.getByRole("button", { name: "Найти" }).click();

@@ -164,6 +164,15 @@ export class SyncEngine {
     });
   }
 
+  /** A late discovery response cannot write into a locked or removed space. */
+  copyPublic(quiz: import("../contracts/quiz").Quiz) {
+    return this.run(async () => {
+      if (this.stopped || this.status === "gone" || this.status === "signin")
+        throw Error("session ended");
+      return this.userLibrary().save(quiz);
+    });
+  }
+
   // ---- queue, status, state -----------------------------------------------------------------
 
   private run<T>(fn: () => Promise<T>): Promise<T> {

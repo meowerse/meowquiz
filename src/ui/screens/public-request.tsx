@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect, type ReactNode } from "
 import { t, type MsgKey } from "../../i18n";
 import { PublicError } from "../../services/public-api";
 import { Button } from "../components";
-export const SignInContext = createContext<() => void>(() => {});
+export const SignInContext = createContext<(fresh: boolean) => void>(() => {});
 const errors: Record<string, MsgKey> = {
   NOT_FOUND: "pub.gone",
   PUBLICATION_GONE: "pub.gone",
@@ -29,7 +29,7 @@ function Failure({ error }: { error: unknown }) {
     <div role="alert">
       {t(key ?? "pub.error")}{" "}
       {(key === "pub.auth" || key === "pub.fresh") && (
-        <Button onClick={signIn}>{t("pub.signIn")}</Button>
+        <Button onClick={() => signIn(key === "pub.fresh")}>{t("pub.signIn")}</Button>
       )}
     </div>
   );

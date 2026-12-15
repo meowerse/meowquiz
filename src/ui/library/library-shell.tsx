@@ -252,13 +252,15 @@ export default function LibraryShell({
           discovery: {
             signedIn: Boolean(identity?.signedIn && engine),
             ...(publishSource ? { publishSource } : {}),
-            onSignIn: (pid) => {
+            onSignIn: (pid, fresh) => {
               const back = pid && /^p_[0-9a-f]{32}$/.test(pid) ? "/discover?p=" + pid : "/discover";
-              signIn(`/api/auth/login?return=${encodeURIComponent(back)}`);
+              signIn(
+                `/api/auth/login?return=${encodeURIComponent(back)}${fresh ? "&fresh=1" : ""}`,
+              );
             },
             onCopy: async (quiz) => {
               if (!engine || !identity?.signedIn) throw new Error();
-              const { id } = await engine.userLibrary().save(quiz);
+              const { id } = await engine.copyPublic(quiz);
               await engine.syncNow();
               setNotice(
                 (await engine.cleanRevision(id))

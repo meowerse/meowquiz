@@ -1,8 +1,20 @@
+import { parseQuiz } from "../src/core/quiz";
 import { describe, expect, test } from "bun:test";
 import { body, doc, makeLibrary } from "./test-harness";
 import { device, PNG, sha, uid } from "./test-sync";
 
 const A = uid(1);
+
+test("a delayed public copy cannot recreate files after account shutdown", async () => {
+  const a = device(makeLibrary());
+  await a.engine.start();
+  const quiz = parseQuiz(doc());
+  const { id } = await a.engine.copyPublic(quiz);
+  await a.engine.stop();
+  await a.storage.remove("quizzes/" + id + ".json");
+  await expect(a.engine.copyPublic(quiz)).rejects.toThrow("session ended");
+  expect(await a.storage.list("quizzes")).toEqual([]);
+});
 
 test("publication requires a closed, acknowledged and unchanged cloud file", async () => {
   const a = device(makeLibrary());
