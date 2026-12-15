@@ -122,6 +122,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
     let active = true;
     let parts: ReturnType<typeof assembleResults> | undefined;
     let final = false;
+    let firstState = true;
     const mismatch = () => {
       if (active) setError(t("arenaUi.mismatch"));
     };
@@ -155,7 +156,12 @@ function Room({ quiz, mode, code, onClose }: Props) {
               (pending.current.q !== q || frame.view.me?.stored || frame.view.phase !== "open")
             )
               pending.current = null;
-            setAnswer((prev) => (prev?.q === q ? prev : undefined));
+            // Reconcile with the room before retrying. Never send an old answer into a new question.
+            if (firstState && pending.current) socket.send(pending.current);
+            firstState = false;
+            setAnswer((prev) =>
+              prev?.q === q && (frame.view.me?.stored || pending.current) ? prev : undefined,
+            );
             break;
           }
           case "rename_rejected":
@@ -218,9 +224,10 @@ function Room({ quiz, mode, code, onClose }: Props) {
                 ? t("arenaUi.ended")
                 : t("arenaUi.denied"),
           );
-        } else {
           setAnswer(undefined);
           pending.current = null;
+        } else {
+          firstState = true;
         }
       },
     );

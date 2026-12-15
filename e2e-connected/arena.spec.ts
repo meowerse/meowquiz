@@ -39,6 +39,23 @@ test("Arena keeps the host, a phone and the projector separate through reconnect
     if (!viewerUrl) throw Error("missing viewer invitation");
     await projector.goto(viewerUrl);
     await expect(projector.getByTestId("arena-code")).toHaveText(invitation);
+    // Simulate loss before the server sees the first submission. The replacement socket
+    // must wait for a matching open question and replay the original answer unchanged.
+    await phone.addInitScript(() => {
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === "string" && data.startsWith("{") && JSON.parse(data).t === "answer") {
+          const first = sessionStorage.getItem("first-attempt");
+          if (!first) {
+            sessionStorage.setItem("first-attempt", data);
+            this.close(4000);
+            return;
+          }
+          sessionStorage.setItem("replayed", String(first === data));
+        }
+        send.call(this, data);
+      };
+    });
     await phone.goto("/");
     await phone.getByTestId("arena-enter").click();
     await phone.getByTestId("arena-join-code").fill(invitation);
@@ -51,6 +68,7 @@ test("Arena keeps the host, a phone and the projector separate through reconnect
     await expect(projector.getByTestId("arena-option-0")).toHaveCount(0);
     await phone.getByTestId("arena-option-0").click();
     await expect(phone.getByTestId("arena-stored")).toBeVisible();
+    expect(await phone.evaluate(() => sessionStorage.getItem("replayed"))).toBe("true");
     await phone.reload();
     await expect(phone.getByTestId("arena-stored")).toBeVisible();
     await expect(phone.getByTestId("arena-option-0")).toBeDisabled();

@@ -272,7 +272,7 @@ export function Setup({
             )}
             <button
               disabled={busy}
-              onClick={() => void run(async () => setRooms(await ownedRooms(auth)))}
+              onClick={() => void run(async () => setRooms(await ownedRooms(auth, "arena")))}
             >
               {t("arenaUi.recover")}
             </button>
@@ -281,7 +281,9 @@ export function Setup({
               <button
                 disabled={busy}
                 key={id}
-                onClick={() => void run(async () => enter(await joinOwnRoom(auth, id), key))}
+                onClick={() =>
+                  void run(async () => enter(await joinOwnRoom(auth, id, "arena"), key))
+                }
               >
                 {t("arenaUi.room")} · {id}
               </button>

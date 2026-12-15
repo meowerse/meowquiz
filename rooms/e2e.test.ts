@@ -275,6 +275,15 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
     expect((await api(ARENA_API, init)).body).toEqual(created.body);
     const { roomId, code, viewerCode } = created.body as Record<string, string>;
     expect(code).not.toBe(viewerCode);
+    expect((await api("/api/rooms/mine", { sub })).body.rooms).not.toContain(roomId);
+    expect((await api("/api/rooms/mine?mode=arena", { sub })).body.rooms).toContain(roomId);
+    expect(
+      (await api("/api/rooms/" + roomId + "/devices", { sub, body: CONFIRM, headers: FRESH }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await api("/api/rooms/" + roomId + "/operators/self", { sub, method: "POST" })).status,
+    ).toBe(403);
     const open = (key: string) =>
       Client.open({ roomId: String(roomId), deviceId: "", token: key }, [
         ARENA_PROTOCOL,
@@ -343,7 +352,10 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
       }
     }
     expect((await (await open(playerToken)).closed()).code).toBe(4001);
-    const recovery = await api("/api/rooms/" + roomId + "/operators/self", { method: "POST", sub });
+    const recovery = await api("/api/rooms/" + roomId + "/operators/self?mode=arena", {
+      method: "POST",
+      sub,
+    });
     expect(recovery.status).toBe(200);
     const operator = await open(String(recovery.body.token));
     expect(await operator.next(is("results_ready"))).toEqual(ready);

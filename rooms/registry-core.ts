@@ -407,10 +407,11 @@ export class RegistryCore {
     this.env.sql.exec("DELETE FROM creates WHERE sub=? AND key=?", sub, key);
   }
 
-  owned(sub: string): string[] {
+  owned(sub: string, arena = false): string[] {
     return this.rows<{ room_id: string }>(
-      "SELECT room_id FROM owners WHERE sub=? ORDER BY created_at",
+      "SELECT room_id FROM owners WHERE sub=? AND COALESCE(arena,0)=? ORDER BY created_at",
       sub,
+      Number(arena),
     ).map((r) => r.room_id);
   }
 

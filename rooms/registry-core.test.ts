@@ -242,9 +242,10 @@ describe("Arena admission limits", () => {
     reg.addOwner("owner", "arena", clock.now, true);
     clock.now += LIMITS.hardMs + 3600001;
     reg.prune();
-    expect(reg.owned("owner")).toEqual(["arena"]);
+    expect(reg.owned("owner")).toEqual([]);
+    expect(reg.owned("owner", true)).toEqual(["arena"]);
     clock.now += LIMITS.hardMs;
     reg.prune();
-    expect(reg.owned("owner")).toEqual([]);
+    expect(reg.owned("owner", true)).toEqual([]);
   });
 });

@@ -344,7 +344,9 @@ function quizMediaNames(body: string): string[] | null {
 app.get("/api/rooms/mine", async (c) => {
   const principal = await c.var.auth.principal(c.req.raw);
   if (!principal) return c.json(UNAUTHENTICATED, 401);
-  return c.json({ rooms: await reg<string[]>(c.env, "owned", principal.sub) });
+  return c.json({
+    rooms: await reg<string[]>(c.env, "owned", principal.sub, c.req.query("mode") === "arena"),
+  });
 });
 
 // Owner recovery REVOKES the owner's other devices, so it needs (1) the account, (2) proof it
@@ -378,7 +380,15 @@ app.post("/api/rooms/:id/operators/self", async (c) => {
   const blocked = retryAfter(c, await reg<Gate>(c.env, "selfOperatorGate", sub));
   if (blocked) return blocked;
   metric("operator_self");
-  return relay(c, await roomCall(stub, "/operators", "", asHeaders(principal)));
+  return relay(
+    c,
+    await roomCall(
+      stub,
+      c.req.query("mode") === "arena" ? "/arena-operators" : "/operators",
+      "",
+      asHeaders(principal),
+    ),
+  );
 });
 
 // ---- flow B: viewer / privileged codes -----------------------------------------------------
