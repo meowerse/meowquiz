@@ -123,7 +123,7 @@ export const en: Record<MsgKey, string> = {
   "pub.contact": "Content and copyright · contact@alxnko.dev · Privacy · privacy@alxnko.dev",
   // --- Arena
   "arenaUi.recoverOwner": "Recover owner access",
-  "arenaUi.revokeConfirm": "Disconnect other owner devices and recover this room?",
+  "arenaUi.revokeConfirm": "Disconnect all other hosts and operators and recover this room?",
   "arenaUi.renaming": "Updating name…",
   "arenaUi.waitNext": "You can answer from the next question.",
   "arenaUi.hostGame": "Host Arena",

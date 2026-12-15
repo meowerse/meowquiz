@@ -280,3 +280,28 @@ test("a second tab reuses the seat, a late player waits and expired seats clear 
     await late.close();
   }
 });
+
+test("selecting the same Arena from the room list preserves the original host", async ({
+  page,
+}) => {
+  await signedInAs(page.context(), "arena-owner-list");
+  await page.goto("/");
+  await page.getByTestId("arena-host").click();
+  await page.getByTestId("arena-sign-in").click();
+  await page.getByTestId("arena-create").click();
+  const code = await page.getByTestId("arena-code").innerText();
+  let admissions = 0;
+  page.on("request", (req) => {
+    if (req.url().includes("/operators/self")) admissions++;
+  });
+  for (let i = 0; i < 4; i++) {
+    await page.locator(".arena header button").click();
+    await page.getByRole("button", { name: "Найти мои комнаты" }).click();
+    await page.getByRole("button", { name: /^Комната ·/ }).click();
+    await expect(page.getByTestId("arena-code")).toHaveText(code);
+  }
+  expect(admissions).toBe(0);
+  page.once("dialog", (d) => d.accept());
+  await page.getByTestId("arena-end").click();
+  await expect(page.getByTestId("arena-results")).toBeVisible();
+});
