@@ -245,16 +245,19 @@ test("a second tab reuses the seat, a late player waits and expired seats clear 
   try {
     const first = await guest.newPage();
     await first.goto(url);
-    await first.getByTestId("arena-join").click();
-    await expect(first.getByTestId("arena-name")).toBeVisible();
-    const second = await guest.newPage();
+    const other = await guest.newPage();
+    await other.goto(url);
+    for (const tab of [first, other]) await expect(tab.getByTestId("arena-join")).toBeEnabled();
     let joins = 0;
-    second.on("request", (r) => {
+    guest.on("request", (r) => {
       if (r.url().endsWith("/arena/join")) joins++;
     });
+    await Promise.all([first, other].map((tab) => tab.getByTestId("arena-join").click()));
+    for (const tab of [first, other]) await expect(tab.getByTestId("arena-join")).toHaveCount(0);
+    const second = await guest.newPage();
     await second.goto(url);
     await expect(second.getByTestId("arena-name")).toBeVisible();
-    expect(joins).toBe(0);
+    expect(joins).toBe(1);
     await page.getByTestId("arena-start").click();
     await expect(second.getByTestId("arena-option-0")).toBeEnabled();
     await late.goto(url);
@@ -267,7 +270,7 @@ test("a second tab reuses the seat, a late player waits and expired seats clear 
       localStorage.setItem(key, JSON.stringify({ ...seat, expiresAt: Date.now() - 1 }));
     }, "mq:arena:join:" + code);
     await second.route("**/api/rooms/**", (r) => r.abort());
-    await second.reload();
+    await second.goto("/arena");
     await expect(second.getByTestId("arena-join")).toBeVisible();
     expect(
       await second.evaluate((k) => localStorage.getItem(k), "mq:arena:join:" + code),
@@ -304,4 +307,19 @@ test("selecting the same Arena from the room list preserves the original host", 
   page.once("dialog", (d) => d.accept());
   await page.getByTestId("arena-end").click();
   await expect(page.getByTestId("arena-results")).toBeVisible();
+});
+
+test("owner rebind requests fresh login without revoking other devices", async ({ page }) => {
+  await signedInAs(page.context(), "arena-rebind");
+  await page.routeWebSocket(/\/api\/rooms\/arena\/.+\/ws/, (ws) => void ws.close({ code: 4401 }));
+  await page.route("**/api/auth/login?*", (route) => route.fulfill({ status: 200, body: "Login" }));
+  await page.goto("/");
+  await page.getByTestId("arena-host").click();
+  await page.getByTestId("arena-sign-in").click();
+  await page.getByTestId("arena-create").click();
+  const request = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/auth/login");
+  await page.locator('.arena [role="alert"] button').first().click();
+  const url = new URL((await request).url());
+  expect(url.searchParams.get("fresh")).toBe("1");
+  expect(url.searchParams.get("return")).toBe("/arena?host=1");
 });

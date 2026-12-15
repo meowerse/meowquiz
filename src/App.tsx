@@ -31,6 +31,28 @@ export function App() {
   const [startAt, setStartAt] = useState<"connect" | undefined>(undefined);
 
   useEffect(() => {
+    if (__MQ_ARENA__) {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (!key?.startsWith("mq:arena:join:")) continue;
+          let expiresAt: unknown;
+          try {
+            expiresAt = JSON.parse(localStorage.getItem(key) ?? "null")?.expiresAt;
+          } catch {
+            expiresAt = null;
+          }
+          if (
+            typeof expiresAt !== "number" ||
+            !Number.isSafeInteger(expiresAt) ||
+            expiresAt <= Date.now()
+          )
+            localStorage.removeItem(key);
+        }
+      } catch {
+        /* Browser storage can be disabled. */
+      }
+    }
     document.documentElement.dataset.preset = "quiet";
     if (!document.documentElement.dataset.theme) {
       document.documentElement.dataset.theme = prefersDark() ? "dark" : "light";

@@ -103,7 +103,14 @@ function Room({ quiz, mode, code, onClose }: Props) {
     setBusy(true);
     setError("");
     try {
-      const seat = readSeat(key) ?? (await enterArena(normalized, viewer));
+      const admit = async () => {
+        const saved = readSeat(key);
+        if (saved) return saved;
+        const joined = await enterArena(normalized, viewer);
+        rememberSeat(key, joined);
+        return joined;
+      };
+      const seat = viewer ? await admit() : await navigator.locks.request("mq:arena:" + key, admit);
       if (!viewer && code !== normalized)
         history.replaceState(history.state, "", "/arena?code=" + encodeURIComponent(normalized));
       enter(seat, key);
@@ -342,7 +349,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
           {needLogin && (
             <button
               onClick={() =>
-                void login(storage, "/arena?host=1").then(
+                void login(storage, "/arena?host=1", connection?.seat.owner === true).then(
                   (ok) => {
                     if (!ok) setError(t("library.signOutPending"));
                   },
