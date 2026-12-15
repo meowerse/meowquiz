@@ -82,6 +82,43 @@ export function rememberSeat(key: string, seat: Seat | null) {
   }
 }
 
+export class SeatStorageError extends Error {}
+
+// Called under the cross-tab lock. Reserve space before consuming a player slot.
+// If publishing a successful admission fails, leave the reservation in place so
+// another tab cannot silently obtain a second identity for the same game.
+export async function admitPlayer(code: string): Promise<Seat> {
+  const key = "join:" + code;
+  const storageKey = "mq:arena:" + key;
+  const saved = readSeat(key);
+  if (saved) return saved;
+  if (!/^[2-9A-HJ-NP-Z]{8}$/.test(code)) throw new ApiError(400, "CODE_INVALID");
+  try {
+    if (localStorage.getItem(storageKey) !== null) throw new SeatStorageError();
+    const reservation = JSON.stringify({
+      expiresAt: Date.now() + 86400000,
+      pending: true,
+      padding: " ".repeat(256),
+    });
+    localStorage.setItem(storageKey, reservation);
+    if (localStorage.getItem(storageKey) !== reservation) throw new SeatStorageError();
+  } catch {
+    throw new SeatStorageError();
+  }
+  let joined;
+  try {
+    joined = await enterArena(code, false);
+  } catch (error) {
+    localStorage.removeItem(storageKey);
+    throw error;
+  }
+  rememberSeat(key, joined);
+  const stored = readSeat(key);
+  if (stored?.token !== joined.token || stored.roomId !== joined.roomId)
+    throw new SeatStorageError();
+  return stored;
+}
+
 export function arenaLink(
   seat: Seat,
   receive: (frame: ArenaServerFrame) => void,

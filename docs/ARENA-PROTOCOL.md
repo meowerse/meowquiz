@@ -37,3 +37,7 @@ The browser uses `/arena?host=1` for setup, `/arena?code=…` for players and `/
 Use `GET /api/rooms/mine?mode=arena` and `POST /api/rooms/{id}/operators/self?mode=arena` to recover an Arena on the same account. Ordinary Board listings exclude Arena rooms. The Room rejects Board recovery against an Arena before any device revocation. Account erasure still covers both modes.
 
 The rooms Worker accepts new games only when `ARENA_ENABLED=1`. The connected UI additionally requires `VITE_MQ_ARENA=1`. See [capacity and launch checks](ARENA-CAPACITY.md).
+
+### Browser admission during storage failures
+
+Player tabs serialize first admission by room code using Web Locks. Inside the lock, reuse a valid seat or reserve local storage before requesting one. Without a lock or writable storage, show a localized storage warning and make no admission request. A rejected join releases the reservation. If the server admits the player but the browser cannot persist the credential, retain the reservation until the room's 24-hour maximum lifetime expires to prevent duplicate admissions. A room code alone cannot recover a lost player credential.

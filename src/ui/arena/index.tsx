@@ -4,6 +4,8 @@ import type { ResultsSnapshot } from "../../contracts/arena";
 import type { ArenaClientFrame, ArenaState } from "../../contracts/arena-transport";
 import { t, followLanguage } from "../../i18n";
 import {
+  admitPlayer,
+  SeatStorageError,
   arenaLink,
   enterArena,
   readSeat,
@@ -93,7 +95,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
   const phase = result ? "results" : state?.view.phase;
   useWakeLock(!!connection && phase !== "results");
   function enter(seat: Seat, key: string) {
-    rememberSeat(key, seat);
+    if (mode !== "join") rememberSeat(key, seat);
     setError("");
     setConnection({ seat, key });
   }
@@ -103,18 +105,15 @@ function Room({ quiz, mode, code, onClose }: Props) {
     setBusy(true);
     setError("");
     try {
-      const admit = async () => {
-        const saved = readSeat(key);
-        if (saved) return saved;
-        const joined = await enterArena(normalized, viewer);
-        rememberSeat(key, joined);
-        return joined;
-      };
-      const seat = viewer ? await admit() : await navigator.locks.request("mq:arena:" + key, admit);
+      if (!viewer && !navigator.locks) throw new SeatStorageError();
+      const seat = viewer
+        ? (readSeat(key) ?? (await enterArena(normalized, true)))
+        : await navigator.locks.request("mq:arena:" + key, () => admitPlayer(normalized));
       if (!viewer && code !== normalized)
         history.replaceState(history.state, "", "/arena?code=" + encodeURIComponent(normalized));
       enter(seat, key);
     } catch (e) {
+      if (e instanceof SeatStorageError) return setError(t("arenaUi.storage"));
       const reason = e instanceof ApiError ? e.code : "";
       setError(
         reason === "locked" || reason === "full" || reason === "ended"

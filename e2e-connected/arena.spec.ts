@@ -323,3 +323,34 @@ test("owner rebind requests fresh login without revoking other devices", async (
   expect(url.searchParams.get("fresh")).toBe("1");
   expect(url.searchParams.get("return")).toBe("/arena?host=1");
 });
+
+for (const failAfterReserve of [false, true])
+  test(`two tabs bound admissions when storage fails ${failAfterReserve ? "after" : "before"} reservation`, async ({
+    context,
+    page,
+  }) => {
+    let joins = 0;
+    await context.route("**/api/rooms/arena/join", (route) => {
+      joins++;
+      return route.fulfill({
+        json: { roomId: "room", token: "token", expiresAt: Date.now() + 60000 },
+      });
+    });
+    await context.addInitScript((after) => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("mq:arena:join:") && (!after || JSON.parse(value).token))
+          throw new DOMException("full", "QuotaExceededError");
+        write.call(this, key, value);
+      };
+    }, failAfterReserve);
+    const tabs = [page, await context.newPage()];
+    await Promise.all(
+      tabs.map(async (tab) => {
+        await tab.goto("/arena?code=ABCDEFGH");
+        await tab.getByTestId("arena-join").click();
+      }),
+    );
+    for (const tab of tabs) await expect(tab.getByRole("alert")).toContainText("хранилищ");
+    expect(joins).toBe(failAfterReserve ? 1 : 0);
+  });

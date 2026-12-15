@@ -233,6 +233,8 @@ export const en: Record<MsgKey, string> = {
   "arenaUi.retry": "Try again",
   "arenaUi.offline": "Connection lost. Reconnecting…",
   "arenaUi.error": "Couldn’t complete the action. Try again.",
+  "arenaUi.storage":
+    "Couldn’t reserve your player slot. Allow site storage, free up space or try another browser.",
   "arenaUi.invalid": "Check the game code and try again.",
   "arenaUi.locked": "The host has locked this action.",
   "arenaUi.full": "This room is full.",
