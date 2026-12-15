@@ -7,6 +7,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { arenaDefaults } from "../src/core/arena";
+import { ARENA_API, ARENA_PROTOCOL, type ArenaState } from "../src/contracts/arena-transport";
+import { parseSnapshot } from "../src/core/results";
 import { SUBPROTOCOL } from "./protocol";
 import { newToken, sha256Hex } from "./util";
 import { leakViolations, markedQuiz, type Frame } from "./test-fixtures";
@@ -48,6 +51,10 @@ async function startWrangler(): Promise<void> {
       "ENVIRONMENT:test",
       "--var",
       "ROOM_AUTH:synthetic",
+      "--var",
+      "ARENA_ENABLED:1",
+      "--inspector-port",
+      String(PORT + 20000),
     ],
     {
       stdout: "pipe",
@@ -156,7 +163,8 @@ class Client {
     device: Device,
     protocols: string[] = [SUBPROTOCOL, `tok.${device.token}`],
   ): Promise<Client> {
-    const socket = new WebSocket(`${WS_BASE}/api/rooms/${device.roomId}/ws`, protocols);
+    const path = protocols[0] === ARENA_PROTOCOL ? ARENA_API : "/api/rooms";
+    const socket = new WebSocket(`${WS_BASE}${path}/${device.roomId}/ws`, protocols);
     const client = new Client(socket);
     return new Promise((resolve, reject) => {
       socket.addEventListener("open", () => resolve(client));
@@ -214,6 +222,15 @@ async function viewerFor(owner: Device, op: Client): Promise<Device> {
 
 const SELECT = (theme: number, question: number) => ({ type: "select_question", theme, question });
 
+const phase = (name: string) => (f: Frame) =>
+  f.t === "state" && (f.view as ArenaState["view"]).phase === name;
+const command = (t: string, rev: number) => ({
+  t: "cmd",
+  rev,
+  epoch: 1,
+  command: { t, id: crypto.randomUUID() },
+});
+
 describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
   beforeAll(async () => {
     await startWrangler();
@@ -223,6 +240,128 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
     await stopWrangler();
     if (PERSIST) rmSync(PERSIST, { recursive: true, force: true });
   });
+
+  test("Arena v2: timed reveal, reconnect, whole-round audience secrecy and host-only recovery", async () => {
+    const token = newToken(),
+      sub = "arena-owner";
+    const settings = {
+      ...arenaDefaults("competition"),
+      readMs: 700,
+      timerDuration: 2,
+      showLeaderboard: false,
+    };
+    const quiz = {
+      ...markedQuiz(),
+      themes: [
+        {
+          name: "Topic",
+          questions: [0, 1].map((i) => ({
+            type: "choice",
+            text: "PROMPT" + i,
+            options: ["ALPHA" + i, "BETA" + i],
+            correct: i,
+            notes: "PRIVATE_NOTE",
+          })),
+        },
+      ],
+    };
+    const init = {
+      sub,
+      headers: { "x-device-token": token },
+      body: { quiz, settings, createKey: newKey() },
+    };
+    const created = await api(ARENA_API, init);
+    expect(created.status).toBe(201);
+    expect((await api(ARENA_API, init)).body).toEqual(created.body);
+    const { roomId, code, viewerCode } = created.body as Record<string, string>;
+    expect(code).not.toBe(viewerCode);
+    const open = (key: string) =>
+      Client.open({ roomId: String(roomId), deviceId: "", token: key }, [
+        ARENA_PROTOCOL,
+        "tok." + key,
+      ]);
+    const enterArena = (path: string, key: unknown) =>
+      api(ARENA_API + "/" + path, { body: { code: key } });
+    expect((await enterArena("viewer", code)).status).toBe(400);
+    expect((await enterArena("join", viewerCode)).status).toBe(400);
+    const playerToken = String((await enterArena("join", code)).body.token);
+    const viewer = await open(String((await enterArena("viewer", viewerCode)).body.token));
+    const owner = await open(token),
+      player = await open(playerToken);
+    const lobby = await owner.next(phase("lobby"));
+    expect(lobby).toMatchObject({ role: "owner", code, viewerCode });
+    player.send(command("arena_start", 0));
+    expect((await player.next(is("error"))).code).toBeDefined();
+    player.send({ t: "rename", id: "bad", nick: "Teacher" });
+    expect(await player.next(is("rename_rejected"))).toMatchObject({ reason: "reserved" });
+    owner.send(command("arena_start", 0));
+    await player.next(phase("read"));
+    await viewer.next(phase("open"));
+    player.send({ t: "answer", q: "q000", r: 1, id: "first" });
+    expect(Object.keys(await player.next((f) => f.stored === true))).toEqual(["stored"]);
+    const resumed = await open(playerToken);
+    expect((await player.closed()).code).toBe(4003);
+    expect(await resumed.next(phase("open"))).toMatchObject({
+      view: { me: { answer: 1, stored: true } },
+    });
+    const reveal = await owner.next(phase("reveal"));
+    await viewer.next(phase("reveal"));
+    owner.send(command("arena_next", Number(reveal.rev)));
+    const opened = await owner.next(
+      (f) => phase("open")(f) && (f.view as ArenaState["view"]).question?.number === 2,
+    );
+    owner.send(command("arena_reveal", Number(opened.rev)));
+    const last = await owner.next(phase("reveal"));
+    owner.send(command("arena_next", Number(last.rev)));
+    const ready = await owner.next(is("results_ready"));
+    let json = "";
+    for (let i = 0; i < Number(ready.chunks); i++)
+      json += String((await owner.next(is("results_chunk"))).data);
+    expect(sha256Hex(json)).toBe(String(ready.sha256));
+    expect(parseSnapshot(json).endReason).toBe("completed");
+    expect(json).not.toContain("PRIVATE_NOTE");
+    for (const client of [resumed, viewer]) {
+      expect(await client.next(phase("results"))).toBeDefined();
+      expect((await client.closed()).code).toBe(4002);
+    }
+    for (const client of [player, resumed, viewer]) {
+      let reached = 0;
+      for (const text of client.raw) {
+        expect(text).not.toMatch(
+          /PRIVATE_NOTE|viewerCode|roster|progress|results_|correctIndexSecret|token_hash|quiz_rev|"pid"|"seed"/,
+        );
+        const f = JSON.parse(text) as ArenaState;
+        if (f.t === "state") {
+          reached = f.view.question?.number ?? reached;
+          if (f.view.phase === "read") expect(text).not.toMatch(/ALPHA|BETA|options/);
+          if (f.view.phase !== "reveal")
+            expect(text).not.toMatch(/correctIndex|distribution|"correct"/);
+          if (client === viewer) expect(f.view.me).toBeUndefined();
+        }
+        if (reached < 2) expect(text).not.toMatch(/PROMPT1|ALPHA1|BETA1/);
+        if (reached === 0) expect(text).not.toMatch(/PROMPT0|ALPHA0|BETA0/);
+      }
+    }
+    expect((await (await open(playerToken)).closed()).code).toBe(4001);
+    const recovery = await api("/api/rooms/" + roomId + "/operators/self", { method: "POST", sub });
+    expect(recovery.status).toBe(200);
+    const operator = await open(String(recovery.body.token));
+    expect(await operator.next(is("results_ready"))).toEqual(ready);
+    const discard = { t: "results_discard", snapshotId: ready.snapshotId };
+    operator.send(discard);
+    expect((await operator.next(is("error"))).code).toBe("FORBIDDEN");
+    const ack = { t: "results_ack", snapshotId: ready.snapshotId, sha256: ready.sha256 };
+    owner.send({ ...ack, sha256: "wrong" });
+    expect((await owner.next(is("results_error"))).code).toBe("RESULTS_MISMATCH");
+    operator.send(ack);
+    const claimed = await operator.next(is("results_acked"));
+    owner.send(ack);
+    expect(await owner.next(is("results_acked"))).toEqual(claimed);
+    owner.send(discard);
+    await operator.next(is("results_gone"));
+    await owner.closed();
+    expect((await api("/api/debug/rooms/" + roomId)).body.tables).toBe(0);
+  }, 45000);
 
   test("1, 10, 11, 12, 16: happy path, viewer limits, late viewer, reconnect, award before reveal", async () => {
     const owner = await createRoom();

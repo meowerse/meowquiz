@@ -211,3 +211,40 @@ describe("media-waiting create claims", () => {
     expect(claim(reg, "k1", "rZ")).toEqual({ ok: true, roomId: "r1" });
   });
 });
+
+describe("Arena admission limits", () => {
+  test("shared classroom IP, failed lookups and fixed daily breaker survive pruning", () => {
+    const { reg, clock } = registry();
+    for (let i = 0; i < 60; i++) expect(reg.arenaJoinGate("class").ok).toBe(true);
+    expect(reg.arenaJoinGate("class").ok).toBe(false);
+    clock.now += 60000;
+    expect(reg.arenaJoinGate("class").ok).toBe(true);
+    for (let i = 0; i < 20; i++) reg.redeemFailed("class");
+    expect(reg.arenaJoinGate("class").ok).toBe(false);
+    for (let i = 0; i < 40; i++) {
+      const claimArena = () =>
+        reg.claimCreate("owner" + i, "key", HASH, "room" + i, clock.now, true);
+      expect(claimArena().ok).toBe(true);
+      expect(claimArena().ok).toBe(true);
+    }
+    clock.now += 7200000;
+    reg.prune();
+    expect(reg.claimCreate("other", "key", HASH, "last", clock.now, true)).toEqual({
+      ok: false,
+      code: "RATE_LIMITED",
+    });
+    expect(reg.claimCreate("other", "board", HASH, "board").ok).toBe(true);
+    clock.now += LIMITS.hardMs;
+    expect(reg.claimCreate("other", "key", HASH, "last", clock.now, true).ok).toBe(true);
+  });
+  test("an unclaimed Arena remains available to account recovery and erasure after Board expiry", () => {
+    const { reg, clock } = registry();
+    reg.addOwner("owner", "arena", clock.now, true);
+    clock.now += LIMITS.hardMs + 3600001;
+    reg.prune();
+    expect(reg.owned("owner")).toEqual(["arena"]);
+    clock.now += LIMITS.hardMs;
+    reg.prune();
+    expect(reg.owned("owner")).toEqual([]);
+  });
+});

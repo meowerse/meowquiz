@@ -5,6 +5,7 @@
   "include": ["./**/*.ts"],
   "exclude": [
     "./room-do.ts",
+    "./arena-do.ts",
     "./registry-do.ts",
     "./entry.ts",
     "./entry.staging.ts",

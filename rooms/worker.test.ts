@@ -5,6 +5,8 @@ import { RegistryCore } from "./registry-core";
 import { NO_MEDIA, testEnv } from "./test-sql";
 import { markedQuiz, mediaName, mediaQuiz } from "./test-fixtures";
 import { LIMITS } from "./protocol";
+import { ARENA_PROTOCOL, ARENA_API } from "../src/contracts/arena-transport";
+import { arenaDefaults } from "../src/core/arena";
 import { app } from "./worker";
 
 /** Bindings that fail the test if touched: every assertion below must be decided before any DO. */
@@ -714,5 +716,70 @@ describe("GET /api/rooms/:id/media/:name", () => {
       }),
     );
     expect((await get(down.bound)).status).toBe(503);
+  });
+});
+
+describe("Arena edge boundary", () => {
+  test("cookie, exact origin, CSRF and creation flag are required before admission", async () => {
+    const t = bff({ ARENA_ENABLED: "1" });
+    const headers = {
+      ...COOKIE,
+      origin: ORIGIN,
+      "x-mq-csrf": "1",
+      "x-device-token": "a".repeat(43),
+    };
+    const quiz = {
+      ...markedQuiz(),
+      themes: [
+        {
+          name: "A",
+          questions: [{ type: "choice", text: "Question", options: ["A", "B"], correct: 1 }],
+        },
+      ],
+    };
+    const body = JSON.stringify({
+      createKey: "k".repeat(22),
+      settings: arenaDefaults("competition"),
+      quiz,
+    });
+    const init = { method: "POST", headers, body };
+    expect((await app.request(ARENA_API, init, bff().env())).status).toBe(503);
+    for (const missing of ["cookie", "origin", "x-mq-csrf"]) {
+      const h = new Headers(headers);
+      h.delete(missing);
+      expect((await app.request(ARENA_API, { ...init, headers: h }, t.env())).status).toBe(401);
+    }
+    expect(
+      (
+        await app.request(
+          ARENA_API,
+          { ...init, body: body.replace("Question", "[[img:private.webp|m]]") },
+          t.env(),
+        )
+      ).status,
+    ).toBe(422);
+    expect(t.seen).toHaveLength(0);
+    expect((await app.request(ARENA_API, init, t.env())).status).toBe(201);
+    expect(t.seen[0]?.url).toBe("https://room.internal/arena-create");
+    expect(t.seen[0]?.headers.get("cookie")).toBeNull();
+  });
+  test("v2 upgrades strip caller identity and carry credentials outside URLs", async () => {
+    const t = bff();
+    const path = ARENA_API + "/abc/ws";
+    const token = "t".repeat(43);
+    const req = upgrade({
+      ...COOKIE,
+      origin: ORIGIN,
+      "x-room-sub": "forged",
+      "x-room-auth": "unavailable",
+      "sec-websocket-protocol": ARENA_PROTOCOL + ", tok." + token,
+    });
+    expect((await app.request(path, req, t.env())).status).toBe(201);
+    const seen = t.seen[0];
+    expect(seen?.url).not.toContain(token);
+    expect(seen?.headers.get("x-room-sub")).toBe("acct_a");
+    expect(seen?.headers.get("x-room-auth")).toBeNull();
+    expect(seen?.headers.get("cookie")).toBeNull();
+    expect((await app.request(path, upgrade({}), t.env())).status).toBe(426);
   });
 });

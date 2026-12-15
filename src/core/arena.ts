@@ -120,6 +120,47 @@ export class ArenaRound {
         : round.questions.map((q) => q.options.map((_, i) => i));
     return round;
   }
+  /** Private durable state only. Keep pending submissions separate for cheap per-answer writes. */
+  checkpoint() {
+    if (this.end) throw new Error("finished");
+    return {
+      phase: this.phase,
+      settings: this.settings,
+      joiningLocked: this.joiningLocked,
+      index: this.index,
+      startsAt: this.startsAt,
+      deadline: this.deadline,
+      startedAt: this.startedAt,
+      answers: this.answers,
+      skipped: this.skipped,
+      adjustments: this.adjustments,
+      commands: [...this.commands],
+      leaders: this.leaders.map((p) => p.pid),
+      players: [...this.players.values()].map((p) => ({ ...p, replies: [...p.replies] })),
+    };
+  }
+
+  clock() {
+    return { phase: this.phase, startsAt: this.startsAt, deadline: this.deadline };
+  }
+
+  submissions() {
+    return [...this.pending];
+  }
+
+  restore(
+    state: ReturnType<ArenaRound["checkpoint"]>,
+    pending: ReturnType<ArenaRound["submissions"]>,
+  ) {
+    const { players, leaders, commands, ...fields } = state;
+    Object.assign(this, fields);
+    this.players = new Map(players.map((p) => [p.pid, { ...p, replies: new Map(p.replies) }]));
+    this.leaders = leaders.map((pid) => required(this.players.get(pid)));
+    this.commands = new Map(commands);
+    this.pending = new Map(pending);
+    return this;
+  }
+
   private orders(pid: string) {
     return Promise.all(
       this.questions.map((q) => shuffleOrder(this.seed, q.qKey, pid, q.options.length)),
