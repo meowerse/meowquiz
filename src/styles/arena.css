@@ -1,0 +1,308 @@
+.arena {
+  max-width: 76rem;
+  margin-inline: auto;
+  padding: clamp(var(--space-md), 3vw, var(--space-xxl));
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.arena :where(*, fieldset) {
+  min-width: 0;
+}
+.arena :where(button, input, select, a, summary) {
+  min-height: var(--control-height);
+  min-width: var(--control-height);
+  max-width: 100%;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--raised);
+  color: var(--text);
+}
+.arena :where(button, summary, a) {
+  cursor: pointer;
+  font-weight: 600;
+}
+.arena :where(button, a):hover:not(:disabled) {
+  border-color: var(--control);
+}
+.arena :where(button, input, select, a, summary):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.arena button:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+.arena :where(.ar-primary:not(:disabled), button[aria-pressed="true"]) {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.arena button[aria-pressed="true"]:disabled {
+  color: var(--accent-ink);
+}
+.arena label {
+  min-height: var(--control-height);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+.arena :where(input:not([type="checkbox"]), select) {
+  flex: 1 1 8rem;
+  background: var(--sunken);
+}
+.arena input[type="checkbox"] {
+  min-width: 1.3rem;
+  min-height: 1.3rem;
+  margin: 0;
+  accent-color: var(--control);
+}
+.arena label:has(input[type="checkbox"]) {
+  flex-wrap: nowrap;
+}
+.arena :where(p, small) {
+  color: var(--muted);
+}
+.arena [role="alert"] {
+  padding: var(--space-md);
+  color: var(--danger);
+  background: var(--surface);
+}
+.ar-stack,
+.ar-card,
+.ar-columns,
+.ar-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-content: start;
+}
+.ar-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.ar-card {
+  border: 1px solid var(--line);
+  border-radius: var(--surface-radius);
+  background: var(--surface);
+  padding: clamp(var(--space-md), 2vw, var(--space-xl));
+  margin: 0;
+}
+.ar-card[hidden] {
+  display: none;
+}
+.ar-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+.arena header {
+  margin-bottom: var(--space-lg);
+}
+.arena header h1,
+.ar-item .ar-row span,
+.ar-podium span {
+  flex: 1;
+}
+.arena header h1 {
+  font-size: 1.45rem;
+}
+.arena :is(details[open], .ar-item) {
+  padding-block: var(--space-md);
+  border-top: 1px solid var(--line);
+}
+.arena details[open] > summary {
+  margin-bottom: var(--space-sm);
+}
+.arena summary {
+  color: var(--accent-text);
+}
+.ar-chip,
+.ar-podium,
+.ar-stats > div {
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+}
+.ar-podium {
+  font-size: 1.3em;
+}
+.ar-podium:first-of-type {
+  color: var(--accent-text);
+}
+.arena output {
+  font: 800 clamp(1.8rem, 5vw, 4.5rem) var(--font-mono);
+  letter-spacing: 0.05em;
+  color: var(--accent-text);
+}
+.arena .qr {
+  width: min(32vh, 100%);
+  height: auto;
+  color-scheme: light;
+}
+.ar-join {
+  max-width: 40rem;
+}
+.ar-join-form {
+  max-width: 28rem;
+  margin: 10vh auto 0;
+}
+.ar-join-form input {
+  width: 100%;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.ar-viewer {
+  max-width: none;
+  font-size: clamp(1rem, 1.9vw, 2.25rem);
+}
+.ar-viewer h2 {
+  font-size: clamp(1.5rem, 3.2vw, 4rem);
+  line-height: 1.15;
+}
+.ar-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ar-join .ar-options {
+  grid-template-columns: 1fr;
+}
+.ar-option,
+.arena button.ar-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  border: 2px solid var(--line);
+  border-radius: var(--radius-lg);
+  min-height: 4rem;
+  padding: var(--space-lg);
+  text-align: start;
+}
+.ar-option span:first-of-type {
+  flex: 1 1 70%;
+}
+.ar-option b {
+  color: var(--accent-text);
+}
+.ar-option[aria-pressed="true"] :is(b, small) {
+  color: inherit;
+}
+.ar-option[data-correct="true"] {
+  border-color: var(--control);
+  color: var(--accent-text);
+}
+.arena progress {
+  width: min(10rem, 40vw);
+  accent-color: var(--control);
+}
+.ar-clock {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-inline-start: auto;
+}
+.ar-clock svg {
+  width: 2em;
+  fill: none;
+  stroke: var(--control);
+  stroke-width: 4;
+  transform: rotate(-90deg);
+}
+.ar-stats {
+  display: grid;
+  gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+.ar-stats strong {
+  font-size: 1.6rem;
+}
+.ar-scroll {
+  overflow-x: auto;
+}
+.arena table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.arena :is(td, th) {
+  text-align: start;
+  padding: var(--space-xs);
+  border-bottom: 1px solid var(--line);
+}
+.arena :is(td, th) button {
+  padding-inline: var(--space-sm);
+  background: transparent;
+  border: 0;
+}
+.arena td button {
+  color: var(--accent-text);
+}
+@media (max-width: 700px) {
+  .ar-columns,
+  .ar-options {
+    grid-template-columns: 1fr;
+  }
+  .arena :is(th, td):nth-child(2) {
+    min-width: 6rem;
+  }
+  .arena :is(th, td) button {
+    padding-inline: var(--space-xs);
+  }
+  .arena :is(th, td) {
+    padding-inline: 0;
+  }
+  .arena .ar-actions button {
+    flex: auto;
+  }
+}
+@media print {
+  html:has(.arena),
+  body:has(.arena),
+  #root:has(.arena) {
+    height: auto;
+    overflow: visible;
+    background: Canvas;
+    color-scheme: light;
+  }
+  body:has(.arena)::before,
+  body:has(.arena)::after,
+  .arena :is(header, nav, .ar-tools, button, [role="alert"]),
+  .arena [data-individual="true"] .ar-report {
+    display: none;
+  }
+  .arena,
+  .arena :is(article, .ar-card, .ar-stack, .ar-report, .ar-scroll),
+  .arena [data-individual="false"] .ar-report[hidden] {
+    display: block;
+    overflow: visible;
+    max-width: none;
+    padding: 0;
+    border: 0;
+  }
+  .arena,
+  .arena * {
+    color: CanvasText !important;
+    background: Canvas !important;
+    border-color: CanvasText !important;
+  }
+  .arena .ar-scroll table button {
+    display: inline;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    font-size: inherit;
+  }
+  .arena table {
+    font-size: 9pt;
+    table-layout: fixed;
+  }
+  .arena thead {
+    display: table-header-group;
+  }
+  .arena :is(tr, .ar-item, .ar-stats) {
+    break-inside: avoid;
+  }
+  .arena h3 {
+    margin-block: var(--space-md);
+  }
+}
