@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { StorageAdapter } from "./contracts/storage";
 import { createStorage } from "./services/storage";
 import { prefersDark } from "./services/shell";
+import { ArenaEntry } from "./ui/arena-entry";
+import { hostAvailable } from "./sync/connected/config";
 import { OperatorApp } from "./ui/operator";
 import { HOME, nav, useRoute } from "./ui/navigation-react";
 import { Viewer } from "./ui/screens/viewer";
@@ -40,6 +42,19 @@ export function App() {
     return (
       <ServicesProvider storage={storage}>
         <Viewer fallbackTheme={fallback} />
+      </ServicesProvider>
+    );
+  }
+  // A projector or player in a second tab must never compete for the Board host lock.
+  if (__MQ_ARENA__ && hostAvailable() && route.name === "arena" && route.ref !== "host") {
+    const params = new URLSearchParams(location.search);
+    const viewerCode = params.get("viewer");
+    return (
+      <ServicesProvider storage={storage}>
+        <ArenaEntry
+          mode={viewerCode === null ? "join" : "viewer"}
+          code={viewerCode ?? params.get("code") ?? ""}
+        />
       </ServicesProvider>
     );
   }

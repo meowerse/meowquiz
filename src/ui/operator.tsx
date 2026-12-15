@@ -34,6 +34,8 @@ import { ConfirmDialog, Notice } from "./components";
 import { stageElement, tileElement, transition, verdictElement } from "./motion";
 import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
+import { ArenaEntry } from "./arena-entry";
+import { hostAvailable } from "../sync/connected/config";
 import { Menu, SettingsDialog } from "./screens/menu";
 import { Question } from "./screens/question";
 import { Results } from "./screens/results";
@@ -747,6 +749,7 @@ function HostApp({
     else if (route.name === "setup" && !pendingQuiz) nav.replace(HOME);
     else if (route.name === "play" && !session) nav.replace(HOME);
     else if (route.name !== "play" && session) leaveGame();
+    else if (route.name === "arena" && (!__MQ_ARENA__ || !hostAvailable())) nav.replace(HOME);
     else if (route.name === "discover" && !__MQ_PUBLIC__) nav.replace(HOME);
     else if (route.name === "remote" && !__MQ_CONNECTED__) nav.replace(HOME);
   });
@@ -862,7 +865,9 @@ function HostApp({
         <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
       ) : null}
 
-      {__MQ_PUBLIC__ && route.name === "discover" && discovery ? (
+      {__MQ_ARENA__ && hostAvailable() && route.name === "arena" && route.ref === "host" ? (
+        <ArenaEntry mode="host" library={library} selectedId={selectedId} />
+      ) : __MQ_PUBLIC__ && route.name === "discover" && discovery ? (
         <Suspense fallback={null}>
           <PublicLibrary
             {...discovery}

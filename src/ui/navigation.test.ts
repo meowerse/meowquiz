@@ -67,11 +67,26 @@ function start(url = "/", state: unknown = null) {
 }
 
 describe("routes", () => {
+  test("Arena host restores after Back/Forward and guest links keep the invitation", async () => {
+    const { nav, history } = start();
+    nav.push({ name: "arena", ref: "host" });
+    expect(history.urls()).toEqual(["/", "/arena?host=1"]);
+    history.user(-1);
+    await settle();
+    expect(nav.route()).toEqual({ name: "home" });
+    history.user(1);
+    await settle();
+    expect(nav.route()).toEqual({ name: "arena", ref: "host" });
+    const guest = start("/arena?code=12345678");
+    expect(guest.nav.route()).toEqual({ name: "arena" });
+    expect(guest.history.urls()).toEqual(["/arena?code=12345678"]);
+  });
   test("parse and print every route; unknown and API paths are not routes", () => {
     for (const path of [
       "/",
       "/library",
       "/discover",
+      "/arena",
       "/editor/abc",
       "/setup",
       "/play",

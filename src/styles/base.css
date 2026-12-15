@@ -5628,3 +5628,22 @@ button.rs-pick {
     clip-path: inset(50%);
   }
 }
+
+.app.app-menu:has(.arena-actions) {
+  padding-top: max(var(--space-sm), calc((var(--app-vh) - 28rem) / 2));
+}
+.app.app-menu:has(.arena-actions):has(.resume-block) {
+  padding-top: max(var(--space-sm), calc((var(--app-vh) - 39rem) / 2));
+}
+.arena-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--control-gap);
+  background: var(--surface);
+  border-radius: var(--surface-radius);
+}
+.arena-actions .button {
+  min-width: 0;
+  white-space: normal;
+  text-wrap: balance;
+}

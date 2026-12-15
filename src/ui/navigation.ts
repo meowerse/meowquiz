@@ -61,6 +61,15 @@ export function createNavigator(env: HistoryEnv) {
   let toPop = 0;
   let flushScheduled = false;
 
+  const readRoute = (): Route | null => {
+    const parsed = parsePath(env.pathname());
+    if (
+      parsed?.name === "arena" &&
+      new URL(env.url(), "https://quiz.invalid").searchParams.get("host") === "1"
+    )
+      return { name: "arena", ref: "host" };
+    return parsed;
+  };
   const emit = (): void => listeners.forEach((listener) => listener());
   const setRoute = (next: Route): void => {
     route = next;
@@ -76,7 +85,7 @@ export function createNavigator(env: HistoryEnv) {
     watchdog = setTimeout(() => {
       pendingPops = 0;
       cur = read(env.state());
-      route = parsePath(env.pathname()) ?? route;
+      route = readRoute() ?? route;
       runQueue();
       emit();
     }, env.watchdogMs ?? 1500);
@@ -124,7 +133,7 @@ export function createNavigator(env: HistoryEnv) {
 
   const onPop = (): void => {
     const entry = read(env.state());
-    const next = parsePath(env.pathname());
+    const next = readRoute();
     if (pendingPops > 0) {
       pendingPops -= 1;
       cur = entry;
@@ -201,8 +210,8 @@ export function createNavigator(env: HistoryEnv) {
       if (started) return;
       started = true;
       const entry = read(env.state());
-      route = parsePath(env.pathname()) ?? { name: "home" };
-      const known = parsePath(env.pathname()) !== null;
+      route = readRoute() ?? { name: "home" };
+      const known = readRoute() !== null;
       cur = { idx: entry.idx, layers: 0 };
       env.replace(stateOf(cur), known ? env.url() : "/");
       // A reload keeps the history state: leftover layer entries of the dead page are stepped off.

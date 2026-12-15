@@ -136,7 +136,7 @@ test("publish unlisted, list, preview, download, play anonymously, report and co
       .toBe(true);
     await expect(reader.page.getByRole("button", { name: "Модерация" })).toHaveCount(0);
     await reader.page.goto("/");
-    await expect(reader.page.getByTestId("space-device")).toHaveAttribute("aria-pressed", "true");
+    await expect(reader.page.getByTestId("quiz-select")).toHaveAttribute("data-source", "device");
     expect(await titles(reader.page)).not.toContain(title);
     await cloudView(reader.page);
     await expect.poll(() => titles(reader.page)).toContain(title);
