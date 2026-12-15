@@ -231,6 +231,24 @@ const command = (t: string, rev: number) => ({
   command: { t, id: crypto.randomUUID() },
 });
 
+function arenaQuiz() {
+  return {
+    ...markedQuiz(),
+    themes: [
+      {
+        name: "Topic",
+        questions: [0, 1].map((i) => ({
+          type: "choice",
+          text: "PROMPT" + i,
+          options: ["ALPHA" + i, "BETA" + i],
+          correct: i,
+          notes: "PRIVATE_NOTE",
+        })),
+      },
+    ],
+  };
+}
+
 describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
   beforeAll(async () => {
     await startWrangler();
@@ -241,6 +259,63 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
     if (PERSIST) rmSync(PERSIST, { recursive: true, force: true });
   });
 
+  test("Arena owner recovery at the device cap requires fresh confirmation and preserves viewers", async () => {
+    const sub = "cap-owner",
+      token = newToken();
+    const created = await api(ARENA_API, {
+      sub,
+      headers: { "x-device-token": token },
+      body: { quiz: arenaQuiz(), settings: arenaDefaults("competition"), createKey: newKey() },
+    });
+    expect(created.status).toBe(201);
+    const { roomId, viewerCode } = created.body;
+    const open = (key: string) =>
+      Client.open({ roomId: String(roomId), deviceId: "", token: key }, [
+        ARENA_PROTOCOL,
+        "tok." + key,
+      ]);
+    const board = await createRoom(sub);
+    expect(
+      (
+        await api("/api/rooms/" + board.roomId + "/devices?mode=arena", {
+          sub,
+          body: CONFIRM,
+          headers: FRESH,
+        })
+      ).status,
+    ).toBe(403);
+    const lost = await open(token);
+    await lost.next(phase("lobby"));
+    const viewer = await open(
+      String((await api(ARENA_API + "/viewer", { body: { code: viewerCode } })).body.token),
+    );
+    await viewer.next(phase("lobby"));
+    const base = "/api/rooms/" + roomId;
+    const addOperator = () => api(base + "/operators/self?mode=arena", { sub, method: "POST" });
+    const second = await open(String((await addOperator()).body.token));
+    await second.next(phase("lobby"));
+    expect((await addOperator()).status).toBe(200);
+    expect((await addOperator()).status).toBe(200);
+    expect((await addOperator()).body.error).toBe("ROOM_FULL");
+    const url = base + "/devices?mode=arena";
+    expect((await api(url, { sub, body: CONFIRM })).status).toBe(401);
+    expect((await api(url, { sub, body: {}, headers: FRESH })).status).toBe(400);
+    expect((await api(url, { sub: "other", body: CONFIRM, headers: FRESH })).status).toBe(403);
+    const recovered = await api(url, { sub, body: CONFIRM, headers: FRESH });
+    expect(recovered.status).toBe(200);
+    expect((await lost.closed()).code).toBe(4001);
+    expect((await second.closed()).code).toBe(4001);
+    expect((await (await open(token)).closed()).code).toBe(4001);
+    const owner = await open(String(recovered.body.token));
+    expect(await owner.next(phase("lobby"))).toMatchObject({ role: "owner" });
+    owner.send(command("arena_end", 0));
+    await viewer.next(phase("results"));
+    expect((await viewer.closed()).code).toBe(4002);
+    const ready = await owner.next(is("results_ready"));
+    owner.send({ t: "results_discard", snapshotId: ready.snapshotId });
+    await owner.closed();
+  }, 45000);
+
   test("Arena v2: timed reveal, reconnect, whole-round audience secrecy and host-only recovery", async () => {
     const token = newToken(),
       sub = "arena-owner";
@@ -250,21 +325,7 @@ describe.skipIf(!ENABLED)("real sockets under wrangler dev", () => {
       timerDuration: 2,
       showLeaderboard: false,
     };
-    const quiz = {
-      ...markedQuiz(),
-      themes: [
-        {
-          name: "Topic",
-          questions: [0, 1].map((i) => ({
-            type: "choice",
-            text: "PROMPT" + i,
-            options: ["ALPHA" + i, "BETA" + i],
-            correct: i,
-            notes: "PRIVATE_NOTE",
-          })),
-        },
-      ],
-    };
+    const quiz = arenaQuiz();
     const init = {
       sub,
       headers: { "x-device-token": token },

@@ -198,8 +198,9 @@ export class Room {
       if (arena) return this.ctx.blockConcurrencyWhile(() => this.arena.upgrade(request));
     }
     if (
-      (arena && !["/arena-operators", "/erase", "/debug"].includes(url.pathname)) ||
-      (!arena && url.pathname === "/arena-operators")
+      (arena &&
+        !["/arena-operators", "/arena-devices", "/erase", "/debug"].includes(url.pathname)) ||
+      (!arena && ["/arena-operators", "/arena-devices"].includes(url.pathname))
     ) {
       return this.json({ error: "FORBIDDEN" });
     }
@@ -232,6 +233,7 @@ export class Room {
         // Same account, nothing revoked: no sockets to close, no seat change.
         return this.result(this.core.addOperatorDevice(sub, sref));
       }
+      case "/arena-devices":
       case "/devices": {
         const recovered = this.core.createOwnerDevice(sub, sref);
         if (recovered.ok) {

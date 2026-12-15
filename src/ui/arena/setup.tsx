@@ -15,6 +15,7 @@ import {
   joinOwnRoom,
   newCreateAttempt,
   ownedRooms,
+  recoverOwner,
 } from "../../sync/connected/api";
 import { currentAuth, loadSession, login, signInSynthetic } from "../../sync/connected/session";
 import { useServices } from "../services-context";
@@ -61,8 +62,47 @@ export function Setup({
   const [useDemo, setDemo] = useState(!playable);
   const sample = demo();
   const selected = playable && !useDemo ? quiz : sample;
-  const key = "host:" + auth?.sub;
-  const resume = auth && readSeat(key);
+  const hostKey = (id: string) => `host:${auth?.sub}:${id}`;
+  const recentKey = "mq:arena:last:" + auth?.sub;
+  function saved(id: string) {
+    const seat = readSeat(hostKey(id));
+    if (seat?.roomId !== id || !/^[A-Za-z0-9_-]{43}$/.test(seat.token)) return null;
+    if (
+      seat.expiresAt !== undefined &&
+      (!Number.isSafeInteger(seat.expiresAt) || seat.expiresAt <= Date.now())
+    )
+      return null;
+    return seat;
+  }
+  function recent() {
+    try {
+      const id = sessionStorage.getItem(recentKey);
+      return id && saved(id);
+    } catch {
+      return null;
+    }
+  }
+  const resume = auth && recent();
+  function enterHost(seat: Seat) {
+    try {
+      sessionStorage.setItem(recentKey, seat.roomId);
+    } catch {
+      // The current connection still works without storage.
+    }
+    enter(seat, hostKey(seat.roomId));
+  }
+  async function selectRoom(id: string) {
+    if (!auth) return;
+    const existing = saved(id);
+    if (existing) return enterHost(existing);
+    const operator = await joinOwnRoom(auth, id, "arena");
+    enterHost(saved(id) ?? operator);
+  }
+  async function recover(id: string) {
+    if (!auth || !confirm(t("arenaUi.revokeConfirm") + "\n" + id)) return;
+    const owner = await recoverOwner(auth, id, "arena");
+    enterHost({ ...owner, owner: true });
+  }
   useEffect(() => {
     let live = true;
     if (!auth && !expired)
@@ -91,14 +131,15 @@ export function Setup({
       await work();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        setRooms(undefined);
         setExpired(true);
         setAuth(null);
       }
-      setError(
-        e instanceof ApiError && e.code === "ROOM_LIMIT"
-          ? t("arenaUi.roomLimit")
-          : t("arenaUi.error"),
-      );
+      const code = e instanceof ApiError ? e.code : "";
+      if (code === "ROOM_LIMIT") setError(t("arenaUi.roomLimit"));
+      else if (code === "ROOM_FULL") setError(t("connect.r.err.ROOM_FULL"));
+      else if (code === "FRESH_AUTH_REQUIRED") setError(t("pub.fresh"));
+      else setError(t("arenaUi.error"));
     } finally {
       setBusy(false);
     }
@@ -109,13 +150,12 @@ export function Setup({
     if (save) localStorage.setItem("mq:arena-defaults", JSON.stringify(chosen));
     const retry = (attempt.current ??= newCreateAttempt());
     try {
-      enter(
+      enterHost(
         await createArena(
           auth,
           { quiz: serializeQuiz(selected), settings: chosen, createKey: retry.key },
           retry.token,
         ),
-        key,
       );
     } catch (e) {
       if (definitiveRefusal(e)) attempt.current = null;
@@ -252,7 +292,7 @@ export function Setup({
               void run(async () => {
                 if (__MQ_SYNTHETIC__)
                   setAuth(signInSynthetic(localStorage.getItem("mq:synthetic-sub") ?? "tester"));
-                else if (!(await login(storage, "/arena?host=1"))) throw Error();
+                else if (!(await login(storage, "/arena?host=1", expired))) throw Error();
               })
             }
           >
@@ -266,7 +306,7 @@ export function Setup({
           <section className="ar-card">
             <h2>{t("arenaUi.resume")}</h2>
             {resume && (
-              <button data-testid="arena-resume" onClick={() => enter(resume, key)}>
+              <button data-testid="arena-resume" disabled={busy} onClick={() => enterHost(resume)}>
                 {t("arenaUi.resume")} · {resume.roomId.slice(0, 8)}
               </button>
             )}
@@ -278,15 +318,14 @@ export function Setup({
             </button>
             {rooms?.length === 0 && <p>{t("arenaUi.empty")}</p>}
             {rooms?.map((id) => (
-              <button
-                disabled={busy}
-                key={id}
-                onClick={() =>
-                  void run(async () => enter(await joinOwnRoom(auth, id, "arena"), key))
-                }
-              >
-                {t("arenaUi.room")} · {id}
-              </button>
+              <div className="ar-row" key={id}>
+                <button disabled={busy} onClick={() => void run(() => selectRoom(id))}>
+                  {t("arenaUi.room")} · {id}
+                </button>
+                <button disabled={busy} onClick={() => void run(() => recover(id))}>
+                  {t("arenaUi.recoverOwner")}
+                </button>
+              </div>
             ))}
           </section>
         )}

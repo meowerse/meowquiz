@@ -366,7 +366,15 @@ app.post("/api/rooms/:id/devices", async (c) => {
   const blocked = retryAfter(c, await reg<Gate>(c.env, "recoveryGate", sub));
   if (blocked) return blocked;
   metric("owner_recovery");
-  return relay(c, await roomCall(stub, "/devices", "", asHeaders(fresh)));
+  return relay(
+    c,
+    await roomCall(
+      stub,
+      c.req.query("mode") === "arena" ? "/arena-devices" : "/devices",
+      "",
+      asHeaders(fresh),
+    ),
+  );
 });
 
 // Same-account second operator: the account that owns the room adds another operator device with

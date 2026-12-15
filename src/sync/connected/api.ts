@@ -161,12 +161,19 @@ export async function ownedRooms(
   ).body.rooms;
 }
 
-export async function recoverOwner(auth: AuthSession, roomId: string): Promise<DeviceCreds> {
+export async function recoverOwner(
+  auth: AuthSession,
+  roomId: string,
+  mode: "board" | "arena" = "board",
+): Promise<DeviceCreds> {
   return (
-    await call<DeviceCreds>(`/api/rooms/${encodeURIComponent(roomId)}/devices`, {
-      headers: auth.headers(true),
-      body: { confirmDisconnectOthers: true },
-    })
+    await call<DeviceCreds>(
+      `/api/rooms/${encodeURIComponent(roomId)}/devices${mode === "arena" ? "?mode=arena" : ""}`,
+      {
+        headers: auth.headers(true),
+        body: { confirmDisconnectOthers: true },
+      },
+    )
   ).body;
 }
 
