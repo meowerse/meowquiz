@@ -1,3 +1,4 @@
+import "../../styles/picker.css";
 import {
   useEffect,
   useRef,
@@ -632,7 +633,7 @@ export function SettingsDialog({
                 <label className="field">
                   <span className="field-label">{t("settings.timer")}</span>
                   <select
-                    className="input"
+                    className="input app-picker"
                     value={settings.timerSeconds}
                     onChange={(event) =>
                       onChange({ ...settings, timerSeconds: Number(event.target.value) })
@@ -651,7 +652,7 @@ export function SettingsDialog({
                 <label className="field">
                   <span className="field-label">{TIMER_MODE_TEXT.label}</span>
                   <select
-                    className="input"
+                    className="input app-picker"
                     value={settings.timerAutoDelay}
                     disabled={settings.timerSeconds <= 0}
                     onChange={(event) =>
@@ -671,7 +672,7 @@ export function SettingsDialog({
                 <label className="field">
                   <span className="field-label">{t("settings.verdictReturn")}</span>
                   <select
-                    className="input"
+                    className="input app-picker"
                     value={settings.verdictAutoReturn}
                     onChange={(event) =>
                       onChange({ ...settings, verdictAutoReturn: Number(event.target.value) })
@@ -723,7 +724,7 @@ export function SettingsDialog({
                   <label className="field">
                     <span className="field-label">{t("settings.monitor")}</span>
                     <select
-                      className="input"
+                      className="input app-picker"
                       value={settings.presenterMonitor}
                       onChange={(event) =>
                         onChange({ ...settings, presenterMonitor: Number(event.target.value) })

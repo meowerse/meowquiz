@@ -1,0 +1,148 @@
+/* One native select retains group labels, type-ahead, mobile accessibility and form semantics. */
+select.input.app-picker {
+  min-width: 0;
+  border-color: transparent;
+  cursor: pointer;
+}
+
+select.input.app-picker:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+select.input.app-picker.remote-pick {
+  max-width: min(calc(100% - 2 * var(--space-md)), 360px);
+}
+
+/* Also theme engines that expose the list through a system popup. */
+.app-picker :is(optgroup, option) {
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.app-picker optgroup {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  select.input.app-picker,
+  .app-picker::picker(select) {
+    appearance: base-select;
+  }
+
+  select.input.app-picker {
+    align-items: center;
+    background-image: none;
+    padding-inline-end: var(--space-md);
+    gap: var(--space-sm);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .app-picker::picker-icon {
+    color: var(--muted);
+    flex: none;
+  }
+
+  .app-picker:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  /* Keep the native control over the full quiz summary. Only its closed face
+     is transparent so the top-layer list inherits opaque text. */
+  .quiz-picker select.input.app-picker {
+    opacity: 1;
+    background: transparent;
+    color: transparent;
+    border: none;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .quiz-picker .app-picker::picker-icon {
+    display: none;
+  }
+
+  .app-picker::picker(select) {
+    box-sizing: border-box;
+    min-inline-size: 0;
+    inline-size: anchor-size(width);
+    max-inline-size: calc(100% - 2 * var(--space-sm));
+    max-block-size: min(24rem, 50dvh);
+    padding: var(--space-xs);
+    margin-block: var(--space-xs);
+    border: 0;
+    border-radius: var(--radius-xl);
+    color: var(--text);
+    background: var(--raised);
+    box-shadow: var(--elevation);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scroll-padding-block: var(--space-xs);
+  }
+
+  .app-picker optgroup {
+    padding: var(--space-sm) var(--space-md) var(--space-xs);
+    font-weight: 550;
+    letter-spacing: 0;
+  }
+
+  .app-picker option {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--space-sm) var(--space-md);
+    gap: var(--space-sm);
+    border-radius: var(--radius-lg);
+    font-family: var(--font-body);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .app-picker optgroup option {
+    margin-inline: calc(-1 * var(--space-md));
+  }
+
+  .app-picker option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--accent-text);
+  }
+
+  .app-picker option:checked {
+    font-weight: 650;
+    background: color-mix(in srgb, var(--accent-text) 12%, var(--raised));
+  }
+
+  .app-picker option:enabled:hover {
+    background: color-mix(in srgb, var(--text) 9%, var(--raised));
+  }
+
+  .app-picker option:focus-visible {
+    outline: none;
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .app-picker option:focus-visible::checkmark {
+    color: var(--accent-ink);
+  }
+
+  @media (forced-colors: active) {
+    .app-picker::picker(select) {
+      border: 1px solid CanvasText;
+    }
+    .app-picker option:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}

@@ -49,7 +49,7 @@
   grid-template-columns: 30px minmax(0, 1fr);
   padding: 6px 12px;
   gap: 6px;
-  border-radius: var(--radius-xl);
+  border-radius: var(--surface-radius);
   background: color-mix(in srgb, var(--text) 4%, var(--surface));
 }
 
@@ -76,7 +76,7 @@
 
 /* The panel keeps its dimensions across tabs. Only the active pane scrolls. */
 .settings-dialog {
-  width: min(790px, calc(100% - 24px));
+  width: min(860px, calc(100% - 24px));
 }
 
 .settings-dialog .settings-panel {
@@ -87,7 +87,7 @@
 }
 
 .settings-panel .settings-header {
-  padding: 14px 22px;
+  padding: var(--space-md) var(--space-xl);
   gap: 8px;
   border: none;
   background: transparent;
@@ -123,7 +123,7 @@
   width: 22px;
   line-height: 22px;
   background: color-mix(in srgb, var(--text) 8%, var(--surface));
-  border-radius: 7px;
+  border-radius: var(--inner-radius);
   font-family: inherit;
   font-weight: 700;
   color: var(--text);
@@ -140,7 +140,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--control-radius);
   min-width: 0;
 }
 
@@ -152,12 +152,12 @@
   container: pane / inline-size;
   margin: 0 12px 12px 0;
   background: color-mix(in srgb, var(--text) 3%, var(--surface));
-  border-radius: var(--radius-xl);
+  border-radius: var(--surface-radius);
 }
 
 .settings-main .settings-pane {
-  padding: 22px 24px;
-  gap: 16px;
+  padding: var(--section-gap) var(--space-xl);
+  gap: var(--group-gap);
   overscroll-behavior: contain;
   scrollbar-width: thin;
   border-radius: inherit;
@@ -204,16 +204,6 @@
   min-height: 44px;
   font-size: 14px;
   color: var(--text);
-}
-
-.settings-panel :is(.settings-tab, .segmented-option, .switch-row, summary):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
-
-.settings-main .settings-pane:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 /* Size segmented controls against their own pane, including UI zoom. */
@@ -341,13 +331,8 @@
 
 @media (prefers-contrast: no-preference) and (forced-colors: none) {
   .team-roster .team-row:focus-within {
-    outline: 2px solid var(--focus);
-    outline-offset: 1px;
+    box-shadow: inset 4px 0 var(--control);
     background: color-mix(in srgb, var(--accent-text) 7%, var(--surface));
-  }
-
-  .team-roster .input:focus-visible {
-    outline: none;
   }
 }
 

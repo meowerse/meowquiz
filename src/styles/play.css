@@ -35,7 +35,7 @@
 
 .board-grid .board-tile {
   border-color: transparent;
-  border-radius: clamp(10px, 1.25vw, 22px);
+  border-radius: var(--surface-radius);
   box-shadow: none;
   container-type: size;
 }
@@ -377,6 +377,9 @@ button.option-card.is-picked .option-key {
 }
 
 @media (max-width: 740px) {
+  .board-grid .board-tile {
+    border-radius: var(--inner-radius);
+  }
   .board-screen .board-header {
     font-size: clamp(10px, 2.45vw, 14px);
     padding: 2px;

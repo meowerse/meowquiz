@@ -113,3 +113,19 @@
   font-size: 12px;
   color: var(--muted);
 }
+
+.library-bar {
+  min-height: var(--control-height);
+}
+.library-bar .library-status {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+.library-section,
+.library-list {
+  gap: var(--control-gap);
+}
+.library-bar .button,
+.library-list li {
+  border-radius: var(--control-radius);
+}

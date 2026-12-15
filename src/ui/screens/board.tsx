@@ -127,11 +127,15 @@ export function Board({
             ) : null}
           </div>
           <div className="toolbar-actions">
-            {session.canUndo() ? (
-              <Button variant="ghost" icon="undo" onClick={onUndo} data-testid="undo">
-                {BOARD_TEXT.undo}
-              </Button>
-            ) : null}
+            <Button
+              variant="ghost"
+              icon="undo"
+              onClick={onUndo}
+              disabled={!session.canUndo()}
+              data-testid="undo"
+            >
+              {BOARD_TEXT.undo}
+            </Button>
             <IconButton name="users" label={t("board.editScores")} onClick={onScores} />
             <IconButton name="monitor" label={deviceEntryLabel()} onClick={onOpenViewer} />
             <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />

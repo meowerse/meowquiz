@@ -1,3 +1,4 @@
+import "../../styles/picker.css";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { QuizWire } from "../../contracts/quiz";
 import type { SessionView } from "../../contracts/session";
@@ -161,7 +162,7 @@ export default function RemotePage({
     <>
       {rooms.length > 1 ? (
         <select
-          className="input remote-pick"
+          className="input app-picker remote-pick"
           data-testid="remote-room-pick"
           aria-label={t("rm.pickRoom")}
           value={stored.roomId}
