@@ -105,8 +105,19 @@ export function Board({
           </Button>
           <div className="toolbar-title-group">
             <span className="toolbar-title">{session.quiz.title}</span>
-            <span className="hint tabular">
-              {session.answeredCount} / {session.totalQuestions}
+            <span className="board-progress hint tabular">
+              <progress
+                className="resume-progress"
+                value={session.answeredCount}
+                max={Math.max(session.totalQuestions, 1)}
+                aria-label={t("menu.progress", {
+                  answered: session.answeredCount,
+                  total: session.totalQuestions,
+                })}
+              />
+              <span aria-hidden="true">
+                {session.answeredCount} / {session.totalQuestions}
+              </span>
             </span>
             {viewerConnected ? (
               <span className="viewer-status is-live" data-testid="viewer-status">
@@ -116,11 +127,15 @@ export function Board({
             ) : null}
           </div>
           <div className="toolbar-actions">
-            {session.canUndo() ? (
-              <Button variant="ghost" icon="undo" onClick={onUndo} data-testid="undo">
-                {BOARD_TEXT.undo}
-              </Button>
-            ) : null}
+            <Button
+              variant="ghost"
+              icon="undo"
+              onClick={onUndo}
+              disabled={!session.canUndo()}
+              data-testid="undo"
+            >
+              {BOARD_TEXT.undo}
+            </Button>
             <IconButton name="users" label={t("board.editScores")} onClick={onScores} />
             <IconButton name="monitor" label={deviceEntryLabel()} onClick={onOpenViewer} />
             <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />

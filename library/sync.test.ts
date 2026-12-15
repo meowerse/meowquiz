@@ -256,6 +256,11 @@ describe("editor interleave (C35, R1, R2)", () => {
       })();
     const theme = draft.themes[0];
     if (theme) theme.questions[0] = { type: "text", text: "editor draft", answer: "a" };
+    await expect(a.engine.editorSave(null, draft, A)).rejects.toThrow("EDITOR_HANDLE_INVALID");
+    await expect(a.engine.editorSave(handle, draft, "another")).rejects.toThrow(
+      "EDITOR_HANDLE_INVALID",
+    );
+    expect(await a.read(A)).toBe(before);
     const saved = await a.engine.editorSave(handle, draft, A);
     expect(saved.conflicted).toBe(false); // the file did not change under the editor: a normal save
     await handle.release();

@@ -1,3 +1,4 @@
+import "../../styles/picker.css";
 import {
   useEffect,
   useRef,
@@ -28,6 +29,7 @@ import {
   type StorageStats,
 } from "../../services/stats";
 import { Button, ConfirmDialog, LockedHint, useDialogDismiss } from "../components";
+import { Icon, type IconName } from "../icons";
 import { useServices } from "../services-context";
 import { t, tn, type LanguagePref } from "../../i18n";
 
@@ -154,11 +156,11 @@ function useBackgroundPreview(storage: StorageAdapter, name: string) {
 type TabId = "general" | "game" | "look" | "data";
 
 /** Data-driven so another tab (e.g. an online account) is one more row. */
-const TABS: { id: TabId; label: () => string }[] = [
-  { id: "general", label: () => t("settings.tabGeneral") },
-  { id: "game", label: () => t("settings.tabGame") },
-  { id: "look", label: () => t("settings.tabLook") },
-  { id: "data", label: () => t("settings.tabData") },
+const TABS: { id: TabId; icon: IconName; label: () => string }[] = [
+  { id: "general", icon: "settings", label: () => t("settings.tabGeneral") },
+  { id: "game", icon: "play", label: () => t("settings.tabGame") },
+  { id: "look", icon: "image", label: () => t("settings.tabLook") },
+  { id: "data", icon: "download", label: () => t("settings.tabData") },
 ];
 
 /** The last tab survives closing the dialog, for the session only. */
@@ -197,7 +199,7 @@ export function SettingsDialog({
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
   const { storage, cloud } = useServices();
   const [tab, setTab] = useState<TabId>(lastTab);
-  const [wide, setWide] = useState(() => globalThis.matchMedia("(min-width: 720px)").matches);
+  const [wide, setWide] = useState(false);
   const [dataSeen, setDataSeen] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const [error, setError] = useState("");
@@ -274,11 +276,15 @@ export function SettingsDialog({
   }, [open]);
 
   useEffect(() => {
-    const query = globalThis.matchMedia("(min-width: 720px)");
-    const onMedia = (): void => setWide(query.matches);
-    query.addEventListener("change", onMedia);
-    return () => query.removeEventListener("change", onMedia);
-  }, []);
+    // The rail can turn horizontal during UI zoom without a viewport resize.
+    const tabs = tabRefs.current.general?.parentElement;
+    if (!open || !tabs) return;
+    const measure = (): void => setWide(getComputedStyle(tabs).display === "flex");
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(tabs);
+    return () => observer.disconnect();
+  }, [open]);
 
   useEffect(() => {
     if (open && tab === "data") setDataSeen(true);
@@ -518,9 +524,11 @@ export function SettingsDialog({
                 className="settings-keys-button"
                 onClick={() => setKeysOpen(true)}
                 aria-keyshortcuts="?"
+                aria-label={t("settings.hotkeys")}
+                title={t("settings.hotkeys")}
               >
-                <span aria-hidden="true">? </span>
-                {t("settings.hotkeys")}
+                <kbd aria-hidden="true">?</kbd>
+                <span className="settings-keys-label">{t("settings.hotkeys")}</span>
               </Button>
               <Button variant="primary" onClick={onClose}>
                 {t("ui.done")}
@@ -552,6 +560,7 @@ export function SettingsDialog({
                   onClick={() => selectTab(item.id)}
                   onKeyDown={onTabKey}
                 >
+                  <Icon name={item.icon} size={18} />
                   {item.label()}
                 </button>
               ))}
@@ -566,20 +575,26 @@ export function SettingsDialog({
                 tabIndex={0}
                 hidden={tab !== "general"}
               >
-                <Segmented
-                  value={settings.language}
-                  options={languageOptions}
-                  onChange={(value) => onChange({ ...settings, language: value })}
-                  label={t("settings.language")}
-                  testId="language-segmented"
-                />
-                <span className="field-hint">{t("settings.languageHint")}</span>
-                <Segmented
-                  value={settings.themeMode}
-                  options={themeOptions}
-                  onChange={(value) => onChange({ ...settings, themeMode: value })}
-                  label={t("settings.theme")}
-                />
+                <div className="field">
+                  <span className="field-label">{t("settings.language")}</span>
+                  <Segmented
+                    value={settings.language}
+                    options={languageOptions}
+                    onChange={(value) => onChange({ ...settings, language: value })}
+                    label={t("settings.language")}
+                    testId="language-segmented"
+                  />
+                  <span className="field-hint">{t("settings.languageHint")}</span>
+                </div>
+                <div className="field">
+                  <span className="field-label">{t("settings.theme")}</span>
+                  <Segmented
+                    value={settings.themeMode}
+                    options={themeOptions}
+                    onChange={(value) => onChange({ ...settings, themeMode: value })}
+                    label={t("settings.theme")}
+                  />
+                </div>
                 <Switch
                   checked={settings.reducedMotion}
                   onChange={(value) => onChange({ ...settings, reducedMotion: value })}
@@ -618,7 +633,7 @@ export function SettingsDialog({
                 <label className="field">
                   <span className="field-label">{t("settings.timer")}</span>
                   <select
-                    className="input"
+                    className="input app-picker"
                     value={settings.timerSeconds}
                     onChange={(event) =>
                       onChange({ ...settings, timerSeconds: Number(event.target.value) })
@@ -637,7 +652,7 @@ export function SettingsDialog({
                 <label className="field">
                   <span className="field-label">{TIMER_MODE_TEXT.label}</span>
                   <select
-                    className="input"
+                    className="input app-picker"
                     value={settings.timerAutoDelay}
                     disabled={settings.timerSeconds <= 0}
                     onChange={(event) =>
@@ -657,7 +672,7 @@ export function SettingsDialog({
                 <label className="field">
                   <span className="field-label">{t("settings.verdictReturn")}</span>
                   <select
-                    className="input"
+                    className="input app-picker"
                     value={settings.verdictAutoReturn}
                     onChange={(event) =>
                       onChange({ ...settings, verdictAutoReturn: Number(event.target.value) })
@@ -709,7 +724,7 @@ export function SettingsDialog({
                   <label className="field">
                     <span className="field-label">{t("settings.monitor")}</span>
                     <select
-                      className="input"
+                      className="input app-picker"
                       value={settings.presenterMonitor}
                       onChange={(event) =>
                         onChange({ ...settings, presenterMonitor: Number(event.target.value) })

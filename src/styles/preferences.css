@@ -1,0 +1,367 @@
+/* Team setup follows the same reading width and action alignment as launch. */
+.team-setup .toolbar,
+.team-setup .team-form {
+  width: min(100%, 36rem);
+  margin-inline: auto;
+}
+
+.team-setup .toolbar {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.team-setup .toolbar-title {
+  min-width: 0;
+  color: var(--muted);
+}
+
+.team-setup .team-form {
+  container-type: inline-size;
+  gap: 22px;
+}
+
+.team-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.team-heading .title {
+  font-size: clamp(24px, 8.5cqi, 34px);
+  letter-spacing: -0.03em;
+}
+
+.team-roster {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@container (min-width: 480px) {
+  .team-roster:has(> :nth-child(6)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.team-roster .team-row {
+  grid-template-columns: 30px minmax(0, 1fr);
+  padding: 6px 12px;
+  gap: 6px;
+  border-radius: var(--surface-radius);
+  background: color-mix(in srgb, var(--text) 4%, var(--surface));
+}
+
+.team-roster .team-dot {
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+  box-shadow: none;
+}
+
+.team-roster .input {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  background: transparent;
+  padding-inline: 8px;
+}
+
+.team-setup .form-actions .button {
+  min-height: 50px;
+  width: 100%;
+  font-size: 16px;
+}
+
+/* The panel keeps its dimensions across tabs. Only the active pane scrolls. */
+.settings-dialog {
+  width: min(860px, calc(100% - 24px));
+}
+
+.settings-dialog .settings-panel {
+  container: preferences / inline-size;
+  padding: 0;
+  gap: 0;
+  background: var(--surface);
+}
+
+.settings-panel .settings-header {
+  padding: var(--space-md) var(--space-xl);
+  gap: 8px;
+  border: none;
+  background: transparent;
+}
+
+.settings-header .dialog-title {
+  font-size: 24px;
+  letter-spacing: -0.025em;
+}
+
+.settings-header .dialog-locked {
+  order: 1;
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.settings-header .dialog-locked:empty {
+  position: absolute;
+}
+
+.settings-header .settings-header-actions {
+  gap: 4px;
+  width: auto;
+}
+
+.settings-keys-button > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-keys-button kbd {
+  width: 22px;
+  line-height: 22px;
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+  border-radius: var(--inner-radius);
+  font-family: inherit;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.settings-layout .settings-tabs {
+  padding: 10px;
+  border: none;
+  background: transparent;
+}
+
+.settings-tabs .settings-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--control-radius);
+  min-width: 0;
+}
+
+.settings-tabs .settings-tab.is-active {
+  background: color-mix(in srgb, var(--accent-text) 9%, var(--surface));
+}
+
+.settings-panel .settings-main {
+  container: pane / inline-size;
+  margin: 0 12px 12px 0;
+  background: color-mix(in srgb, var(--text) 3%, var(--surface));
+  border-radius: var(--surface-radius);
+}
+
+.settings-main .settings-pane {
+  padding: var(--section-gap) var(--space-xl);
+  gap: var(--group-gap);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: inherit;
+}
+
+.settings-pane .field-label,
+.settings-pane .switch-label {
+  font-size: 15px;
+  letter-spacing: normal;
+  font-weight: 600;
+}
+
+.settings-pane .field-hint {
+  font-size: 13px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.settings-pane .settings-heading {
+  font-size: 18px;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+  text-transform: none;
+}
+
+.settings-pane .range {
+  margin: 0;
+  min-height: 44px;
+  accent-color: var(--control);
+  cursor: pointer;
+}
+
+.settings-pane .settings-status {
+  flex-wrap: wrap;
+}
+
+.settings-pane .button {
+  max-width: 100%;
+  padding: 8px 14px;
+  white-space: normal;
+}
+
+.settings-main .settings-disclosure summary {
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+/* Size segmented controls against their own pane, including UI zoom. */
+.settings-pane .segmented {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.settings-pane .segmented-option {
+  min-width: 0;
+  padding: 5px;
+  overflow-wrap: normal;
+}
+
+.settings-pane .segmented > :first-child {
+  grid-column: auto;
+}
+
+@container pane (max-width: 452px) {
+  .settings-main .settings-pane {
+    padding: 16px;
+  }
+
+  .settings-pane [data-testid="language-segmented"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-pane [data-testid="language-segmented"] > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .settings-pane .settings-colors {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-pane .settings-status .button {
+    margin-left: 0;
+  }
+
+  .settings-pane .settings-data-actions .button {
+    width: 100%;
+  }
+}
+
+@container pane (max-width: 300px) {
+  .settings-main .settings-pane {
+    padding: 12px;
+  }
+
+  .settings-pane .segmented-option {
+    padding-inline: 1px;
+    font-size: 13px;
+  }
+}
+
+@container pane (max-width: 268px) {
+  .settings-pane .segmented {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-pane .switch-row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+
+@container preferences (max-width: 675px) {
+  .settings-panel .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .settings-layout .settings-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: 0 8px 8px;
+  }
+
+  .settings-tabs .settings-tab {
+    justify-content: center;
+    text-align: center;
+    padding-inline: 4px;
+  }
+
+  .settings-tab .icon {
+    display: none;
+  }
+
+  .settings-panel .settings-main {
+    margin: 0 8px 8px;
+  }
+}
+
+@container preferences (max-width: 504px) {
+  .settings-panel .settings-header {
+    padding: 8px 12px;
+    gap: 4px;
+  }
+
+  .settings-header .dialog-title {
+    font-size: 20px;
+  }
+
+  .settings-header-actions .button {
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+
+  .settings-keys-button .settings-keys-label {
+    display: none;
+  }
+
+  .settings-header .settings-keys-button {
+    min-width: 44px;
+    padding: 0;
+  }
+
+  .settings-layout .settings-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-tabs .settings-tab {
+    font-size: 13px;
+  }
+}
+
+@media (prefers-contrast: no-preference) and (forced-colors: none) {
+  .team-roster .team-row:focus-within {
+    box-shadow: inset 4px 0 var(--control);
+    background: color-mix(in srgb, var(--accent-text) 7%, var(--surface));
+  }
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .settings-tabs .settings-tab.is-active {
+    border: 2px solid currentColor;
+  }
+}
+
+/* On short landscape windows the header and tab rows can consume the entire
+   sheet at large UI scales. Give the whole sheet one scroll area. */
+@media (max-height: 480px) {
+  .settings-dialog .settings-panel {
+    overflow-y: auto;
+    scroll-padding: var(--space-sm);
+  }
+
+  .settings-panel .settings-header,
+  .settings-panel .settings-layout,
+  .settings-main .settings-pane {
+    flex: none;
+  }
+
+  .settings-panel .settings-layout {
+    grid-template-rows: auto;
+    min-height: auto;
+  }
+
+  .settings-main .settings-pane {
+    overflow: visible;
+  }
+}

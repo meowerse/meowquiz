@@ -1,5 +1,16 @@
 @import "./tokens.gen.css";
 
+:root {
+  --control-radius: var(--radius-lg);
+  --surface-radius: var(--radius-xl);
+  --inner-radius: var(--radius-sm);
+  --control-height: 44px;
+  --control-gap: var(--space-sm);
+  --group-gap: var(--space-md);
+  --section-gap: var(--space-lg);
+  --focus-fill: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
 @font-face {
   font-family: "Golos Text";
   src: url("../../assets/fonts/GolosText-Variable.woff2") format("woff2");
@@ -213,11 +224,11 @@ a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 44px;
+  gap: var(--control-gap);
+  min-height: var(--control-height);
   padding: 0 20px;
   border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text);
   font-size: 15px;
@@ -299,9 +310,9 @@ a {
   height: 44px;
   flex: 0 0 auto;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
   color: var(--text);
   cursor: pointer;
   transition:
@@ -311,7 +322,7 @@ a {
 }
 
 .icon-button:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--control) 60%, var(--line));
+  background-color: color-mix(in srgb, var(--text) 11%, var(--surface));
 }
 
 .icon-button:active:not(:disabled) {
@@ -329,25 +340,20 @@ a {
 
 .input {
   width: 100%;
-  min-height: 44px;
+  min-height: var(--control-height);
   padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--sunken);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
   color: var(--text);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.4;
   transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
 .input::placeholder {
-  color: var(--faint);
-}
-
-.input:focus-visible {
-  border-color: var(--accent-text);
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+  color: color-mix(in srgb, var(--text) 20%, var(--muted));
+  opacity: 1;
 }
 
 select.input {
@@ -358,17 +364,6 @@ select.input {
   min-height: 84px;
   padding: 12px 14px;
   resize: vertical;
-}
-
-.button:focus-visible,
-.icon-button:focus-visible,
-.option-card:focus-visible,
-.board-tile:focus-visible,
-.theme-tab:focus-visible,
-.quiz-list-item:focus-visible,
-.type-option:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .field {
@@ -398,23 +393,26 @@ select.input {
 
 .stepper {
   display: inline-flex;
+  width: fit-content;
+  flex-shrink: 0;
   align-items: center;
   gap: 0;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--space-xxl);
+  border-radius: var(--control-radius);
   background: color-mix(in srgb, var(--text) 6%, var(--surface));
 }
 
 .stepper .icon-button {
+  color: var(--accent-text);
   width: 44px;
   height: 44px;
   border: 0;
   background: transparent;
+  border-radius: var(--control-radius);
 }
 
 .stepper .icon-button:hover:not(:disabled) {
-  border-radius: 50%;
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
@@ -433,15 +431,15 @@ select.input {
   flex-direction: column;
   gap: var(--space-lg);
   padding: var(--space-xl);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid transparent;
+  border-radius: var(--surface-radius);
   background: var(--surface);
   min-width: 0;
 }
 
 .card-soft {
   background: var(--sunken);
-  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+  border-color: transparent;
   border-radius: var(--radius-md);
 }
 
@@ -453,16 +451,16 @@ select.input {
 .badge {
   align-self: flex-start;
   padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  border-radius: var(--inner-radius);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .badge-ok {
-  color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 45%, var(--line));
+  color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 
 .badge-warn {
@@ -565,7 +563,7 @@ select.input {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-xs);
   min-width: 0;
 }
 
@@ -839,7 +837,7 @@ select.input {
   min-height: 0;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border-radius: var(--control-radius);
   background: var(--raised);
   color: var(--text);
   cursor: pointer;
@@ -1879,7 +1877,7 @@ html[data-verdict-bar="true"] .app {
   gap: 2px;
   padding: 10px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--control-radius);
   background: transparent;
   color: var(--text);
   text-align: left;
@@ -1929,6 +1927,7 @@ html[data-verdict-bar="true"] .app {
   gap: 16px;
   min-width: 0;
   overflow: auto;
+  scrollbar-gutter: stable;
   padding-bottom: 24px;
 }
 
@@ -2154,11 +2153,11 @@ html[data-verdict-bar="true"] .app {
 /* ---------------------------------------------------------------- dialog */
 
 .dialog {
-  width: min(520px, calc(100vw - 32px));
+  width: min(520px, calc(100% - 32px));
   max-width: none;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xl);
+  border-radius: var(--surface-radius);
   background: transparent;
   color: var(--text);
 }
@@ -2177,9 +2176,11 @@ html[data-verdict-bar="true"] .app {
   gap: 16px;
   max-height: calc(var(--app-vh) - 32px);
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-lg) 6rem;
   padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
+  border: 1px solid transparent;
+  border-radius: var(--surface-radius);
   background: var(--raised);
   box-shadow: var(--elevation);
 }
@@ -2187,12 +2188,27 @@ html[data-verdict-bar="true"] .app {
 .dialog-title {
   font-size: 22px;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
   line-height: 1.2;
 }
 
 .dialog-message {
   color: var(--muted);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* Action labels must fit even when a translated confirmation needs two lines. */
+.dialog-actions .button,
+.sheet-body .button,
+.connect-body .button,
+.remote-app .button {
+  min-width: 0;
+  max-width: 100%;
+  padding-block: var(--space-sm);
+  white-space: normal;
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 
@@ -2206,7 +2222,6 @@ html[data-verdict-bar="true"] .app {
   flex-wrap: wrap;
   margin: 0 -24px -24px;
   padding: 14px 24px 24px;
-  border-top: 1px solid var(--line);
   background: var(--raised);
 }
 
@@ -2225,6 +2240,25 @@ html[data-verdict-bar="true"] .app {
     bottom: -18px;
     margin: 0 -18px -18px;
     padding: 10px 18px 18px;
+  }
+}
+
+/* A tall fixed footer would cover the message on short touch screens. */
+@media (max-width: 480px), (max-height: 440px) {
+  .dialog-actions {
+    position: static;
+    margin: 0;
+    padding: var(--space-xs) 0 0;
+  }
+
+  .dialog-actions > .button {
+    flex: 1 1 10rem;
+    padding-inline: var(--space-sm);
+  }
+
+  .dialog-panel {
+    padding: var(--space-lg);
+    scroll-padding: var(--space-sm);
   }
 }
 
@@ -2311,7 +2345,7 @@ html[data-verdict-bar="true"] .app {
 
 /* Fixed height: switching tabs never resizes the dialog. */
 .settings-panel {
-  height: min(600px, calc(var(--app-vh) - 32px));
+  height: min(660px, calc(var(--app-vh) - 32px));
   max-height: calc(var(--app-vh) - 32px);
   gap: 0;
   padding: 0;
@@ -2392,6 +2426,7 @@ html[data-verdict-bar="true"] .app {
   min-height: 0;
   padding: var(--space-lg) 22px;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
 
 .settings-pane[hidden] {
@@ -2452,7 +2487,7 @@ html[data-verdict-bar="true"] .app {
 }
 
 .settings-keys {
-  width: min(520px, calc(100vw - 32px));
+  width: min(520px, calc(100% - 32px));
 }
 
 /* Narrow: the rail becomes a row of tabs above the content. */
@@ -2504,18 +2539,18 @@ html[data-verdict-bar="true"] .app {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--sunken);
+  border: 1px solid transparent;
+  border-radius: var(--surface-radius);
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
 }
 
 .segmented-option {
   min-height: 44px;
   overflow-wrap: anywhere;
   border: 1px solid transparent;
-  border-radius: calc(var(--radius-md) - 3px);
+  border-radius: var(--radius-lg);
   background: transparent;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 75%, var(--text));
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -2555,9 +2590,9 @@ html[data-verdict-bar="true"] .app {
 }
 
 .segmented-option.is-active {
-  border-color: var(--line);
-  background: var(--raised);
-  color: var(--text);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: color-mix(in srgb, var(--accent-text) 70%, var(--text));
 }
 
 .switch-row {
@@ -2593,9 +2628,9 @@ html[data-verdict-bar="true"] .app {
   flex: 0 0 auto;
   width: 46px;
   height: 26px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 999px;
-  background: var(--sunken);
+  background: color-mix(in srgb, var(--text) 22%, var(--surface));
   transition: background-color var(--motion-dur-fast) var(--motion-ease-out);
 }
 
@@ -2611,7 +2646,7 @@ html[data-verdict-bar="true"] .app {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--faint);
+  background: var(--text);
   transition:
     transform var(--motion-dur-fast) var(--motion-ease-out),
     background-color var(--motion-dur-fast) var(--motion-ease-out);
@@ -2745,12 +2780,13 @@ input[type="range"] {
 
 .notice {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 14px;
+  align-items: center;
+  gap: var(--control-gap);
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
+  min-height: var(--control-height);
   border: 1px solid var(--line);
   border-left-width: 3px;
-  border-radius: var(--radius-md);
+  border-radius: var(--control-radius);
   background: var(--raised);
   font-size: 14px;
   line-height: 1.4;
@@ -2761,7 +2797,8 @@ input[type="range"] {
   top: 76px;
   right: 16px;
   z-index: 60;
-  max-width: 400px;
+  max-width: min(400px, calc(100% - var(--space-xxl)));
+  overflow-wrap: anywhere;
   box-shadow: var(--elevation);
   pointer-events: none;
 }
@@ -2790,9 +2827,10 @@ input[type="range"] {
 .notice-close {
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  margin: -2px -4px -2px 0;
+  width: var(--control-height);
+  flex: none;
+  height: var(--control-height);
+  margin: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -3534,7 +3572,7 @@ html {
 /* Ghost toolbar buttons hug the content edge: text aligns with the cards. */
 .toolbar-actions .icon-button {
   border-color: transparent;
-  border-radius: 50%;
+  border-radius: var(--control-radius);
 }
 
 .toolbar-actions .icon-button:hover:not(:disabled) {
@@ -3677,7 +3715,7 @@ select.input:hover {
 /* One launch column. Only custom photo backgrounds need a backing panel. */
 .app-menu {
   justify-content: center;
-  gap: clamp(var(--space-lg), 4vh, var(--space-xxl));
+  gap: var(--section-gap);
   --launch-inset: clamp(0px, 4vw - 14px, var(--space-xl));
 }
 
@@ -3693,12 +3731,14 @@ select.input:hover {
 }
 
 .app-menu .menu-panel {
+  container: launch / inline-size;
   flex: none;
   padding-bottom: 0;
 }
 
 .app-menu .launch-card {
   border: 0;
+  gap: var(--group-gap);
   background: color-mix(
     in srgb,
     var(--panel-surface) calc(var(--bg-image-opacity, 0) * 100%),
@@ -3712,6 +3752,7 @@ select.input:hover {
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
+  min-height: calc(40px + 1.125rem);
   --brand-offset: var(--space-xxxl);
 }
 
@@ -3743,14 +3784,14 @@ select.input:hover {
 }
 
 .app-menu .launch-section {
-  gap: var(--space-lg);
+  gap: var(--group-gap);
 }
 
 /* The native select owns the entire hit area, including the details below its title. */
 .quiz-picker {
-  --pad: var(--space-lg);
-  --glyph: var(--space-xxxl);
-  --gutter: var(--space-lg);
+  --pad: var(--space-md);
+  --glyph: var(--control-height);
+  --gutter: var(--group-gap);
   position: relative;
   display: grid;
   grid-template-columns: var(--glyph) minmax(0, 1fr) 22px;
@@ -3758,7 +3799,7 @@ select.input:hover {
   gap: var(--gutter);
   padding: var(--pad);
   background: color-mix(in srgb, var(--text) 3%, var(--surface));
-  border-radius: calc(var(--radius-xl) + var(--space-xs));
+  border-radius: var(--surface-radius);
   color: var(--muted);
   transition: background-color var(--motion-dur-fast);
 }
@@ -3786,11 +3827,6 @@ select.input:hover {
   width: 100%;
   opacity: 0;
   z-index: 1;
-}
-
-.quiz-picker:focus-within {
-  outline: 2px solid var(--focus);
-  outline-offset: var(--space-xs);
 }
 
 .quiz-title {
@@ -3830,8 +3866,8 @@ select.input:hover {
 }
 
 .launch-actions .button {
-  min-height: 52px;
-  border-radius: var(--radius-xl);
+  min-height: var(--space-xxxl);
+  border-radius: var(--control-radius);
   font-size: 1rem;
   white-space: normal;
 }
@@ -3910,6 +3946,34 @@ select.input:hover {
   .icon-button,
   .input {
     border: 2px solid currentColor;
+  }
+}
+
+/* UI zoom can leave less space than viewport breakpoints suggest. */
+@container launch (max-width: 275px) {
+  .launch-actions,
+  .resume-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .launch-row {
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+  }
+
+  .quiz-picker {
+    grid-template-columns: minmax(0, 1fr) 22px;
+    gap: var(--space-xs);
+  }
+
+  .quiz-glyph,
+  .launch-row .field-label .icon {
+    display: none;
+  }
+
+  .quiz-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -4051,7 +4115,7 @@ html[data-verdict-bar="true"] .app {
     padding: 2px;
     font-size: 9px;
     letter-spacing: 0;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
     hyphens: auto;
   }
 
@@ -4205,7 +4269,7 @@ main.app[tabindex="-1"]:focus {
   align-items: stretch;
 }
 
-/* Continue takes a full row; Finish and Delete share the row below. */
+/* Stack the primary action only when three full labels cannot fit. */
 .resume-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4218,6 +4282,20 @@ main.app[tabindex="-1"]:focus {
 
 .resume-actions .button:first-child {
   grid-column: 1 / -1;
+}
+
+@container launch (min-width: 440px) {
+  .resume-actions {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .resume-actions .button {
+    padding-inline: var(--space-md);
+  }
+
+  .resume-actions .button:first-child {
+    grid-column: auto;
+  }
 }
 
 .timer-chip.is-waiting {
@@ -4491,10 +4569,10 @@ main.app[tabindex="-1"]:focus {
   align-items: center;
   gap: var(--space-sm);
   width: 100%;
-  min-height: 44px;
+  min-height: var(--control-height);
   padding: 0 var(--space-md);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
   background: var(--surface);
   color: var(--text);
   font-size: 14px;
@@ -4524,7 +4602,8 @@ button.rs-pick {
 }
 
 .remote-heading {
-  font-size: 20px;
+  letter-spacing: -0.02em;
+  font-size: 22px;
   font-weight: 700;
 }
 
@@ -4558,9 +4637,10 @@ button.rs-pick {
   display: grid;
   place-items: center;
   min-height: calc(var(--space-xxxl) + var(--space-sm));
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--raised);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--accent) 9%, var(--raised));
+  font-variant-numeric: tabular-nums;
   color: var(--text);
   font-size: 18px;
   font-weight: 700;
@@ -4580,7 +4660,8 @@ button.rs-pick {
 }
 
 .remote-tile.is-done {
-  opacity: 0.45;
+  color: var(--muted);
+  text-decoration: line-through;
   background: var(--sunken);
 }
 
@@ -4589,7 +4670,7 @@ button.rs-pick {
   flex-direction: column;
   gap: var(--space-md);
   padding: var(--space-lg);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-xl);
   background: var(--panel-surface, var(--surface));
 }
@@ -4626,9 +4707,9 @@ button.rs-pick {
   width: 100%;
   min-height: calc(var(--space-xxxl) + var(--space-sm));
   padding: var(--space-sm) var(--space-md);
-  border: 2px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--raised);
+  border: 2px solid transparent;
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--text) 6%, var(--surface));
   color: var(--text);
   font-size: 17px;
   text-align: left;
@@ -4703,7 +4784,7 @@ button.rs-pick {
   display: grid;
   gap: var(--space-xs);
   padding: var(--space-md);
-  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--info) 8%, var(--surface));
   border-radius: var(--radius-md);
   overflow-wrap: anywhere;
 }
@@ -4732,7 +4813,7 @@ button.rs-pick {
   align-items: center;
   gap: var(--space-sm);
   padding: var(--space-sm);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--radius-xl);
   background: var(--raised);
   box-shadow: var(--elevation);
@@ -4746,6 +4827,7 @@ button.rs-pick {
 
 .remote-verdict {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-sm);
   width: 100%;
 }
@@ -4791,7 +4873,7 @@ button.rs-pick {
     max-height: calc(var(--app-vh) - var(--space-xxl));
     overflow-y: auto;
     padding: 0 var(--space-lg);
-    border: 1px solid var(--line);
+    border: 1px solid transparent;
     border-radius: var(--radius-xl);
     background: var(--panel-surface, var(--surface));
   }
@@ -4806,19 +4888,19 @@ button.rs-pick {
   display: grid;
   gap: var(--space-sm);
   padding: var(--space-lg) 0;
-  border-top: 1px solid var(--line);
+  min-width: 0;
 }
 
-.room-panel > .rp-group:first-child,
-.sheet-body > .rp-group:first-child {
-  border-top: 0;
+.room-panel > .rp-group + .rp-group,
+.sheet-body > .rp-group + .rp-group {
+  padding-top: var(--space-sm);
 }
 
 .rp-title {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--muted);
+  letter-spacing: -0.01em;
+  color: var(--text);
 }
 
 .rp-list {
@@ -4918,7 +5000,7 @@ button.rs-pick {
   max-height: calc(var(--app-vh) - var(--space-xxl));
   overflow-y: auto;
   padding: 0 var(--space-lg) max(var(--space-lg), env(safe-area-inset-bottom));
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-bottom: 0;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--raised);
@@ -4948,8 +5030,9 @@ button.rs-pick {
 }
 
 .sheet-title {
-  font-size: 18px;
+  font-size: 21px;
   font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .sheet-body {
@@ -4984,7 +5067,6 @@ button.rs-pick {
     height: 100%;
     max-height: none;
     border: 0;
-    border-left: 1px solid var(--line);
     border-radius: var(--radius-xl) 0 0 var(--radius-xl);
   }
 
@@ -5416,4 +5498,133 @@ button.rs-pick {
   margin: var(--space-sm) 0 0;
   color: var(--text);
   font-weight: 600;
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .segmented-option,
+  .switch-track,
+  .remote-option,
+  .remote-tile,
+  .rs-pick,
+  .sheet-panel,
+  .dialog-panel {
+    border: 1px solid currentColor;
+  }
+
+  .segmented-option.is-active,
+  .remote-option.is-armed,
+  .remote-scores .is-active .rs-pick {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+  }
+}
+
+/* A keyboard stop uses a tonal surface and a short leading mark. Keep the
+   OS focus outline in high-contrast modes and on unstyled native inputs. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  :is(button, .button, .input, summary, .settings-pane, .inline-image-button):focus-visible {
+    outline: none;
+    box-shadow: inset 4px 0 var(--control);
+  }
+
+  :is(button, .button, summary):focus-visible:not(.button-primary, .board-tile, .option-card),
+  .input:focus-visible:not(.quiz-picker select, .team-roster .input),
+  .quiz-picker:has(select:focus-visible) {
+    background-color: var(--focus-fill);
+  }
+
+  .button-primary:focus-visible {
+    box-shadow: inset 4px 0 var(--accent-ink);
+  }
+
+  .quiz-picker select.input:focus-visible,
+  .team-roster .input:focus-visible {
+    box-shadow: none;
+  }
+
+  .quiz-picker:has(select:focus-visible) {
+    box-shadow: inset 4px 0 var(--control);
+  }
+
+  .quiz-picker:has(select:open) .quiz-glyph {
+    background-color: var(--accent);
+    color: var(--accent-ink);
+  }
+}
+
+@media (forced-colors: active), (prefers-contrast: more) {
+  .quiz-picker:has(select:focus-visible),
+  :is(button, .button, .input, summary, .settings-pane):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}
+
+/* Anchor the menu independently of late status, sync and validation rows. */
+.app.app-menu {
+  justify-content: flex-start;
+  padding-top: max(var(--space-lg), calc((var(--app-vh) - 24rem) / 2));
+}
+
+.app.app-menu:has(.resume-block) {
+  padding-top: max(var(--space-lg), calc((var(--app-vh) - 35rem) / 2));
+}
+
+.app-menu .menu-heading {
+  flex: 1 0 min(100%, 8.25rem);
+}
+
+.app-menu .toolbar-actions {
+  justify-content: flex-end;
+}
+
+.app-menu .menu-heading > .field-hint {
+  min-height: 1.45em;
+}
+
+.app-menu .resume-block {
+  gap: var(--group-gap);
+}
+
+.app-menu .resume-progress {
+  height: var(--space-xs);
+}
+
+.app-menu .quiz-detail {
+  font-variant-numeric: tabular-nums;
+}
+
+@container launch (max-width: 360px) {
+  .quiz-picker:has(.quiz-location) .quiz-detail {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .resume-actions .button {
+    white-space: normal;
+    padding-inline: var(--space-sm);
+  }
+}
+
+@media (max-height: 560px) {
+  .app.app-menu {
+    padding-top: var(--space-sm);
+  }
+}
+
+/* Preserve space for the undo action from the first turn. */
+@media (max-width: 900px) {
+  .board-screen .toolbar-actions [data-testid="undo"] {
+    width: var(--control-height);
+    padding: 0;
+    background: var(--surface);
+  }
+
+  .board-screen .toolbar-actions [data-testid="undo"] span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }

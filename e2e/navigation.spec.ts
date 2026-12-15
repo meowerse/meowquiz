@@ -122,7 +122,7 @@ test.describe("pages", () => {
     const title = page.getByTestId("editor-title");
     await title.fill("Первый");
     // Hold only the first quiz write's completion until the next edit has landed.
-    // Reads and the save triggered by Back must run at their normal speed.
+    // Reads and the next explicitly requested save must run at their normal speed.
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (
@@ -158,6 +158,8 @@ test.describe("pages", () => {
     // The finished save did not overwrite the newer text, and it is still unsaved work.
     await expect(title).toHaveValue("Первый и ещё");
     await page.goBack();
+    await expect(page.getByTestId("editor-leave-cancel")).toBeFocused();
+    await page.getByTestId("editor-leave-save").click();
     await expect(page.getByTestId("start-game")).toBeVisible();
     await expect(
       page.getByTestId("quiz-select").locator("option", { hasText: /^Первый и ещё$/ }),
@@ -183,11 +185,47 @@ test.describe("pages", () => {
     await expect(tab.getByTestId("editor-title")).toBeHidden();
   });
 
-  test("Back from a dirty editor saves, then returns", async ({ page }) => {
+  test("a recovery draft survives Cancel and Escape but Discard leaves the original untouched", async ({
+    page,
+  }) => {
+    await openMenu(page);
+    await page.getByTestId("open-editor").click();
+    const title = page.getByTestId("editor-title");
+    const original = await title.inputValue();
+    const question = page.getByTestId("editor-question-0");
+    const originalQuestion = await question.inputValue();
+    const cancel = page.getByTestId("editor-leave-cancel");
+    const menu = page.getByRole("button", { name: "Меню", exact: true });
+    await title.fill("Не сохранять");
+    await question.fill("Оставить только в черновике");
+    await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
+    await page.goBack();
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(cancel).toBeHidden();
+    await expect(title).toHaveValue("Не сохранять");
+    await menu.click();
+    await cancel.click();
+    await expect(cancel).toBeHidden();
+    await expect(question).toHaveValue("Оставить только в черновике");
+    await menu.click();
+    await page.getByTestId("editor-leave-discard").click();
+    await expect(page.getByTestId("start-game")).toBeEnabled();
+    await page.reload();
+    await page.getByTestId("open-editor").click();
+    await expect(title).toHaveValue(original);
+    await expect(question).toHaveValue(originalQuestion);
+    await expect(page.getByTestId("editor-list").getByRole("button")).toHaveCount(1);
+    await expect(page.getByRole("dialog", { name: "Восстановить черновик?" })).toHaveCount(0);
+  });
+
+  test("Back from a dirty editor waits for explicit Save before returning", async ({ page }) => {
     await openMenu(page);
     await page.getByTestId("open-editor").click();
     await page.getByTestId("editor-title").fill("Сохранено через Назад");
     await page.goBack();
+    await expect(page.getByTestId("editor-leave-cancel")).toBeFocused();
+    await page.getByTestId("editor-leave-save").click();
     await expect(page.getByTestId("start-game")).toBeVisible();
     await expect(
       page.getByTestId("quiz-select").locator("option", { hasText: "Сохранено через Назад" }),

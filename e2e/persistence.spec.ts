@@ -67,7 +67,7 @@ test.describe("local editor drafts", () => {
     const original = await page.getByTestId("editor-title").inputValue();
     const url = page.url();
     await page.getByTestId("editor-title").fill("Черновик после сбоя");
-    await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+    await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
     // Closing without runBeforeUnload models a discarded tab: no explicit quiz save.
     await page.close();
     const tab = await context.newPage();
@@ -93,8 +93,16 @@ test.describe("local editor drafts", () => {
     await openMenu(page);
     await page.getByTestId("open-editor").click();
     const url = page.url();
+    await page
+      .locator(".editor-question")
+      .nth(1)
+      .getByRole("button", { name: "Добавить изображение" })
+      .click();
+    await page.getByTestId("question-image-input").setInputFiles("fixtures/pixel.png");
+    await expect(page.getByText("Изображение добавлено", { exact: true })).toBeVisible();
+    const withImage = await page.getByTestId("editor-question-1").inputValue();
     await page.getByTestId("editor-title").fill("Черновик после Esc");
-    await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+    await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
     await page.close();
     const tab = await context.newPage();
     await tab.goto(url);
@@ -103,12 +111,47 @@ test.describe("local editor drafts", () => {
     await tab.keyboard.press("Escape");
     await expect(prompt).toBeHidden();
     await expect(tab.getByTestId("editor-title")).not.toHaveValue("Черновик после Esc");
+    await expect(tab.getByTestId("editor-save")).toBeDisabled();
+    await expect(tab.locator(".editor-grid")).toHaveAttribute("inert", "");
+    await tab.keyboard.press("Control+s");
+    await tab.getByTestId("resume-recovery").click();
+    await expect(prompt).toBeVisible();
+    await tab.keyboard.press("Escape");
     // The draft survived the dismissal: reopening offers it again.
     await tab.reload();
     await expect(prompt).toBeVisible();
     // Enter activates the focused Recover button, never Discard.
     await tab.keyboard.press("Enter");
     await expect(tab.getByTestId("editor-title")).toHaveValue("Черновик после Esc");
+    await expect(tab.getByTestId("editor-question-1")).toHaveValue(withImage);
+    await expect(tab.getByTestId("editor-save")).toBeEnabled();
+  });
+
+  test("a failed Save on exit stays in the editor and never discards changes", async ({ page }) => {
+    await openMenu(page);
+    await page.getByTestId("open-editor").click();
+    const question = page.getByTestId("editor-question-0");
+    const edit = "Должно остаться после ошибки";
+    await question.fill(edit);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
+        if (this.name === "files" && typeof key === "string" && key.startsWith("quizzes/")) {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException("quota", "QuotaExceededError");
+        }
+        return put.call(this, value, key);
+      };
+    });
+    await page.getByRole("button", { name: "Меню", exact: true }).click();
+    await page.getByTestId("editor-leave-save").click();
+    await expect(page.getByTestId("editor-draft-status")).toHaveText("Не удалось сохранить");
+    await expect(question).toHaveValue(edit);
+    await page.getByRole("button", { name: "Повторить", exact: true }).click();
+    await expect(page.getByText("Набор сохранён", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(question).toHaveValue(edit);
+    await expect(page.getByRole("dialog", { name: "Восстановить черновик?" })).toHaveCount(0);
   });
 
   test("a failed quiz save keeps a recoverable draft and offers retry", async ({

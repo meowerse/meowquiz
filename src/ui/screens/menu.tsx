@@ -1,3 +1,4 @@
+import "../../styles/picker.css";
 import type { HostProps } from "../library/cloud";
 import { useEffect, type ReactNode, useState, useSyncExternalStore } from "react";
 import { QUIZ_LIMITS } from "../../contracts/quiz";
@@ -249,7 +250,7 @@ export function Menu({
                 <select
                   aria-label={t("menu.quiz")}
                   aria-describedby="quiz-detail"
-                  className="input"
+                  className="input app-picker"
                   data-testid="quiz-select"
                   data-source={inCloud ? "cloud" : "device"}
                   value={selectedId}

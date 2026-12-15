@@ -67,7 +67,7 @@ test("New reoffers the unsaved quiz after Escape even when the menu opens a save
   await openSaved(page, "recover-new");
   await page.getByTestId("editor-new").click();
   await page.getByTestId("editor-title").fill("Мой новый набор");
-  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
   await page.close();
 
   const next = await restart(context);
@@ -89,7 +89,7 @@ test("recovering a draft against an unchanged quiz updates it in place", async (
 }) => {
   await openSaved(page, "recover-same");
   await question(page).fill("Правка");
-  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
   await page.close();
 
   const next = await restart(context);
@@ -110,7 +110,7 @@ test("recovering over a remote revision saves a copy and leaves the original int
   const sub = "recover-revision";
   await openSaved(page, sub);
   await question(page).fill("Моя правка");
-  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
   await page.close();
 
   const other = await browser.newPage({ baseURL, locale: "ru-RU" });
@@ -149,7 +149,7 @@ test("a remote deletion leaves the image and journal recoverable until a new qui
   await openSaved(page, sub);
   const text = "Моя правка [[img:photo.png]]";
   await question(page).fill(text);
-  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
   const keys = await journalKeys(page);
   expect(keys).toHaveLength(1);
   // An image attached by an older editor is only in the account's media directory.
@@ -218,4 +218,26 @@ test("a remote deletion leaves the image and journal recoverable until a new qui
   );
   expect(puts).toHaveLength(1);
   expect(puts[0]).not.toContain(oldUid);
+});
+
+test("discarding a cloud draft never publishes it or modifies the synced quiz", async ({
+  page,
+}) => {
+  await openSaved(page, "discard-draft");
+  await expect(page.getByTestId("editor-load-demo")).toHaveCount(0);
+  await serverLog(page, true);
+  await question(page).fill("Эта правка не должна попасть в облако");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
+  expect(await journalKeys(page)).toHaveLength(1);
+  await page.getByRole("button", { name: "Меню", exact: true }).click();
+  await page.getByTestId("editor-leave-discard").click();
+  await expect(page.getByTestId("start-game")).toBeVisible();
+  await syncNow(page);
+  expect(
+    (await serverLog(page)).filter((line) => line.startsWith("PUT /api/library/v1/quizzes/")),
+  ).toEqual([]);
+  expect(await journalKeys(page)).toEqual([]);
+  await page.getByTestId("open-editor").click();
+  await expect(question(page)).toHaveValue("Исходный текст");
+  await expect(prompt(page)).toHaveCount(0);
 });

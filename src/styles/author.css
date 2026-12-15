@@ -1,0 +1,503 @@
+/* Authoring keeps one quiet library rail and a single reading column.
+   Size groups against the available space, including the app zoom setting. */
+.editor-screen {
+  --author-fill: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --author-tint: color-mix(in srgb, var(--accent-text) 12%, var(--surface));
+  gap: clamp(12px, 1.5vw, 24px);
+  padding: clamp(12px, 2vw, 28px);
+}
+
+.editor-screen .toolbar-title-group {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-screen .toolbar-title {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.editor-screen .badge {
+  align-self: center;
+  border-radius: var(--control-radius);
+  padding: 4px 9px;
+}
+
+.editor-screen .toolbar-actions [role="status"] {
+  color: var(--muted);
+  width: 13em;
+  min-height: 2lh;
+  display: grid;
+  align-items: center;
+  font-size: 13px;
+}
+
+.editor-screen .toolbar-actions {
+  column-gap: var(--control-gap);
+}
+
+.editor-screen .button {
+  white-space: normal;
+  overflow-wrap: normal;
+  padding-block: 6px;
+  max-width: 100%;
+}
+
+.editor-screen .input {
+  font-size: 16px;
+  min-width: 0;
+}
+
+.editor-screen .input::placeholder {
+  color: var(--muted);
+}
+
+.editor-grid {
+  gap: clamp(16px, 3vw, 48px);
+}
+
+@media (min-width: 981px) {
+  .editor-grid {
+    grid-template-columns: min(340px, 36%) minmax(0, 1fr);
+  }
+
+  .editor-sidebar {
+    overflow-y: auto;
+  }
+
+  .editor-sidebar > * {
+    flex-shrink: 0;
+  }
+
+  .editor-sidebar .quiz-list {
+    min-height: 76px;
+  }
+}
+
+.editor-sidebar {
+  container-type: inline-size;
+  gap: 10px;
+}
+
+.editor-sidebar .quiz-list {
+  padding: 4px;
+  margin: -4px;
+}
+
+.quiz-list-title {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.quiz-list-item.is-active .quiz-list-title,
+.editor-sidebar .editor-load-demo {
+  color: var(--accent-text);
+}
+
+.editor-sidebar-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
+  gap: 4px;
+}
+
+.editor-sidebar-actions .button:first-child {
+  grid-column: 1 / -1;
+}
+
+.editor-sidebar-actions .button-ghost {
+  padding-inline: 4px;
+  gap: 6px;
+  font-size: 13px;
+}
+
+/* Text-only secondary actions fit two columns on small phones, even in Russian. */
+@container (246px <= width < 300px) {
+  .editor-sidebar-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .editor-sidebar-actions .button-ghost .icon {
+    display: none;
+  }
+}
+
+@container (width < 246px) {
+  .editor-sidebar-actions .button-ghost {
+    justify-content: start;
+    padding-inline: 10px;
+  }
+}
+
+.editor-main {
+  padding: 4px;
+  gap: 12px;
+  scrollbar-width: thin;
+  scroll-padding: 12px;
+  container-type: inline-size;
+}
+
+.editor-main > * {
+  width: 100%;
+  max-width: 64rem;
+  align-self: center;
+}
+
+.editor-main .editor-title-card {
+  gap: 4px;
+  padding: 4px;
+}
+
+.editor-title-card .eyebrow {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 13px;
+}
+
+.editor-title-card .editor-title {
+  min-height: 48px;
+  padding: 4px 8px;
+  margin-inline-start: -8px;
+  font-size: clamp(22px, 4cqi, 32px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.theme-tabs {
+  gap: 4px;
+}
+
+.theme-tabs .theme-tab {
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  padding: 6px 12px;
+}
+
+.theme-tabs .theme-tab.is-active {
+  color: var(--accent-text);
+}
+
+.editor-main .editor-theme-head {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  padding: 0;
+  gap: 4px;
+}
+
+.editor-theme-head .input {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.editor-theme-head .button,
+.editor-main .media-row .button {
+  padding-inline: 10px;
+  font-size: 14px;
+}
+
+.question-list {
+  gap: 20px;
+}
+
+.editor-main .editor-question {
+  padding: clamp(12px, 2.5cqi, 24px);
+  gap: 16px;
+}
+
+.editor-question-head {
+  gap: 10px;
+}
+
+.editor-question .question-number {
+  width: 34px;
+  height: 34px;
+  font-size: 17px;
+  border-radius: var(--control-radius);
+  color: var(--accent-text);
+  background: var(--author-tint);
+}
+
+.editor-question .value-chip {
+  font-size: 14px;
+  padding-inline: 0 6px;
+  white-space: nowrap;
+}
+
+.editor-question :is(.type-toggle, .size-toggle) {
+  overflow: visible;
+  border-radius: var(--radius-lg);
+}
+
+.editor-question :is(.size-option, .type-option) {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: inherit;
+  font-size: 14px;
+}
+
+.editor-question-tools .icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.editor-question .field-label {
+  font-size: 14px;
+  letter-spacing: normal;
+}
+
+.editor-question .textarea {
+  font-weight: 500;
+  font-size: 17px;
+}
+
+.editor-question .media-row {
+  margin-top: -12px;
+  gap: 4px;
+}
+
+.options-editor {
+  min-inline-size: 0;
+  gap: 6px;
+}
+
+.options-editor legend {
+  padding: 0 0 6px;
+}
+
+.option-editor-row {
+  gap: 4px;
+}
+
+.option-choice,
+.option-actions {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.option-choice {
+  cursor: pointer;
+  gap: 6px;
+  min-width: 48px;
+}
+
+.option-choice input[type="radio"] {
+  margin: 0;
+}
+
+.option-choice input:checked + .option-letter {
+  color: var(--accent-text);
+}
+
+.option-editor-tools .button {
+  padding-inline: 14px;
+  font-size: 14px;
+}
+
+@container (width < 600px) {
+  .editor-theme-head .input {
+    flex-basis: 100%;
+  }
+
+  .editor-theme-head .button-danger {
+    margin-inline-start: auto;
+  }
+}
+
+@container (width < 464px) {
+  .option-editor-row .input {
+    flex: 1 1 0;
+  }
+
+  .option-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+
+  .editor-question-head {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .editor-question-head .type-toggle {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .type-option {
+    flex: 1;
+  }
+
+  .editor-question-tools {
+    gap: 0;
+  }
+
+  .option-editor-tools .button {
+    flex: 1 1 auto;
+  }
+}
+
+@container (width < 280px) {
+  .editor-main .editor-question {
+    padding: 8px;
+  }
+
+  .editor-question-head {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .editor-question-head .type-toggle {
+    width: 100%;
+  }
+
+  .option-actions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 640px) {
+  .editor-screen > .toolbar {
+    gap: 4px;
+  }
+
+  .editor-screen .toolbar-actions {
+    width: 100%;
+    justify-content: space-between;
+    column-gap: 8px;
+  }
+
+  .editor-screen .toolbar-actions [role="status"] {
+    flex: 1 1 80px;
+  }
+}
+
+/* Keep native forced-colour borders and higher contrast preferences. */
+@media (prefers-contrast: no-preference) and (forced-colors: none) {
+  .editor-screen .badge-ok {
+    background: color-mix(in srgb, var(--success) 10%, var(--surface));
+    border-color: transparent;
+  }
+
+  .editor-screen .input:not(:focus-visible),
+  .editor-screen .quiz-list-item.is-active,
+  .editor-screen .theme-tab,
+  .editor-question :is(.value-chip, .type-toggle, .size-toggle) {
+    border-color: transparent;
+  }
+
+  .editor-screen .input {
+    background: var(--author-fill);
+  }
+
+  .editor-main :is(.editor-title-card, .editor-theme-head) {
+    background: color-mix(
+      in srgb,
+      var(--panel-surface) calc(var(--bg-image-opacity, 0) * 100%),
+      transparent
+    );
+  }
+
+  .editor-title-card .input:not(:hover, :focus) {
+    background: transparent;
+  }
+
+  .editor-screen .theme-tab:not(.is-active, :hover),
+  .editor-screen .icon-button:not(:hover) {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .editor-screen .icon-button {
+    color: var(--muted);
+  }
+
+  .editor-screen .icon-button:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--author-fill);
+    border-color: transparent;
+  }
+
+  .editor-question :is(.size-toggle, .type-toggle) {
+    background: var(--sunken);
+  }
+
+  .editor-question :is(.type-option, .size-option).is-active,
+  .editor-screen .theme-tab.is-active {
+    background: var(--author-tint);
+    color: var(--accent-text);
+  }
+}
+
+.editor-history {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.editor-history [data-testid="editor-redo"] svg {
+  transform: scaleX(-1);
+}
+
+.editor-screen > .toolbar {
+  min-width: 0;
+  gap: var(--control-gap);
+}
+
+.editor-screen .toolbar-actions {
+  max-width: 100%;
+}
+
+.editor-screen .toolbar-actions [role="status"] {
+  max-width: 100%;
+  text-wrap: balance;
+}
+
+.editor-screen .editor-feedback {
+  display: grid;
+  gap: var(--control-gap);
+  position: fixed;
+  z-index: 5;
+  inset-inline-end: var(--space-lg);
+  bottom: max(var(--space-lg), env(safe-area-inset-bottom));
+  width: min(25rem, calc(100% - var(--space-xxl)));
+  max-height: 38dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--surface-radius);
+  box-shadow: var(--elevation);
+}
+
+.editor-feedback .notice {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.editor-feedback .notice > span {
+  flex: 1 1 9rem;
+}
+
+.editor-feedback .notice-close {
+  margin-inline-start: auto;
+}
+
+.editor-main:has(.editor-question) {
+  scroll-padding-block-end: var(--space-huge);
+}
+
+@media (max-width: 860px) {
+  .editor-screen .toolbar-actions {
+    flex: 1 1 18rem;
+    justify-content: flex-end;
+  }
+  .editor-screen .toolbar-actions [role="status"] {
+    flex: 1 1 7rem;
+  }
+}

@@ -7,6 +7,9 @@ import { HOME, nav, useRoute } from "./ui/navigation-react";
 import { Viewer } from "./ui/screens/viewer";
 import { ServicesProvider } from "./ui/services-context";
 import "./styles/base.css";
+import "./styles/play.css";
+import "./styles/author.css";
+import "./styles/preferences.css";
 
 function isNativeViewer(): boolean {
   return (globalThis as unknown as Record<string, unknown>)["__MEOWQUIZ_VIEWER__"] === true;

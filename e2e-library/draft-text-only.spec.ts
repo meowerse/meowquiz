@@ -145,7 +145,7 @@ test("an unsaved new draft is locked to the returning account", async ({ page, c
   await page.getByTestId("open-editor").click();
   await page.getByTestId("editor-new").click();
   await page.getByTestId("editor-title").fill("Только владельцу");
-  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
   await page.close();
 
   const next = await context.newPage();
@@ -178,7 +178,7 @@ test("removing the final locked account closes the panel and removes the empty a
   await page.getByTestId("open-editor").click();
   await page.getByTestId("editor-new").click();
   await page.getByTestId("editor-title").fill("Черновик");
-  await expect(page.getByTestId("editor-draft-status")).toHaveText("Сохранено на устройстве");
+  await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
   await page.close();
   const next = await context.newPage();
   await next.goto("/");

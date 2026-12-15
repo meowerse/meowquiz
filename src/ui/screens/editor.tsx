@@ -1,10 +1,19 @@
 import { textOnly } from "../../services/text-only";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
 import { makeId, newSessionId } from "../../core/ids";
 import {
   cloneQuiz,
   createBlankQuiz,
+  createDemoQuiz,
   isPlayable,
   isReadOnly,
   parseQuiz,
@@ -22,7 +31,16 @@ import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { editorDrafts, type EditorDraft } from "../../services/editor-drafts";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
-import { Button, Card, ConfirmDialog, Eyebrow, IconButton, Notice, RichText } from "../components";
+import {
+  Button,
+  Card,
+  ConfirmDialog,
+  Eyebrow,
+  IconButton,
+  Notice,
+  RichText,
+  useDialogDismiss,
+} from "../components";
 import { plainText } from "../../core/rich-text";
 import { graphemeLength, OPTION_LETTERS } from "../../core/text";
 import {
@@ -36,6 +54,7 @@ import {
   shuffleOptionsOnce,
   type OptionSet,
 } from "../editor-helpers";
+import { EditorHistory } from "../editor-history";
 import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
@@ -66,7 +85,58 @@ interface DraftSource {
 
 interface Recovery extends DraftSource {
   held: EditorDraft;
-  fromNew?: boolean;
+  nextDraft?: "blank" | "demo";
+}
+
+function LeaveEditorDialog({
+  onCancel,
+  onDiscard,
+  onSave,
+}: {
+  onCancel: () => void;
+  onDiscard: () => void;
+  onSave: () => void;
+}) {
+  const title = useId();
+  const message = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  const dismiss = useDialogDismiss(onCancel);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    dialog.querySelector("button")?.focus();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="dialog editor-leave-dialog"
+      aria-labelledby={title}
+      aria-describedby={message}
+      {...dismiss}
+    >
+      <div className="dialog-panel">
+        <h2 className="dialog-title" id={title}>
+          {t("editor.leaveTitle")}
+        </h2>
+        <p className="dialog-message" id={message}>
+          {t("editor.leaveBody")}
+        </p>
+        <div className="dialog-actions">
+          <Button variant="ghost" data-testid="editor-leave-cancel" onClick={onCancel}>
+            {t("ui.cancel")}
+          </Button>
+          <Button variant="danger" data-testid="editor-leave-discard" onClick={onDiscard}>
+            {t("editor.leaveDiscard")}
+          </Button>
+          <Button variant="primary" data-testid="editor-leave-save" onClick={onSave}>
+            {t("editor.save")}
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
 }
 
 export function Editor({
@@ -102,14 +172,31 @@ export function Editor({
     [cloud],
   );
   const detach = useCallback(async (): Promise<void> => {
-    await handle.current?.release();
+    const old = handle.current;
     handle.current = null;
+    await old?.release();
   }, []);
   useEffect(() => () => void handle.current?.release(), []);
   const [summaries, setSummaries] = useState<QuizSummary[]>([]);
   const [draft, setDraft] = useState<Quiz | null>(null);
   const [draftStore] = useState(() => editorDrafts(cloud?.key ?? "local"));
+  const [history] = useState(() => new EditorHistory());
+  const [askToLeave, setAskToLeave] = useState(false);
   const revisionRef = useRef("");
+  // Only remove journal contents actually written or recovered by this editor.
+  const journal = useRef<{ id: string; quiz: Quiz } | null>(null);
+  const clearJournal = useCallback((): boolean => {
+    const last = journal.current;
+    if (!last) return true;
+    try {
+      draftStore.clear(last.id, last.quiz);
+      journal.current = null;
+      return true;
+    } catch {
+      setDraftStatus("error");
+      return false;
+    }
+  }, [draftStore]);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
   const [source, setSource] = useState<DraftSource>({ id: "" });
@@ -199,55 +286,74 @@ export function Editor({
     return list;
   }, [library]);
 
+  const [paused, setPaused] = useState<Recovery | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const changing = useRef(false);
   const openQuiz = useCallback(
     async (id: string): Promise<void> => {
       // Cloud: register first and take the text the engine read in its own queue (C1); a separate
       // load() could be older than the hash the engine records.
-      const opened = await attach(id);
-      let quiz: Quiz | null;
-      if (opened) {
-        try {
-          quiz = opened.text === null ? null : parseQuiz(JSON.parse(opened.text), id);
-        } catch {
-          quiz = null;
-        }
-      } else quiz = await library.load(id);
-      if (!quiz) {
-        await detach();
-        // A sync may have deleted the quiz between listing it and opening its handle.
-        if (opened?.text === null) {
-          try {
-            const held = draftStore.read(id);
-            if (held) setRecovery({ id, held, orphan: true });
-          } catch {
-            setDraftStatus("error");
-          }
-        }
-        return;
-      }
-      if (isReadOnly(quiz)) {
-        await detach();
-        setNotice({ message: t("editor.readOnly"), tone: "danger" });
-        return;
-      }
-      lastTarget.current = null;
-      setRemoved(null); // the remembered option belongs to one quiz position
-      revisionRef.current = JSON.stringify(quiz);
+      if (changing.current) return;
+      changing.current = true;
+      setSwitching(true);
+      let opened: EditorHandle | null = null;
       try {
+        opened = cloud ? await cloud.engine.openInEditor(id) : null;
+        let quiz: Quiz | null;
+        if (opened) {
+          try {
+            quiz = opened.text === null ? null : parseQuiz(JSON.parse(opened.text), id);
+          } catch {
+            quiz = null;
+          }
+        } else quiz = await library.load(id);
+        if (!quiz) {
+          // A sync may have deleted the quiz between listing it and opening its handle.
+          if (opened?.text === null) {
+            try {
+              const held = draftStore.read(id);
+              if (held) setRecovery({ id, held, orphan: true });
+            } catch {
+              setDraftStatus("error");
+            }
+          }
+          return;
+        }
+        if (isReadOnly(quiz)) {
+          setNotice({ message: t("editor.readOnly"), tone: "danger" });
+          return;
+        }
         const held = draftStore.read(id);
+        if (!clearJournal()) return;
+        const old = handle.current;
+        handle.current = opened;
+        setPaused(null);
+        lastTarget.current = null;
+        setRemoved(null);
+        revisionRef.current = JSON.stringify(quiz);
         if (held && JSON.stringify(held.quiz) !== revisionRef.current) setRecovery({ id, held });
+        const initial = cloneQuiz(quiz);
+        history.start({ quiz: initial, theme: 0 });
+        journal.current = null;
+        saveFailed.current = false;
+        setDraftStatus("saved");
+        setDraft(initial);
+        setSource({ id });
+        setMediaId(id);
+        setActiveTheme(0);
+        dirtyRef.current = false;
+        setDirty(false);
+        routeRef.current(id);
+        await old?.release();
       } catch {
-        setDraftStatus("error");
+        setNotice({ message: t("editor.openFailed"), tone: "danger" });
+      } finally {
+        changing.current = false;
+        setSwitching(false);
+        if (opened && opened !== handle.current) await opened.release();
       }
-      setDraft(cloneQuiz(quiz));
-      setSource({ id });
-      setMediaId(id);
-      setActiveTheme(0);
-      dirtyRef.current = false;
-      setDirty(false);
-      routeRef.current(id);
     },
-    [library, attach, detach, draftStore],
+    [library, cloud, draftStore, history, clearJournal],
   );
 
   // The URL decides which quiz opens, once; later route changes come from here, not from outside.
@@ -289,7 +395,9 @@ export function Editor({
     };
   }, [refresh, draftStore, cloudSpace]);
 
-  const updateDraft = (next: Quiz): void => {
+  const updateDraft = (next: Quiz, field?: string): void => {
+    if (!draft || paused || changing.current) return;
+    history.record({ quiz: draft, theme: activeTheme }, field);
     setDraft(next);
     markDirty();
   };
@@ -298,12 +406,13 @@ export function Editor({
     themeIndex: number,
     questionIndex: number,
     updater: (question: PlayableQuestion) => PlayableQuestion,
+    field?: string,
   ): void => {
-    setDraft((current) => {
-      if (!current) return current;
-      return {
-        ...current,
-        themes: current.themes.map((theme, currentTheme) =>
+    if (!draft) return;
+    updateDraft(
+      {
+        ...draft,
+        themes: draft.themes.map((theme, currentTheme) =>
           currentTheme !== themeIndex
             ? theme
             : {
@@ -315,9 +424,29 @@ export function Editor({
                 ),
               },
         ),
-      };
-    });
+      },
+      field,
+    );
+  };
+
+  const moveHistory = (direction: "undo" | "redo" | "reset"): void => {
+    if (!draft || saving || recovery) return;
+    const next = history.move(direction, { quiz: draft, theme: activeTheme });
+    if (!next) return;
+    selection.current = null;
+    lastTarget.current = null;
+    focusOption.current = null;
+    setRemoved(null);
+    setNotice(null);
+    setDraft(next.quiz);
+    setActiveTheme(Math.min(next.theme, Math.max(0, next.quiz.themes.length - 1)));
     markDirty();
+    // A new quiz still needs its first explicit Save, even at the initial frame.
+    if (previousId && history.atStart(next.quiz) && clearJournal()) {
+      saveFailed.current = false;
+      markClean();
+      setDraftStatus("saved");
+    }
   };
 
   /** Every structural option change makes the remembered caret stale (it is positional). */
@@ -418,14 +547,14 @@ export function Editor({
     return { ...target, start: remembered.start, end: remembered.end };
   };
 
-  // One save at a time: a second request (Ctrl+S, Back) joins the one in flight.
+  // Join repeated explicit saves. Back alone never commits a quiz.
   const saveRun = useRef<Promise<boolean> | null>(null);
   const save = (): Promise<boolean> =>
     (saveRun.current ??= runSave().finally(() => {
       saveRun.current = null;
     }));
   const runSave = async (): Promise<boolean> => {
-    if (!draft || recovery) return false;
+    if (!draft || recovery || paused || changing.current) return false;
     const startedAt = editVer.current;
     const capturedId = source.id;
     persistNow.current();
@@ -449,6 +578,9 @@ export function Editor({
       } catch {
         // storage blocked: the durable save still stands
       }
+      history.start({ quiz: saved.quiz, theme: activeTheme });
+      journal.current = null;
+      setRemoved(null);
       revisionRef.current = JSON.stringify(saved.quiz);
       setSource({ id: saved.id });
       setMediaId(saved.id);
@@ -462,6 +594,7 @@ export function Editor({
         const latest = latestDraft.current;
         let draftStored = true;
         if (latest) {
+          history.record({ quiz: saved.quiz, theme: activeTheme });
           try {
             draftStore.put(saved.id, {
               quiz: latest,
@@ -469,6 +602,7 @@ export function Editor({
               savedAt: Date.now(),
               mediaId: saved.id,
             });
+            journal.current = { id: saved.id, quiz: latest };
             if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
           } catch {
             // The durable save already succeeded, but the newer typing has no local copy.
@@ -488,7 +622,13 @@ export function Editor({
     } catch (error) {
       saveFailed.current = true;
       setDraftStatus("error");
-      setNotice({ message: messageOf(error), tone: "danger" });
+      setNotice({
+        message:
+          error instanceof Error && error.message === "EDITOR_HANDLE_INVALID"
+            ? t("editor.openFailed")
+            : messageOf(error),
+        tone: "danger",
+      });
       return false;
     } finally {
       setSaving(false);
@@ -497,35 +637,39 @@ export function Editor({
 
   /** Closes the open quiz for real: a deep-linked editor stays mounted on /library. */
   const closeEditor = async (): Promise<void> => {
-    await detach();
+    const released = detach();
+    setPaused(null);
+    history.start(null);
+    journal.current = null;
     setDraft(null);
     setSource({ id: "" });
     setMediaId("");
     markClean();
+    await released;
     onClose();
   };
-  // Always the newest render's save: a leave that waited on a save must save the latest draft.
-  const saveNow = useRef(save);
-  saveNow.current = save;
   const leaving = useRef(false);
-  /** Back, in the app or in the browser: save pending changes, then return; a failed save stays. */
-  const leave = async (): Promise<void> => {
-    if (leaving.current) return;
+  const leave = async (action: "ask" | "save" | "discard" = "ask"): Promise<void> => {
+    if (leaving.current || changing.current) return;
     leaving.current = true;
-    persistNow.current();
+    setAskToLeave(false);
     try {
-      // Typing during a save leaves the draft dirty again: save until clean or a save fails.
-      let saved = true;
-      while (saved && (saveRun.current || dirtyRef.current)) {
-        saved = await (saveRun.current ?? saveNow.current());
+      if (saveRun.current) await saveRun.current;
+      if (dirtyRef.current) {
+        if (action === "ask") {
+          persistNow.current();
+          setAskToLeave(true);
+          return;
+        }
+        if (action === "save") {
+          if (!(await save()) || dirtyRef.current) return;
+        } else {
+          if (!clearJournal()) return;
+          // Blur, visibility changes and unmount must not recreate the discarded draft.
+          markClean();
+        }
       }
-      // Release the cloud handle before the page changes: the engine may push as soon as it is free.
-      if (saved) return await closeEditor();
-      setConfirm({
-        title: t("editor.leaveTitle"),
-        message: t("editor.unsavedLost"),
-        run: closeEditor,
-      });
+      await closeEditor();
     } finally {
       leaving.current = false;
     }
@@ -552,6 +696,7 @@ export function Editor({
         savedAt: Date.now(),
         mediaId,
       });
+      journal.current = { id: source.id, quiz: draft };
       setDraftStatus(saveFailed.current ? "error" : "saved");
     } catch {
       setDraftStatus("error");
@@ -585,26 +730,41 @@ export function Editor({
     };
   }, []);
 
-  const saveRef = useRef<() => void>(() => undefined);
-  saveRef.current = () => void save();
-
+  const shortcut = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  shortcut.current = (event) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.altKey ||
+      (!event.ctrlKey && !event.metaKey)
+    )
+      return;
+    const key = event.key.toLowerCase();
+    const physical = !["z", "y", "s"].includes(key);
+    const undo = key === "z" || (physical && event.code === "KeyZ");
+    const redo = key === "y" || (physical && event.code === "KeyY");
+    const submit = key === "s" || (physical && event.code === "KeyS");
+    if (!undo && !redo && !submit) return;
+    if (!submit && event.target instanceof HTMLInputElement && event.target.type === "search")
+      return;
+    event.preventDefault();
+    if (document.querySelector("dialog[open]") || saving || changing.current || paused) return;
+    if (submit) void save();
+    else moveHistory(redo || event.shiftKey ? "redo" : "undo");
+  };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      saveRef.current();
-    };
+    const onKey = (event: KeyboardEvent): void => shortcut.current(event);
     globalThis.addEventListener("keydown", onKey);
     return () => globalThis.removeEventListener("keydown", onKey);
   }, []);
 
-  const runNewQuiz = (): void => {
+  const runNewQuiz = (kind: "blank" | "demo"): void => {
     // Dismissing recovery (Escape, backdrop or Back) never authorises replacing the new slot.
     if (!dirty || source.id) {
       try {
         const held = draftStore.read("");
         if (held) {
-          setRecovery({ id: "", held, fromNew: true });
+          setRecovery({ id: "", held, nextDraft: kind });
           return;
         }
       } catch {
@@ -614,26 +774,32 @@ export function Editor({
     }
     lastTarget.current = null;
     setRemoved(null); // the remembered option belongs to one quiz position
+    if (!clearJournal()) return;
+    setPaused(null);
     void detach();
     revisionRef.current = "";
-    setDraft(createBlankQuiz());
+    const initial = kind === "demo" ? createDemoQuiz() : createBlankQuiz();
+    history.start({ quiz: initial, theme: 0 });
+    journal.current = null;
+    saveFailed.current = false;
+    setDraft(initial);
     setSource({ id: "" });
     setMediaId(`draft-${newSessionId()}`);
     setActiveTheme(0);
     markDirty();
     routeRef.current(null);
-    setNotice({ message: t("editor.newDraft"), tone: "info" });
+    setNotice(kind === "demo" ? null : { message: t("editor.newDraft"), tone: "info" });
   };
 
-  const newQuiz = (): void => {
+  const newQuiz = (kind: "blank" | "demo" = "blank"): void => {
     if (dirty) {
       setConfirm({
         title: t("editor.newConfirmTitle"),
         message: t("editor.unsavedLost"),
-        run: runNewQuiz,
+        run: () => runNewQuiz(kind),
       });
     } else {
-      runNewQuiz();
+      runNewQuiz(kind);
     }
   };
 
@@ -647,6 +813,8 @@ export function Editor({
         void library
           .remove(id)
           .then(async () => {
+            markClean();
+            clearJournal();
             await detach();
             setDraft(null);
             setSource({ id: "" });
@@ -766,7 +934,8 @@ export function Editor({
       end?: number;
     },
   ): Promise<void> => {
-    if (!draft) return;
+    if (!draft || saving || changing.current || paused) return;
+    const startedAt = editVer.current;
     try {
       if (imagesBlocked) throw new Error(t("online.textOnly"));
       const imported = await importImage(
@@ -775,6 +944,10 @@ export function Editor({
         file,
         imageSize,
       );
+      if (latestDraft.current !== draft || startedAt !== editVer.current || saveRun.current) {
+        setNotice({ message: t("editor.fieldChanged"), tone: "info" });
+        return;
+      }
       updateQuestion(target.theme, target.question, (question) => {
         if (target.field === "text") {
           return {
@@ -865,6 +1038,7 @@ export function Editor({
   return (
     <main
       className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
+      inert={switching}
       onBlur={() => persistNow.current()}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
@@ -876,7 +1050,7 @@ export function Editor({
         if (related instanceof Node && event.currentTarget.contains(related)) return;
         setDraggingImage(false);
       }}
-      onDrop={(event) => void onDropImage(event)}
+      onDrop={(event) => (paused ? event.preventDefault() : void onDropImage(event))}
     >
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={() => void leave()}>
@@ -890,19 +1064,56 @@ export function Editor({
             </span>
           ) : null}
         </div>
+        {draft ? (
+          <div className="editor-history" role="group" aria-label={t("editor.history")}>
+            <IconButton
+              name="undo"
+              label={t("editor.undo")}
+              aria-keyshortcuts="Control+Z Meta+Z"
+              data-testid="editor-undo"
+              disabled={saving || !history.canUndo}
+              onClick={() => moveHistory("undo")}
+            />
+            <IconButton
+              name="undo"
+              label={t("editor.redo")}
+              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
+              data-testid="editor-redo"
+              disabled={saving || !history.canRedo}
+              onClick={() => moveHistory("redo")}
+            />
+            <IconButton
+              name="refresh"
+              label={t("editor.reset")}
+              data-testid="editor-reset"
+              disabled={saving || history.atStart(draft)}
+              onClick={() =>
+                setConfirm({
+                  title: t("editor.resetTitle"),
+                  message: t("editor.resetBody"),
+                  run: () => moveHistory("reset"),
+                })
+              }
+            />
+          </div>
+        ) : null}
         <div className="toolbar-actions">
           {draft ? (
             <span role="status" data-testid="editor-draft-status">
-              {t(
-                draftStatus === "saving" || saving
-                  ? "editor.draftSaving"
-                  : draftStatus === "error"
-                    ? "editor.draftError"
-                    : "editor.draftSaved",
-              )}
+              {saving
+                ? t("editor.draftSaving")
+                : draftStatus === "error"
+                  ? t("editor.draftError")
+                  : dirty
+                    ? t(draftStatus === "saving" ? "editor.unsaved" : "editor.draftSaved")
+                    : null}
             </span>
           ) : null}
-          {draftStatus === "error" ? (
+          {paused ? (
+            <Button data-testid="resume-recovery" onClick={() => setRecovery(paused)}>
+              {t("editor.recover")}
+            </Button>
+          ) : draftStatus === "error" ? (
             <Button
               onClick={() => {
                 persistNow.current();
@@ -916,7 +1127,7 @@ export function Editor({
             variant="primary"
             icon="check"
             onClick={() => void save()}
-            disabled={!draft || saving}
+            disabled={!draft || saving || Boolean(paused)}
             data-testid="editor-save"
           >
             {t("editor.save")}
@@ -924,26 +1135,29 @@ export function Editor({
         </div>
       </header>
 
-      {notice ? (
-        <Notice
-          inline
-          message={notice.message}
-          tone={notice.tone}
-          onDismiss={() => setNotice(null)}
-        />
-      ) : null}
+      {notice || removed ? (
+        <div className="editor-feedback">
+          {notice ? (
+            <Notice
+              inline
+              message={notice.message}
+              tone={notice.tone}
+              onDismiss={() => setNotice(null)}
+            />
+          ) : null}
 
-      {removed ? (
-        <Notice
-          inline
-          message={t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })}
-          tone="info"
-          action={{ label: t("editor.restore"), onClick: restoreOption }}
-          onDismiss={() => setRemoved(null)}
-        />
+          {removed ? (
+            <Notice
+              inline
+              message={t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })}
+              tone="info"
+              action={{ label: t("editor.restore"), onClick: restoreOption }}
+              onDismiss={() => setRemoved(null)}
+            />
+          ) : null}
+        </div>
       ) : null}
-
-      <div className="editor-grid">
+      <div className="editor-grid" inert={Boolean(paused)}>
         <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
           <div className="search-row">
             <input
@@ -961,6 +1175,8 @@ export function Editor({
                 <button
                   type="button"
                   className={`quiz-list-item ${summary.id === previousId ? "is-active" : ""}`.trim()}
+                  disabled={saving}
+                  aria-current={summary.id === previousId ? "true" : undefined}
                   onClick={() => {
                     // Re-selecting the open quiz must not reload it over unsaved edits.
                     if (summary.id === previousId) return;
@@ -984,8 +1200,25 @@ export function Editor({
               </li>
             ))}
           </ul>
+          {!cloud ? (
+            <Button
+              variant="ghost"
+              className="editor-load-demo"
+              data-testid="editor-load-demo"
+              disabled={saving}
+              onClick={() => newQuiz("demo")}
+            >
+              {t("editor.loadDemo")}
+            </Button>
+          ) : null}
           <div className="editor-sidebar-actions">
-            <Button variant="secondary" icon="plus" onClick={newQuiz} data-testid="editor-new">
+            <Button
+              variant="secondary"
+              icon="plus"
+              onClick={() => newQuiz()}
+              disabled={saving}
+              data-testid="editor-new"
+            >
               {t("editor.new")}
             </Button>
             <Button
@@ -993,7 +1226,7 @@ export function Editor({
               icon="copy"
               aria-label={t("editor.duplicateQuiz")}
               onClick={duplicate}
-              disabled={!previousId}
+              disabled={saving || !previousId}
             >
               {t("editor.duplicate")}
             </Button>
@@ -1002,7 +1235,7 @@ export function Editor({
               icon="trash"
               aria-label={t("editor.deleteQuiz")}
               onClick={removeQuiz}
-              disabled={!previousId}
+              disabled={saving || !previousId}
             >
               {t("ui.delete")}
             </Button>
@@ -1012,7 +1245,7 @@ export function Editor({
               aria-label={t("editor.importLabel")}
               onClick={() => bundleInput.current?.click()}
               // Bundle/legacy import always lands in This device (spec 2.6): switch space to import.
-              disabled={Boolean(cloud)}
+              disabled={saving || Boolean(cloud)}
             >
               {t("editor.import")}
             </Button>
@@ -1042,7 +1275,9 @@ export function Editor({
                 <input
                   className="input editor-title"
                   value={draft.title}
-                  onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
+                  onChange={(event) =>
+                    updateDraft({ ...draft, title: event.target.value }, "title")
+                  }
                   aria-label={t("editor.quizTitle")}
                   data-testid="editor-title"
                 />
@@ -1096,12 +1331,15 @@ export function Editor({
                   className="input"
                   value={theme.name}
                   onChange={(event) =>
-                    updateDraft({
-                      ...draft,
-                      themes: draft.themes.map((item, index) =>
-                        index === activeTheme ? { ...item, name: event.target.value } : item,
-                      ),
-                    })
+                    updateDraft(
+                      {
+                        ...draft,
+                        themes: draft.themes.map((item, index) =>
+                          index === activeTheme ? { ...item, name: event.target.value } : item,
+                        ),
+                      },
+                      `theme:${activeTheme}`,
+                    )
                   }
                   aria-label={t("editor.themeName")}
                   data-testid="editor-theme-name"
@@ -1167,7 +1405,10 @@ export function Editor({
                   return (
                     <Card key={questionIndex} className="editor-question">
                       <div className="editor-question-head">
-                        <span className="question-number tabular">{questionIndex + 1}</span>
+                        <span className="question-number tabular">
+                          <span className="visually-hidden">{t("editor.question")} </span>
+                          {questionIndex + 1}
+                        </span>
                         <span className="value-chip tabular">
                           {t("ui.pointsShort", { value: (questionIndex + 1) * 100 })}
                         </span>
@@ -1218,7 +1459,7 @@ export function Editor({
                             onClick={() => {
                               lastTarget.current = null;
                               setRemoved(null); // the remembered option belongs to one quiz position
-                              setDraft({
+                              updateDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
                                   index !== activeTheme
@@ -1229,7 +1470,6 @@ export function Editor({
                                       },
                                 ),
                               });
-                              markDirty();
                             }}
                           />
                           <IconButton
@@ -1239,7 +1479,7 @@ export function Editor({
                             onClick={() => {
                               lastTarget.current = null;
                               setRemoved(null); // the remembered option belongs to one quiz position
-                              setDraft({
+                              updateDraft({
                                 ...draft,
                                 themes: draft.themes.map((item, index) =>
                                   index !== activeTheme
@@ -1250,7 +1490,6 @@ export function Editor({
                                       },
                                 ),
                               });
-                              markDirty();
                             }}
                           />
                           <IconButton
@@ -1293,10 +1532,15 @@ export function Editor({
                           rows={question.type === "text" ? 3 : 2}
                           value={question.text}
                           onChange={(event) =>
-                            updateQuestion(activeTheme, questionIndex, (current) => ({
-                              ...current,
-                              text: event.target.value,
-                            }))
+                            updateQuestion(
+                              activeTheme,
+                              questionIndex,
+                              (current) => ({
+                                ...current,
+                                text: event.target.value,
+                              }),
+                              fieldKey(activeTheme, questionIndex, "text"),
+                            )
                           }
                           onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
                           onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
@@ -1368,10 +1612,14 @@ export function Editor({
                               aria-label={t("editor.answerN", { questionIndex: questionIndex + 1 })}
                               value={question.answer}
                               onChange={(event) =>
-                                updateQuestion(activeTheme, questionIndex, (current) =>
-                                  current.type === "text"
-                                    ? { ...current, answer: event.target.value }
-                                    : current,
+                                updateQuestion(
+                                  activeTheme,
+                                  questionIndex,
+                                  (current) =>
+                                    current.type === "text"
+                                      ? { ...current, answer: event.target.value }
+                                      : current,
+                                  fieldKey(activeTheme, questionIndex, "answer"),
                                 )
                               }
                               onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
@@ -1413,26 +1661,29 @@ export function Editor({
                           {question.options.map((option, optionIndex) => (
                             <div className="option-editor" key={optionIndex}>
                               <div className="option-editor-row">
-                                <input
-                                  type="radio"
-                                  name={`correct-${activeTheme}-${questionIndex}`}
-                                  checked={question.correctIndex === optionIndex}
-                                  onChange={() =>
-                                    updateQuestion(activeTheme, questionIndex, (current) =>
-                                      current.type === "choice"
-                                        ? { ...current, correctIndex: optionIndex }
-                                        : current,
-                                    )
-                                  }
-                                  aria-label={t("editor.correctOptionN", {
-                                    optionIndex: optionIndex + 1,
-                                  })}
-                                />
-                                <span className="option-letter" aria-hidden="true">
-                                  {OPTION_LETTERS[optionIndex]}
-                                </span>
+                                <label className="option-choice">
+                                  <input
+                                    type="radio"
+                                    name={`correct-${activeTheme}-${questionIndex}`}
+                                    checked={question.correctIndex === optionIndex}
+                                    onChange={() =>
+                                      updateQuestion(activeTheme, questionIndex, (current) =>
+                                        current.type === "choice"
+                                          ? { ...current, correctIndex: optionIndex }
+                                          : current,
+                                      )
+                                    }
+                                    aria-label={t("editor.correctOptionN", {
+                                      optionIndex: optionIndex + 1,
+                                    })}
+                                  />
+                                  <span className="option-letter" aria-hidden="true">
+                                    {OPTION_LETTERS[optionIndex]}
+                                  </span>
+                                </label>
                                 <input
                                   className="input"
+                                  aria-label={t("editor.optionN", { optionIndex: optionIndex + 1 })}
                                   value={option}
                                   data-option={`${activeTheme}:${questionIndex}:${optionIndex}`}
                                   data-testid={`editor-option-${questionIndex}-${optionIndex}`}
@@ -1456,17 +1707,21 @@ export function Editor({
                                     );
                                   }}
                                   onChange={(event) =>
-                                    updateQuestion(activeTheme, questionIndex, (current) =>
-                                      current.type === "choice"
-                                        ? {
-                                            ...current,
-                                            options: replaceOption(
-                                              current.options,
-                                              optionIndex,
-                                              event.target.value,
-                                            ),
-                                          }
-                                        : current,
+                                    updateQuestion(
+                                      activeTheme,
+                                      questionIndex,
+                                      (current) =>
+                                        current.type === "choice"
+                                          ? {
+                                              ...current,
+                                              options: replaceOption(
+                                                current.options,
+                                                optionIndex,
+                                                event.target.value,
+                                              ),
+                                            }
+                                          : current,
+                                      fieldKey(activeTheme, questionIndex, "option", optionIndex),
                                     )
                                   }
                                   onFocus={trackCaret(
@@ -1482,58 +1737,64 @@ export function Editor({
                                     fieldKey(activeTheme, questionIndex, "option", optionIndex),
                                   )}
                                 />
-                                <IconButton
-                                  name="image"
-                                  disabled={imagesBlocked}
-                                  label={t("editor.optionImageN", { optionIndex: optionIndex + 1 })}
-                                  onClick={() => {
-                                    setPendingImage(
-                                      withCaret({
-                                        theme: activeTheme,
-                                        question: questionIndex,
-                                        field: "option",
-                                        option: optionIndex,
-                                      }),
-                                    );
-                                    fileInput.current?.click();
-                                  }}
-                                />
-                                <IconButton
-                                  name="chevronUp"
-                                  label={t("editor.optionUp", {
-                                    letter: OPTION_LETTERS[optionIndex] ?? "",
-                                  })}
-                                  disabled={optionIndex === 0}
-                                  onClick={() =>
-                                    editOptions(
-                                      questionIndex,
-                                      (set) => moveOption(set, optionIndex, -1),
-                                      optionIndex - 1,
-                                    )
-                                  }
-                                />
-                                <IconButton
-                                  name="chevronDown"
-                                  label={t("editor.optionDown", {
-                                    letter: OPTION_LETTERS[optionIndex] ?? "",
-                                  })}
-                                  disabled={optionIndex === question.options.length - 1}
-                                  onClick={() =>
-                                    editOptions(
-                                      questionIndex,
-                                      (set) => moveOption(set, optionIndex, 1),
-                                      optionIndex + 1,
-                                    )
-                                  }
-                                />
-                                <IconButton
-                                  name="trash"
-                                  label={t("editor.optionRemove", {
-                                    letter: OPTION_LETTERS[optionIndex] ?? "",
-                                  })}
-                                  disabled={question.options.length <= QUIZ_LIMITS.minOptions}
-                                  onClick={() => removeOption(questionIndex, optionIndex, question)}
-                                />
+                                <div className="option-actions">
+                                  <IconButton
+                                    name="image"
+                                    disabled={imagesBlocked}
+                                    label={t("editor.optionImageN", {
+                                      optionIndex: optionIndex + 1,
+                                    })}
+                                    onClick={() => {
+                                      setPendingImage(
+                                        withCaret({
+                                          theme: activeTheme,
+                                          question: questionIndex,
+                                          field: "option",
+                                          option: optionIndex,
+                                        }),
+                                      );
+                                      fileInput.current?.click();
+                                    }}
+                                  />
+                                  <IconButton
+                                    name="chevronUp"
+                                    label={t("editor.optionUp", {
+                                      letter: OPTION_LETTERS[optionIndex] ?? "",
+                                    })}
+                                    disabled={optionIndex === 0}
+                                    onClick={() =>
+                                      editOptions(
+                                        questionIndex,
+                                        (set) => moveOption(set, optionIndex, -1),
+                                        optionIndex - 1,
+                                      )
+                                    }
+                                  />
+                                  <IconButton
+                                    name="chevronDown"
+                                    label={t("editor.optionDown", {
+                                      letter: OPTION_LETTERS[optionIndex] ?? "",
+                                    })}
+                                    disabled={optionIndex === question.options.length - 1}
+                                    onClick={() =>
+                                      editOptions(
+                                        questionIndex,
+                                        (set) => moveOption(set, optionIndex, 1),
+                                        optionIndex + 1,
+                                      )
+                                    }
+                                  />
+                                  <IconButton
+                                    name="trash"
+                                    label={t("editor.optionRemove", {
+                                      letter: OPTION_LETTERS[optionIndex] ?? "",
+                                    })}
+                                    disabled={question.options.length <= QUIZ_LIMITS.minOptions}
+                                    onClick={() =>
+                                      removeOption(questionIndex, optionIndex, question)
+                                    }
+                                  />
+                                </div>
                               </div>
                               {graphemeLength(plainText(option)) > LONG_OPTION_CHARS ? (
                                 <p className="field-hint">{t("editor.optionLong")}</p>
@@ -1616,10 +1877,15 @@ export function Editor({
                           value={question.notes ?? ""}
                           placeholder={t("editor.hostNoteHint")}
                           onChange={(event) =>
-                            updateQuestion(activeTheme, questionIndex, (current) => ({
-                              ...current,
-                              notes: event.target.value,
-                            }))
+                            updateQuestion(
+                              activeTheme,
+                              questionIndex,
+                              (current) => ({
+                                ...current,
+                                notes: event.target.value,
+                              }),
+                              `notes:${activeTheme}:${questionIndex}`,
+                            )
                           }
                           data-testid={`editor-notes-${activeTheme}-${questionIndex}`}
                         />
@@ -1667,7 +1933,7 @@ export function Editor({
           ) : (
             <Card className="editor-empty">
               <p className="muted">{t("editor.noQuiz")}</p>
-              <Button variant="primary" icon="plus" onClick={newQuiz}>
+              <Button variant="primary" icon="plus" onClick={() => newQuiz()}>
                 {t("quiz.newTitle")}
               </Button>
             </Card>
@@ -1696,6 +1962,13 @@ export function Editor({
         aria-hidden="true"
       />
 
+      {askToLeave ? (
+        <LeaveEditorDialog
+          onCancel={() => setAskToLeave(false)}
+          onSave={() => void leave("save")}
+          onDiscard={() => void leave("discard")}
+        />
+      ) : null}
       <ConfirmDialog
         open={recovery !== null}
         tone="primary"
@@ -1713,6 +1986,8 @@ export function Editor({
         onConfirm={() => {
           if (!recovery) return;
           const { id, held, orphan } = recovery;
+          if (recovery.nextDraft && !clearJournal()) return;
+          setPaused(null);
           if (!id || orphan) {
             void detach();
             routeRef.current(null);
@@ -1725,7 +2000,15 @@ export function Editor({
           lastTarget.current = null;
           setRemoved(null);
           setActiveTheme(0);
-          setDraft(cloneQuiz(held.quiz));
+          const restored = cloneQuiz(held.quiz);
+          if (id && !orphan && draft && id === source.id) {
+            history.record({ quiz: draft, theme: activeTheme });
+          } else {
+            history.start({ quiz: restored, theme: 0 });
+          }
+          journal.current = { id, quiz: restored };
+          saveFailed.current = false;
+          setDraft(restored);
           setSource({ id, orphan: Boolean(orphan) });
           setMediaId(held.mediaId);
           revisionRef.current = held.revision;
@@ -1733,11 +2016,20 @@ export function Editor({
           markDirty();
         }}
         onCancel={() => {
-          if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
+          try {
+            if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
+          } catch {
+            setDraftStatus("error");
+            return;
+          }
+          setPaused(null);
           setRecovery(null);
-          if (recovery?.fromNew) runNewQuiz();
+          if (recovery?.nextDraft) runNewQuiz(recovery.nextDraft);
         }}
-        onDismiss={() => setRecovery(null)}
+        onDismiss={() => {
+          if (recovery?.id && recovery.id === previousId) setPaused(recovery);
+          setRecovery(null);
+        }}
       />
       <ConfirmDialog
         open={confirm !== null}
