@@ -93,6 +93,14 @@ test.describe("local editor drafts", () => {
     await openMenu(page);
     await page.getByTestId("open-editor").click();
     const url = page.url();
+    await page
+      .locator(".editor-question")
+      .nth(1)
+      .getByRole("button", { name: "Добавить изображение" })
+      .click();
+    await page.getByTestId("question-image-input").setInputFiles("fixtures/pixel.png");
+    await expect(page.getByText("Изображение добавлено", { exact: true })).toBeVisible();
+    const withImage = await page.getByTestId("editor-question-1").inputValue();
     await page.getByTestId("editor-title").fill("Черновик после Esc");
     await expect(page.getByTestId("editor-draft-status")).toHaveText("Черновик на устройстве");
     await page.close();
@@ -103,12 +111,20 @@ test.describe("local editor drafts", () => {
     await tab.keyboard.press("Escape");
     await expect(prompt).toBeHidden();
     await expect(tab.getByTestId("editor-title")).not.toHaveValue("Черновик после Esc");
+    await expect(tab.getByTestId("editor-save")).toBeDisabled();
+    await expect(tab.locator(".editor-grid")).toHaveAttribute("inert", "");
+    await tab.keyboard.press("Control+s");
+    await tab.getByTestId("resume-recovery").click();
+    await expect(prompt).toBeVisible();
+    await tab.keyboard.press("Escape");
     // The draft survived the dismissal: reopening offers it again.
     await tab.reload();
     await expect(prompt).toBeVisible();
     // Enter activates the focused Recover button, never Discard.
     await tab.keyboard.press("Enter");
     await expect(tab.getByTestId("editor-title")).toHaveValue("Черновик после Esc");
+    await expect(tab.getByTestId("editor-question-1")).toHaveValue(withImage);
+    await expect(tab.getByTestId("editor-save")).toBeEnabled();
   });
 
   test("a failed Save on exit stays in the editor and never discards changes", async ({ page }) => {

@@ -68,7 +68,7 @@ test("Undo and redo include text and structural edits and stay within the saved 
 
   // A focused text field and toolbar actions participate in the same history.
   await question.fill("Изменённый вопрос");
-  await question.press("Control+z");
+  await question.dispatchEvent("keydown", { key: "z", code: "KeyY", ctrlKey: true });
   await expect(question).toHaveValue(original);
   await question.press("Control+Shift+z");
   await expect(question).toHaveValue("Изменённый вопрос");

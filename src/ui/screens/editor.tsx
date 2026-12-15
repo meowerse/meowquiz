@@ -172,8 +172,9 @@ export function Editor({
     [cloud],
   );
   const detach = useCallback(async (): Promise<void> => {
-    await handle.current?.release();
+    const old = handle.current;
     handle.current = null;
+    await old?.release();
   }, []);
   useEffect(() => () => void handle.current?.release(), []);
   const [summaries, setSummaries] = useState<QuizSummary[]>([]);
@@ -184,7 +185,7 @@ export function Editor({
   const revisionRef = useRef("");
   // Only remove journal contents actually written or recovered by this editor.
   const journal = useRef<{ id: string; quiz: Quiz } | null>(null);
-  const clearJournal = (): boolean => {
+  const clearJournal = useCallback((): boolean => {
     const last = journal.current;
     if (!last) return true;
     try {
@@ -195,7 +196,7 @@ export function Editor({
       setDraftStatus("error");
       return false;
     }
-  };
+  }, [draftStore]);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
   const [source, setSource] = useState<DraftSource>({ id: "" });
@@ -285,60 +286,74 @@ export function Editor({
     return list;
   }, [library]);
 
+  const [paused, setPaused] = useState<Recovery | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const changing = useRef(false);
   const openQuiz = useCallback(
     async (id: string): Promise<void> => {
       // Cloud: register first and take the text the engine read in its own queue (C1); a separate
       // load() could be older than the hash the engine records.
-      const opened = await attach(id);
-      let quiz: Quiz | null;
-      if (opened) {
-        try {
-          quiz = opened.text === null ? null : parseQuiz(JSON.parse(opened.text), id);
-        } catch {
-          quiz = null;
-        }
-      } else quiz = await library.load(id);
-      if (!quiz) {
-        await detach();
-        // A sync may have deleted the quiz between listing it and opening its handle.
-        if (opened?.text === null) {
-          try {
-            const held = draftStore.read(id);
-            if (held) setRecovery({ id, held, orphan: true });
-          } catch {
-            setDraftStatus("error");
-          }
-        }
-        return;
-      }
-      if (isReadOnly(quiz)) {
-        await detach();
-        setNotice({ message: t("editor.readOnly"), tone: "danger" });
-        return;
-      }
-      lastTarget.current = null;
-      setRemoved(null); // the remembered option belongs to one quiz position
-      revisionRef.current = JSON.stringify(quiz);
+      if (changing.current) return;
+      changing.current = true;
+      setSwitching(true);
+      let opened: EditorHandle | null = null;
       try {
+        opened = cloud ? await cloud.engine.openInEditor(id) : null;
+        let quiz: Quiz | null;
+        if (opened) {
+          try {
+            quiz = opened.text === null ? null : parseQuiz(JSON.parse(opened.text), id);
+          } catch {
+            quiz = null;
+          }
+        } else quiz = await library.load(id);
+        if (!quiz) {
+          // A sync may have deleted the quiz between listing it and opening its handle.
+          if (opened?.text === null) {
+            try {
+              const held = draftStore.read(id);
+              if (held) setRecovery({ id, held, orphan: true });
+            } catch {
+              setDraftStatus("error");
+            }
+          }
+          return;
+        }
+        if (isReadOnly(quiz)) {
+          setNotice({ message: t("editor.readOnly"), tone: "danger" });
+          return;
+        }
         const held = draftStore.read(id);
+        if (!clearJournal()) return;
+        const old = handle.current;
+        handle.current = opened;
+        setPaused(null);
+        lastTarget.current = null;
+        setRemoved(null);
+        revisionRef.current = JSON.stringify(quiz);
         if (held && JSON.stringify(held.quiz) !== revisionRef.current) setRecovery({ id, held });
+        const initial = cloneQuiz(quiz);
+        history.start({ quiz: initial, theme: 0 });
+        journal.current = null;
+        saveFailed.current = false;
+        setDraftStatus("saved");
+        setDraft(initial);
+        setSource({ id });
+        setMediaId(id);
+        setActiveTheme(0);
+        dirtyRef.current = false;
+        setDirty(false);
+        routeRef.current(id);
+        await old?.release();
       } catch {
-        setDraftStatus("error");
+        setNotice({ message: t("editor.openFailed"), tone: "danger" });
+      } finally {
+        changing.current = false;
+        setSwitching(false);
+        if (opened && opened !== handle.current) await opened.release();
       }
-      const initial = cloneQuiz(quiz);
-      history.start({ quiz: initial, theme: 0 });
-      journal.current = null;
-      saveFailed.current = false;
-      setDraftStatus("saved");
-      setDraft(initial);
-      setSource({ id });
-      setMediaId(id);
-      setActiveTheme(0);
-      dirtyRef.current = false;
-      setDirty(false);
-      routeRef.current(id);
     },
-    [library, attach, detach, draftStore, history],
+    [library, cloud, draftStore, history, clearJournal],
   );
 
   // The URL decides which quiz opens, once; later route changes come from here, not from outside.
@@ -381,7 +396,7 @@ export function Editor({
   }, [refresh, draftStore, cloudSpace]);
 
   const updateDraft = (next: Quiz, field?: string): void => {
-    if (!draft) return;
+    if (!draft || paused || changing.current) return;
     history.record({ quiz: draft, theme: activeTheme }, field);
     setDraft(next);
     markDirty();
@@ -539,7 +554,7 @@ export function Editor({
       saveRun.current = null;
     }));
   const runSave = async (): Promise<boolean> => {
-    if (!draft || recovery) return false;
+    if (!draft || recovery || paused || changing.current) return false;
     const startedAt = editVer.current;
     const capturedId = source.id;
     persistNow.current();
@@ -607,7 +622,13 @@ export function Editor({
     } catch (error) {
       saveFailed.current = true;
       setDraftStatus("error");
-      setNotice({ message: messageOf(error), tone: "danger" });
+      setNotice({
+        message:
+          error instanceof Error && error.message === "EDITOR_HANDLE_INVALID"
+            ? t("editor.openFailed")
+            : messageOf(error),
+        tone: "danger",
+      });
       return false;
     } finally {
       setSaving(false);
@@ -616,18 +637,20 @@ export function Editor({
 
   /** Closes the open quiz for real: a deep-linked editor stays mounted on /library. */
   const closeEditor = async (): Promise<void> => {
-    await detach();
+    const released = detach();
+    setPaused(null);
     history.start(null);
     journal.current = null;
     setDraft(null);
     setSource({ id: "" });
     setMediaId("");
     markClean();
+    await released;
     onClose();
   };
   const leaving = useRef(false);
   const leave = async (action: "ask" | "save" | "discard" = "ask"): Promise<void> => {
-    if (leaving.current) return;
+    if (leaving.current || changing.current) return;
     leaving.current = true;
     setAskToLeave(false);
     try {
@@ -717,14 +740,15 @@ export function Editor({
     )
       return;
     const key = event.key.toLowerCase();
-    const undo = key === "z" || event.code === "KeyZ";
-    const redo = key === "y" || event.code === "KeyY";
-    const submit = key === "s" || event.code === "KeyS";
+    const physical = !["z", "y", "s"].includes(key);
+    const undo = key === "z" || (physical && event.code === "KeyZ");
+    const redo = key === "y" || (physical && event.code === "KeyY");
+    const submit = key === "s" || (physical && event.code === "KeyS");
     if (!undo && !redo && !submit) return;
     if (!submit && event.target instanceof HTMLInputElement && event.target.type === "search")
       return;
     event.preventDefault();
-    if (document.querySelector("dialog[open]") || saving) return;
+    if (document.querySelector("dialog[open]") || saving || changing.current || paused) return;
     if (submit) void save();
     else moveHistory(redo || event.shiftKey ? "redo" : "undo");
   };
@@ -750,6 +774,8 @@ export function Editor({
     }
     lastTarget.current = null;
     setRemoved(null); // the remembered option belongs to one quiz position
+    if (!clearJournal()) return;
+    setPaused(null);
     void detach();
     revisionRef.current = "";
     const initial = kind === "demo" ? createDemoQuiz() : createBlankQuiz();
@@ -787,6 +813,8 @@ export function Editor({
         void library
           .remove(id)
           .then(async () => {
+            markClean();
+            clearJournal();
             await detach();
             setDraft(null);
             setSource({ id: "" });
@@ -906,7 +934,7 @@ export function Editor({
       end?: number;
     },
   ): Promise<void> => {
-    if (!draft || saving) return;
+    if (!draft || saving || changing.current || paused) return;
     const startedAt = editVer.current;
     try {
       if (imagesBlocked) throw new Error(t("online.textOnly"));
@@ -1010,6 +1038,7 @@ export function Editor({
   return (
     <main
       className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
+      inert={switching}
       onBlur={() => persistNow.current()}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
@@ -1021,7 +1050,7 @@ export function Editor({
         if (related instanceof Node && event.currentTarget.contains(related)) return;
         setDraggingImage(false);
       }}
-      onDrop={(event) => void onDropImage(event)}
+      onDrop={(event) => (paused ? event.preventDefault() : void onDropImage(event))}
     >
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={() => void leave()}>
@@ -1080,7 +1109,11 @@ export function Editor({
                     : null}
             </span>
           ) : null}
-          {draftStatus === "error" ? (
+          {paused ? (
+            <Button data-testid="resume-recovery" onClick={() => setRecovery(paused)}>
+              {t("editor.recover")}
+            </Button>
+          ) : draftStatus === "error" ? (
             <Button
               onClick={() => {
                 persistNow.current();
@@ -1094,7 +1127,7 @@ export function Editor({
             variant="primary"
             icon="check"
             onClick={() => void save()}
-            disabled={!draft || saving}
+            disabled={!draft || saving || Boolean(paused)}
             data-testid="editor-save"
           >
             {t("editor.save")}
@@ -1124,7 +1157,7 @@ export function Editor({
           ) : null}
         </div>
       ) : null}
-      <div className="editor-grid">
+      <div className="editor-grid" inert={Boolean(paused)}>
         <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
           <div className="search-row">
             <input
@@ -1953,6 +1986,8 @@ export function Editor({
         onConfirm={() => {
           if (!recovery) return;
           const { id, held, orphan } = recovery;
+          if (recovery.nextDraft && !clearJournal()) return;
+          setPaused(null);
           if (!id || orphan) {
             void detach();
             routeRef.current(null);
@@ -1981,11 +2016,20 @@ export function Editor({
           markDirty();
         }}
         onCancel={() => {
-          if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
+          try {
+            if (recovery) draftStore.clear(recovery.id, recovery.held.quiz);
+          } catch {
+            setDraftStatus("error");
+            return;
+          }
+          setPaused(null);
           setRecovery(null);
           if (recovery?.nextDraft) runNewQuiz(recovery.nextDraft);
         }}
-        onDismiss={() => setRecovery(null)}
+        onDismiss={() => {
+          if (recovery?.id && recovery.id === previousId) setPaused(recovery);
+          setRecovery(null);
+        }}
       />
       <ConfirmDialog
         open={confirm !== null}

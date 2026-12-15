@@ -392,6 +392,7 @@ export class SyncEngine {
         openHash: f?.hash ?? null,
         release: () =>
           this.run(async () => {
+            if (this.open.get(uid) !== handle) return;
             this.open.delete(uid);
             await this.reconcileDeferred(uid);
           }).then(() => this.schedulePush()),
@@ -422,7 +423,9 @@ export class SyncEngine {
   }> {
     return this.run(async () => {
       const lib = this.userLibrary();
-      if (previousId && handle && handle.uid === previousId) {
+      if (previousId) {
+        if (!handle || handle.uid !== previousId || this.open.get(previousId) !== handle)
+          throw new Error("EDITOR_HANDLE_INVALID");
         const now = await this.fileHash(previousId);
         if (now?.invalid || (now?.hash ?? null) !== handle.openHash) {
           lib.assertWritable(draft);

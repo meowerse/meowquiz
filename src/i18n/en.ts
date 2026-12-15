@@ -210,6 +210,7 @@ export const en: Record<MsgKey, string> = {
     "The original quiz is gone. You can recover “{title}” and save it as a new quiz.",
   "editor.recoverBody":
     "This quiz has a local draft. Recover it or discard it and keep the saved quiz.",
+  "editor.openFailed": "Could not open the quiz safely. Try again.",
   "editor.recover": "Recover",
   "editor.discardDraft": "Discard draft",
   "editor.title": "Editor",

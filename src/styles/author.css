@@ -473,7 +473,6 @@
   overscroll-behavior: contain;
   border-radius: var(--surface-radius);
   box-shadow: var(--elevation);
-  pointer-events: none;
 }
 
 .editor-feedback .notice {
@@ -483,10 +482,6 @@
 
 .editor-feedback .notice > span {
   flex: 1 1 9rem;
-}
-
-.editor-feedback .notice button {
-  pointer-events: auto;
 }
 
 .editor-feedback .notice-close {
