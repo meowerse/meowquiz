@@ -180,7 +180,8 @@ so no dialog holds unsaved text today; a new one must pass its dirty state as `l
 ## 8a. Navigation
 
 Real URLs (no hash) from the table in `src/ui/routes.ts`: `/` home, `/library` quiz list (editor
-with no quiz open), `/editor/<ref>` (`ref` = opaque hash of the quiz id, never its title),
+with no quiz open), `/editor/<ref>` (`ref` = immutable local quiz id when URL-safe; legacy ids
+keep an opaque FNV hash resolved through `quiz-aliases.json` after migration, never titles),
 `/setup`, `/play`, `/remote`; `/viewer` stays its own HTML entry. The audience window never uses
 the router. Settings and every dialog have no URL. History state holds only counters
 (`{mq, idx, layers}`); URLs and state never carry credentials, questions, answers, team names or titles.

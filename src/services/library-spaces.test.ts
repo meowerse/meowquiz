@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { strFromU8, unzipSync, zipSync } from "fflate";
 import { createBlankQuiz } from "../core/quiz";
-import { makeId } from "../core/ids";
+import { isQuizId, makeId } from "../core/ids";
 import { QuizLibrary } from "./library";
 import { exportBackup, restoreBackup } from "./backup";
 import { createHttpApi, fetchSession, postLogout } from "./library-api";
@@ -72,11 +72,14 @@ describe("QuizLibrary stable ids (C38)", () => {
     expect(seen).toEqual([UID, UID, UID]);
   });
 
-  test("without the option the root library behaves as before (title ids, collision suffix)", async () => {
+  test("without the option the root library also uses fresh immutable ids, independent of title", async () => {
     const lib = new QuizLibrary(new MemoryStorage());
     const a = await lib.save(createBlankQuiz("Игра"));
     const b = await lib.save(createBlankQuiz("Игра"));
-    expect([a.id, b.id]).toEqual(["Игра", "Игра (2)"]);
+    expect([a.quiz.title, b.quiz.title]).toEqual(["Игра", "Игра"]);
+    expect(a.id).not.toBe(b.id);
+    expect(isQuizId(a.id)).toBe(true);
+    expect(isQuizId(b.id)).toBe(true);
   });
 });
 
@@ -134,31 +137,38 @@ describe("spaces, sign-out policy (2.9)", () => {
     expect(await new QuizLibrary(root).list()).toHaveLength(1);
   });
 
-  test("keep independent copy: an ordinary title-id quiz with its images and no link", async () => {
+  test("keep independent copy: a fresh immutable local id with its images and no link", async () => {
     const root = new TestDevice();
     const { space } = await cloudSpace(root, "k1");
     const [id] = await keepIndependentCopies(root, space, [{ uid: UID, kind: "new" }], "k1");
-    expect(id).toBe("Облако");
-    expect(await root.readBytes("media/Облако/aaaaaaaaaaaaaaaaaaaaaaaa.png")).toEqual(
+    expect(id).toBeDefined();
+    expect(isQuizId(id ?? "")).toBe(true);
+    const localId = id ?? "";
+    expect(await root.readBytes(`media/${localId}/aaaaaaaaaaaaaaaaaaaaaaaa.png`)).toEqual(
       bytes(1, 2, 3),
     );
-    expect(await root.list("media")).toEqual(["Облако"]); // the uid staging folder is gone
-    expect(await root.readText("quizzes/Облако.json")).not.toContain(UID);
+    expect(await root.list("media")).toEqual([localId]); // the uid staging folder is gone
+    expect(await root.readText(`quizzes/${localId}.json`)).not.toContain(UID);
   });
 
-  test("export cloud library is a normal .mquiz: title ids, no uid, no sidecar", async () => {
+  test("export cloud library is a normal .mquiz: fresh local ids, no uid, no sidecar", async () => {
     const root = new MemoryStorage();
     const { space } = await cloudSpace(root, "k1");
     const out = await exportCloudLibrary(space);
     const files = unzipSync(out.bytes);
     const names = Object.keys(files).toSorted();
-    expect(names).toContain("quizzes/Облако.json");
+    const quizName = names.find((name) => name.startsWith("quizzes/"));
+    const exportedId = quizName?.slice("quizzes/".length, -".json".length) ?? "";
+    expect(isQuizId(exportedId)).toBe(true);
+    expect(names).toContain(`media/${exportedId}/aaaaaaaaaaaaaaaaaaaaaaaa.png`);
     expect(names.join()).not.toContain(UID);
     expect(names.join()).not.toContain("sync.json");
     expect(strFromU8(files["backup.json"] ?? new Uint8Array())).not.toContain(UID);
     const fresh = new MemoryStorage();
     await restoreBackup(fresh, out.bytes);
-    expect((await new QuizLibrary(fresh).list()).map((q) => q.id)).toEqual(["Облако"]);
+    const restored = await new QuizLibrary(fresh).list();
+    expect(restored.map((q) => q.id)).toEqual([exportedId]);
+    expect(restored[0]?.title).toBe("Облако");
   });
 });
 

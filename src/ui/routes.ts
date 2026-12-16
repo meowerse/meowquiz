@@ -1,3 +1,5 @@
+import { legacyQuizRef, URL_SAFE_QUIZ_REF } from "../core/ids";
+
 /**
  * The app's route table: the one place that knows which paths exist. The router, the service
  * worker's navigation map, the e2e/static server and `public/_redirects` all derive from it
@@ -17,7 +19,7 @@ export type RouteName =
 
 export interface Route {
   name: RouteName;
-  /** Opaque reference (editor: a hash of the quiz id), never content. */
+  /** Opaque reference (the immutable quiz id when URL-safe; legacy hash otherwise). */
   ref?: string;
 }
 
@@ -45,8 +47,8 @@ export function parsePath(pathname: string): Route | null {
     const prefix = pattern.slice(0, pattern.indexOf(":"));
     if (clean.startsWith(prefix)) {
       const ref = clean.slice(prefix.length);
-      // quizRef is base36: anything else (including malformed %-escapes) is not a route, never decoded
-      if (/^[0-9a-z]+$/.test(ref)) return { name, ref };
+      // Immutable ids/refs are URL-safe; legacy bookmarks are base36. Anything else is not a route.
+      if (URL_SAFE_QUIZ_REF.test(ref)) return { name, ref };
     }
   }
   return null;
@@ -59,12 +61,7 @@ export function pathOf(route: Route): string {
   return row.pattern.replace(":ref", encodeURIComponent(route.ref ?? ""));
 }
 
-/** Short stable opaque reference for a quiz id (the id itself is the quiz title). FNV-1a, base 36. */
+/** Stable route ref: the immutable quiz id itself when URL-safe, legacy FNV hash otherwise. */
 export function quizRef(id: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < id.length; i += 1) {
-    hash ^= id.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(36);
+  return URL_SAFE_QUIZ_REF.test(id) ? id : legacyQuizRef(id);
 }

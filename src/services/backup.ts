@@ -17,7 +17,11 @@ const BACKUP_FORMAT = "meowquiz.backup";
 const BACKUP_VERSION = 1;
 export const MAX_BACKUP = 512 * 1024 * 1024;
 const MAX_ENTRIES = 6000;
-const ROOT_FILES = new Set<string>([DATA_LAYOUT.settings, DATA_LAYOUT.session]);
+const ROOT_FILES = new Set<string>([
+  DATA_LAYOUT.settings,
+  DATA_LAYOUT.session,
+  DATA_LAYOUT.quizAliases,
+]);
 
 interface BackupManifest {
   format: typeof BACKUP_FORMAT;
@@ -198,6 +202,7 @@ async function dropTransferredRecord(storage: StorageAdapter): Promise<void> {
  * merge: existing quizzes with the same id are replaced, everything else stays.
  * Nothing is deleted, so a partial backup can never wipe the current library.
  */
+/** Legacy ids continue to resolve in the restored tree as well. */
 export async function restoreBackup(
   storage: StorageAdapter,
   archive: Uint8Array,

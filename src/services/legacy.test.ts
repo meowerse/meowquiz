@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isQuizId } from "../core/ids";
 import { parseQuiz, validateStructure } from "../core/quiz";
 import { QuizLibrary } from "./library";
 import { importLegacyQuiz, migrateLegacyData, parseLegacyQuiz } from "./legacy";
@@ -10,7 +11,7 @@ class FlakyStorage extends MemoryStorage {
   failMedia = true;
 
   override async writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void> {
-    if (this.failMedia && path.startsWith("media/_con/")) throw new Error("disk full");
+    if (this.failMedia && path.startsWith("media/")) throw new Error("disk full");
     await super.writeBytesAtomic(path, bytes);
   }
 }
@@ -54,7 +55,13 @@ describe("legacy Godot import", () => {
     put(storage, "dict-quiz.json", LEGACY_DICT);
 
     const report = await migrateLegacyData(storage);
-    expect(report.imported).toEqual(["array-quiz", "dict-quiz"]);
+    expect(report.imported).toHaveLength(2);
+    expect(report.imported.every((id) => isQuizId(id))).toBe(true);
+    const arrayId = report.renamed["array-quiz"] ?? "";
+    const dictId = report.renamed["dict-quiz"] ?? "";
+    expect(isQuizId(arrayId)).toBe(true);
+    expect(isQuizId(dictId)).toBe(true);
+    expect(report.imported).toEqual([arrayId, dictId]);
     expect(report.archived).toEqual([
       "_legacy_backup/array-quiz.json",
       "_legacy_backup/dict-quiz.json",
@@ -62,7 +69,7 @@ describe("legacy Godot import", () => {
     expect(storage.files.has("array-quiz.json")).toBe(false);
     expect(storage.files.has("_legacy_backup/array-quiz.json")).toBe(true);
 
-    const array = readJson(storage, "quizzes/array-quiz.json");
+    const array = readJson(storage, `quizzes/${arrayId}.json`);
     expect(array.schema).toBe(2);
     expect(array.title).toBe("array-quiz");
     expect(array.version).toBe("1.0.0");
@@ -83,7 +90,7 @@ describe("legacy Godot import", () => {
       correct: 2,
     });
 
-    const dict = readJson(storage, "quizzes/dict-quiz.json");
+    const dict = readJson(storage, `quizzes/${dictId}.json`);
     expect(dict.title).toBe("Очень старый набор");
     expect((dict.themes as Array<{ questions: unknown[] }>)[0]?.questions[0]).toEqual({
       type: "choice",
@@ -93,14 +100,15 @@ describe("legacy Godot import", () => {
     });
 
     // Rewritten files are compact, sorted and read back as valid quizzes.
-    const text = new TextDecoder().decode(storage.files.get("quizzes/array-quiz.json"));
+    const text = new TextDecoder().decode(storage.files.get(`quizzes/${arrayId}.json`));
     expect(text).not.toContain("\n");
-    expect(validateStructure(parseQuiz(JSON.parse(text), "array-quiz"))).toEqual([]);
+    expect(validateStructure(parseQuiz(JSON.parse(text), arrayId))).toEqual([]);
 
     // Idempotent: a second run has nothing left to import or rewrite.
     const again = await migrateLegacyData(storage);
     expect(again.imported).toEqual([]);
     expect(again.rewritten).toEqual([]);
+    expect(again.renamed).toEqual({});
   });
 
   test("compacts legacy and pretty files already inside quizzes/", async () => {
@@ -131,13 +139,19 @@ describe("legacy Godot import", () => {
     const report = await migrateLegacyData(storage);
     expect(report.rewritten).toEqual(["legacy", "pretty"]);
     expect(report.imported).toEqual([]);
-    const pretty = readJson(storage, "quizzes/pretty.json");
+    const prettyId = report.renamed["pretty"] ?? "";
+    const legacyId = report.renamed["legacy"] ?? "";
+    expect(isQuizId(prettyId)).toBe(true);
+    expect(isQuizId(legacyId)).toBe(true);
+    const pretty = readJson(storage, `quizzes/${prettyId}.json`);
     expect(pretty.title).toBe("Красивый");
     expect(pretty.schema).toBe(2);
-    const legacy = readJson(storage, "quizzes/legacy.json");
+    const legacy = readJson(storage, `quizzes/${legacyId}.json`);
     expect(
       (legacy.themes as Array<{ questions: Array<{ type: string }> }>)[0]?.questions[0]?.type,
     ).toBe("choice");
+    expect(storage.files.has("quizzes/legacy.json")).toBe(false);
+    expect(storage.files.has("quizzes/pretty.json")).toBe(false);
     expect(storage.files.get("quizzes/broken.json")).toEqual(encoder.encode("{oops"));
   });
 
@@ -148,14 +162,20 @@ describe("legacy Godot import", () => {
 
     const first = await migrateLegacyData(storage);
     expect(first.imported).toEqual([]);
-    expect(storage.files.has("quizzes/_con.json")).toBe(false);
     expect(storage.files.has("con.json")).toBe(true);
+    expect(storage.files.has("quizzes/_con.json")).toBe(false);
+    expect(storage.files.has("quizzes/con.json")).toBe(false);
 
     storage.failMedia = false;
     const second = await migrateLegacyData(storage);
-    expect(second.imported).toEqual(["_con"]);
-    expect(second.mediaCopied).toEqual(["_con"]);
-    expect(storage.files.get("media/_con/pic.webp")).toEqual(new Uint8Array([7]));
+    expect(second.imported).toHaveLength(1);
+    const id = second.imported[0] ?? "";
+    expect(isQuizId(id)).toBe(true);
+    expect(second.renamed["con"]).toBe(id);
+    expect(second.renamed["_con"]).toBe(id);
+    expect(second.mediaCopied).toEqual([id]);
+    expect(storage.files.get(`media/${id}/pic.webp`)).toEqual(new Uint8Array([7]));
+    expect(storage.files.has("media/con/pic.webp")).toBe(false);
     expect(storage.files.has("_legacy_backup/con.json")).toBe(true);
   });
 
@@ -185,10 +205,14 @@ describe("legacy Godot import", () => {
 
     const report = await migrateLegacyData(storage);
     expect(report.rewritten).toEqual(["con"]);
-    expect(report.mediaCopied).toEqual(["_con"]);
-    expect(storage.files.get("media/_con/pic.webp")).toEqual(new Uint8Array([9, 9]));
-    expect(storage.files.get("media/con/pic.webp")).toEqual(new Uint8Array([9, 9]));
-    expect(readJson(storage, "quizzes/con.json").title).toBe("Con");
+    const id = report.renamed["con"] ?? "";
+    expect(isQuizId(id)).toBe(true);
+    expect(report.renamed["_con"]).toBe(id);
+    expect(report.mediaCopied).toEqual([id]);
+    expect(storage.files.get(`media/${id}/pic.webp`)).toEqual(new Uint8Array([9, 9]));
+    expect(storage.files.has("media/con/pic.webp")).toBe(false);
+    expect(storage.files.has("quizzes/con.json")).toBe(false);
+    expect(readJson(storage, `quizzes/${id}.json`).title).toBe("Con");
   });
 
   test("keeps media next to a schema-2 flat quiz and preserves inline tokens", async () => {
@@ -207,10 +231,14 @@ describe("legacy Godot import", () => {
     storage.files.set("media/media-quiz/abc123.webp", new Uint8Array([1, 2, 3, 4]));
 
     const report = await migrateLegacyData(storage);
-    expect(report.imported).toEqual(["media-quiz"]);
-    expect(report.mediaCopied).toEqual([]);
-    expect(storage.files.get("media/media-quiz/abc123.webp")).toEqual(new Uint8Array([1, 2, 3, 4]));
-    const quiz = readJson(storage, "quizzes/media-quiz.json");
+    expect(report.imported).toHaveLength(1);
+    const id = report.imported[0] ?? "";
+    expect(isQuizId(id)).toBe(true);
+    expect(report.renamed["media-quiz"]).toBe(id);
+    expect(report.mediaCopied).toEqual([id]);
+    expect(storage.files.get(`media/${id}/abc123.webp`)).toEqual(new Uint8Array([1, 2, 3, 4]));
+    expect(storage.files.has("media/media-quiz/abc123.webp")).toBe(false);
+    const quiz = readJson(storage, `quizzes/${id}.json`);
     const question = (quiz.themes as Array<{ questions: Array<{ text: string }> }>)[0]
       ?.questions[0];
     expect(question?.text).toBe("Фото [[img:abc123.webp|m]]");
@@ -251,6 +279,7 @@ describe("legacy Godot import", () => {
     const report = await migrateLegacyData(storage);
     expect(report.imported).toEqual([]);
     expect(report.skipped).toEqual(["broken.json", "empty.json", "existing.json"]);
+    expect(report.renamed).toEqual({});
     expect(readJson(storage, "quizzes/existing.json").title).toBe("Новый");
     // The flat source is left in place when the target already exists.
     expect(storage.files.has("existing.json")).toBe(true);
@@ -258,13 +287,14 @@ describe("legacy Godot import", () => {
     expect(storage.files.has("empty.json")).toBe(true);
   });
 
-  test("imports a single old JSON from the editor", async () => {
+  test("imports a single old JSON from the editor under a fresh immutable id", async () => {
     const storage = new MemoryStorage();
     const library = new QuizLibrary(storage);
     const imported = await importLegacyQuiz(library, JSON.stringify(LEGACY_ARRAY), "archive.json");
     expect(imported.title).toBe("archive");
+    expect(isQuizId(imported.id)).toBe(true);
     const list = await library.list();
-    expect(list.map((quiz) => quiz.id)).toEqual(["archive"]);
+    expect(list.map((quiz) => quiz.id)).toEqual([imported.id]);
     expect(list[0]?.playable).toBe(true);
 
     await expect(

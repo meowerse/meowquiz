@@ -492,9 +492,7 @@ test("a tampered snapshot with matching revision is rejected and falls back to t
 test("snapshot verification hashes the parsed quiz (empty title tamper is rejected)", async () => {
   const storage = new MemoryStorage();
   const library = new QuizLibrary(storage);
-  await library.save(createBlankQuiz("q"));
-  const saved = await library.save(createBlankQuiz("q")); // duplicate id differs from title
-  expect(saved.id).not.toBe("q");
+  const saved = await library.save(createBlankQuiz("q"));
   const session = GameSession.create({ ...saved.quiz, title: "q" }, ["A", "B"]);
   await saveSession(storage, session, 100);
   const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
@@ -508,7 +506,12 @@ test("snapshot verification hashes the parsed quiz (empty title tamper is reject
   };
   snapshot.quiz.title = "";
   await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(snapshot));
-  // The tampered snapshot must not load; the library quiz has a different title/hash, so there is no fallback.
+  // The tampered snapshot has a different hash; change the library quiz content (same id) so
+  // the fallback cannot accept it either.
+  const original = createBlankQuiz("q");
+  const theme = original.themes[0];
+  if (theme) theme.questions[0] = { type: "text", text: "changed", answer: "a" };
+  await library.save(original, saved.id);
   expect((await loadWorkspace(storage)).session).toBeNull();
 });
 
@@ -564,7 +567,7 @@ test("an existing corrupt snapshot is repaired before the checkpoint and survive
   expect(loaded?.quiz.title).toBe("Игра");
 });
 
-test("a stale copy follows a library rename instead of reverting quizId and keeps media", async () => {
+test("a stale copy keeps the stable quiz id across a rename and keeps media", async () => {
   const storage = new MemoryStorage();
   const library = new QuizLibrary(storage);
   const quiz = createBlankQuiz("Старый");
@@ -582,10 +585,11 @@ test("a stale copy follows a library rename instead of reverting quizId and keep
   if (!stale) throw new Error("missing saved game");
 
   const renamed = await library.save({ ...saved.quiz, title: "Новый" }, saved.id);
+  expect(renamed.id).toBe(saved.id);
   expect(await storage.readBytes(`media/${renamed.id}/pic.webp`)).toEqual(
     new Uint8Array([1, 2, 3]),
   );
-  expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toBeNull();
+  expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toEqual(new Uint8Array([1, 2, 3]));
 
   stale.openQuestion(0, 1);
   stale.resolve(true);
@@ -601,7 +605,6 @@ test("a stale copy follows a library rename instead of reverting quizId and keep
   expect(await storage.readBytes(`media/${renamed.id}/pic.webp`)).toEqual(
     new Uint8Array([1, 2, 3]),
   );
-  expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toBeNull();
 });
 
 test("checkpoint envelopes and snapshots require schema 1", async () => {

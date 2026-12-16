@@ -9,7 +9,7 @@ import {
   type DragEvent,
 } from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
-import { makeId, newSessionId } from "../../core/ids";
+import { newSessionId } from "../../core/ids";
 import {
   cloneQuiz,
   createBlankQuiz,
@@ -27,6 +27,7 @@ import {
   MAX_ARCHIVE,
 } from "../../services/bundles";
 import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
+import { resolveQuizAliasTarget, resolveStoredQuizId } from "../../services/quiz-aliases";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { editorDrafts, type EditorDraft } from "../../services/editor-drafts";
@@ -368,17 +369,24 @@ export function Editor({
     void refresh().then(async (list) => {
       if (!active) return;
       if (startRef.current !== null) {
-        const wanted = list.find((item) => quizRef(item.id) === startRef.current);
+        const ref = startRef.current;
+        const resolved = await resolveStoredQuizId(storage, ref);
+        const wanted =
+          (resolved ? list.find((item) => item.id === resolved) : undefined) ??
+          list.find((item) => quizRef(item.id) === ref);
         if (wanted) await openRef.current(wanted.id);
         else unknownRef.current();
       }
       // The menu usually opens a saved quiz. Drafts without a list entry still need a way in.
       if (!active || dirtyRef.current) return;
       try {
+        const aliasTarget = await resolveQuizAliasTarget(storage, startRef.current ?? "");
         const missing = cloudSpace
           ? draftStore.ids().filter((id) => id && !list.some((item) => item.id === id))
           : [];
-        const target = missing.find((id) => quizRef(id) === startRef.current);
+        const target =
+          (aliasTarget ? missing.find((id) => id === aliasTarget) : undefined) ??
+          missing.find((id) => quizRef(id) === startRef.current);
         // New has its own button. Give a deleted quiz priority if both drafts exist.
         for (const id of [...(target ? [target] : []), ...missing, ""]) {
           const held = draftStore.read(id);
@@ -393,7 +401,7 @@ export function Editor({
     return () => {
       active = false;
     };
-  }, [refresh, draftStore, cloudSpace]);
+  }, [refresh, draftStore, cloudSpace, storage]);
 
   const updateDraft = (next: Quiz, field?: string): void => {
     if (!draft || paused || changing.current) return;
@@ -940,7 +948,7 @@ export function Editor({
       if (imagesBlocked) throw new Error(t("online.textOnly"));
       const imported = await importImage(
         storage,
-        mediaId || previousId || makeId(draft.title),
+        mediaId || previousId || `draft-${newSessionId()}`,
         file,
         imageSize,
       );

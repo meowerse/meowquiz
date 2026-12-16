@@ -1,7 +1,7 @@
 import { blockedOnline } from "./text-only";
 import type { Quiz } from "../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
-import { makeId, MAX_ID_LENGTH } from "../core/ids";
+import { isCloudQuizId, isQuizId, makeId, newQuizId } from "../core/ids";
 import {
   cloneQuiz,
   losslessQuiz,
@@ -16,6 +16,8 @@ import {
 import { refsFromQuiz } from "../core/rich-text";
 import { readSavedSession, redirectSavedSessionQuiz } from "./persistence";
 import { clearMediaCache } from "./media";
+import { migrateEditorDraftIds } from "./editor-drafts";
+import { mintUniqueQuizId, recordQuizAliases, resolveQuizAliasTarget } from "./quiz-aliases";
 import { t } from "../i18n";
 
 export interface QuizSummary {
@@ -31,15 +33,6 @@ export interface QuizSummary {
 
 function quizPath(id: string): string {
   return `${DATA_LAYOUT.quizzes}/${makeId(id)}.json`;
-}
-
-/** A missing source is fine for case-only renames; the target may be the same file. */
-async function ignoreMissing(task: Promise<void>): Promise<void> {
-  try {
-    await task;
-  } catch {
-    return;
-  }
 }
 
 async function copyTree(storage: StorageAdapter, from: string, to: string): Promise<void> {
@@ -72,13 +65,13 @@ async function readHeldSession(storage: StorageAdapter): Promise<HeldSession | n
 }
 
 export interface LibraryOptions {
-  /** Cloud space: the file name is a stable uid, so a save never derives or changes the id from the title. */
+  /** Cloud space / legacy callers accept existing `q_` uid ids as stable; local ids are always immutable. */
   stableIds?: boolean;
   /** Restrict user writes only. Existing cloud files can still be read and backed up. */
   cloudWrite?: boolean;
   /** The account journal can still own images after a remote edit or deletion. */
   heldDraft?: (id: string) => Promise<Quiz | null>;
-  /** Id for a save with no previous id (stable mode only). */
+  /** Id for a save with no previous id (defaults to a fresh immutable local id). */
   mintId?: () => string;
   /** Fires after a successful `save` or `remove`; the cloud sync only uses it to schedule a push. */
   onChange?: (id: string) => void;
@@ -126,30 +119,58 @@ export class QuizLibrary {
       .toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
   }
 
+  /** Direct lookup plus legacy alias (old slug/session/draft key -> immutable id). */
+  private async resolveStoredId(requested: string): Promise<string> {
+    const id = makeId(requested);
+    if (!id) return id;
+    if ((await this.storage.readText(quizPath(id))) !== null) return id;
+    const target = await resolveQuizAliasTarget(this.storage, id);
+    if (target && (await this.storage.readText(quizPath(target))) !== null) return target;
+    return id;
+  }
+
+  private acceptsStableId(id: string): boolean {
+    if (this.options.stableIds) return true;
+    return isQuizId(id) || isCloudQuizId(id);
+  }
+
+  private async mintId(): Promise<string> {
+    const mint = this.options.mintId ?? newQuizId;
+    if (this.options.stableIds) {
+      // The cloud space mints protocol uids; media may already be staged under that uid.
+      const id = makeId(mint());
+      if (!id) throw new Error(t("err.nameExhausted"));
+      return id;
+    }
+    return mintUniqueQuizId(this.storage, mint);
+  }
+
   async loadLossless(id: string): Promise<Quiz | null> {
-    if (makeId(id) !== id) return null;
-    const text = await this.storage.readText(quizPath(id));
+    const resolved = await this.resolveStoredId(id);
+    if (makeId(resolved) !== resolved) return null;
+    const text = await this.storage.readText(quizPath(resolved));
     if (text === null) return null;
     try {
       const raw: unknown = JSON.parse(text);
-      return losslessQuiz(raw) ? parseQuiz(raw, id) : null;
+      return losslessQuiz(raw) ? parseQuiz(raw, resolved) : null;
     } catch {
       return null;
     }
   }
 
   async load(id: string): Promise<Quiz | null> {
-    const text = await this.storage.readText(quizPath(id));
+    const resolved = await this.resolveStoredId(id);
+    const text = await this.storage.readText(quizPath(resolved));
     if (text === null) return null;
     try {
-      return parseQuiz(JSON.parse(text), makeId(id));
+      return parseQuiz(JSON.parse(text), makeId(resolved));
     } catch {
       return null;
     }
   }
 
   async exists(id: string): Promise<boolean> {
-    return (await this.storage.readText(quizPath(id))) !== null;
+    return (await this.storage.readText(quizPath(await this.resolveStoredId(id)))) !== null;
   }
 
   /** Check before staging attachments as well as at the final write boundary. */
@@ -169,70 +190,20 @@ export class QuizLibrary {
   }
 
   /**
-   * Saves a quiz under an id derived from its title, resolving collisions.
-   * `draftMediaId` is the media folder owned by a brand-new draft; the editor
-   * passes it so imported images follow the final id without ever deleting
-   * media that belongs to an existing quiz with the same title.
+   * Saves under the quiz's immutable id. A new quiz or imported copy gets a fresh random id;
+   * renaming/editing never changes it. A legacy title-derived previous id migrates to a fresh
+   * random id and records the old id as an alias. `draftMediaId` is the media folder owned by a
+   * brand-new draft so imported images follow the final id.
    */
   async save(quiz: Quiz, previousId = "", draftMediaId = ""): Promise<{ quiz: Quiz; id: string }> {
     this.assertWritable(quiz);
     const baseTitle = quiz.title.trim();
     if (!baseTitle) throw new Error(t("err.titleRequired"));
-    const previous = previousId ? makeId(previousId) : "";
-    let title = baseTitle;
-    let id = makeId(title);
-    if (this.options.stableIds) {
-      const minted = previous || (this.options.mintId ? makeId(this.options.mintId()) : "");
-      if (!minted) throw new Error(t("err.nameExhausted"));
-      id = minted;
-    }
-    let suffix = 2;
-    while (
-      !this.options.stableIds &&
-      id !== previous &&
-      (id.toLowerCase() === previous.toLowerCase()
-        ? (await this.storage.list(DATA_LAYOUT.quizzes)).includes(`${id}.json`) ||
-          (await this.storage.list(DATA_LAYOUT.media)).includes(id)
-        : (await this.exists(id)) ||
-          (await this.storage.list(`${DATA_LAYOUT.media}/${id}`)).length > 0)
-    ) {
-      // A plain `title (n)` can truncate back to the same 80-char id forever;
-      // reserve room for the suffix so every attempt is a new filename.
-      const tail = ` (${suffix})`;
-      const stem =
-        baseTitle.length > MAX_ID_LENGTH - tail.length
-          ? baseTitle.slice(0, MAX_ID_LENGTH - tail.length).trimEnd()
-          : baseTitle;
-      title = `${stem}${tail}`;
-      id = makeId(title);
-      suffix += 1;
-      if (suffix > 10_000) throw new Error(t("err.nameExhausted"));
-    }
+    const previous = previousId ? await this.resolveStoredId(previousId) : "";
+    const migratingLegacy = previous !== "" && !this.acceptsStableId(previous);
+    const id = previous !== "" && !migratingLegacy ? previous : await this.mintId();
 
-    const saved: Quiz = { ...cloneQuiz(quiz), id, title };
-
-    // Case-only renames must happen before the write: on a case-insensitive
-    // filesystem the old and new paths are the same file, and removing the
-    // "old" name afterwards would delete the freshly written data.
-    const caseOnly =
-      previous !== "" && previous !== id && previous.toLowerCase() === id.toLowerCase();
-    if (caseOnly) {
-      await ignoreMissing(this.storage.rename(quizPath(previous), quizPath(id)));
-      const mediaNames = await this.storage.list(`${DATA_LAYOUT.media}/${previous}`);
-      if (mediaNames.length > 0) {
-        await ignoreMissing(
-          this.storage.rename(`${DATA_LAYOUT.media}/${previous}`, `${DATA_LAYOUT.media}/${id}`),
-        );
-      }
-    }
-
-    if (caseOnly) {
-      await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
-      await redirectSavedSessionQuiz(this.storage, previous, id).catch(() => undefined);
-      clearMediaCache(this.storage);
-      this.options.onChange?.(id);
-      return { quiz: saved, id };
-    }
+    const saved: Quiz = { ...cloneQuiz(quiz), id, title: baseTitle };
 
     // Stage media first so a failed copy never leaves a quiz JSON pointing at
     // missing images; the old quiz stays intact until the new JSON is written.
@@ -258,6 +229,12 @@ export class QuizLibrary {
       throw error;
     }
 
+    // Old slug/hash ids (and later bookmarks/draft keys) keep resolving to the new immutable id.
+    if (previous && previous !== id) {
+      await recordQuizAliases(this.storage, { [previous]: id });
+      migrateEditorDraftIds({ [previous]: id });
+    }
+
     const held = await readHeldSession(this.storage);
     try {
       const keep = new Set(refsFromQuiz(saved));
@@ -269,9 +246,9 @@ export class QuizLibrary {
     } catch {
       // Pruning is best-effort; a failed orphan removal must not fail the save.
     }
-    if (held && previous && previous !== id && held.quizId === previous) {
+    if (previous && previous !== id) {
       // Before the old media folder goes away, so a crash never strands the session.
-      await redirectSavedSessionQuiz(this.storage, previous, id);
+      await redirectSavedSessionQuiz(this.storage, previous, id).catch(() => undefined);
     }
     // A recovered orphan may share its original UID with a resumable game.
     if (
@@ -292,8 +269,8 @@ export class QuizLibrary {
   }
 
   async remove(id: string): Promise<void> {
-    const mediaId = makeId(id);
-    await this.storage.remove(quizPath(id));
+    const mediaId = await this.resolveStoredId(id);
+    await this.storage.remove(quizPath(mediaId));
     // A saved game of this quiz stays playable: keep only the images it uses.
     const held = await readHeldSession(this.storage);
     if (held?.quizId === mediaId || this.options.heldDraft) {
@@ -314,9 +291,10 @@ export class QuizLibrary {
       title: t("quiz.copyTitle", { title: quiz.title }),
     };
     const saved = await this.save(copy);
+    const sourceId = await this.resolveStoredId(id);
     await copyTree(
       this.storage,
-      `${DATA_LAYOUT.media}/${makeId(id)}`,
+      `${DATA_LAYOUT.media}/${sourceId}`,
       `${DATA_LAYOUT.media}/${saved.id}`,
     );
     return saved.id;

@@ -1,11 +1,13 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
-import { makeId } from "../core/ids";
+import { isCloudQuizId, isQuizId, makeId, newQuizId } from "../core/ids";
 import type { Quiz } from "../contracts/quiz";
 import { cloneQuiz, parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { normalizeSettings, serializeSettings } from "../core/settings";
-import { stamped, stampOf } from "./persistence";
+import { stamped, stampOf, redirectSavedSessionQuiz } from "./persistence";
 import type { QuizLibrary } from "./library";
+import { migrateEditorDraftIds } from "./editor-drafts";
+import { readQuizAliases, recordQuizAliases, resolveQuizAliasTarget } from "./quiz-aliases";
 import { t } from "../i18n";
 
 /**
@@ -27,6 +29,13 @@ export interface LegacyReport {
   archived: string[];
   skipped: string[];
   mediaCopied: string[];
+  /** Old title/slug/uid id -> immutable local id created by this migration run. */
+  renamed: Record<string, string>;
+}
+
+export interface LegacyOptions {
+  /** Test seam; production uses a fresh random local id. */
+  mintId?: () => string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,6 +68,45 @@ async function copyMediaTree(storage: StorageAdapter, from: string, to: string):
   }
 }
 
+/** Fresh immutable local id not used by a quiz file, media folder, alias or earlier item. */
+async function freshId(
+  storage: StorageAdapter,
+  used: Set<string>,
+  mint: () => string,
+): Promise<string> {
+  const aliases = await readQuizAliases(storage);
+  const taken = new Set([...used, ...Object.values(aliases)]);
+  for (let attempt = 0; attempt < 10_000; attempt += 1) {
+    const id = makeId(mint());
+    if (!isQuizId(id) || taken.has(id)) continue;
+    if ((await storage.readText(`${DATA_LAYOUT.quizzes}/${id}.json`)) !== null) continue;
+    if ((await storage.list(`${DATA_LAYOUT.media}/${id}`)).length > 0) continue;
+    used.add(id);
+    return id;
+  }
+  throw new Error(t("err.nameExhausted"));
+}
+
+/** Copies all existing old-id media folders into the new id; returns sources that had files. */
+async function copyLegacyMedia(
+  storage: StorageAdapter,
+  sources: string[],
+  targetId: string,
+): Promise<string[]> {
+  const copied: string[] = [];
+  for (const source of [...new Set(sources)].filter(Boolean)) {
+    if (source === targetId) continue;
+    if ((await storage.list(`${DATA_LAYOUT.media}/${source}`)).length === 0) continue;
+    await copyMediaTree(
+      storage,
+      `${DATA_LAYOUT.media}/${source}`,
+      `${DATA_LAYOUT.media}/${targetId}`,
+    );
+    copied.push(source);
+  }
+  return copied;
+}
+
 /** Parses a legacy JSON file and normalises it to the current schema. */
 export function parseLegacyQuiz(text: string, filename: string): Quiz {
   const id = makeId(filename.replace(/\.json$/i, "")) || t("quiz.fallbackId");
@@ -73,10 +121,17 @@ export function parseLegacyQuiz(text: string, filename: string): Quiz {
 }
 
 /**
- * Converts flat Godot files that sit directly in the active data root. The
- * browser has no flat files, so `listRoot` is harmless there.
+ * Converts flat Godot files that sit directly in the active data root (the
+ * browser has no flat files, so `listRoot` is harmless there) and migrates
+ * legacy slug/title quiz ids to immutable random local ids, recording old ids
+ * as aliases for old bookmarks, settings, sessions and editor drafts.
  */
-export async function migrateLegacyData(storage: StorageAdapter): Promise<LegacyReport> {
+export async function migrateLegacyData(
+  storage: StorageAdapter,
+  options: LegacyOptions = {},
+): Promise<LegacyReport> {
+  const mint = options.mintId ?? newQuizId;
+  const used = new Set<string>();
   const report: LegacyReport = {
     imported: [],
     rewritten: [],
@@ -84,6 +139,7 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
     archived: [],
     skipped: [],
     mediaCopied: [],
+    renamed: {},
   };
 
   let names: string[];
@@ -127,19 +183,32 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
     const lower = name.toLowerCase();
     // Canonical root files and the extension-less legacy settings are handled
     // above or by the app itself, not as quizzes.
-    if (lower === "settings.json" || lower === "settings" || lower === "session.json") continue;
+    if (
+      lower === "settings.json" ||
+      lower === "settings" ||
+      lower === "session.json" ||
+      lower === DATA_LAYOUT.quizAliases
+    )
+      continue;
     if (!lower.endsWith(".json")) continue;
     if (lower === "backup.json" || lower === "manifest.json" || lower === "quiz.json") {
       // Almost always an unpacked bundle, but report it instead of hiding it.
       report.skipped.push(name);
       continue;
     }
-    const sourceId = makeId(name.slice(0, -5));
+    const originalId = name.slice(0, -5);
+    const sourceId = makeId(originalId);
     if (!sourceId) continue;
-    const target = `${DATA_LAYOUT.quizzes}/${sourceId}.json`;
+    const legacyTarget = `${DATA_LAYOUT.quizzes}/${sourceId}.json`;
     try {
-      if ((await storage.readText(target)) !== null) {
+      if ((await storage.readText(legacyTarget)) !== null) {
         // Godot also leaves the flat source in place rather than overwriting.
+        report.skipped.push(name);
+        continue;
+      }
+      const already = await resolveQuizAliasTarget(storage, sourceId);
+      if (already && (await storage.readText(`${DATA_LAYOUT.quizzes}/${already}.json`)) !== null) {
+        await archive(storage, name, report);
         report.skipped.push(name);
         continue;
       }
@@ -156,71 +225,143 @@ export async function migrateLegacyData(storage: StorageAdapter): Promise<Legacy
         continue;
       }
 
+      const targetId = await freshId(storage, used, mint);
       // Copy media before writing the JSON: a failed copy must leave no target,
       // so the next boot retries instead of locking in a broken quiz.
-      const originalId = name.slice(0, -5);
-      if (originalId !== sourceId) {
-        const sourceMedia = `${DATA_LAYOUT.media}/${originalId}`;
-        if ((await storage.list(sourceMedia)).length > 0) {
-          await copyMediaTree(storage, sourceMedia, `${DATA_LAYOUT.media}/${sourceId}`);
-          report.mediaCopied.push(sourceId);
-        }
+      let copiedSources: string[] = [];
+      try {
+        copiedSources = await copyLegacyMedia(storage, [originalId, sourceId], targetId);
+      } catch (error) {
+        await storage.remove(`${DATA_LAYOUT.media}/${targetId}`);
+        throw error;
       }
-      await storage.writeTextAtomic(target, serializeQuizText(quiz));
+      try {
+        await storage.writeTextAtomic(
+          `${DATA_LAYOUT.quizzes}/${targetId}.json`,
+          serializeQuizText({ ...cloneQuiz(parsed), id: targetId }),
+        );
+      } catch (error) {
+        await storage.remove(`${DATA_LAYOUT.media}/${targetId}`);
+        throw error;
+      }
+      await recordQuizAliases(storage, {
+        [sourceId]: targetId,
+        ...(originalId !== sourceId ? { [originalId]: targetId } : {}),
+      });
+      report.renamed[sourceId] = targetId;
+      if (originalId !== sourceId) report.renamed[originalId] = targetId;
       await archive(storage, name, report);
-      report.imported.push(sourceId);
+      for (const source of copiedSources) await storage.remove(`${DATA_LAYOUT.media}/${source}`);
+      report.imported.push(targetId);
+      if (copiedSources.length > 0) report.mediaCopied.push(targetId);
     } catch {
       report.skipped.push(name);
     }
   }
 
-  // Godot also compacted legacy or pretty-printed files already living in
-  // `quizzes/`. Rewrite only when the canonical text differs, so subsequent
-  // boots perform zero writes; corrupt files are left untouched. Reads run in
-  // parallel, matching `QuizLibrary.list()`'s own cost instead of serialising
-  // one round trip per quiz.
+  // Canonical quiz files: migrate legacy title/slug ids to fresh immutable ids
+  // (moving media and recording aliases), then compact stable quiz files only
+  // when the canonical text differs so subsequent boots perform zero writes.
+  // Cloud uid files (`q_...`) are already stable and are never renamed.
   try {
     const quizNames = (await storage.list(DATA_LAYOUT.quizzes)).filter((name) =>
       name.toLowerCase().endsWith(".json"),
     );
-    await Promise.all(
-      quizNames.map(async (name) => {
-        const id = name.slice(0, -5);
-        const path = `${DATA_LAYOUT.quizzes}/${name}`;
-        const targetId = makeId(id);
-        try {
-          const text = await storage.readText(path);
-          const raw = parseJson(text);
-          if (raw === null) return;
-          // A sanitised filename (e.g. `con`) must own the same media folder
-          // the runtime id will look up.
-          if (targetId !== id) {
-            const sourceMedia = `${DATA_LAYOUT.media}/${id}`;
-            const targetMedia = `${DATA_LAYOUT.media}/${targetId}`;
-            if (
-              (await storage.list(targetMedia)).length === 0 &&
-              (await storage.list(sourceMedia)).length > 0
-            ) {
-              await copyMediaTree(storage, sourceMedia, targetMedia);
-              report.mediaCopied.push(targetId);
-            }
+    for (const name of quizNames) {
+      const rawId = name.slice(0, -5);
+      const path = `${DATA_LAYOUT.quizzes}/${name}`;
+      const targetId = makeId(rawId);
+      try {
+        const text = await storage.readText(path);
+        const raw = parseJson(text);
+        if (raw === null) continue;
+        const stable = isQuizId(rawId) || isCloudQuizId(rawId);
+        if (!stable) {
+          const parsed = parseQuiz(raw, rawId);
+          if (!parsed.title.trim()) parsed.title = rawId;
+          const quiz = { ...cloneQuiz(parsed), id: rawId };
+          if (validateStructure(quiz).length > 0) continue;
+          const existing = await resolveQuizAliasTarget(storage, rawId);
+          if (
+            existing &&
+            existing !== rawId &&
+            (await storage.readText(`${DATA_LAYOUT.quizzes}/${existing}.json`)) !== null
+          ) {
+            // A prior migration crashed before deleting the legacy file; keep the target.
+            await storage.remove(path);
+            continue;
           }
-          const quiz = { ...cloneQuiz(parseQuiz(raw, targetId)), id: targetId };
-          if (!quiz.title.trim()) quiz.title = targetId;
-          if (validateStructure(quiz).length > 0) return;
-          const canonical = serializeQuizText(quiz);
-          if (canonical !== text) {
-            await storage.writeTextAtomic(path, canonical);
-            report.rewritten.push(id);
+          const newId = await freshId(storage, used, mint);
+          let copiedSources: string[] = [];
+          try {
+            copiedSources = await copyLegacyMedia(storage, [rawId, targetId], newId);
+          } catch (error) {
+            await storage.remove(`${DATA_LAYOUT.media}/${newId}`);
+            throw error;
           }
-        } catch {
-          // Leave an unreadable quiz exactly as it is.
+          try {
+            await storage.writeTextAtomic(
+              `${DATA_LAYOUT.quizzes}/${newId}.json`,
+              serializeQuizText({ ...cloneQuiz(parsed), id: newId }),
+            );
+          } catch (error) {
+            await storage.remove(`${DATA_LAYOUT.media}/${newId}`);
+            throw error;
+          }
+          await recordQuizAliases(storage, {
+            [rawId]: newId,
+            ...(targetId !== rawId ? { [targetId]: newId } : {}),
+          });
+          report.renamed[rawId] = newId;
+          if (targetId !== rawId) report.renamed[targetId] = newId;
+          report.rewritten.push(rawId);
+          if (copiedSources.length > 0) report.mediaCopied.push(newId);
+          for (const source of copiedSources)
+            await storage.remove(`${DATA_LAYOUT.media}/${source}`);
+          await storage.remove(path);
+          continue;
         }
-      }),
-    );
+        const quiz = { ...cloneQuiz(parseQuiz(raw, targetId)), id: targetId };
+        if (!quiz.title.trim()) quiz.title = targetId;
+        if (validateStructure(quiz).length > 0) continue;
+        const canonical = serializeQuizText(quiz);
+        if (canonical !== text) {
+          await storage.writeTextAtomic(path, canonical);
+          report.rewritten.push(rawId);
+        }
+      } catch {
+        // Leave an unreadable quiz exactly as it is.
+      }
+    }
     report.rewritten.sort();
   } catch {
     // A missing quizzes directory just means there is nothing to rewrite.
+  }
+
+  const aliases = await readQuizAliases(storage);
+  for (const [oldId, newId] of Object.entries(aliases)) {
+    if (!oldId || oldId === newId) continue;
+    await redirectSavedSessionQuiz(storage, oldId, newId).catch(() => undefined);
+  }
+  migrateEditorDraftIds(aliases);
+  if (Object.keys(aliases).length > 0) {
+    try {
+      const text = await storage.readText(DATA_LAYOUT.settings);
+      const raw = parseJson(text);
+      if (isRecord(raw)) {
+        let changed = false;
+        for (const key of ["lastQuizId", "last_quiz_id"]) {
+          const value = raw[key];
+          if (typeof value === "string" && aliases[value]) {
+            raw[key] = aliases[value];
+            changed = true;
+          }
+        }
+        if (changed) await storage.writeTextAtomic(DATA_LAYOUT.settings, JSON.stringify(raw));
+      }
+    } catch {
+      // A broken settings file must never block quiz migration.
+    }
   }
 
   return report;

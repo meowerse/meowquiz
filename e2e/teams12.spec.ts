@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, expectTouchClean, settled, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 
+const TEAMS_ID = "q00000000000000000000000000000001";
 const QUIZ = {
   schema: 2,
   title: "Teams 12",
@@ -36,22 +37,25 @@ async function clean(page: Page, axe = true, fit = true): Promise<void> {
 
 async function seedQuiz(page: Page): Promise<void> {
   await page.goto("/");
-  await page.evaluate(async (quiz) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("meowquiz");
-      request.addEventListener("success", () => resolve(request.result));
-      request.addEventListener("error", () => reject(request.error));
-    });
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction("files", "readwrite");
-      tx.objectStore("files").put(
-        { kind: "text", text: JSON.stringify(quiz) },
-        "quizzes/teams12.json",
-      );
-      tx.addEventListener("complete", () => resolve());
-      tx.addEventListener("error", () => reject(tx.error));
-    });
-  }, QUIZ);
+  await page.evaluate(
+    async ({ quiz, id }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("meowquiz");
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", () => reject(request.error));
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").put(
+          { kind: "text", text: JSON.stringify(quiz) },
+          `quizzes/${id}.json`,
+        );
+        tx.addEventListener("complete", () => resolve());
+        tx.addEventListener("error", () => reject(tx.error));
+      });
+    },
+    { quiz: QUIZ, id: TEAMS_ID },
+  );
   await page.reload();
 }
 
@@ -67,7 +71,7 @@ for (const viewport of VIEWPORTS) {
         localStorage.setItem("meowquiz:theme", mode);
         document.documentElement.dataset.theme = mode;
       }, theme);
-      await page.getByTestId("quiz-select").selectOption("teams12");
+      await page.getByTestId("quiz-select").selectOption(TEAMS_ID);
       await page.getByTestId("start-game").click();
 
       // Setup: stepper 2 -> 12, bounded at both ends, names default to "Команда N".

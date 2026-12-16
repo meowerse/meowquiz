@@ -136,7 +136,7 @@ async function copyToDevice(
   }
 }
 
-export async function rekeyToTitleId(
+export async function rekeyToLocalId(
   space: StorageAdapter,
   uid: string,
   target: StorageAdapter,
@@ -164,7 +164,7 @@ export async function keepIndependentCopies(
       continue;
     }
     if (kind !== "invalid") {
-      const id = await rekeyToTitleId(space, uid, root);
+      const id = await rekeyToLocalId(space, uid, root);
       if (!id) throw new Error(t("library.signOutCopyFailed"));
       ids.push(id);
       continue;
@@ -195,11 +195,11 @@ export async function keepIndependentCopies(
   return ids;
 }
 
-/** "Export cloud library": a normal `.mquiz` with title ids and no uid or sidecar data. */
+/** "Export cloud library": a normal `.mquiz` with fresh immutable local ids and no uid or sidecar data. */
 export async function exportCloudLibrary(space: StorageAdapter): Promise<BackupResult> {
   const memory = new MemoryStorage();
   const lib = new QuizLibrary(space, { stableIds: true });
-  for (const q of await lib.list()) await rekeyToTitleId(space, q.id, memory);
+  for (const q of await lib.list()) await rekeyToLocalId(space, q.id, memory);
   return exportBackup(memory);
 }
 
@@ -227,6 +227,7 @@ export async function importToCloud(opts: {
     const quiz = await rootLib.loadLossless(id);
     if (!quiz) throw new Error(t("err.quizJsonCorrupt"));
     if (blockedOnline(quiz)) throw new Error(t("online.textOnly"));
+    const sourceId = quiz.id;
     const hash = await contentHash(serializeQuiz(quiz));
     const existing = known.get(hash);
     if (existing) {
@@ -239,7 +240,7 @@ export async function importToCloud(opts: {
       continue;
     }
     const uid = newUid();
-    await copyMedia(root, `${DATA_LAYOUT.media}/${id}`, space, `${DATA_LAYOUT.media}/${uid}`);
+    await copyMedia(root, `${DATA_LAYOUT.media}/${sourceId}`, space, `${DATA_LAYOUT.media}/${uid}`);
     await engine.userLibrary().save(quiz, uid);
     if (removeOriginal) await engine.recordMove(uid, id, hash);
     uids.push(uid);

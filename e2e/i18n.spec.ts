@@ -73,7 +73,7 @@ for (const [locale, expected] of [
       await expect(page.getByTestId("start-game")).toHaveText(
         expected === "ru" ? "Начать игру" : "Start game",
       );
-      await expect(page.getByTestId("quiz-select")).toHaveValue(
+      await expect(page.getByTestId("quiz-select").locator("option:checked")).toHaveText(
         expected === "ru" ? "Демо-набор" : "Demo quiz",
       );
     });
@@ -109,11 +109,8 @@ test.describe("English UI", () => {
     await setLanguage(page, "Русский");
     await page.reload();
     await expect(page.getByTestId("start-game")).toHaveText("Начать игру");
-    const values = await page
-      .getByTestId("quiz-select")
-      .locator("option")
-      .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
-    expect(values).toEqual(["Demo quiz"]);
+    await expect(page.getByTestId("quiz-select").locator("option")).toHaveCount(1);
+    await expect(page.getByTestId("quiz-select").locator("option:checked")).toHaveText("Demo quiz");
   });
 
   test("the projector follows the host language live", async ({ page, context }) => {

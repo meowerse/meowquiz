@@ -140,12 +140,16 @@ test("repairing a modified demo saves a fresh copy and leaves user edits intact"
   await expect(question).toHaveValue(original);
   await expect(savedList.getByRole("button")).toHaveCount(1);
   await page.getByTestId("editor-save").click();
-  await expect(title).toHaveValue("Демо-набор (2)");
+  await expect(title).toHaveValue("Демо-набор");
   await expect(savedList.getByRole("button")).toHaveCount(2);
   await page.reload();
-  await savedList.getByText("Демо-набор", { exact: true }).click();
-  await expect(question).toHaveValue("Личная версия демо");
-  await savedList.getByText("Демо-набор (2)", { exact: true }).click();
-  await expect(question).toHaveValue(original);
+  const items = savedList.getByRole("button");
+  await expect(items).toHaveCount(2);
+  const seen: string[] = [];
+  for (let index = 0; index < 2; index += 1) {
+    await items.nth(index).click();
+    seen.push(await question.inputValue());
+  }
+  expect(seen.toSorted()).toEqual(["Личная версия демо", original].toSorted());
   await expect(page.getByTestId("editor-undo")).toBeDisabled();
 });

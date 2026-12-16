@@ -31,6 +31,69 @@ export function clearEditorDrafts(scope: string): void {
   }
 }
 
+/**
+ * Re-keys local editor drafts when a legacy quiz id migrates to an immutable id. The draft key is
+ * `<scope>:<encoded id>`; its `mediaId` and runtime `quiz.id` follow the same alias.
+ */
+export function migrateEditorDraftIds(aliases: Record<string, string>): void {
+  if (typeof localStorage === "undefined" || Object.keys(aliases).length === 0) return;
+  const marker = "meowquiz:editor-draft:";
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (key?.startsWith(marker)) keys.push(key);
+    }
+    for (const key of keys) {
+      const rest = key.slice(marker.length);
+      const separator = rest.lastIndexOf(":");
+      if (separator < 0) continue;
+      const scopePart = rest.slice(0, separator);
+      let id: string;
+      try {
+        id = decodeURIComponent(rest.slice(separator + 1));
+      } catch {
+        continue;
+      }
+      const nextId = aliases[id];
+      if (!nextId || nextId === id) continue;
+      const targetKey = `${marker}${scopePart}:${encodeURIComponent(nextId)}`;
+      const text = localStorage.getItem(key);
+      if (text === null) continue;
+      let nextText = text;
+      try {
+        const raw = JSON.parse(text) as EditorDraft;
+        const oldMedia = raw.mediaId;
+        const nextMedia = aliases[oldMedia] ?? oldMedia;
+        const nextQuiz = raw.quiz && raw.quiz.id === id ? { ...raw.quiz, id: nextId } : raw.quiz;
+        if (nextMedia !== oldMedia || nextQuiz !== raw.quiz) {
+          nextText = JSON.stringify({ ...raw, quiz: nextQuiz, mediaId: nextMedia });
+        }
+      } catch {
+        // Keep opaque text; still move the key.
+      }
+      const existing = localStorage.getItem(targetKey);
+      if (existing === null) {
+        localStorage.setItem(targetKey, nextText);
+        localStorage.removeItem(key);
+      } else {
+        try {
+          const before = JSON.parse(existing) as { savedAt?: number };
+          const incoming = JSON.parse(nextText) as { savedAt?: number };
+          if ((incoming.savedAt ?? 0) > (before.savedAt ?? 0)) {
+            localStorage.setItem(targetKey, nextText);
+            localStorage.removeItem(key);
+          }
+        } catch {
+          // Leave both untouched when neither draft can be compared.
+        }
+      }
+    }
+  } catch {
+    // Storage blocked: nothing to migrate.
+  }
+}
+
 export function editorDrafts(scope: string) {
   const prefix = draftPrefix(scope);
   // Empty suffix is reserved for an untitled draft. Older builds used "new", also a valid quiz ID.

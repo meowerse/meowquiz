@@ -146,7 +146,7 @@ for (const locale of ["ru-RU", "en-US"]) {
     }) => {
       await page.goto("/?preview=1");
       const original = ru ? "Демо-набор" : "Demo quiz";
-      await expect(page.getByTestId("quiz-select")).toHaveValue(original);
+      await expect(page.getByTestId("quiz-select").locator("option:checked")).toHaveText(original);
       await page.getByRole("button", { name: ru ? "Настройки" : "Settings", exact: true }).click();
       await page
         .getByTestId("language-segmented")
