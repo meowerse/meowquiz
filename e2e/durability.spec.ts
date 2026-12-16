@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { chromium, type BrowserContext, type Page } from "@playwright/test";
 import { expect, openMenu, savedText, SEED_MANUAL_VERDICT, startGame, test } from "./fixtures";
 
@@ -138,6 +138,26 @@ function launchProfile(dir: string): Promise<BrowserContext> {
     });
 }
 
+function rawChromiumExecutable(): string {
+  const full = chromium.executablePath();
+  if (existsSync(full)) return full;
+  // CI installs `--only-shell`, so the full Chrome binary is absent; use the headless shell.
+  const version = /chromium-\d+/.exec(full)?.[0];
+  const cache = /^(.*?)[\\/]chromium-\d+[\\/]/.exec(full)?.[1];
+  if (version && cache) {
+    const shellDir = join(cache, version.replace(/^chromium-/, "chromium_headless_shell-"));
+    if (existsSync(shellDir)) {
+      for (const subdir of readdirSync(shellDir)) {
+        for (const name of ["chrome-headless-shell", "chrome-headless-shell.exe"]) {
+          const candidate = join(shellDir, subdir, name);
+          if (existsSync(candidate)) return candidate;
+        }
+      }
+    }
+  }
+  return full;
+}
+
 async function launchRawChromium(dir: string): Promise<{
   child: ChildProcess;
   page: Page;
@@ -145,10 +165,12 @@ async function launchRawChromium(dir: string): Promise<{
 }> {
   const portFile = join(dir, "DevToolsActivePort");
   if (existsSync(portFile)) rmSync(portFile);
+  const executable = rawChromiumExecutable();
+  const headlessShell = /headless[-_]shell/.test(executable);
   const child = spawn(
-    chromium.executablePath(),
+    executable,
     [
-      "--headless=new",
+      ...(headlessShell ? [] : ["--headless=new"]),
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
