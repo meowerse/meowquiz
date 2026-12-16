@@ -70,7 +70,7 @@ export async function publicSweep(
     // worst case per row: media list + media delete + one batch (a gone row is one delete)
     if (!take(has_media === 1 ? 3 : 1)) return done;
     // Held evidence is never swept before its own purge_after, which `due` already respects.
-    if (has_media === 1) {
+    if (has_media === 1 && blob) {
       await deleteKeys(blob, await blob.list(`pub/${pid}/`, 1000));
     }
     const tail =
@@ -130,7 +130,7 @@ export async function publicSweep(
   for (const { pid, ver, has_media } of old) {
     if (has_media === 1 && !blob) continue;
     if (!take(has_media === 1 ? 3 : 1)) return done;
-    if (has_media === 1) {
+    if (has_media === 1 && blob) {
       await deleteKeys(blob, await blob.list(`pub/${pid}/${ver}/`, 1000));
     }
     await d1.batch([
