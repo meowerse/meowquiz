@@ -93,7 +93,7 @@ bun run gate     # check + test + build + e2e
 bun run e2e:webkit  # WebKit smoke in the official Playwright container (docker/podman; installs nothing on the host)
 ```
 
-Parallel worktrees can override local e2e ports: `MQ_E2E_PORT` (offline, default 4173),
+Parallel worktrees can override local e2e ports: `MQ_E2E_PORT` (offline, default 4173; offline-update server uses +18),
 `MQ_LIBRARY_PORT` (default 4181), `MQ_CONNECTED_PORT` (default 4180) and `MQ_ARENA_PORT` (default 4182).
 
 Desktop:
