@@ -27,5 +27,11 @@ export interface HostProps {
         status: SyncStatus;
       }
     | undefined;
+  discovery?: {
+    signedIn: boolean;
+    publishSource?: import("../../services/public-api").Source;
+    onSignIn: (pid?: string, fresh?: boolean) => void;
+    onCopy: (quiz: import("../../contracts/quiz").Quiz) => Promise<void>;
+  };
   bar?: import("react").ReactNode;
 }

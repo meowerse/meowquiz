@@ -58,16 +58,21 @@ export async function publicSweep(
     ).all<{ pid: string; state: string; has_media: number }>()
   ).results;
   for (const { pid, state, has_media } of due) {
-    // worst case per row: media list + media delete + one batch (a gone row is one delete)
-    if (!take(state === "gone" ? 1 : has_media === 1 ? 3 : 1)) return done;
     if (state === "gone") {
+      if (!take(1)) return done;
       await s("DELETE FROM pub_listings WHERE pid = ? AND state = 'gone'", pid).run();
       done++;
       continue;
     }
+    // Without a bucket a media row cannot be purged safely: keep it for a media deployment (and
+    // fail closed in storageUncertain) without charging the cron budget for a skipped row.
+    if (has_media === 1 && !blob) continue;
+    // worst case per row: media list + media delete + one batch (a gone row is one delete)
+    if (!take(has_media === 1 ? 3 : 1)) return done;
     // Held evidence is never swept before its own purge_after, which `due` already respects.
-    // Text-only listings own no R2 objects: no list, no delete (and never delete([]), unverified on R2).
-    if (has_media === 1) await deleteKeys(blob, await blob.list(`pub/${pid}/`, 1000));
+    if (has_media === 1 && blob) {
+      await deleteKeys(blob, await blob.list(`pub/${pid}/`, 1000));
+    }
     const tail =
       state === "erased"
         ? [s("DELETE FROM pub_listings WHERE pid = ? AND state = 'erased'", pid)]
@@ -123,8 +128,11 @@ export async function publicSweep(
     ).all<{ pid: string; ver: number; has_media: number }>()
   ).results;
   for (const { pid, ver, has_media } of old) {
+    if (has_media === 1 && !blob) continue;
     if (!take(has_media === 1 ? 3 : 1)) return done;
-    if (has_media === 1) await deleteKeys(blob, await blob.list(`pub/${pid}/${ver}/`, 1000));
+    if (has_media === 1 && blob) {
+      await deleteKeys(blob, await blob.list(`pub/${pid}/${ver}/`, 1000));
+    }
     await d1.batch([
       s(DOC_SUB("pid = ? AND ver = ?"), pid, ver),
       s(MEDIA_SUB("pid = ? AND ver = ?"), pid, ver),
@@ -176,8 +184,11 @@ export async function publicCron(
     // read + ledger put + batch (+ a second read and batch when the ledger put fails and the move is retried without it)
     for (const { pid } of heavy.results) if (take(4)) await lib.moveToReview(pid, "cron");
   }
-  if (!take(2)) return;
-  await pruneLedger(lib.d.blob, t);
+  const blob = lib.d.blob;
+  if (blob) {
+    if (!take(2)) return;
+    await pruneLedger(blob, t);
+  }
   if (!take(1)) return;
   // One batch = one subrequest.
   await lib.d.d1.batch([
@@ -195,10 +206,11 @@ export async function publicCron(
     ),
     stmt(lib.d.d1, "DELETE FROM pub_mod_log WHERE at < ?", t - 365 * 86_400_000),
   ]);
+  if (!blob) return;
   // Last: it is only a restore aid and the next hour reads the same window again.
   let n = 0;
   // Each download is charged with the apply of its first pid (read + transition read + batch = 3).
-  for (const e of await readLedger(lib.d.blob, t, 2, take, REPLAY_ENTRIES, 4)) {
+  for (const e of await readLedger(blob, t, 2, take, REPLAY_ENTRIES, 4)) {
     // the download already paid for the first pid; a failed take leaves the budget spent, so never take(0)
     const extra = (e.ban ? 1 : 0) + 3 * Math.max(0, e.pids.length - 1);
     if (++n > REPLAY_ENTRIES || (extra > 0 && !take(extra))) break;

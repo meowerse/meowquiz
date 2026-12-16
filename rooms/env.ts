@@ -49,4 +49,5 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   /** `1`: room creation answers 503 (running rooms continue). */
   ROOMS_PAUSED?: string;
+  ARENA_ENABLED?: string;
 }

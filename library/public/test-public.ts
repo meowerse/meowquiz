@@ -1,4 +1,5 @@
 import { contentHash } from "../../src/core/content-hash";
+import type { BlobStore } from "../blob";
 import { rawErasure, type Erasure } from "../erasure";
 import { gen, makeLibrary } from "../test-harness";
 import { PublicLibrary, type PublishInput } from "./core";
@@ -40,13 +41,15 @@ export const input = (
 });
 
 /** The private library (real `Library`) plus the public one on the SAME database and clock. */
-export function makePub(over: { mediaOn?: boolean; erasure?: Erasure } = {}) {
+export function makePub(
+  over: { mediaOn?: boolean; erasure?: Erasure; blob?: BlobStore | null } = {},
+) {
   const erasure = over.erasure ?? rawErasure;
   const h = makeLibrary({}, erasure);
   let n = 0;
   const pub = new PublicLibrary({
     d1: h.d1,
-    blob: h.blob,
+    blob: over.blob === undefined ? h.blob : over.blob,
     now: () => h.clock.now,
     randomHex: (b) => (0x1000 + ++n).toString(16).padStart(b * 2, "0"),
     erasure,

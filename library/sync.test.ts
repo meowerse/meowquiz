@@ -1,8 +1,42 @@
+import { parseQuiz } from "../src/core/quiz";
 import { describe, expect, test } from "bun:test";
 import { body, doc, makeLibrary } from "./test-harness";
 import { device, PNG, sha, uid } from "./test-sync";
 
 const A = uid(1);
+
+test("a delayed public copy cannot recreate files after account shutdown", async () => {
+  const a = device(makeLibrary());
+  await a.engine.start();
+  const quiz = parseQuiz(doc());
+  const { id } = await a.engine.copyPublic(quiz);
+  await a.engine.stop();
+  await a.storage.remove("quizzes/" + id + ".json");
+  await expect(a.engine.copyPublic(quiz)).rejects.toThrow("session ended");
+  expect(await a.storage.list("quizzes")).toEqual([]);
+});
+
+test("publication requires a closed, acknowledged and unchanged cloud file", async () => {
+  const a = device(makeLibrary());
+  await a.write(A, "Title", "question");
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+  await a.engine.syncNow();
+  expect(await a.engine.cleanRevision(A)).toEqual({
+    uid: A,
+    title: "Title",
+    rev: 1,
+    hash: a.engine.syncState.entries[A]?.baseHash ?? "",
+  });
+  const editor = await a.engine.openInEditor(A);
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+  await editor.release();
+  await a.write(A, "Changed", "question");
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+  await a.engine.syncNow();
+  expect((await a.engine.cleanRevision(A))?.rev).toBe(2);
+  await a.storage.remove(`quizzes/${A}.json`);
+  expect(await a.engine.cleanRevision(A)).toBeNull();
+});
 
 describe("pull, push, media (C01, C02, journey 3-4)", () => {
   test("a quiz with an image reaches a second device byte-identical; media upload once", async () => {

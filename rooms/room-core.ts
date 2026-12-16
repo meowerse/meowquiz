@@ -380,6 +380,26 @@ export class RoomCore {
     return { ok: true, deviceId, token, alarmAt };
   }
 
+  /** Arena shares the device/session and recovery tables, never the Board projection. */
+  initArena(sub: string, sref: string, token: string, quiz: string, now: number) {
+    for (const statement of DDL) this.sql.exec(statement);
+    const deviceId = newId();
+    this.sql.exec(
+      "INSERT INTO room(id,status,owner_sub,quiz_json,quiz_rev,public_rev,created_at) VALUES(1,'active',?,?,?,'',?)",
+      sub,
+      quiz,
+      sha256Hex(quiz),
+      now,
+    );
+    this.sql.exec("INSERT INTO game VALUES(1,0,1,NULL,'',NULL,'',?)", now);
+    this.insertDevice(deviceId, "owner", sub, "", sha256Hex(token), now, sref);
+    return deviceId;
+  }
+
+  arenaViewer() {
+    return this.count("viewer") >= LIMITS.viewers ? null : this.newDevice("viewer", null);
+  }
+
   private insertDevice(
     deviceId: string,
     role: Role,

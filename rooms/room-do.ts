@@ -1,3 +1,5 @@
+import { ARENA_PROTOCOL, ARENA_API } from "../src/contracts/arena-transport";
+import { ArenaRoom } from "./arena-do";
 import type { Env, SessionState } from "./env";
 import { CLOSE, LIMITS, SUBPROTOCOL, TOKEN_PREFIX, clientFrameSchema } from "./protocol";
 import {
@@ -100,6 +102,18 @@ export class Room {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("hb", "hb"));
   }
 
+  private arenaRoom?: ArenaRoom;
+  private get arena() {
+    return (this.arenaRoom ??= new ArenaRoom(this.ctx, {
+      core: this.core,
+      bind: (request, id) => isSynthetic(this.env) || this.principalBinds(request, id),
+      authorize: (ws, id) => this.admit(ws, id, "", true),
+      sendPriv: (sends) => this.sendPriv(sends),
+      registry: (ops) => this.registry(ops),
+      destroy: () => this.destroy(true),
+    }));
+  }
+
   private presence(): Presence {
     const attachments = (deviceId: string): Attachment[] =>
       this.ctx
@@ -159,6 +173,37 @@ export class Room {
     if (url.pathname.startsWith("/debug") && this.env.ENVIRONMENT !== "test") {
       return this.json({ error: "NOT_FOUND" }, 404);
     }
+    if (url.pathname === "/arena-create")
+      return this.ctx.blockConcurrencyWhile(() => this.arena.create(request));
+    const arena = this.arena.exists();
+    if (url.pathname === "/arena-join" || url.pathname === "/arena-viewer") {
+      if (!arena) return this.json({ error: "CODE_INVALID" }, 400);
+      return this.ctx.blockConcurrencyWhile(() =>
+        this.arena.join(request, url.pathname === "/arena-viewer"),
+      );
+    }
+    if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const arenaPath = url.pathname.startsWith(ARENA_API + "/");
+      if (arena !== arenaPath) {
+        // A failed HTTP upgrade is an opaque 1006 to browsers and triggers endless retries.
+        const pair = new WebSocketPair();
+        this.ctx.acceptWebSocket(pair[1], ["rejected"]);
+        tryClose(pair[1], 1003, "unsupported");
+        return new Response(null, {
+          status: 101,
+          webSocket: pair[0],
+          headers: { "Sec-WebSocket-Protocol": arenaPath ? ARENA_PROTOCOL : SUBPROTOCOL },
+        });
+      }
+      if (arena) return this.ctx.blockConcurrencyWhile(() => this.arena.upgrade(request));
+    }
+    if (
+      (arena &&
+        !["/arena-operators", "/arena-devices", "/erase", "/debug"].includes(url.pathname)) ||
+      (!arena && ["/arena-operators", "/arena-devices"].includes(url.pathname))
+    ) {
+      return this.json({ error: "FORBIDDEN" });
+    }
     switch (url.pathname) {
       case "/create": {
         const created = this.core.createRoom(
@@ -183,10 +228,12 @@ export class Room {
         const { code } = (await request.json()) as { code: string };
         return this.result(this.core.redeemPrivileged(code, sub, sref));
       }
+      case "/arena-operators":
       case "/operators": {
         // Same account, nothing revoked: no sockets to close, no seat change.
         return this.result(this.core.addOperatorDevice(sub, sref));
       }
+      case "/arena-devices":
       case "/devices": {
         const recovered = this.core.createOwnerDevice(sub, sref);
         if (recovered.ok) {
@@ -214,7 +261,7 @@ export class Room {
       case "/media-auth":
         return this.mediaAuth(await request.json());
       case "/erase":
-        return this.erase();
+        return arena ? this.ctx.blockConcurrencyWhile(() => this.erase()) : this.erase();
       case "/discard": {
         const { deviceId } = (await request.json()) as { deviceId: string };
         this.core.discardDevice(deviceId);
@@ -376,7 +423,7 @@ export class Room {
   /** Room end: drop the pins best effort (their `until` is the backstop). `false` = the RPC failed. */
   private async unpinMedia(): Promise<boolean> {
     const session = this.env.SESSION;
-    if (!session) return true;
+    if (!session || this.arena.exists()) return true;
     try {
       if (!this.core.hasMedia()) return true;
       await session.unpinMedia(this.ctx.id.toString());
@@ -468,14 +515,19 @@ export class Room {
    * session cannot issue one more); a `resume` accepts a check younger than 60 s. Returns false
    * when the frame must not reach the core. Never sits between the core's read and write.
    */
-  private async admit(ws: WebSocket, deviceId: string, message: string): Promise<boolean> {
+  private async admit(
+    ws: WebSocket,
+    deviceId: string,
+    message: string,
+    arena = false,
+  ): Promise<boolean> {
     const info = peek(message);
     if (info?.t === "ping") return true;
     const row = this.core.bound(deviceId);
-    if (!row) return true; // revoked or unknown: the core closes it
-    if (!wellFormed(message)) return true; // junk: the core refuses it, the library never hears of it
+    if (!row) return !arena; // revoked or unknown: the core closes it
+    if (!arena && !wellFormed(message)) return true; // junk: the core refuses it, the library never hears of it
     const bound: Bound = { deviceId, ...row };
-    const command = info !== null && COMMAND_FRAMES.has(info.t);
+    const command = arena || (info !== null && COMMAND_FRAMES.has(info.t));
     if (!command && Date.now() - bound.checkedAt <= CHECK_TTL_MS) return true;
     let verdict: Verdict | undefined;
     try {
@@ -488,7 +540,7 @@ export class Room {
       // the device synchronously). Past it the command PAUSES: a retryable nack, the socket stays,
       // and the next command re-checks, so it recovers by itself when the library returns.
       if (withinOutageGrace(bound.checkedAt, Date.now())) return true;
-      if (command) {
+      if (command && info) {
         trySend(ws, this.core.refuse(info.id, "INTERNAL"));
         return false;
       }
@@ -513,6 +565,10 @@ export class Room {
     if (typeof message !== "string") {
       ws.close(CLOSE.policy, "text frames only");
       return;
+    }
+    if ("arena" in attachment) {
+      const now = Date.now();
+      return this.ctx.blockConcurrencyWhile(() => this.arena.message(ws, message, now));
     }
     // A cheap frame budget per socket stops a reconnect-spam loop (viewers) and a junk flood that
     // would otherwise cost one library `check` per frame (privileged).
@@ -561,7 +617,7 @@ export class Room {
   webSocketClose(ws: WebSocket, code: number): void {
     // Echo the close so the runtime releases the socket (1005/1006 are not valid to send).
     ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
-    if (ws.deserializeAttachment() !== null)
+    if (ws.deserializeAttachment() !== null && !this.arena.exists())
       this.pushPriv().catch(() => metric("push_priv_failed"));
   }
 
@@ -613,7 +669,10 @@ export class Room {
       else if (v !== "unverified") dead.set(b.sref, { ...b, verdict: v });
       else if (!withinOutageGrace(b.checkedAt, now)) paused.add(b.sref);
     }
-    for (const b of dead.values()) await this.endSession(b, b.verdict);
+    for (const b of dead.values()) {
+      await this.endSession(b, b.verdict);
+      if (!this.core.isLive()) return;
+    }
     // Grace over without a verdict: retryable close (the client reconnects with backoff), not 4401.
     for (const ws of this.sockets("role:priv")) {
       const att = ws.deserializeAttachment() as Attachment | null;
@@ -718,6 +777,7 @@ export class Room {
 
   async alarm(): Promise<void> {
     if (!this.core.isLive()) return;
+    if (this.arena.exists()) return this.ctx.blockConcurrencyWhile(() => this.arena.alarm());
     const decision = this.core.onAlarm();
     if (decision.action === "reschedule") {
       await this.ctx.storage.setAlarm(decision.at);
@@ -743,6 +803,7 @@ export class Room {
       deleteAll: () => this.ctx.storage.deleteAll(),
     });
     this.cached = null;
+    delete this.arenaRoom;
   }
 }
 

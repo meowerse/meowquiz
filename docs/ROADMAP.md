@@ -28,11 +28,11 @@ one full gate.
 
 ## Next
 
-| Priority | Slice                           | Notes                                                           |
-| -------- | ------------------------------- | --------------------------------------------------------------- |
-| P2       | Web deploy to `quiz.alxnko.dev` | Needs domain/DNS access                                         |
-| P3       | Signed macOS/Linux installers   | CI type-checks and tests both; signing still needs certificates |
-| P3       | Native file-dialog automation   | Browser backup/import covered; native pickers stay manual       |
+| Priority | Slice                         | Notes                                                           |
+| -------- | ----------------------------- | --------------------------------------------------------------- |
+| P2       | Arena activation              | [Capacity and acceptance](ARENA-CAPACITY.md), privacy update    |
+| P3       | Signed macOS/Linux installers | CI type-checks and tests both; signing still needs certificates |
+| P3       | Native file-dialog automation | Browser backup/import covered; native pickers stay manual       |
 
 ## Rules
 
