@@ -125,7 +125,7 @@ export function Board({
   const open = useCallback((themeIndex: number, questionIndex: number): void => {
     onOpenRef.current(themeIndex, questionIndex);
   }, []);
-  const answered = session.answered.toSorted().join("|");
+  const answered = [...session.answered].toSorted().join("|");
 
   return (
     <main className="app board-screen">
