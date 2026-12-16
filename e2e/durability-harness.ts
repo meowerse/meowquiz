@@ -55,6 +55,112 @@ export async function retryAfterOpenFailure(): Promise<{
   }
 }
 
+export async function blockedOpenRecovery(): Promise<{
+  blocked: boolean;
+  wrote: boolean;
+  text: string | null;
+}> {
+  const storage = new BrowserStorage();
+  const proto = IDBFactory.prototype;
+  const original = proto.open;
+  let first = true;
+  proto.open = function (this: IDBFactory, name: string, version?: number) {
+    if (!first)
+      return version === undefined ? original.call(this, name) : original.call(this, name, version);
+    first = false;
+    const fake = new EventTarget() as unknown as IDBOpenDBRequest;
+    queueMicrotask(() => fake.dispatchEvent(new Event("blocked")));
+    return fake;
+  };
+  let blocked = false;
+  try {
+    await storage.writeTextAtomic("durability-probe/blocked.txt", "first");
+  } catch {
+    blocked = true;
+  } finally {
+    proto.open = original;
+  }
+  let wrote = false;
+  let text: string | null = null;
+  try {
+    await storage.writeTextAtomic("durability-probe/blocked.txt", "second");
+    wrote = true;
+    text = await storage.readText("durability-probe/blocked.txt");
+    await storage.remove("durability-probe");
+  } catch (error) {
+    void error;
+  }
+  return { blocked, wrote, text };
+}
+
+export async function closedConnectionRecovery(): Promise<{
+  wrote: boolean;
+  text: string | null;
+}> {
+  const storage = new BrowserStorage();
+  const proto = IDBFactory.prototype;
+  const original = proto.open;
+  let opened: IDBDatabase | null = null;
+  proto.open = function (this: IDBFactory, name: string, version?: number) {
+    const request =
+      version === undefined ? original.call(this, name) : original.call(this, name, version);
+    request.addEventListener("success", () => {
+      opened = request.result;
+    });
+    return request;
+  };
+  try {
+    await storage.writeTextAtomic("durability-probe/closed.txt", "before");
+    if (!opened) throw new Error("BrowserStorage did not open a connection");
+    (opened as IDBDatabase).close();
+    let wrote = false;
+    let text: string | null = null;
+    try {
+      await storage.writeTextAtomic("durability-probe/closed.txt", "after");
+      wrote = true;
+      text = await storage.readText("durability-probe/closed.txt");
+      await storage.remove("durability-probe");
+    } catch (error) {
+      void error;
+    }
+    return { wrote, text };
+  } finally {
+    proto.open = original;
+  }
+}
+
+export async function versionChangeRecovery(): Promise<{
+  deleted: boolean;
+  wrote: boolean;
+  text: string | null;
+}> {
+  const storage = new BrowserStorage();
+  await storage.writeTextAtomic("durability-probe/version.txt", "before");
+  let deleted = false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase("meowquiz");
+      request.addEventListener("success", () => resolve());
+      request.addEventListener("error", () => reject(request.error));
+      request.addEventListener("blocked", () => reject(new Error("delete blocked")));
+    });
+    deleted = true;
+  } catch {
+    return { deleted, wrote: false, text: null };
+  }
+  let wrote = false;
+  let text: string | null = null;
+  try {
+    await storage.writeTextAtomic("durability-probe/version.txt", "after");
+    wrote = true;
+    text = await storage.readText("durability-probe/version.txt");
+    await storage.remove("durability-probe");
+  } catch (error) {
+    void error;
+  }
+  return { deleted, wrote, text };
+}
+
 export async function casStorm(prefix: string, stamps: number[], tag: string): Promise<boolean[]> {
   const storage = scoped(new BrowserStorage(), prefix);
   const results: boolean[] = [];

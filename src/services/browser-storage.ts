@@ -32,26 +32,71 @@ function completed(tx: IDBTransaction): Promise<void> {
   });
 }
 
+function connectionLost(error: unknown): boolean {
+  const name = error instanceof DOMException || error instanceof Error ? error.name : "";
+  return (
+    name === "InvalidStateError" ||
+    name === "TransactionInactiveError" ||
+    name === "DatabaseClosedError"
+  );
+}
+
 export class BrowserStorage implements StorageAdapter {
   private db: Promise<IDBDatabase> | null = null;
 
+  private forget(opening: Promise<IDBDatabase>): void {
+    if (this.db === opening) this.db = null;
+  }
+
   private open(): Promise<IDBDatabase> {
     if (this.db) return this.db;
+    let failed = false;
     const opening = new Promise<IDBDatabase>((resolve, reject) => {
-      const source = indexedDB.open(DB_NAME, DB_VERSION);
+      let source: IDBOpenDBRequest;
+      try {
+        source = indexedDB.open(DB_NAME, DB_VERSION);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      const fail = (error: unknown): void => {
+        failed = true;
+        reject(error instanceof Error ? error : new Error(t("err.idbOpenFailed")));
+      };
       source.addEventListener("upgradeneeded", () => {
         if (!source.result.objectStoreNames.contains(STORE)) source.result.createObjectStore(STORE);
       });
-      source.addEventListener("success", () => resolve(source.result));
+      // Another open connection blocks a version change: fail this attempt instead of hanging
+      // forever so the save queue reports the error and can retry.
+      source.addEventListener("blocked", () => fail(new Error(t("err.idbOpenFailed"))));
+      source.addEventListener("success", () => {
+        const db = source.result;
+        if (failed) {
+          try {
+            db.close();
+          } catch {
+            // already unusable
+          }
+          return;
+        }
+        db.addEventListener("versionchange", () => {
+          this.forget(opening);
+          try {
+            db.close();
+          } catch {
+            // already closed
+          }
+        });
+        db.addEventListener("close", () => this.forget(opening));
+        resolve(db);
+      });
       source.addEventListener("error", () =>
-        reject(source.error ?? new Error(t("err.idbOpenFailed"))),
+        fail(source.error ?? new Error(t("err.idbOpenFailed"))),
       );
     });
     this.db = opening;
-    // A failed open must not poison retries: the next save may succeed once storage recovers.
-    void opening.catch(() => {
-      if (this.db === opening) this.db = null;
-    });
+    // A failed/blocked open must not poison retries: the next save may succeed once storage recovers.
+    void opening.catch(() => this.forget(opening));
     return opening;
   }
 
@@ -59,11 +104,47 @@ export class BrowserStorage implements StorageAdapter {
     mode: IDBTransactionMode,
     work: (store: IDBObjectStore) => Promise<T>,
   ): Promise<T> {
-    const db = await this.open();
-    const tx = db.transaction(STORE, mode);
-    const result = await work(tx.objectStore(STORE));
-    await completed(tx);
-    return result;
+    for (let attempt = 0; ; attempt += 1) {
+      const opening = this.open();
+      let db: IDBDatabase;
+      try {
+        db = await opening;
+      } catch (error) {
+        this.forget(opening);
+        throw error;
+      }
+      let tx: IDBTransaction;
+      try {
+        tx = db.transaction(STORE, mode);
+      } catch (error) {
+        // A cached connection closed behind our back must not poison every later operation:
+        // forget it and retry once on a fresh connection.
+        this.forget(opening);
+        try {
+          db.close();
+        } catch {
+          // already closed
+        }
+        if (attempt === 0 && connectionLost(error)) continue;
+        throw error;
+      }
+      try {
+        const result = await work(tx.objectStore(STORE));
+        await completed(tx);
+        return result;
+      } catch (error) {
+        if (connectionLost(error)) {
+          this.forget(opening);
+          try {
+            db.close();
+          } catch {
+            // already closed
+          }
+          if (attempt === 0) continue;
+        }
+        throw error;
+      }
+    }
   }
 
   async info(): Promise<StorageInfo> {

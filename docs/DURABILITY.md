@@ -1,22 +1,28 @@
 # Storage durability verification (web / IndexedDB)
 
 This document records the real-browser verification of MeowQuiz persistence, the measured
-MemoryStorage vs IndexedDB comparison, and the remaining limits. All browser checks run against
-the production build with the same security headers and CSP as production (`tools/serve-dist.ts`).
-No runtime dependency was added.
+MemoryStorage vs IndexedDB comparison, and the remaining limits. The Playwright app checks run
+against the production build with the same security headers and CSP as production
+(`tools/serve-dist.ts`). The standalone storage benchmark (`tools/bench-storage.ts`) serves only a
+bundled storage-class harness from a bare local Bun server without the app shell or its CSP, so it
+measures IndexedDB/localStorage behaviour rather than CSP. No runtime dependency was added.
 
 ## What is verified
 
-Automated specs: `e2e/durability.spec.ts` (10 tests, Chromium, 2 workers) plus the existing
+Automated specs: `e2e/durability.spec.ts` (11 tests, Chromium, 2 workers) plus the existing
 persistence/editor/resume/multi-host specs and unit tests.
 
 - **Immediate reload after scoring**: scoring clicks followed straight away by `page.reload()`
   keep the score on `/play`. Session state is synchronously mirrored into a scoped
-  `localStorage` journal (`meowquiz:journal:<scope>:session`) before the asynchronous IndexedDB
-  snapshot/checkpoint save runs. `loadWorkspace` replays a newer journal through the normal
-  `saveSession` path (snapshot first, then checkpoint) and drops it after commit. A deterministic
-  test kills the session checkpoint write with a `QuotaExceededError` after scoring, reloads, and
-  verifies the journal repairs both the snapshot and checkpoint (`score: 200`, `answered: ["0:1"]`).
+  `localStorage` journal (`meowquiz:journal:<encoded-scope>:session`) before the asynchronous
+  IndexedDB snapshot/checkpoint save runs. Scopes are the hashed account key (`accounts/<k>/`) or
+  `local` for the device, encoded in the key so a raw subject like `local` or a separator cannot
+  collide. `loadWorkspace` replays a newer journal through the normal `saveSession` path (snapshot
+  first, then checkpoint) and drops it after commit. If replay fails it rejects instead of returning
+  stale disk state, keeping the journal for the next load; equal-stamp committed checkpoints verify
+  the snapshot and repair it from the journal before clearing. A deterministic test kills the
+  session checkpoint write with a `QuotaExceededError` after scoring, reloads, and verifies the
+  journal repairs both the snapshot and checkpoint (`score: 200`, `answered: ["0:1"]`).
 - **Browser context restart**: a persistent Chromium profile (`launchPersistentContext` with a
   temporary user-data directory) saves a quiz in the editor, changes settings, starts and scores a
   game, closes the whole context, and reopens the same profile. The reopened app shows the quiz,
@@ -28,23 +34,33 @@ persistence/editor/resume/multi-host specs and unit tests.
   opening `/play` restores the board with score 200.
 - **Snapshot repair and retention**: corrupting the `session-quiz/<revision>.json` entry causes the
   next save to reject it and atomically rewrite a valid snapshot (`schema: 1`, matching revision and
-  quiz); reload then resumes the revealed question. Snapshots are content-addressed and deliberately
-  not garbage-collected: deleting a game leaves its snapshot (unit test), and backups count it.
+  quiz); reload then resumes the revealed question. This branch base has no snapshot garbage
+  collection: deleting a game leaves its snapshot (unit test), and backups count it. Any future
+  snapshot GC (PR #74) must keep snapshots referenced by checkpoints and pending journals, because
+  equal-stamp journal replay relies on repairing a missing/corrupt snapshot before clearing the
+  journal.
 - **Storage failures and retry**:
   - `QuotaExceededError` on `session.json` during scoring shows the localized "not saved to disk"
     notice, leaves the previous valid checkpoint untouched, and commits after the next save once
     writes succeed.
   - Aborting the `settings.json` IndexedDB transaction shows the same notice, leaves the stored
     settings valid, and the next change commits (newest value wins).
-  - A failed `indexedDB.open` used to poison `BrowserStorage` for the lifetime of the page. The
-    cached promise now resets on rejection; a harness test fails the first open, retries the same
-    adapter instance without reload, and reads back the written value.
+  - A failed/blocked `indexedDB.open` used to poison or hang `BrowserStorage` for the lifetime of
+    the page. The cached promise now resets on rejection, `blocked` rejects instead of hanging, and
+    `versionchange`/`close` listeners plus closed-connection transaction errors clear the cached
+    connection. Harness tests cover failed open retry, blocked open retry, externally closed
+    connection recovery, and database deletion/versionchange recovery without reload.
+  - Account/space removal clears that account's settings and session journals as well as its
+    IndexedDB cache and editor drafts, leaving the device and other accounts untouched.
+  - Backup restore drops both journals only after a successful restore that replaced settings or
+    session; a failed restore or session-only restore/archive coordination is covered by unit tests.
   - Existing editor quota/retry tests and settings failure tests still pass.
 - **Simultaneous writers / multiple tabs**:
   - Two active operator tabs in one context: the second is refused by the Web Locks host lock
-    ("open in another tab", no start/editor controls). When the first tab scores and closes
-    immediately, the waiting tab is promoted, replays the journaled session, and resumes the game
-    with score 200.
+    ("open in another tab", no start/editor controls). The first tab's `session.json` IndexedDB
+    commit is forced to fail, confirming only the synchronous journal holds the score; when the
+    first tab closes, the waiting tab is promoted, replays the journal, clears it, and resumes the
+    game with score 200 while the committed checkpoint catches up.
   - Two independent pages hammer the same scoped IndexedDB root with interleaved stamps
     (`Promise.all`): read-modify-write CAS is serialized by IndexedDB readwrite transactions, the
     highest stamp wins, and two equal stamps produce exactly one `true` writer (first committed
@@ -79,30 +95,38 @@ sorted samples; p95 is nearest-rank (`sorted[ceil(0.95*n)-1]`). Times are per op
 Interpretation and honesty:
 
 - These are one run on one machine/filesystem; absolute values vary between runs and with disk,
-  CPU power state and browser profile. IndexedDB is roughly 3x slower for the settings CAS write
-  and 8x slower for a checkpoint save in this run, but all measured operations are well under 1 ms.
+  CPU power state and browser profile. IndexedDB is roughly 30x slower for the settings CAS write
+  (0.120 vs 0.004 ms median) and about 8x slower for a checkpoint save in this run, but all measured
+  operations are well under 1 ms. The benchmark runs in a bare harness page without the app CSP.
 - `session-checkpoint-save` includes validating the existing snapshot (read + hash/parse check),
   reading the stored checkpoint, and the CAS checkpoint write; the first save of a new quiz
   revision also writes one snapshot, which is the snapshot-atomic-write row.
 - The session journal adds a synchronous `localStorage.setItem` of the full serialized session
   state on every queued save. That cost is outside the table; it is the safety copy for a reload
   that kills the IndexedDB transaction, and it is caught if localStorage quota/blocking rejects it.
+  Stamp checks for journal overwrite/clear read the small leading `"stamp"` field without parsing
+  the full quiz/session JSON. Browsers cap localStorage per origin (commonly around 5 MB, UTF-16
+  units depending on engine); no silent size cap is applied because dropping the journal would
+  weaken crash recovery, so a very large quiz can make the journal write fail while the primary
+  IndexedDB save still runs. Session ticks serialize the full session state; non-critical timer
+  display updates stay in React state and only durable game changes enqueue a save.
 - IndexedDB transactions use the browser default durability; this measures in-process commit
   acknowledgement and survival of a page reload / browser process kill, not power loss or fsync
   latency.
 
 ## Failure modes
 
-| Condition                                  | User-visible behavior                                                     | Stored data                                                                                 |
-| ------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| IndexedDB `put` throws quota/error         | "Not saved to disk: ..." notice; value stays pending in the save queue    | Previous committed file stays valid; in-flight transaction writes nothing                   |
-| IndexedDB transaction aborts               | Same failure notice                                                       | Old file intact; next save/flush retries the newest value                                   |
-| IndexedDB open fails transiently           | Save rejects and notices; next save retries opening (no reload required)  | Nothing written until retry succeeds                                                        |
-| Reload/page close kills in-flight save     | Next load replays newer settings/session journal entry                    | Snapshot then checkpoint committed before journal clears                                    |
-| Journal write itself fails (quota/blocked) | Primary save still runs; no journal safety copy                           | Normal save path unchanged; reload during in-flight write can lose the newest value         |
-| Snapshot missing/corrupt                   | Next save rewrites it atomically; resume verifies hash/format             | Valid snapshot restored; tampered snapshot rejected, exact-hash library copy may substitute |
-| Process killed after commit                | App relaunches from disk                                                  | Committed checkpoint/settings/snapshots/editor drafts present                               |
-| Process killed before commit               | Latest click may not be on disk; save journal may still replay if written | Previous committed state; no partial transaction                                            |
+| Condition                                  | User-visible behavior                                                      | Stored data                                                                                 |
+| ------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| IndexedDB `put` throws quota/error         | "Not saved to disk: ..." notice; value stays pending in the save queue     | Previous committed file stays valid; in-flight transaction writes nothing                   |
+| IndexedDB transaction aborts               | Same failure notice                                                        | Old file intact; next save/flush retries the newest value                                   |
+| IndexedDB open fails transiently           | Save rejects and notices; next save retries opening (no reload required)   | Nothing written until retry succeeds                                                        |
+| Reload/page close kills in-flight save     | Next load replays newer settings/session journal entry                     | Snapshot then checkpoint committed before journal clears                                    |
+| Journal replay write fails                 | Load reports the failure instead of showing stale disk state; journal kept | Existing disk files unchanged; next load/retry can replay                                   |
+| Journal write itself fails (quota/blocked) | Primary save still runs; no journal safety copy                            | Normal save path unchanged; reload during in-flight write can lose the newest value         |
+| Snapshot missing/corrupt                   | Next save/equal-stamp replay rewrites it atomically; resume verifies hash  | Valid snapshot restored; tampered snapshot rejected, exact-hash library copy may substitute |
+| Process killed after commit                | App relaunches from disk                                                   | Committed checkpoint/settings/snapshots/editor drafts present                               |
+| Process killed before commit               | Latest click may not be on disk; save journal may still replay if written  | Previous committed state; no partial transaction                                            |
 
 ## Limitations and owner hardware checks
 
@@ -119,7 +143,8 @@ Interpretation and honesty:
 - No WebKit/Firefox run in this environment; `e2e-webkit.sh` remains the separate cross-engine
   check. Browser quota simulation uses patched IndexedDB methods, not a truly full disk.
 - IDB durability uses browser default (not strict fsync) and no power-loss test exists.
-- Snapshot GC is intentionally absent; retained snapshots grow with distinct quiz revisions and
-  count against backup size limits.
+- Snapshot GC is absent on this branch base; retained snapshots grow with distinct quiz revisions
+  and count against backup size limits. Future GC (PR #74) must not delete snapshots referenced by
+  live checkpoints or pending local journals, or equal-stamp journal repair must keep the journal.
 - A radical reload in the narrow window before React's save effect writes the journal can still lose
   that click; the deterministic test covers the realistic in-flight write window.

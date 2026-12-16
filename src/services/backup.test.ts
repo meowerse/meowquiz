@@ -5,7 +5,7 @@ import { createBlankQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
-import { loadWorkspace, saveSession } from "./persistence";
+import { loadWorkspace, saveSession, sessionQueue, settingsJournal } from "./persistence";
 
 const encoder = new TextEncoder();
 
@@ -251,10 +251,79 @@ test("restore supersedes a pending settings journal", async () => {
       journal.delete(key);
     },
   };
-  const { settingsJournal } = await import("./persistence");
   const { DEFAULT_SETTINGS } = await import("../core/settings");
   settingsJournal("restore-test").put(Date.now() + 100000, { ...DEFAULT_SETTINGS, teamCount: 12 });
   const target = new MemoryStorage();
   await restoreBackup(target, (await exportBackup(seeded())).bytes, "restore-test");
   expect((await loadWorkspace(target, "restore-test")).settings.teamCount).toBe(4);
+});
+
+function memoryJournals(): Map<string, string> {
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  };
+  return store;
+}
+
+test("session-only restore clears both the settings and session journals", async () => {
+  const store = memoryJournals();
+  const source = new MemoryStorage();
+  const game = GameSession.create(createBlankQuiz("Сессия"), ["A", "B"]);
+  await saveSession(source, game, 100);
+  const archive = await exportBackup(source);
+  const scope = "session-only";
+  const { DEFAULT_SETTINGS } = await import("../core/settings");
+  settingsJournal(scope).put(Date.now() + 100_000, { ...DEFAULT_SETTINGS, teamCount: 12 });
+  const failing = Object.create(new MemoryStorage()) as MemoryStorage;
+  failing.writeTextIfNewer = async () => {
+    throw new Error("journal only");
+  };
+  const journaled = GameSession.create(createBlankQuiz("Журнал"), ["J", "B"]);
+  const queue = sessionQueue(failing, {}, scope);
+  queue.save(journaled);
+  expect(await queue.flush()).toBe(false);
+  const prefix = "meowquiz:journal:session-only";
+  expect(store.has(prefix)).toBe(true);
+  expect(store.has(`${prefix}:session`)).toBe(true);
+
+  const target = new MemoryStorage();
+  const result = await restoreBackup(target, archive.bytes, scope);
+  expect(result).toMatchObject({ settings: false, session: true });
+  expect(store.has(prefix)).toBe(false);
+  expect(store.has(`${prefix}:session`)).toBe(false);
+  const workspace = await loadWorkspace(target, scope);
+  expect(workspace.session?.sessionId).toBe(game.sessionId);
+  expect(workspace.settings.teamCount).toBe(DEFAULT_SETTINGS.teamCount);
+});
+
+test("a failed restore preserves the pending pre-restore journals", async () => {
+  const store = memoryJournals();
+  const scope = "restore-fail";
+  const { DEFAULT_SETTINGS } = await import("../core/settings");
+  settingsJournal(scope).put(Date.now() + 100_000, { ...DEFAULT_SETTINGS, teamCount: 9 });
+  const failing = Object.create(new MemoryStorage()) as MemoryStorage;
+  failing.writeTextIfNewer = async () => {
+    throw new Error("journal only");
+  };
+  const queue = sessionQueue(failing, {}, scope);
+  queue.save(GameSession.create(createBlankQuiz("Журнал"), ["J", "B"]));
+  expect(await queue.flush()).toBe(false);
+  const prefix = "meowquiz:journal:restore-fail";
+  expect(store.has(prefix)).toBe(true);
+  expect(store.has(`${prefix}:session`)).toBe(true);
+
+  const target = new MemoryStorage();
+  const broken = Object.create(target) as MemoryStorage;
+  broken.writeBytesAtomic = async (path, bytes) => {
+    if (path === "session.json") throw new Error("restore disk full");
+    return target.writeBytesAtomic(path, bytes);
+  };
+  await expect(restoreBackup(broken, (await exportBackup(seeded())).bytes, scope)).rejects.toThrow(
+    "restore disk full",
+  );
+  expect(store.has(prefix)).toBe(true);
+  expect(store.has(`${prefix}:session`)).toBe(true);
 });

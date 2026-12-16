@@ -5,7 +5,7 @@ import type { VerdictInfo } from "../contracts/session";
 import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
-import { dropJournal, loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
+import { loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
 import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
@@ -193,7 +193,8 @@ function HostApp({
   const [presenterPref, setPresenterPref] = useState(readPresenter);
   const [, setThemeTick] = useState(0);
   // Ordered, coalescing, stamped saves (services/save-queue.ts); a failure is shown, never hidden.
-  const scope = cloud?.sub ?? "local";
+  // The hashed account key is localStorage-safe and never collides with the device scope or sub.
+  const scope = cloud?.key ?? "local";
   const reloadSettingsRef = useRef<() => void>(() => undefined);
   const [queues] = useState(() => {
     const failure = { message: "" };
@@ -286,8 +287,8 @@ function HostApp({
     try {
       const workspace = await loadWorkspace(storage, scope);
       if (!sessionRef.current) setSavedSession(workspace.session);
-    } catch {
-      // Keep the current copy; the next save still follows the stored rename target.
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
     }
   }, [storage, scope]);
 
@@ -647,7 +648,6 @@ function HostApp({
 
   /** Re-reads everything after a backup restore (or a manual data change). */
   const reloadWorkspace = async (): Promise<void> => {
-    dropJournal(scope);
     // A restored backup may contain legacy quiz files/aliases: migrate before listing.
     const migration = await migrateLegacyData(storage);
     const [workspace, list] = await Promise.all([loadWorkspace(storage, scope), library.list()]);
@@ -674,25 +674,34 @@ function HostApp({
 
   // Another tab wrote newer settings: show what is on disk, never a value that is not.
   reloadSettingsRef.current = () => {
-    void loadWorkspace(storage, scope).then((workspace) => {
-      queues.settings.seed(workspace.stamps.settings);
-      setLanguagePref(workspace.settings.language);
-      setSettings(workspace.settings);
-      setNotice({ message: t("op.changedElsewhere"), tone: "info" });
-    });
+    void loadWorkspace(storage, scope).then(
+      (workspace) => {
+        queues.settings.seed(workspace.stamps.settings);
+        setLanguagePref(workspace.settings.language);
+        setSettings(workspace.settings);
+        setNotice({ message: t("op.changedElsewhere"), tone: "info" });
+      },
+      (error: unknown) => {
+        setNotice({ message: messageOf(error), tone: "danger" });
+      },
+    );
   };
 
   /** The promotion record changed: a record hides the local game; none brings the save back. */
   const refreshPromotion = async (): Promise<void> => {
-    const { readPromotion } = await import("../sync/connected/promotion");
-    const [moved, workspace] = await Promise.all([
-      readPromotion(storage),
-      loadWorkspace(storage, scope),
-    ]);
-    setPromotion(moved);
-    if (moved) setSession(null);
-    // The ref, not the render closure: a game started meanwhile must not be shadowed by the old save.
-    setSavedSession(moved || sessionRef.current ? null : workspace.session);
+    try {
+      const { readPromotion } = await import("../sync/connected/promotion");
+      const [moved, workspace] = await Promise.all([
+        readPromotion(storage),
+        loadWorkspace(storage, scope),
+      ]);
+      setPromotion(moved);
+      if (moved) setSession(null);
+      // The ref, not the render closure: a game started meanwhile must not be shadowed by the old save.
+      setSavedSession(moved || sessionRef.current ? null : workspace.session);
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    }
   };
 
   /** A new game over a promotion: blocked while pending; a transferred one is forked after a confirm. */
@@ -1103,7 +1112,6 @@ function HostApp({
             }
             onResume={() => {
               if (!savedSession) return;
-              const stale = savedSession;
               void loadWorkspace(storage, scope).then(
                 (workspace) => {
                   const current = workspace.session;
@@ -1116,11 +1124,9 @@ function HostApp({
                   nav.push({ name: "play" });
                   bump();
                 },
-                () => {
-                  setSession(stale);
-                  setSavedSession(null);
-                  nav.push({ name: "play" });
-                  bump();
+                (error: unknown) => {
+                  // Never open stale disk state over a newer journal that failed to replay.
+                  setNotice({ message: messageOf(error), tone: "danger" });
                 },
               );
             }}

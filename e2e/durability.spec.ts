@@ -189,43 +189,79 @@ async function launchRawChromium(dir: string): Promise<{
     stderr = `${stderr}${chunk.toString()}`.slice(-4000);
   });
   let exited: number | null = null;
+  let spawnError: Error | null = null;
+  child.once("error", (error) => {
+    spawnError = error;
+  });
   child.once("exit", (code) => {
     exited = code ?? 0;
   });
   let port: number | null = null;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (exited !== null) break;
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (exited !== null || spawnError) break;
     try {
-      const candidate = Number(readFileSync(portFile, "utf8").split("\n")[0]);
-      if (candidate > 0) {
+      const candidate = Number(readFileSync(portFile, "utf8").split("\n")[0]?.trim());
+      if (Number.isInteger(candidate) && candidate > 0 && candidate <= 65535) {
         port = candidate;
         break;
       }
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+    } catch (error) {
+      void error;
     }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (!port) {
     child.kill("SIGKILL");
     throw new Error(
-      `Chromium did not expose a DevTools port (exit=${String(exited)}, file=${executable}): ${stderr}`,
+      `Chromium did not expose a DevTools port (exit=${String(exited)}, file=${executable}` +
+        `${spawnError ? `, spawn=${spawnError.message}` : ""}): ${stderr}`,
     );
   }
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  const context = browser.contexts()[0] ?? (await browser.newContext());
-  await context.addInitScript(SEED_MANUAL_VERDICT);
-  const page = context.pages()[0] ?? (await context.newPage());
-  return {
-    child,
-    page,
-    close: async () => {
+  let browser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | null = null;
+  try {
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 10_000 });
+    const context = browser.contexts()[0] ?? (await browser.newContext());
+    await context.addInitScript(SEED_MANUAL_VERDICT);
+    const page = context.pages()[0] ?? (await context.newPage());
+    const running = browser;
+    return {
+      child,
+      page,
+      close: async () => {
+        try {
+          await running.close();
+        } catch (error) {
+          void error;
+        }
+        if (exited === null) {
+          child.kill("SIGKILL");
+          await new Promise<void>((resolve) => {
+            if (exited !== null) {
+              resolve();
+              return;
+            }
+            const timer = setTimeout(resolve, 2000);
+            timer.unref?.();
+            child.once("exit", () => {
+              clearTimeout(timer);
+              resolve();
+            });
+          });
+        }
+      },
+    };
+  } catch (error) {
+    if (browser) {
       try {
         await browser.close();
-      } catch (error) {
-        void error;
+      } catch (closeError) {
+        void closeError;
       }
-    },
-  };
+    }
+    child.kill("SIGKILL");
+    throw error;
+  }
 }
 
 function runStorm(target: Page, targetPrefix: string, stamps: number[], tag: string) {
@@ -441,6 +477,46 @@ test("a failed IndexedDB open can be retried without reloading", async ({ page, 
   expect(outcome).toEqual({ firstFailed: true, wrote: true, text: "second" });
 });
 
+test("blocked, closed and version-changed IndexedDB connections recover without reload", async ({
+  context,
+}) => {
+  await routeHarness(context);
+  const probe = await context.newPage();
+  const problems = watchPage(probe);
+  await probe.goto(`${origin}/sw.js`);
+  try {
+    const result = await probe.evaluate(async (url) => {
+      const module = (await import(url)) as {
+        blockedOpenRecovery: () => Promise<{
+          blocked: boolean;
+          wrote: boolean;
+          text: string | null;
+        }>;
+        closedConnectionRecovery: () => Promise<{
+          wrote: boolean;
+          text: string | null;
+        }>;
+        versionChangeRecovery: () => Promise<{
+          deleted: boolean;
+          wrote: boolean;
+          text: string | null;
+        }>;
+      };
+      return {
+        blocked: await module.blockedOpenRecovery(),
+        closed: await module.closedConnectionRecovery(),
+        versionChange: await module.versionChangeRecovery(),
+      };
+    }, "/durability-harness.js");
+    expect(result.blocked).toEqual({ blocked: true, wrote: true, text: "second" });
+    expect(result.closed).toEqual({ wrote: true, text: "after" });
+    expect(result.versionChange).toEqual({ deleted: true, wrote: true, text: "after" });
+    expect(problems).toEqual([]);
+  } finally {
+    await probe.close();
+  }
+});
+
 test("simultaneous writers from two pages serialize with first-wins CAS", async ({
   page,
   context,
@@ -477,7 +553,7 @@ test("simultaneous writers from two pages serialize with first-wins CAS", async 
   await second.close();
 });
 
-test("a second operator tab is gated; closing the first promotes it and recovers the score", async ({
+test("a second operator tab is gated; closing the first promotes it and replays the journal", async ({
   page,
   context,
 }) => {
@@ -491,14 +567,41 @@ test("a second operator tab is gated; closing the first promotes it and recovers
   await expect(second.getByTestId("open-editor")).toHaveCount(0);
 
   await page.getByTestId("reveal-answer").click();
+  await expect.poll(() => savedText(page)).toContain('"reveal":true');
+  // The checkpoint write fails in the first tab: only the synchronous journal holds the score.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    const flag = window as unknown as { failSessionPut: boolean };
+    flag.failSessionPut = true;
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      if (flag.failSessionPut && this.name === "files" && args[1] === "session.json") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+  });
   await page.getByTestId("verdict-correct").click();
   await expect(page.getByTestId("verdict-screen")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Не сохранено на диск" })).toBeVisible();
+  const journalBefore = await page.evaluate(() =>
+    localStorage.getItem("meowquiz:journal:local:session"),
+  );
+  expect(journalBefore).toContain('"score":200');
+  const diskBefore = JSON.parse((await savedText(page)) ?? "{}") as {
+    checkpoint?: { teams?: { score: number }[]; answered?: string[] };
+  };
+  expect(diskBefore.checkpoint?.teams?.[0]?.score).toBe(0);
+  expect(diskBefore.checkpoint?.answered).not.toContain("0:1");
   await page.close();
 
   await expect(second.getByTestId("resume-game")).toBeVisible();
   await second.getByTestId("resume-game").click();
   await expect(second.getByTestId("board-grid")).toBeVisible();
   await expect(second.locator(".scoreboard")).toContainText("200");
+  await expect
+    .poll(() => second.evaluate(() => localStorage.getItem("meowquiz:journal:local:session")))
+    .toBeNull();
+  await expect.poll(() => savedText(second)).toContain('"score":200');
   expect(problems).toEqual([]);
 });
 
@@ -601,6 +704,8 @@ test("SIGKILL of the browser process after a committed score preserves the game"
   let second: Awaited<ReturnType<typeof launchRawChromium>> | null = null;
   try {
     first = await launchRawChromium(dir);
+    const problems: string[] = [];
+    problems.push(...watchPage(first.page));
     await first.page.goto(`${origin}/`);
     await expect(first.page.getByTestId("start-game")).toBeEnabled();
     await first.page.getByTestId("start-game").click();
@@ -622,9 +727,11 @@ test("SIGKILL of the browser process after a committed score preserves the game"
     first = null;
 
     second = await launchRawChromium(dir);
+    problems.push(...watchPage(second.page));
     await second.page.goto(`${origin}/play`);
     await expect(second.page.getByTestId("board-grid")).toBeVisible();
     await expect(second.page.locator(".scoreboard")).toContainText("200");
+    expect(problems).toEqual([]);
   } finally {
     if (first) {
       first.child.kill("SIGKILL");

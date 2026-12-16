@@ -14,6 +14,7 @@ import { newUid, type SyncEngine, type Unsynced } from "./library-sync";
 import { MemoryStorage } from "./memory";
 import { accountRoot, scoped } from "./scoped-storage";
 import { clearEditorDrafts, editorDrafts } from "./editor-drafts";
+import { dropJournal } from "./persistence";
 
 /**
  * Device-level policy for the two spaces (spec 2.7-2.9): *This device* is the root storage and is
@@ -67,6 +68,7 @@ export const lockSpace = (root: StorageAdapter, k: string): Promise<DeviceState>
 export async function removeSpace(root: StorageAdapter, k: string): Promise<DeviceState> {
   await root.remove(accountRoot(k));
   clearEditorDrafts(k);
+  dropJournal(k);
   return update(root, (s) => ({
     ...s,
     active: s.active === k ? null : s.active,

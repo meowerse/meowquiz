@@ -209,12 +209,15 @@ write stays pending and is reported (never shown as saved) and retried by the ne
 Each write stamps the file with `savedAt` (`max(now, storedStamp + 1, lastStamp + 1)`, assigned when
 the value is produced); a write older than the stamp on disk (another tab saved later) is dropped and
 the app reloads what is on disk. `savedAt` is ignored by readers and carried by backups. A
-synchronous `localStorage` journal (`meowquiz:journal:<scope>` for settings and
-`meowquiz:journal:<scope>:session` for the session, scoped per data root) survives a reload that
-kills an in-flight IndexedDB transaction and is replayed on the next load if newer; session replay
-writes the snapshot before its checkpoint through the normal save path. A newer journal stamp is
-never overwritten by an older tab's delayed write; a restore drops both journals. The queues are
-flushed on `visibilitychange`/`pagehide`, when Settings closes, and before a restore.
+synchronous `localStorage` journal (`meowquiz:journal:<encoded-scope>` for settings and
+`meowquiz:journal:<encoded-scope>:session` for the session; the scope is the hashed account key or
+`local` for the device, URI-encoded in the key) survives a reload that kills an in-flight IndexedDB
+transaction and is replayed on the next load if newer; session replay writes the snapshot before
+its checkpoint through the normal save path, propagates write failures without dropping the
+journal, and verifies/repairs an equal-stamp snapshot before clearing. A newer journal stamp is
+never overwritten by an older tab's delayed write; account removal clears only that account's
+journals, and a successful restore drops both journals only when it replaced settings or session.
+The queues are flushed on `visibilitychange`/`pagehide`, when Settings closes, and before a restore.
 
 ### Settings Write Debouncing (Godot, historical)
 

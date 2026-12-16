@@ -367,3 +367,38 @@ test("removing an account space also clears its editor drafts", async () => {
   expect(editorDrafts(k).read("uid")).toBeNull();
   expect(editorDrafts(bob).read("uid")).not.toBeNull();
 });
+
+test("removing an account space clears only that account's settings and session journals", async () => {
+  const store = new Map<string, string>();
+  (globalThis as unknown as { localStorage: unknown }).localStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    get length() {
+      return store.size;
+    },
+    key: (index: number) => [...store.keys()][index] ?? null,
+  };
+  const { settingsJournal } = await import("./persistence");
+  const { DEFAULT_SETTINGS } = await import("../core/settings");
+  const k = await accountKey("acct_alice");
+  const bob = await accountKey("acct_bob");
+  for (const scope of [k, bob, "local"]) {
+    const prefix = `meowquiz:journal:${encodeURIComponent(scope)}`;
+    settingsJournal(scope).put(100, { ...DEFAULT_SETTINGS, teamCount: 5 });
+    store.set(`${prefix}:session`, JSON.stringify({ stamp: 100, deleted: true }));
+  }
+  await removeSpace(new MemoryStorage(), k);
+  const kPrefix = `meowquiz:journal:${encodeURIComponent(k)}`;
+  expect(store.has(kPrefix)).toBe(false);
+  expect(store.has(`${kPrefix}:session`)).toBe(false);
+  const bobPrefix = `meowquiz:journal:${encodeURIComponent(bob)}`;
+  expect(store.has(bobPrefix)).toBe(true);
+  expect(store.has(`${bobPrefix}:session`)).toBe(true);
+  expect(store.has("meowquiz:journal:local")).toBe(true);
+  expect(store.has("meowquiz:journal:local:session")).toBe(true);
+});

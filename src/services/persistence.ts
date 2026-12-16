@@ -195,19 +195,36 @@ export const stamped = (json: string, stamp: number): string =>
  * older tab's delayed write; the session journal keeps the full state because its snapshot write
  * is asynchronous, and replay writes snapshot then checkpoint through the normal save path.
  */
-const journalKey = (scope: string): string => `meowquiz:journal:${scope}`;
+const journalKey = (scope: string): string => `meowquiz:journal:${encodeURIComponent(scope)}`;
 const sessionJournalKey = (scope: string): string => `${journalKey(scope)}:session`;
 
+/** Journals start with `"stamp"`: compare it without parsing a large quiz/session payload. */
+function journalStamp(text: string | null): number {
+  if (text === null) return 0;
+  const match = /^\s*\{\s*"stamp"\s*:\s*(-?\d+(?:\.\d+)?)(?:\s*[,}])/.exec(text.slice(0, 96));
+  if (match) {
+    const stamp = Number(match[1]);
+    if (Number.isFinite(stamp)) return stamp;
+  }
+  const held = parseJson(text) as { stamp?: unknown } | null;
+  return typeof held?.stamp === "number" && Number.isFinite(held.stamp) ? held.stamp : 0;
+}
+
 function writeJournal(key: string, stamp: number, value: unknown): void {
-  const held = parseJson(localStorage.getItem(key)) as { stamp?: unknown } | null;
-  if (typeof held?.stamp === "number" && held.stamp >= stamp) return;
+  let held = 0;
+  try {
+    held = journalStamp(localStorage.getItem(key));
+  } catch {
+    // storage blocked: setItem below reports the same failure
+  }
+  if (held >= stamp) return;
   localStorage.setItem(key, JSON.stringify(value));
 }
 
 function clearJournal(key: string, stamp: number): void {
   try {
-    const held = parseJson(localStorage.getItem(key)) as { stamp?: unknown } | null;
-    if (typeof held?.stamp !== "number" || held.stamp <= stamp) localStorage.removeItem(key);
+    const held = journalStamp(localStorage.getItem(key));
+    if (held <= stamp) localStorage.removeItem(key);
   } catch {
     // storage blocked: nothing was journaled either
   }
@@ -289,6 +306,27 @@ function readSessionJournal(scope: string): {
   }
 }
 
+async function storedSessionHealthy(
+  storage: StorageAdapter,
+  text: string | null,
+): Promise<boolean> {
+  if (text === null) return false;
+  const raw = parseJson(text);
+  if (!isRecord(raw) || raw.schema !== 1) return false;
+  if (raw.deleted === true) return true;
+  if ("checkpoint" in raw) {
+    const checkpoint = raw.checkpoint;
+    if (!isRecord(checkpoint) || checkpoint.version !== 1) return false;
+    const quizId = checkpoint.quizId;
+    const revision = checkpoint.quizRevision;
+    if (typeof quizId !== "string" || typeof revision !== "string" || !isQuizRevision(revision)) {
+      return false;
+    }
+    return (await readSnapshotOnly(storage, quizId, revision)) !== null;
+  }
+  return (await GameSession.fromState(raw)) !== null;
+}
+
 async function replaySessionJournal(
   storage: StorageAdapter,
   scope: string,
@@ -297,20 +335,46 @@ async function replaySessionJournal(
   const held = readSessionJournal(scope);
   if (!held) return storedText;
   const key = sessionJournalKey(scope);
-  if (held.stamp <= stampOf(storedText)) {
+  const storedStamp = stampOf(storedText);
+  if (held.stamp <= storedStamp) {
+    // An equal-stamp checkpoint whose snapshot was lost/corrupted still needs its journal to
+    // repair the snapshot; keep the journal until the stored checkpoint is healthy.
+    if (held.stamp === storedStamp && storedText !== null && !held.deleted) {
+      if (!(await storedSessionHealthy(storage, storedText))) {
+        const session = GameSession.fromState(held.state);
+        const raw = parseJson(storedText);
+        const checkpoint = isRecord(raw) && isRecord(raw.checkpoint) ? raw.checkpoint : null;
+        if (
+          session &&
+          checkpoint?.sessionId === session.sessionId &&
+          checkpoint.quizId === session.quiz.id
+        ) {
+          await saveSession(storage, session, held.stamp);
+          const repaired = await storage.readText(DATA_LAYOUT.session);
+          if (!(await storedSessionHealthy(storage, repaired))) {
+            throw new Error("session journal repair did not restore the snapshot");
+          }
+          clearJournal(key, held.stamp);
+          return repaired;
+        }
+      }
+    }
     clearJournal(key, held.stamp);
     return storedText;
   }
   if (held.deleted) {
     if (storedText !== null) {
-      try {
-        await clearSession(storage, held.stamp);
-      } catch {
-        return storedText; // keep the journal for the next load
+      // Replay is a plain compare-and-set: unlike clearSession(), never bump past a newer
+      // concurrent save that committed after this journaled deletion was produced.
+      const tombstone = JSON.stringify({ savedAt: held.stamp, deleted: true });
+      const wrote = await writeIfNewer(storage, DATA_LAYOUT.session, tombstone, held.stamp);
+      if (!wrote) {
+        clearJournal(key, held.stamp);
+        return await storage.readText(DATA_LAYOUT.session);
       }
     }
     clearJournal(key, held.stamp);
-    return storedText === null ? null : await storage.readText(DATA_LAYOUT.session);
+    return await storage.readText(DATA_LAYOUT.session);
   }
   const session = GameSession.fromState(held.state);
   if (!session) {
@@ -319,11 +383,9 @@ async function replaySessionJournal(
   }
   if (held.generation !== undefined) generations.set(session, held.generation);
   if (session.isFinished()) finishedGenerations.add(session);
-  try {
-    await saveSession(storage, session, held.stamp);
-  } catch {
-    return storedText; // keep the journal for the next load
-  }
+  // Propagate replay write failures: the UI must not load stale disk state and autosave over
+  // the newer journal. The journal stays for the next load.
+  await saveSession(storage, session, held.stamp);
   clearJournal(key, held.stamp);
   return await storage.readText(DATA_LAYOUT.session);
 }
