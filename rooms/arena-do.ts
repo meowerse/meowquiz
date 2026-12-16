@@ -3,8 +3,13 @@ import { parseQuiz } from "../src/core/quiz";
 import { playerFrameSchema } from "../src/contracts/arena";
 import { ARENA_PROTOCOL, type ArenaState, type ArenaRole } from "../src/contracts/arena-transport";
 import { CLOSE, LIMITS, TOKEN_PREFIX } from "./protocol";
-import { arenaCreateSchema, resultFrames, arenaHostSchema } from "./arena-protocol";
-import { newCode, newToken, sha256Hex, TOKEN_PATTERN } from "./util";
+import {
+  arenaCreateSchema,
+  arenaJoinBodySchema,
+  resultFrames,
+  arenaHostSchema,
+} from "./arena-protocol";
+import { base64Url, newCode, newToken, sha256Hex, TOKEN_PATTERN } from "./util";
 import { tryClose, trySend, spend, PRIV_BUDGET, VIEWER_BUDGET, type Budget } from "./sockets";
 import type { RoomCore, RegistryOp } from "./room-core";
 
@@ -49,6 +54,17 @@ const hexId = () =>
 const error = (code: string, status = 200) => Response.json({ error: code }, { status });
 const send = (ws: WebSocket, frame: unknown) => trySend(ws, JSON.stringify(frame));
 const host = (a: Attachment) => a.role === "owner" || a.role === "operator";
+/** Client-delayed pongs can inflate measured RTT: cap the credit at 25 ms (elapsedTime uses rtt/2). */
+const RTT_CREDIT_CAP_MS = 50;
+/** A pong later than this is anomalous and contributes no RTT credit. */
+const RTT_MAX_MS = 5_000;
+
+function admissionToken(seed: string, key: string): string {
+  const digest = sha256Hex("arena-admission:" + seed + ":" + key);
+  const bytes = new Uint8Array(32);
+  for (let i = 0; i < 32; i += 1) bytes[i] = Number.parseInt(digest.slice(i * 2, i * 2 + 2), 16);
+  return base64Url(bytes);
+}
 
 /** Called under the Room input gate. Async HMAC initialization and joins must never
  * interleave with another admission, a reveal, recovery or account erasure. */
@@ -68,6 +84,28 @@ export class ArenaRoom {
   private get roomId() {
     return this.ctx.id.toString();
   }
+  /** Drop cached state after a failed durable write: the next request reloads SQLite. */
+  private invalidate() {
+    this.live = null;
+    this.round = null;
+    this.results = null;
+  }
+  private write<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (failure) {
+      this.invalidate();
+      throw failure;
+    }
+  }
+  private async writeAsync<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (failure) {
+      this.invalidate();
+      throw failure;
+    }
+  }
   exists() {
     return this.sql.exec("SELECT 1 FROM sqlite_master WHERE name='arena'").toArray().length > 0;
   }
@@ -75,6 +113,9 @@ export class ArenaRoom {
     if (this.live || this.results) return;
     this.results = this.sql.exec<Results>("SELECT * FROM results").toArray()[0] ?? null;
     if (this.results) return;
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS arena_joins(key_hash TEXT PRIMARY KEY, pid TEXT NOT NULL)",
+    );
     const live = this.sql.exec<Live>("SELECT * FROM arena CROSS JOIN q_answers").toArray()[0];
     const room = this.sql
       .exec<{ quiz_json: string; quiz_rev: string }>("SELECT quiz_json,quiz_rev FROM room")
@@ -135,6 +176,7 @@ export class ArenaRoom {
         this.sql.exec("CREATE TABLE q_answers(pending TEXT,flush INTEGER)");
         this.sql.exec("INSERT INTO q_answers VALUES('[]',NULL)");
         this.sql.exec("CREATE TABLE players(pid TEXT PRIMARY KEY, token_hash TEXT UNIQUE)");
+        this.sql.exec("CREATE TABLE arena_joins(key_hash TEXT PRIMARY KEY, pid TEXT NOT NULL)");
         this.sql.exec(
           "CREATE TABLE results(snapshot_id TEXT PRIMARY KEY,sha256 TEXT,json TEXT,claimed_at INTEGER,delete_at INTEGER)",
         );
@@ -151,7 +193,7 @@ export class ArenaRoom {
       });
       this.live = { code, viewerCode, seed, state, pending: "[]", rev: 0, idle, hard, flush: null };
       this.round = round;
-      await this.schedule();
+      await this.writeAsync(() => this.schedule());
     }
     const { code, viewerCode, hard: expiresAt } = this.live;
     if (
@@ -174,7 +216,15 @@ export class ArenaRoom {
     );
   }
   async join(request: Request, viewer: boolean) {
-    const { code } = (await request.json()) as { code: string };
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return error("BAD_MESSAGE", 400);
+    }
+    const parsed = arenaJoinBodySchema.safeParse(raw);
+    if (!parsed.success) return error("CODE_INVALID", 400);
+    const { code, key } = parsed.data;
     const now = Date.now();
     if (!(await this.advance(now))) return error("ended", 409);
     const live = this.live;
@@ -185,15 +235,33 @@ export class ArenaRoom {
       const device = this.hooks.core.arenaViewer();
       return device ? Response.json({ ...base, token: device.token }) : error("full", 409);
     }
+    const keyHash = key ? sha256Hex(key) : null;
+    if (key && keyHash) {
+      const existing = this.sql
+        .exec<{ pid: string }>("SELECT pid FROM arena_joins WHERE key_hash=?", keyHash)
+        .toArray()[0];
+      if (existing) {
+        const replay = await this.round.join(existing.pid, now);
+        if ("reason" in replay) return error(replay.reason, 409);
+        return Response.json({
+          ...base,
+          ...replay,
+          token: admissionToken(live.seed, key),
+        });
+      }
+    }
     const pid = hexId(),
-      token = newToken();
+      token = key ? admissionToken(live.seed, key) : newToken();
     const reply = await this.round.join(pid, now);
     if ("reason" in reply) return error(reply.reason, 409);
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec("INSERT INTO players VALUES(?,?)", pid, sha256Hex(token));
-      this.save(now, true);
+    this.write(() => {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec("INSERT INTO players VALUES(?,?)", pid, sha256Hex(token));
+        if (keyHash) this.sql.exec("INSERT INTO arena_joins VALUES(?,?)", keyHash, pid);
+        this.save(now, true);
+      });
     });
-    await this.schedule();
+    await this.writeAsync(() => this.schedule());
     return Response.json({ ...base, ...reply, token });
   }
   private save(now: number, coalesce = false) {
@@ -240,12 +308,12 @@ export class ArenaRoom {
       if (changed || (l.flush !== null && now >= l.flush)) {
         if (changed) {
           l.rev++;
-          this.ctx.storage.transactionSync(() => this.save(now));
+          this.write(() => this.ctx.storage.transactionSync(() => this.save(now)));
         } else {
           l.flush = null;
-          this.sql.exec("UPDATE q_answers SET flush=NULL");
+          this.write(() => this.sql.exec("UPDATE q_answers SET flush=NULL"));
         }
-        await this.schedule();
+        await this.writeAsync(() => this.schedule());
         await this.broadcast(now);
       }
     }
@@ -382,8 +450,10 @@ export class ArenaRoom {
         (raw as { t?: string } | null)?.t === "pong" &&
         (raw as { nonce?: string }).nonce === a.ping.nonce
       ) {
-        a.rtt = Math.max(0, now - a.ping.at);
+        const delay = Math.max(0, now - a.ping.at);
         delete a.ping;
+        // Client-delayed pongs could otherwise buy unlimited time credit.
+        if (delay <= RTT_MAX_MS) a.rtt = Math.min(delay, RTT_CREDIT_CAP_MS);
         ws.serializeAttachment(a);
         return;
       }
@@ -397,10 +467,14 @@ export class ArenaRoom {
         const before = r.submissions().length;
         const ack = r.answer(a.deviceId, f.q, f.r, now, a.rtt);
         if (r.submissions().length !== before) {
-          l.pending = JSON.stringify(r.submissions());
-          l.flush ??= now + 500;
-          this.sql.exec("UPDATE q_answers SET pending=?,flush=?", l.pending, l.flush);
-          await this.schedule();
+          this.write(() => {
+            this.ctx.storage.transactionSync(() => {
+              l.pending = JSON.stringify(r.submissions());
+              l.flush ??= now + 500;
+              this.sql.exec("UPDATE q_answers SET pending=?,flush=?", l.pending, l.flush);
+            });
+          });
+          await this.writeAsync(() => this.schedule());
         }
         send(ws, ack);
       } else if (f.t === "rename") {
@@ -413,9 +487,12 @@ export class ArenaRoom {
         }
         // Bound the durable replay log, including rejected attempts across reconnects.
         if (player.replies.length >= 64) return deny("RATE_LIMITED");
-        const ack = r.rename(a.deviceId, f.id, f.nick, now);
-        this.ctx.storage.transactionSync(() => this.save(now, true));
-        await this.schedule();
+        const ack = this.write(() => {
+          const reply = r.rename(a.deviceId, f.id, f.nick, now);
+          this.ctx.storage.transactionSync(() => this.save(now, true));
+          return reply;
+        });
+        await this.writeAsync(() => this.schedule());
         send(ws, ack);
       } else deny("FORBIDDEN");
       return;
@@ -445,7 +522,7 @@ export class ArenaRoom {
         return;
       }
       s.claimed_at ??= now;
-      await this.shorten(s.claimed_at);
+      await this.shorten(s.claimed_at, s.claimed_at);
       send(ws, { t: "results_acked", snapshotId: s.snapshot_id, claimedAt: s.claimed_at });
       return;
     }
@@ -476,8 +553,8 @@ export class ArenaRoom {
     if (commands.length >= 4096 && c.t !== "arena_end") return deny("RATE_LIMITED", c.id);
     const result = r.command(c, now);
     if (result !== true) {
-      this.ctx.storage.transactionSync(() => this.save(now, true));
-      await this.schedule();
+      this.write(() => this.ctx.storage.transactionSync(() => this.save(now, true)));
+      await this.writeAsync(() => this.schedule());
       return deny(result, c.id);
     }
     l.rev++;
@@ -489,11 +566,13 @@ export class ArenaRoom {
     }
     const rename =
       c.t === "player_rename" || c.t === "player_reset_name" || c.t === "names_reset_all";
-    this.ctx.storage.transactionSync(() => {
-      if (c.t === "player_kick") this.sql.exec("DELETE FROM players WHERE pid=?", c.pid);
-      this.save(now, rename);
+    this.write(() => {
+      this.ctx.storage.transactionSync(() => {
+        if (c.t === "player_kick") this.sql.exec("DELETE FROM players WHERE pid=?", c.pid);
+        this.save(now, rename);
+      });
     });
-    await this.schedule();
+    await this.writeAsync(() => this.schedule());
     ack();
     if (!rename) await this.broadcast(now);
   }
@@ -513,39 +592,53 @@ export class ArenaRoom {
         snapshot.endedAt + (close ? LIMITS.closeDeleteMs : LIMITS.hardMs),
       ),
     };
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec(
-        "INSERT INTO results VALUES(?,?,?,NULL,?)",
-        s.snapshot_id,
-        s.sha256,
-        json,
-        s.delete_at,
-      );
-      this.sql.exec("DELETE FROM players");
-      this.sql.exec("DELETE FROM q_answers");
-      this.sql.exec("DELETE FROM arena");
-      this.sql.exec("DELETE FROM devices WHERE role='viewer'");
-      this.sql.exec("UPDATE room SET quiz_json=''");
+    this.write(() => {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec(
+          "INSERT INTO results VALUES(?,?,?,NULL,?)",
+          s.snapshot_id,
+          s.sha256,
+          json,
+          s.delete_at,
+        );
+        this.sql.exec("DELETE FROM players");
+        this.sql.exec("DELETE FROM arena_joins");
+        this.sql.exec("DELETE FROM q_answers");
+        this.sql.exec("DELETE FROM arena");
+        this.sql.exec("DELETE FROM devices WHERE role='viewer'");
+        this.sql.exec("UPDATE room SET quiz_json=''");
+      });
     });
     this.results = s;
     if (s.delete_at <= now) {
+      this.round = null;
+      this.live = null;
       await this.remove();
       return;
     }
-    await this.schedule();
-    await this.broadcast(now);
+    try {
+      await this.schedule();
+      await this.broadcast(now);
+    } catch (failure) {
+      this.invalidate();
+      throw failure;
+    }
     this.round = null;
     this.live = null;
     await this.hooks.registry(
       [l.code, l.viewerCode].map((c) => ({ op: "revoke", code: "arena:" + c })),
     );
   }
-  private async shorten(now: number) {
+  private async shorten(now: number, claimedAt = this.results?.claimed_at ?? null) {
     const s = this.results;
     if (!s) return;
-    s.delete_at = Math.min(s.delete_at, now + LIMITS.closeDeleteMs);
-    this.sql.exec("UPDATE results SET claimed_at=?,delete_at=?", s.claimed_at, s.delete_at);
-    await this.schedule();
+    const deleteAt = Math.min(s.delete_at, now + LIMITS.closeDeleteMs);
+    this.write(() =>
+      this.sql.exec("UPDATE results SET claimed_at=?,delete_at=?", claimedAt, deleteAt),
+    );
+    s.claimed_at = claimedAt;
+    s.delete_at = deleteAt;
+    await this.writeAsync(() => this.schedule());
   }
   private async remove() {
     for (const ws of this.ctx.getWebSockets()) {

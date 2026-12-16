@@ -12,7 +12,7 @@ import { ARENA_PROTOCOL } from "../src/contracts/arena-transport";
 import { parseSnapshot } from "../src/core/results";
 import { resultFrames } from "./arena-protocol";
 import { CLOSE, SUBPROTOCOL, LIMITS } from "./protocol";
-import type { RoomCore } from "./room-core";
+import type { RoomCore, Sql, SqlValue } from "./room-core";
 import { markedQuiz, mediaName, mediaQuiz } from "./test-fixtures";
 import { NO_MEDIA, bunSql } from "./test-sql";
 import { newToken } from "./util";
@@ -59,8 +59,14 @@ class FakeCtx {
       for (const { name } of tables) this.db.exec(`DROP TABLE ${name}`);
     },
   };
-  blockConcurrencyWhile<T>(fn: () => Promise<T>) {
-    return fn();
+  private gate: Promise<unknown> = Promise.resolve();
+  blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.gate.then(fn);
+    this.gate = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
   setWebSocketAutoResponse(): void {}
   getWebSockets(tag?: string): FakeSocket[] {
@@ -715,7 +721,21 @@ async function arenaRig() {
     r.send(owner, { t: "cmd", rev, epoch: 1, command: { t, id: t, ...extra } });
   const snapshot = () =>
     parseSnapshot((r.ctx.db.query("SELECT json FROM results").get() as { json: string }).json);
-  return { ...r, owner, player, token, playerToken, join, command, snapshot };
+  return { ...r, owner, player, token, playerToken, code, join, command, snapshot };
+}
+
+/** Make matching SQL writes fail deterministically (all other queries still run). */
+function failSql(ctx: FakeCtx, pattern: RegExp): () => void {
+  const original = ctx.storage.sql;
+  ctx.storage.sql = {
+    exec(query: string, ...bindings: SqlValue[]) {
+      if (pattern.test(query)) throw new Error("storage failed");
+      return original.exec(query, ...bindings);
+    },
+  } as Sql;
+  return () => {
+    ctx.storage.sql = original;
+  };
 }
 describe("Arena authority across hibernation", () => {
   test("a failed create retry cannot wipe an active Arena", async () => {
@@ -834,6 +854,158 @@ describe("Arena authority across hibernation", () => {
     expect(r.owner.closed).toBe(4401);
     expect(r.ctx.db.query("SELECT * FROM results").all()).toEqual([]);
   });
+  test("a repeated join admission key returns the same seat durably; a new key creates another seat", async () => {
+    const r = await arenaRig();
+    const key = "k".repeat(22);
+    const joinWith = async (admissionKey: string) => {
+      const response = await r.post(
+        "/arena-join",
+        {},
+        JSON.stringify({ code: r.code, key: admissionKey }),
+      );
+      expect(response.status).toBe(200);
+      return (await response.json()) as { token: string; nick: string };
+    };
+    const one = await joinWith(key);
+    const two = await joinWith(key);
+    expect(two).toEqual(one);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM players").get() as { n: number }).n).toBe(2);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM arena_joins").get() as { n: number }).n).toBe(
+      1,
+    );
+    r.wake();
+    expect(await joinWith(key)).toEqual(one);
+    const other = await joinWith("m".repeat(22));
+    expect(other.token).not.toBe(one.token);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM players").get() as { n: number }).n).toBe(3);
+  });
+
+  test("concurrent joins with one invitation and key create one participant seat", async () => {
+    const r = await arenaRig();
+    const key = "c".repeat(22);
+    const request = () => r.post("/arena-join", {}, JSON.stringify({ code: r.code, key }));
+    const [a, b] = await Promise.all([request(), request()]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    const first = (await a.json()) as { token: string; nick: string };
+    const second = (await b.json()) as { token: string; nick: string };
+    expect(second).toEqual(first);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM players").get() as { n: number }).n).toBe(2);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM arena_joins").get() as { n: number }).n).toBe(
+      1,
+    );
+  });
+
+  test("client-influenced RTT credit is capped at 25 ms and anomalous pongs are ignored", async () => {
+    const r = await arenaRig();
+    const pid = (r.ctx.db.query("SELECT pid FROM players").get() as { pid: string }).pid;
+    await r.command("arena_start", 0);
+    const ping = r.player.sent
+      .map((s) => JSON.parse(s) as { t?: string; nonce?: string })
+      .find((f) => f.t === "ping");
+    if (!ping?.nonce) throw new Error("missing pong nonce");
+    setSystemTime(new Date(T0 + 500));
+    await r.send(r.player, { t: "pong", nonce: ping.nonce });
+    setSystemTime(new Date(T0 + 1000));
+    await r.send(r.player, { t: "answer", id: "capped", q: "q000", r: 0 });
+    await r.command("arena_end", 1);
+    const capped = r.snapshot().answers.q000?.[pid];
+    // 1000 ms after start, minus half of the capped 50 ms RTT credit.
+    expect(capped?.[1]).toBe(975);
+
+    setSystemTime(new Date(T0));
+    const late = await arenaRig();
+    const latePid = (late.ctx.db.query("SELECT pid FROM players").get() as { pid: string }).pid;
+    await late.command("arena_start", 0);
+    const latePing = late.player.sent
+      .map((s) => JSON.parse(s) as { t?: string; nonce?: string })
+      .find((f) => f.t === "ping");
+    if (!latePing?.nonce) throw new Error("missing pong nonce");
+    setSystemTime(new Date(T0 + 6000));
+    await late.send(late.player, { t: "pong", nonce: latePing.nonce });
+    setSystemTime(new Date(T0 + 7000));
+    await late.send(late.player, { t: "answer", id: "late", q: "q000", r: 0 });
+    await late.command("arena_end", 1);
+    expect(late.snapshot().answers.q000?.[latePid]?.[1]).toBe(7000);
+  });
+
+  test("failed join write throws, leaves no seat, and retries consistently", async () => {
+    const r = await arenaRig();
+    const key = "f".repeat(22);
+    const body = JSON.stringify({ code: r.code, key });
+    const restore = failSql(r.ctx, /INSERT INTO players/);
+    await expect(r.post("/arena-join", {}, body)).rejects.toThrow("storage failed");
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM players").get() as { n: number }).n).toBe(1);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM arena_joins").get() as { n: number }).n).toBe(
+      0,
+    );
+    restore();
+    const retry = await r.post("/arena-join", {}, body);
+    expect(retry.status).toBe(200);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM players").get() as { n: number }).n).toBe(2);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM arena_joins").get() as { n: number }).n).toBe(
+      1,
+    );
+  });
+
+  test("failed answer write sends no stored ack, leaves no phantom answer, and retry persists once", async () => {
+    const r = await arenaRig();
+    await r.command("arena_start", 0);
+    const pid = (r.ctx.db.query("SELECT pid FROM players").get() as { pid: string }).pid;
+    const storedBefore = r.player.sent.filter((s) => JSON.parse(s).stored === true).length;
+    const restore = failSql(r.ctx, /UPDATE q_answers SET pending/);
+    await expect(r.send(r.player, { t: "answer", id: "fail", q: "q000", r: 0 })).rejects.toThrow(
+      "storage failed",
+    );
+    expect(r.player.sent.filter((s) => JSON.parse(s).stored === true)).toHaveLength(storedBefore);
+    expect(r.ctx.db.query("SELECT pending FROM q_answers").get()).toEqual({ pending: "[]" });
+    restore();
+    await r.send(r.player, { t: "answer", id: "retry", q: "q000", r: 0 });
+    expect(JSON.parse(r.player.sent.at(-1) ?? "{}")).toMatchObject({ stored: true });
+    const pending = JSON.parse(
+      (r.ctx.db.query("SELECT pending FROM q_answers").get() as { pending: string }).pending,
+    ) as [string, [number, number]][];
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.[0]).toBe(pid);
+  });
+
+  test("failed rename write sends no renamed frame and retry is durable", async () => {
+    const r = await arenaRig();
+    const restore = failSql(r.ctx, /UPDATE arena SET/);
+    await expect(r.send(r.player, { t: "rename", id: "r1", nick: "FailCat" })).rejects.toThrow(
+      "storage failed",
+    );
+    expect(r.player.frames().some((f) => f.t === "renamed")).toBe(false);
+    expect(
+      (r.ctx.db.query("SELECT state FROM arena").get() as { state: string }).state,
+    ).not.toContain("FailCat");
+    restore();
+    await r.send(r.player, { t: "rename", id: "r1", nick: "FailCat" });
+    expect(JSON.parse(r.player.sent.at(-1) ?? "{}")).toMatchObject({
+      t: "renamed",
+      nick: "FailCat",
+    });
+    expect((r.ctx.db.query("SELECT state FROM arena").get() as { state: string }).state).toContain(
+      "FailCat",
+    );
+  });
+
+  test("failed finish keeps live state consistent, with no results transition until durable", async () => {
+    const r = await arenaRig();
+    await r.command("arena_start", 0);
+    const restore = failSql(r.ctx, /DELETE FROM arena$/);
+    await expect(r.command("arena_end", 1)).rejects.toThrow("storage failed");
+    expect(r.ctx.db.query("SELECT * FROM results").all()).toEqual([]);
+    expect(r.ctx.db.query("SELECT COUNT(*) AS n FROM arena").get()).toEqual({ n: 1 });
+    expect(r.owner.frames().some((f) => f.t === "results_ready")).toBe(false);
+    expect(r.owner.closed).toBeNull();
+    restore();
+    await r.command("arena_end", 1);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM arena").get() as { n: number }).n).toBe(0);
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM results").get() as { n: number }).n).toBe(1);
+    expect(r.owner.frames().some((f) => f.t === "results_ready")).toBe(true);
+  });
+
   test("escaped and multi-byte chunks reassemble byte-for-byte below 64 KiB", () => {
     const json = JSON.stringify({ data: '☀️🔖\n\\"'.repeat(25000) });
     const frames = resultFrames("a".repeat(32), json, "digest");

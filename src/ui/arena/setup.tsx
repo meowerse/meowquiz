@@ -7,7 +7,7 @@ import { serializeQuiz, validateQuiz } from "../../core/quiz";
 import { parseSnapshot } from "../../core/results";
 import { imageRefs } from "../../core/rich-text";
 import { fmtDate, getLanguage, t } from "../../i18n";
-import { createArena, readSeat, type Seat } from "../../services/arena-client";
+import { createArena, readSeat, rememberSeat, type Seat } from "../../services/arena-client";
 import { listResults, readResults, removeResults } from "../../services/arena-results";
 import {
   ApiError,
@@ -70,8 +70,10 @@ export function Setup({
     if (
       seat.expiresAt !== undefined &&
       (!Number.isSafeInteger(seat.expiresAt) || seat.expiresAt <= Date.now())
-    )
+    ) {
+      rememberSeat(hostKey(id), null);
       return null;
+    }
     return seat;
   }
   function recent() {

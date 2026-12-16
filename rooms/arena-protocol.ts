@@ -15,6 +15,12 @@ export const arenaCreateSchema = z.strictObject({
   ),
 });
 
+export const arenaJoinBodySchema = z.strictObject({
+  code: z.string().regex(/^[2-9A-HJ-NP-Z]{8}$/),
+  /** Per-room admission idempotency key; a retry with the same key returns the same seat. */
+  key: createKeySchema.optional(),
+});
+
 const snapshotIdSchema = z.string().regex(/^[a-f0-9]{32}$/);
 export const arenaHostSchema = z.discriminatedUnion("t", [
   z.strictObject({

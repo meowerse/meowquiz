@@ -33,14 +33,17 @@ export async function createArena(
   body: ArenaCreate,
   token: string,
 ): Promise<Seat> {
-  const { roomId } = await post<ArenaCreated>("", body, {
+  const created = await post<ArenaCreated>("", body, {
     ...auth.headers(),
     "x-device-token": token,
   });
-  return { roomId, token, owner: true };
+  return { roomId: created.roomId, token, owner: true, expiresAt: created.expiresAt };
 }
-export function enterArena(code: string, viewer: boolean) {
-  return post<ArenaJoined>(viewer ? "/viewer" : "/join", { code });
+export function enterArena(code: string, viewer: boolean, admissionKey?: string) {
+  return post<ArenaJoined>(viewer ? "/viewer" : "/join", {
+    code,
+    ...(viewer || admissionKey === undefined ? {} : { key: admissionKey }),
+  });
 }
 
 export function readSeat(key: string): Seat | null {
@@ -48,7 +51,11 @@ export function readSeat(key: string): Seat | null {
     const player = key.startsWith("join:");
     const storage = player ? localStorage : sessionStorage;
     const seat = JSON.parse(storage.getItem("mq:arena:" + key) ?? "null");
-    if (player && seat && (!Number.isSafeInteger(seat.expiresAt) || seat.expiresAt <= Date.now())) {
+    if (
+      seat &&
+      (player || seat.expiresAt !== undefined) &&
+      (!Number.isSafeInteger(seat.expiresAt) || seat.expiresAt <= Date.now())
+    ) {
       storage.removeItem("mq:arena:" + key);
       return null;
     }
@@ -84,38 +91,100 @@ export function rememberSeat(key: string, seat: Seat | null) {
 
 export class SeatStorageError extends Error {}
 
+type Reservation = {
+  expiresAt: number;
+  pending: true;
+  admissionKey: string;
+  retry?: true;
+  padding: string;
+};
+
+/** Admission keys are retryable in this tab even if the localStorage flag write failed. */
+const retrying = new Set<string>();
+const admissionKeyPattern = /^[A-Za-z0-9_-]{22}$/;
+
+function newAdmissionKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+/** A refusal that a retry with the same admission key can never fix. */
+function definitiveJoinRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 401 &&
+    error.status !== 408 &&
+    error.status !== 429
+  );
+}
+
 // Called under the cross-tab lock. Reserve space before consuming a player slot.
-// If publishing a successful admission fails, leave the reservation in place so
-// another tab cannot silently obtain a second identity for the same game.
+// A transport failure keeps the reservation and its admission key so a retry returns the
+// same seat; only a definitive 4xx refusal releases it. If publishing a successful admission
+// fails, leave the non-retryable reservation in place so another tab cannot obtain a second
+// identity for the same game.
 export async function admitPlayer(code: string): Promise<Seat> {
   const key = "join:" + code;
   const storageKey = "mq:arena:" + key;
   const saved = readSeat(key);
   if (saved) return saved;
   if (!/^[2-9A-HJ-NP-Z]{8}$/.test(code)) throw new ApiError(400, "CODE_INVALID");
+  let reservation: Reservation;
   try {
-    if (localStorage.getItem(storageKey) !== null) throw new SeatStorageError();
-    const reservation = JSON.stringify({
-      expiresAt: Date.now() + 86400000,
-      pending: true,
-      padding: " ".repeat(256),
-    });
-    localStorage.setItem(storageKey, reservation);
-    if (localStorage.getItem(storageKey) !== reservation) throw new SeatStorageError();
+    const existing = localStorage.getItem(storageKey);
+    if (existing !== null) {
+      const parsed = JSON.parse(existing) as Partial<Reservation> | null;
+      if (
+        typeof parsed?.admissionKey !== "string" ||
+        !admissionKeyPattern.test(parsed.admissionKey) ||
+        !(parsed.retry === true || retrying.has(code))
+      )
+        throw new SeatStorageError();
+      reservation = parsed as Reservation;
+    } else {
+      reservation = {
+        expiresAt: Date.now() + 86400000,
+        pending: true,
+        admissionKey: newAdmissionKey(),
+        padding: " ".repeat(256),
+      };
+      const reserved = JSON.stringify(reservation);
+      localStorage.setItem(storageKey, reserved);
+      if (localStorage.getItem(storageKey) !== reserved) throw new SeatStorageError();
+    }
   } catch {
     throw new SeatStorageError();
   }
-  let joined;
+  let joined: ArenaJoined;
   try {
-    joined = await enterArena(code, false);
+    joined = await enterArena(code, false, reservation.admissionKey);
   } catch (error) {
-    localStorage.removeItem(storageKey);
+    if (definitiveJoinRefusal(error)) {
+      retrying.delete(code);
+      try {
+        localStorage.removeItem(storageKey);
+      } catch {
+        /* Storage can be disabled; the reservation cannot be retried anyway. */
+      }
+      throw error;
+    }
+    retrying.add(code);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({ ...reservation, retry: true }));
+    } catch {
+      /* The in-memory retry set still keeps this tab on the same key. */
+    }
     throw error;
   }
   rememberSeat(key, joined);
   const stored = readSeat(key);
   if (stored?.token !== joined.token || stored.roomId !== joined.roomId)
     throw new SeatStorageError();
+  retrying.delete(code);
   return stored;
 }
 

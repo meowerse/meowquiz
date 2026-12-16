@@ -9,6 +9,37 @@ function observe(page: Page) {
   return messages;
 }
 
+test("fresh guest browser opens player and viewer Arena links without a preview marker", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 740 },
+    locale: "en-US",
+  });
+  const page = await context.newPage();
+  try {
+    await page.route("**/api/rooms/arena/viewer", (route) =>
+      route.fulfill({ status: 400, json: { error: "CODE_INVALID" } }),
+    );
+    await page.goto("http://127.0.0.1:4182/arena?code=ABCDEFGH");
+    await expect(page.getByTestId("arena-screen")).toBeVisible();
+    await expect(page.getByTestId("arena-join-code")).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("mq_preview"))).toBeNull();
+
+    await page.goto("http://127.0.0.1:4182/arena?viewer=BCDEFGHJ");
+    await expect(page.getByTestId("arena-screen")).toBeVisible();
+    await expect(page.getByTestId("arena-join-code")).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("mq_preview"))).toBeNull();
+
+    // Host entry stays preview-gated in the same non-synthetic build.
+    await page.goto("http://127.0.0.1:4182/arena?host=1");
+    await expect.poll(() => new URL(page.url()).pathname).toBe("/");
+    await expect(page.getByTestId("arena-screen")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Arena keeps the host, a phone and the projector separate through reconnect and results", async ({
   page: host,
   browser,

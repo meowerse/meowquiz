@@ -26,7 +26,7 @@ import {
 } from "./verifier";
 import { guarded, processAccount } from "./lifecycle-worker";
 import { ARENA_API, ARENA_PROTOCOL } from "../src/contracts/arena-transport";
-import { arenaCreateSchema } from "./arena-protocol";
+import { arenaCreateSchema, arenaJoinBodySchema } from "./arena-protocol";
 import { metric } from "./metrics";
 
 type Ctx = { Bindings: Env; Variables: { auth: Extract<AuthMode, { ok: true }> } };
@@ -319,7 +319,7 @@ async function arenaJoin(c: Context<Ctx>, kind: "join" | "viewer") {
   const blocked = retryAfter(c, await reg<Gate>(c.env, "arenaJoinGate", address));
   if (blocked) return blocked;
   const raw = await readLimited(c.req.raw, 1024);
-  const parsed = codeBodySchema.safeParse(raw && safeJson(raw));
+  const parsed = arenaJoinBodySchema.safeParse(raw && safeJson(raw));
   const route = parsed.success
     ? await reg<{ roomId: string } | null>(c.env, "lookup", "arena:" + parsed.data.code, "viewer")
     : null;

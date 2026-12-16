@@ -749,7 +749,11 @@ function HostApp({
     else if (route.name === "setup" && !pendingQuiz) nav.replace(HOME);
     else if (route.name === "play" && !session) nav.replace(HOME);
     else if (route.name !== "play" && session) leaveGame();
-    else if (route.name === "arena" && (!__MQ_ARENA__ || !hostAvailable())) nav.replace(HOME);
+    else if (
+      route.name === "arena" &&
+      (!__MQ_ARENA__ || (route.ref === "host" && !hostAvailable()))
+    )
+      nav.replace(HOME);
     else if (route.name === "discover" && !__MQ_PUBLIC__) nav.replace(HOME);
     else if (route.name === "remote" && !__MQ_CONNECTED__) nav.replace(HOME);
   });

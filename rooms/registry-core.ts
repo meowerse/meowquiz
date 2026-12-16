@@ -43,7 +43,7 @@ const OWNER_ROW_TTL_MS = LIMITS.hardMs + 3_600_000;
 const CREATE_TTL_MS = 24 * 3_600_000;
 /** A claim parked on MEDIA_MISSING that nobody continues (upload failed, tab closed) frees its slot this soon. */
 export const MEDIA_WAIT_TTL_MS = 15 * 60_000;
-/** Active rooms per account (owned rooms + claims whose room is not registered yet). */
+/** Active rooms per account per mode: Board and Arena each keep their own two-room allowance. */
 export const MAX_ACTIVE_ROOMS = 2;
 
 export type ClaimResult =
@@ -75,6 +75,7 @@ export class RegistryCore {
     for (const alter of [
       "ALTER TABLE creates ADD COLUMN media_wait INTEGER",
       "ALTER TABLE creates ADD COLUMN session_created_at INTEGER",
+      "ALTER TABLE creates ADD COLUMN arena INTEGER",
       "ALTER TABLE owners ADD COLUMN session_created_at INTEGER",
       "ALTER TABLE owners ADD COLUMN arena INTEGER",
     ]) {
@@ -360,22 +361,24 @@ export class RegistryCore {
     }
     const active =
       this.rows<{ n: number }>(
-        `SELECT (SELECT COUNT(*) FROM owners WHERE sub=?1) +
-           (SELECT COUNT(*) FROM creates c WHERE c.sub=?1
+        `SELECT (SELECT COUNT(*) FROM owners WHERE sub=?1 AND COALESCE(arena,0)=?2) +
+           (SELECT COUNT(*) FROM creates c WHERE c.sub=?1 AND COALESCE(c.arena,0)=?2
               AND NOT EXISTS(SELECT 1 FROM owners o WHERE o.sub=c.sub AND o.room_id=c.room_id)) AS n`,
         sub,
+        Number(arena),
       )[0]?.n ?? 0;
     if (active >= MAX_ACTIVE_ROOMS) return { ok: false, code: "ROOM_LIMIT" };
     if (arena && !this.hit("daily-arena", 40, LIMITS.hardMs).ok)
       return { ok: false, code: "RATE_LIMITED" };
     this.env.sql.exec(
-      "INSERT INTO creates(sub,key,room_id,token_hash,created_at,session_created_at) VALUES(?,?,?,?,?,?)",
+      "INSERT INTO creates(sub,key,room_id,token_hash,created_at,session_created_at,arena) VALUES(?,?,?,?,?,?,?)",
       sub,
       key,
       roomId,
       tokenHash,
       now,
       Number.isSafeInteger(sessionCreatedAt) ? (sessionCreatedAt as number) : null,
+      Number(arena),
     );
     return { ok: true, roomId };
   }

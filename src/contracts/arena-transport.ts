@@ -24,6 +24,7 @@ export interface ArenaCreated {
   expiresAt: number;
 }
 // POST ARENA_API + "/join" or "/viewer" with {code}. Use distinct 8-character codes.
+// A player join may carry a 22-character admission key: retrying the same key returns the same seat.
 export interface ArenaJoined {
   roomId: string;
   token: string;

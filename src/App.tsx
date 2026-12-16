@@ -3,7 +3,6 @@ import type { StorageAdapter } from "./contracts/storage";
 import { createStorage } from "./services/storage";
 import { prefersDark } from "./services/shell";
 import { ArenaEntry } from "./ui/arena-entry";
-import { hostAvailable } from "./sync/connected/config";
 import { OperatorApp } from "./ui/operator";
 import { HOME, nav, useRoute } from "./ui/navigation-react";
 import { Viewer } from "./ui/screens/viewer";
@@ -68,7 +67,8 @@ export function App() {
     );
   }
   // A projector or player in a second tab must never compete for the Board host lock.
-  if (__MQ_ARENA__ && hostAvailable() && route.name === "arena" && route.ref !== "host") {
+  // Guest player/viewer routes work without preview. Only the host sign-in entry is preview-gated.
+  if (__MQ_ARENA__ && route.name === "arena" && route.ref !== "host") {
     const params = new URLSearchParams(location.search);
     const viewerCode = params.get("viewer");
     return (

@@ -237,6 +237,24 @@ describe("Arena admission limits", () => {
     clock.now += LIMITS.hardMs;
     expect(reg.claimCreate("other", "key", HASH, "last", clock.now, true).ok).toBe(true);
   });
+  test("Board and Arena have separate active-room caps so Arena recovery lists its blockers", () => {
+    const { reg } = registry();
+    const board = (key: string, room: string) => reg.claimCreate("sub-1", key, HASH, room);
+    const arena = (key: string, room: string) =>
+      reg.claimCreate("sub-1", "arena:" + key, HASH, room, undefined, true);
+    expect(board("b1", "board-1").ok).toBe(true);
+    expect(board("b2", "board-2").ok).toBe(true);
+    expect(board("b3", "board-3")).toEqual({ ok: false, code: "ROOM_LIMIT" });
+    expect(arena("a1", "arena-1").ok).toBe(true);
+    expect(arena("a2", "arena-2").ok).toBe(true);
+    expect(arena("a3", "arena-3")).toEqual({ ok: false, code: "ROOM_LIMIT" });
+    reg.addOwner("sub-1", "arena-1", undefined, true);
+    reg.addOwner("sub-1", "arena-2", undefined, true);
+    expect(reg.owned("sub-1", true)).toEqual(["arena-1", "arena-2"]);
+    // The Arena cap does not hide or consume Board capacity.
+    expect(board("b4", "board-4").ok).toBe(false);
+  });
+
   test("an unclaimed Arena remains available to account recovery and erasure after Board expiry", () => {
     const { reg, clock } = registry();
     reg.addOwner("owner", "arena", clock.now, true);

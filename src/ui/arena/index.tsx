@@ -233,7 +233,13 @@ function Room({ quiz, mode, code, onClose }: Props) {
       (closeCode) => {
         setRenaming(false);
         setOnline(false);
-        if (closeCode === 4001 || closeCode === 4002) rememberSeat(key, null);
+        if (
+          closeCode === 4001 ||
+          closeCode === 4002 ||
+          closeCode === 1003 ||
+          (closeCode === 4003 && mode !== "join")
+        )
+          rememberSeat(key, null);
         if (final) return;
         if (closeCode === 4401 && mode === "host") setNeedLogin(true);
         if ([4001, 4002, 4003, 4401, 1002, 1003].includes(closeCode)) {
