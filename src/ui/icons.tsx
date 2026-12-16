@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 export type IconName =
   | "archive"
@@ -199,7 +199,7 @@ export function BrandMark({ size = 24 }: { size?: number }) {
   );
 }
 
-export function Icon({
+export const Icon = memo(function Icon({
   name,
   size = 20,
   label,
@@ -227,4 +227,4 @@ export function Icon({
       {PATHS[name]}
     </svg>
   );
-}
+});
