@@ -3,6 +3,7 @@ import { DATA_LAYOUT, type StorageAdapter } from "../../contracts/storage";
 import { serializeQuiz } from "../../core/quiz";
 import { GameSession } from "../../core/session";
 import { sha256Hex } from "../../services/media";
+import { readSavedSession } from "../../services/persistence";
 import {
   ApiError,
   definitiveRefusal,
@@ -84,9 +85,7 @@ async function stateHash(game: GameSession): Promise<string> {
 
 async function loadSaved(storage: StorageAdapter): Promise<GameSession | null> {
   try {
-    return GameSession.fromState(
-      JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "null"),
-    );
+    return await readSavedSession(storage);
   } catch {
     return null;
   }

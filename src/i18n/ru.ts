@@ -641,6 +641,7 @@ export const ru = {
   "settings.userFolder": "Папка пользователя",
   "settings.images": "Изображения",
   "settings.backgrounds": "Фоны",
+  "settings.snapshots": "Снимки игр",
   "settings.total": "Всего",
   "settings.refreshInfo": "Обновить сведения",
   "settings.hotkeys": "Горячие клавиши",

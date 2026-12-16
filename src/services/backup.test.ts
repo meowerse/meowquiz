@@ -185,6 +185,33 @@ describe("portable backup", () => {
     await expect(restoreBackup(new MemoryStorage(), reserved)).rejects.toThrow("Недопустимый путь");
   });
 
+  test("rejects session-quiz names that are not lowercase 64-hex revisions", async () => {
+    for (const name of [
+      "session-quiz/not-a-revision.json",
+      `session-quiz/${"A".repeat(64)}.json`,
+      `session-quiz/${"a".repeat(63)}.json`,
+      `session-quiz/${"a".repeat(64)}.txt`,
+    ]) {
+      const archive = zipSync({
+        "backup.json": [
+          strToU8(
+            JSON.stringify({
+              format: "meowquiz.backup",
+              format_version: 1,
+              created_at: "2026-01-01",
+              files: [name],
+            }),
+          ),
+          { level: 6 },
+        ],
+        [name]: [strToU8("{}"), { level: 6 }],
+      });
+      await expect(restoreBackup(new MemoryStorage(), archive)).rejects.toThrow(
+        "Недопустимый путь",
+      );
+    }
+  });
+
   test("a backup taken after dropping an image keeps what the saved game needs", async () => {
     const storage = new MemoryStorage();
     const library = new QuizLibrary(storage);

@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
+import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
 import { t } from "../i18n";
 
@@ -70,6 +71,10 @@ function safeName(name: string): boolean {
 function isAllowedPath(path: string): boolean {
   if (ROOT_FILES.has(path)) return true;
   const [root, ...rest] = path.split("/");
+  if (root === DATA_LAYOUT.sessionQuiz) {
+    const name = rest.length === 1 ? rest[0] : undefined;
+    return name !== undefined && name.endsWith(".json") && isQuizRevision(name.slice(0, -5));
+  }
   if (
     root !== DATA_LAYOUT.quizzes &&
     root !== DATA_LAYOUT.media &&
@@ -106,7 +111,12 @@ export interface BackupResult {
 
 export async function exportBackup(storage: StorageAdapter): Promise<BackupResult> {
   const files = new Map<string, Uint8Array>();
-  for (const root of [DATA_LAYOUT.quizzes, DATA_LAYOUT.media, DATA_LAYOUT.backgrounds]) {
+  for (const root of [
+    DATA_LAYOUT.quizzes,
+    DATA_LAYOUT.media,
+    DATA_LAYOUT.backgrounds,
+    DATA_LAYOUT.sessionQuiz,
+  ]) {
     await collect(storage, root, files);
   }
   for (const name of ROOT_FILES) {

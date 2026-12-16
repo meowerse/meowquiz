@@ -27,6 +27,34 @@ export interface AnswerRecord {
   awarded: number;
 }
 
+/** Compact game state without the quiz content; the checkpoint envelope references an immutable snapshot. */
+export interface SessionCheckpoint {
+  version: 1;
+  sessionId: string;
+  quizId: string;
+  quizRevision: string;
+  teams: Team[];
+  answered: string[];
+  currentTeamId: string;
+  open: { themeIndex: number; questionIndex: number } | null;
+  reveal: boolean;
+  pickedOption: number | null;
+  timerDuration: number;
+  timerDeadline: number | null;
+  timerRemainingMs: number;
+  lastUndo?: UndoRecord;
+  answerHistory?: AnswerRecord[];
+  timerStartsAt?: number | null;
+  updatedAt: number;
+}
+
+const QUIZ_REVISION = /^[a-f0-9]{64}$/;
+
+/** Lowercase SHA-256 content-address token used in a checkpoint and as its snapshot file name. */
+export function isQuizRevision(value: unknown): value is string {
+  return typeof value === "string" && QUIZ_REVISION.test(value);
+}
+
 export interface SessionState {
   schema: 1;
   sessionId: string;
@@ -574,12 +602,8 @@ export class GameSession {
     return ranked.length > 1 && ranked[0]?.score === ranked[1]?.score;
   }
 
-  toState(now = Date.now()): SessionState {
+  private stateFields(now: number) {
     return {
-      schema: 1,
-      sessionId: this.sessionId,
-      quizId: this.quiz.id,
-      quiz: serializeQuiz(this.quiz),
       teams: this.teams.map((team) => ({
         id: team.id,
         name: team.name,
@@ -602,6 +626,29 @@ export class GameSession {
     };
   }
 
+  toState(now = Date.now()): SessionState {
+    return {
+      schema: 1,
+      sessionId: this.sessionId,
+      quizId: this.quiz.id,
+      quiz: serializeQuiz(this.quiz),
+      ...this.stateFields(now),
+    };
+  }
+
+  /** Compact save state: no quiz content, only the content revision it is pinned to. */
+  toCheckpoint(quizRevision: string, now = Date.now()): SessionCheckpoint {
+    if (!isQuizRevision(quizRevision)) throw new Error("invalid quiz revision");
+    return {
+      version: 1,
+      sessionId: this.sessionId,
+      quizId: this.quiz.id,
+      quizRevision,
+      ...this.stateFields(now),
+    };
+  }
+
+  /** Legacy session with embedded quiz. */
   static fromState(raw: unknown): GameSession | null {
     if (typeof raw !== "object" || raw === null) return null;
     if ((raw as { deleted?: unknown }).deleted === true) return null;
@@ -611,6 +658,45 @@ export class GameSession {
     };
     if (state.schema !== 1) return null;
     if (typeof state.sessionId !== "string" || typeof state.quizId !== "string") return null;
+    const quiz = parseQuiz(state.quiz, state.quizId);
+    if (validateStructure(quiz).length > 0) return null;
+    return GameSession.hydrate(state.sessionId, state, quiz);
+  }
+
+  /** New checkpoint plus its pinned quiz content. */
+  static fromCheckpoint(raw: unknown, quiz: Quiz): GameSession | null {
+    if (typeof raw !== "object" || raw === null) return null;
+    if ((raw as { deleted?: unknown }).deleted === true) return null;
+    const checkpoint = raw as Partial<SessionCheckpoint>;
+    if (checkpoint.version !== 1) return null;
+    if (typeof checkpoint.sessionId !== "string" || typeof checkpoint.quizId !== "string") {
+      return null;
+    }
+    if (!isQuizRevision(checkpoint.quizRevision)) return null;
+    if (typeof quiz !== "object" || quiz === null || quiz.id !== checkpoint.quizId) return null;
+    if (validateStructure(quiz).length > 0) return null;
+    return GameSession.hydrate(checkpoint.sessionId, checkpoint, quiz);
+  }
+
+  private static hydrate(
+    sessionId: string,
+    state: {
+      teams?: unknown;
+      currentTeamId?: unknown;
+      currentTeamIndex?: unknown;
+      answered?: unknown;
+      answerHistory?: unknown;
+      open?: unknown;
+      reveal?: unknown;
+      pickedOption?: unknown;
+      timerDuration?: unknown;
+      timerDeadline?: unknown;
+      timerRemainingMs?: unknown;
+      timerStartsAt?: unknown;
+      lastUndo?: unknown;
+    },
+    quiz: Quiz,
+  ): GameSession | null {
     if (
       !Array.isArray(state.teams) ||
       state.teams.length < QUIZ_LIMITS.minTeams ||
@@ -663,8 +749,6 @@ export class GameSession {
     current ??= active[0];
     if (!current) return null;
 
-    const quiz = parseQuiz(state.quiz, state.quizId);
-    if (validateStructure(quiz).length > 0) return null;
     const answered = Array.isArray(state.answered)
       ? state.answered.filter((key): key is string => {
           if (typeof key !== "string") return false;
@@ -681,7 +765,7 @@ export class GameSession {
           );
         })
       : [];
-    const session = new GameSession(quiz, teams, state.sessionId, answered, current.id);
+    const session = new GameSession(quiz, teams, sessionId, answered, current.id);
     const answeredSet = new Set(answered);
     session.currentTeamId = current.id;
 

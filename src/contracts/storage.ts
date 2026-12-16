@@ -43,6 +43,8 @@ export const DATA_LAYOUT = {
   media: "media",
   backgrounds: "backgrounds",
   session: "session.json",
+  /** Content-addressed immutable quiz snapshots for compact session checkpoints. */
+  sessionQuiz: "session-quiz",
   /** Per-account cloud caches (`accounts/<k>/...`); never part of backup, legacy import or stats. */
   accounts: "accounts",
 } as const;

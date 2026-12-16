@@ -638,6 +638,7 @@ export const en: Record<MsgKey, string> = {
   "settings.userFolder": "User folder",
   "settings.images": "Images",
   "settings.backgrounds": "Backgrounds",
+  "settings.snapshots": "Game snapshots",
   "settings.total": "Total",
   "settings.refreshInfo": "Refresh info",
   "settings.hotkeys": "Keyboard shortcuts",

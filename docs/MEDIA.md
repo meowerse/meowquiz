@@ -17,7 +17,8 @@ Under the active `Saves.storage_root` (portable `data/` by default, or `user://j
 ├── media/<quiz_id>/<hash>.webp      # Content-addressed quiz inline images (or .png fallback)
 ├── backgrounds/<hash>.webp          # Content-addressed user background images
 ├── settings.json                    # Compact 16-key preferences JSON
-└── session.json                     # Reserved for future session-state persistence
+├── session-quiz/<revision>.json     # Immutable quiz snapshots referenced by session checkpoints
+└── session.json                     # Compact active-session checkpoint (no quiz copy)
 ```
 
 ## Inline Rich-Text References
@@ -71,12 +72,16 @@ Behavior:
 
 ## Saved Game Media (MeowQuiz)
 
-`session.json` carries its own quiz copy but loads images by quiz id from `media/<quiz_id>/`. So:
+`session.json` is a compact checkpoint with no embedded quiz copy; it references an immutable
+`session-quiz/<revision>.json` snapshot and loads images by quiz id from `media/<quiz_id>/`. So:
 
 - Saving a quiz never prunes an image the saved game of that quiz still uses.
-- Renaming a quiz moves the media folder and rewrites the saved game's `quizId` to the new id (before the old folder is removed).
-- Deleting a quiz keeps only the images its saved game uses (the game stays playable); other quizzes' media is removed as before.
-- Backups contain `media/` and `session.json` together, so a restorable game keeps its images.
+- Renaming a quiz moves the media folder and rewrites the saved checkpoint's `quizId` to the new
+  id (before the old folder is removed); a stale in-memory save follows the renamed `quizId`.
+- Deleting a quiz keeps only the images its saved game uses (the game stays playable); other
+  quizzes' media is removed as before. Saved snapshots are retained after game deletion (no GC).
+- Backups contain `media/`, `session.json` and `session-quiz/` snapshots together, so a
+  restorable game keeps both its quiz content and its images.
 - Image headers (PNG/JPEG/WebP/GIF/BMP) are read before decoding; edges outside `1..8192` px, or an unreadable header, are rejected (`src/core/image-size.ts`). Backup (512 MiB), bundle (64 MiB) and legacy JSON (8 MiB) files are size-checked before they are read.
 
 ## `.justquiz` Bundle Format & Security (`QuizBundle`)

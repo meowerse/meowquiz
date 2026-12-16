@@ -265,14 +265,94 @@ stamp on load.
 
 Reader/writer audit: workspace loading and promotion use the guarded persistence service;
 `GameSession.fromState` rejects tombstones, covering library media retention and promotion
-readers. A library rename redirects only its exact session snapshot through CAS. Backups
-round-trip tombstones as opaque root files; restore clears the affected scope's settings journal
-before writing. Storage stats measure quiz/media/background directories, so do not count the
-root tombstone; legacy import excludes `session.json`; account spaces preserve the same
-behavior through the scoped adapter. Runtime UI fixtures use stamped snapshots or tombstones.
+readers. A library rename redirects only its exact session snapshot through CAS; a stale
+in-memory save follows the stored renamed `quizId` (or is rejected by the CAS guard) and never
+reverts it. Backups round-trip tombstones as opaque root files; restore clears the affected
+scope's settings journal before writing. Storage stats measure quizzes, media, backgrounds and
+`session-quiz` snapshots; root files (`settings.json`, `session.json` and its tombstone) are not
+counted. Legacy import excludes `session.json`; account spaces preserve the same behavior
+through the scoped adapter. Runtime UI fixtures use stamped snapshots or tombstones.
 
-Session saves still write the whole game (including its quiz), with no compact checkpoint or
-session journal redesign. The 32-bit FNV-1a URL quiz reference is unchanged; replacing it with a
+### Compact session checkpoints (web/desktop)
+
+Gameplay saves no longer rewrite the quiz document. `session.json` is a compact
+checkpoint envelope (`schema: 1` kept additively at the root):
+
+```json
+{
+  "schema": 1,
+  "checkpoint": {
+    "version": 1,
+    "sessionId": "…",
+    "quizId": "Игра",
+    "quizRevision": "<sha256 hex>",
+    "teams": [{ "id": "team-1", "name": "A", "score": 100, "colorIndex": 0 }],
+    "answered": ["0:0"],
+    "currentTeamId": "team-2",
+    "open": { "themeIndex": 1, "questionIndex": 2 },
+    "reveal": true,
+    "pickedOption": null,
+    "timerDuration": 60,
+    "timerDeadline": 65000,
+    "timerRemainingMs": 60000,
+    "timerStartsAt": null,
+    "lastUndo": { "themeIndex": 0, "questionIndex": 0, "teamId": "team-1", "awarded": 100 },
+    "answerHistory": [{ "themeIndex": 0, "questionIndex": 0, "teamId": "team-1", "awarded": 100 }],
+    "updatedAt": 1760000000000
+  },
+  "sessionGeneration": 1,
+  "savedAt": 1760000000001
+}
+```
+
+- Quiz content lives in an immutable, content-addressed snapshot at
+  `session-quiz/<quizRevision>.json`, where `<quizRevision>` is exactly 64 lowercase
+  hex characters: `{"schema":1,"revision":"<sha256 hex>","quiz":<QuizWire>}`.
+  `quizRevision` is `sha256Hex(serializeQuizText(parseQuiz(quiz)))` (the same
+  `contentHash` used by library sync). The snapshot is written before the first
+  checkpoint that references it and reused for every later gameplay save of
+  that revision; an existing snapshot is validated (`schema: 1`, matching revision,
+  quiz structure and `contentHash`) on every save and atomically rewritten if corrupt,
+  while a valid unchanged snapshot is never touched. `session.json` is independent of
+  quiz size. Checkpoint envelopes and snapshots both require root `schema: 1`.
+- Resume first loads the snapshot named by the checkpoint. It accepts the snapshot only
+  when `schema: 1`, the revision shape and value match, the quiz structure is valid and
+  recomputed `contentHash(quiz)` equals `quizRevision`; a tampered or corrupt snapshot is
+  rejected. If missing or corrupt, a library quiz at `quizzes/<quizId>.json` is accepted
+  only when its `contentHash` equals `quizRevision`. Editing, renaming or deleting the
+  library quiz therefore cannot change a running game. Library rename retargets
+  `checkpoint.quizId` and keeps its media folder; a stale in-memory save follows the
+  stored rename target during CAS instead of reverting `quizId`. The snapshot survives
+  quiz deletion and game deletion/tombstone (no GC). Connected room seeds and promotion
+  read the same hydrated session; room state still carries its own quiz copy.
+- Durability and concurrency: `savedAt`, `sessionGeneration` and the deletion
+  tombstone `{ "savedAt", "deleted": true }` stay at the root envelope, so the
+  save queue, cross-tab CAS, superseded/stale write rejection, generation floor,
+  finished-game generation advance and restart's fresh `sessionId` behave as
+  before. A thrown snapshot write or checkpoint write fails the save: it never
+  acknowledges success, and the queue keeps the value pending and reports the error
+  for retry. A checkpoint CAS returning `false` means the candidate was superseded by a
+  newer/stale-guard write: the queue drops that candidate, clears its journal and calls
+  `onSuperseded`, without treating it as a failed pending write. Snapshot creation is
+  idempotent and content-addressed, so concurrent tabs cannot overwrite another game's
+  snapshot.
+- Compatibility: legacy `session.json` files with an embedded `quiz` and
+  `schema: 1` load unchanged through `GameSession.fromState`; the next save
+  upgrades them to this checkpoint envelope (legacy positional
+  `currentTeamIndex`, legacy undo `teamIndex` and missing `answerHistory` are
+  handled as before). Restoring an old backup with embedded-quiz `session.json`
+  keeps working; new backups include `session-quiz/*.json` so a restored
+  checkpoint resumes even without the library quiz. Backup path validation for
+  session snapshots accepts only `session-quiz/<revision>.json` (lowercase 64-hex
+  SHA-256 revision); restoring a tombstone still yields no game. `session-quiz/` is
+  excluded from legacy import, but counted in storage stats.
+- Limits: snapshots are retained after game deletion/tombstone and are not
+  garbage-collected; each distinct quiz revision costs one snapshot roughly the
+  size of the quiz file, while each gameplay save writes only the small
+  checkpoint. Backup size limits are unchanged (`MAX_BACKUP` 512 MB), so
+  retained snapshots count against that cap.
+
+The 32-bit FNV-1a URL quiz reference is unchanged; replacing it with a
 persistent random id is deferred to the public-library batch.
 
 Editor recovery drafts are local only: `meowquiz:editor-draft:<scope>:<quiz uid/ref>` in
