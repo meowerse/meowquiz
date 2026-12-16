@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { chromium, type BrowserContext, type Page } from "@playwright/test";
 import { expect, openMenu, savedText, SEED_MANUAL_VERDICT, startGame, test } from "./fixtures";
 
