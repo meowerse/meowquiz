@@ -103,15 +103,28 @@ async function ensureQuizSnapshot(
   storage: StorageAdapter,
   session: GameSession,
   revision: string,
-): Promise<void> {
+): Promise<string> {
+  const path = sessionQuizPath(revision);
   // Check the expected path directly: corrupted or tampered snapshots are repaired atomically.
-  if (await readSnapshotOnly(storage, session.quiz.id, revision)) return;
+  try {
+    const existing = await storage.readText(path);
+    if (
+      existing !== null &&
+      (await parseSnapshot(parseJson(existing), session.quiz.id, revision)) !== null
+    ) {
+      return existing;
+    }
+  } catch {
+    // Fall through to an atomic rewrite; the write below reports any real storage failure.
+  }
   const snapshot: QuizSnapshot = {
     schema: 1,
     revision,
     quiz: serializeQuiz(session.quiz),
   };
-  await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(snapshot));
+  const text = JSON.stringify(snapshot);
+  await storage.writeTextAtomic(path, text);
+  return text;
 }
 
 /** Snapshot first; if it is gone or corrupt, only a library copy with the exact hash can substitute. */
@@ -304,8 +317,9 @@ export async function saveSession(
   stamp = Date.now(),
 ): Promise<boolean> {
   const revision = await quizRevisionOf(session);
+  const snapshotPath = sessionQuizPath(revision);
   // The snapshot commits before the checkpoint that references it.
-  await ensureQuizSnapshot(storage, session, revision);
+  const snapshotText = await ensureQuizSnapshot(storage, session, revision);
   // A library rename retargeted the stored quizId: a stale copy follows it instead of reverting.
   const stored = parseJson(await storage.readText(DATA_LAYOUT.session));
   const identity = storedSessionIdentity(stored);
@@ -335,10 +349,14 @@ export async function saveSession(
     },
     { kind: "session", generation, sessionId: session.sessionId, quizId },
   );
-  // Snapshot GC in another tab may collect between the pre-check and this checkpoint commit.
-  // Repair after a committed checkpoint so a resumable game never names a missing snapshot.
-  if (wrote) await ensureQuizSnapshot(storage, session, revision);
-  return wrote;
+  if (!wrote && (await storage.readText(DATA_LAYOUT.session)) !== text) return false;
+  // The checkpoint is committed (this write or an identical retry of it). A snapshot GC in
+  // another tab may have collected the snapshot in between; repair without reparsing it, and
+  // let a failed repair throw so the same-stamp retry recognizes the committed checkpoint.
+  if ((await storage.readText(snapshotPath)) !== snapshotText) {
+    await storage.writeTextAtomic(snapshotPath, snapshotText);
+  }
+  return true;
 }
 
 interface QueueHooks {

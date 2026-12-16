@@ -231,7 +231,11 @@ function HostApp({
             .flush()
             .then((saved) => (saved ? collectSessionSnapshots(storage) : undefined))
         : collectSessionSnapshots(storage);
-      void task.catch(() => undefined);
+      void task.catch((error: unknown) => {
+        if (!import.meta.env.DEV) return;
+        // oxlint-disable-next-line no-console -- background snapshot maintenance failure is non-fatal diagnostics
+        console.warn("snapshot maintenance failed", error);
+      });
     },
     [queues, storage],
   );

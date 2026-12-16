@@ -3,6 +3,7 @@ import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
 import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
+import { rebaseSnapshotLedger } from "./snapshot-gc";
 import { t } from "../i18n";
 
 /** Thrown by our own size guards inside the unzip filter; passed through, not re-wrapped. */
@@ -203,11 +204,27 @@ async function dropTransferredRecord(storage: StorageAdapter): Promise<void> {
  * merge: existing quizzes with the same id are replaced, everything else stays.
  * Nothing is deleted, so a partial backup can never wipe the current library.
  */
+function restoredCheckpointRevision(text: string): string | null {
+  try {
+    const raw: unknown = JSON.parse(text);
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const envelope = raw as { deleted?: unknown; schema?: unknown; checkpoint?: unknown };
+    if (envelope.deleted === true || envelope.schema !== 1) return null;
+    if (typeof envelope.checkpoint !== "object" || envelope.checkpoint === null) return null;
+    const checkpoint = envelope.checkpoint as { version?: unknown; quizRevision?: unknown };
+    if (checkpoint.version !== 1 || typeof checkpoint.quizRevision !== "string") return null;
+    return isQuizRevision(checkpoint.quizRevision) ? checkpoint.quizRevision : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Legacy ids continue to resolve in the restored tree as well. */
 export async function restoreBackup(
   storage: StorageAdapter,
   archive: Uint8Array,
   scope = "local",
+  now = Date.now(),
 ): Promise<RestoreResult> {
   if (archive.byteLength === 0 || archive.byteLength > MAX_BACKUP) {
     throw new Error(t("err.archiveEmptyOrHuge"));
@@ -268,16 +285,48 @@ export async function restoreBackup(
     if (!files[name]) throw new Error(t("err.archiveMissingFile", { name }));
   }
 
+  const restoreNow = Number.isFinite(now) && now >= 0 ? now : Date.now();
+  const restoredSnapshots = new Map<string, { path: string; bytes: Uint8Array }>();
+  const snapshotPrefix = `${DATA_LAYOUT.sessionQuiz}/`;
+  for (const name of manifest.files) {
+    if (!name.startsWith(snapshotPrefix)) continue;
+    const file = name.slice(snapshotPrefix.length);
+    const bytes = files[name];
+    const revision = file.endsWith(".json") ? file.slice(0, -5) : "";
+    if (bytes && isQuizRevision(revision)) restoredSnapshots.set(revision, { path: name, bytes });
+  }
+  // Rebase every restored snapshot to a fresh grace before writing it: an old ledger deadline
+  // from a replaced snapshot must not delete a restored orphan immediately.
+  if (restoredSnapshots.size > 0) {
+    await rebaseSnapshotLedger(storage, restoredSnapshots.keys(), restoreNow);
+  }
+
   // A deliberate restore supersedes this scope's pending pre-restore journal.
   const { dropJournal } = await import("./persistence");
   if (manifest.files.includes(DATA_LAYOUT.settings)) dropJournal(scope);
   let quizzes = 0;
   for (const name of manifest.files) {
+    if (name === DATA_LAYOUT.session || name === DATA_LAYOUT.quizAliases) continue;
     const bytes = files[name];
     if (!bytes) throw new Error(t("err.archiveMissingFile", { name }));
-    if (name === DATA_LAYOUT.quizAliases) continue;
     await storage.writeBytesAtomic(name, bytes);
     if (name.startsWith(`${DATA_LAYOUT.quizzes}/`) && name.endsWith(".json")) quizzes += 1;
+  }
+  if (manifest.files.includes(DATA_LAYOUT.session)) {
+    const sessionBytes = files[DATA_LAYOUT.session];
+    if (!sessionBytes) throw new Error(t("err.archiveMissingFile", { name: DATA_LAYOUT.session }));
+    await storage.writeBytesAtomic(DATA_LAYOUT.session, sessionBytes);
+    // Write session.json after its snapshots, then verify/repair the restored session snapshot:
+    // a concurrent GC that collected it before this write must not leave a dead checkpoint.
+    const sessionText = strFromU8(sessionBytes);
+    const revision = restoredCheckpointRevision(sessionText);
+    const restored = revision ? restoredSnapshots.get(revision) : undefined;
+    if (restored) {
+      const expected = strFromU8(restored.bytes);
+      if ((await storage.readText(restored.path)) !== expected) {
+        await storage.writeBytesAtomic(restored.path, restored.bytes);
+      }
+    }
   }
   const aliasBytes = files[DATA_LAYOUT.quizAliases];
   if (manifest.files.includes(DATA_LAYOUT.quizAliases) && aliasBytes) {
@@ -285,6 +334,10 @@ export async function restoreBackup(
     await recordQuizAliases(storage, parseQuizAliases(strFromU8(aliasBytes)));
   }
   if (manifest.files.includes(DATA_LAYOUT.session)) await dropTransferredRecord(storage);
+  if (restoredSnapshots.size > 0) {
+    // A concurrent sweep may have cleared the pre-write rebase; restore fresh grace once more.
+    await rebaseSnapshotLedger(storage, restoredSnapshots.keys(), restoreNow);
+  }
   clearMediaCache(storage);
   return {
     files: manifest.files.length,

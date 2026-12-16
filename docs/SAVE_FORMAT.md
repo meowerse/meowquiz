@@ -341,21 +341,43 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   `collectSessionSnapshots(storage, options)` keeps a snapshot while it is referenced
   by the current saved checkpoint (`session.json`), by any library quiz whose
   canonical `contentHash` equals the revision (so aliases/renames and immutable ids
-  need no special case), or by an explicit `keepRevisions` lease for an active
-  in-memory game. A bounded run inspects at most `limit` snapshots (default 64, with a
-  cursor in root `session-quiz-gc.json`) and does not touch names that are not
-  lowercase 64-hex revision files. An unreferenced snapshot is first recorded in the
-  ledger with the scan time and is deleted only on a later run once a configurable
+  need no special case), or by an optional caller-supplied `keepRevisions` lease for
+  one run (not wired to production maintenance; the saved checkpoint and grace period
+  protect a normal game). A bounded run inspects at most `limit` snapshots (default
+  64, with a cursor in root `session-quiz-gc.json`) and does not touch names that are
+  not lowercase 64-hex revision files. An unreferenced snapshot is first recorded in
+  the ledger with the scan time and is deleted only on a later run once a configurable
   `graceMs` (default `DEFAULT_SNAPSHOT_GRACE_MS`, 7 days) has elapsed; referencing it
-  again clears the ledger entry. The ledger is written atomically before any removal,
-  and a failed metadata write aborts the sweep. The sweep re-checks the checkpoint
-  before and after each removal and restores the snapshot if another tab committed a
-  checkpoint concurrently; `saveSession` also re-verifies the snapshot after a
-  committed checkpoint, closing the snapshot-write/checkpoint-write race. A crash
-  between ledger and deletion only delays the next collection by one grace period.
-  Maintenance runs after workspace/library load on startup, after backup restore, and
-  after deleting/clearing a saved game; `session-quiz-gc.json` is excluded from
-  backups and legacy import, and each cloud account's scoped root has its own ledger.
+  again clears the ledger entry. The ledger is written with atomic text CAS (`exact`
+  guard) and a fresh read on contention; a monotonic per-revision merge keeps
+  `firstSeen` from moving earlier, records a `cleared` timestamp so stale writers
+  cannot resurrect a cleared candidate, and ignores corrupt, malformed, negative or
+  hostile entries. A failed metadata write aborts the sweep before any removal; a
+  crash between ledger and deletion only delays the next collection by one grace
+  period. Before and after each removal the sweep rechecks the checkpoint, the
+  caller's keep set, a fresh library hash scan, and (after removal) fresh ledger
+  grace; it restores the snapshot if another tab committed a checkpoint, saved a
+  matching library quiz, or rebased the ledger concurrently. `saveSession` checks the
+  snapshot text, commits the checkpoint, and repairs the snapshot from the verified
+  text without parsing or hashing the whole quiz twice; a repair failure throws, and a
+  retry with the same stamp recognizes the identical committed checkpoint so recovery
+  remains retryable. Backup restore rebases ledger entries for every restored snapshot
+  to a fresh grace before and after writing, writes `session.json` after its snapshots,
+  and re-verifies/repairs the restored checkpoint's snapshot afterwards, so a
+  concurrent sweep cannot leave a restored save without its snapshot or start an
+  orphan's grace from an old ledger deadline. Maintenance runs after workspace/library
+  load on startup, after backup restore, and after deleting/clearing a saved game;
+  `session-quiz-gc.json` is excluded from backups and legacy import, and each cloud
+  account's scoped root has its own ledger. Wall-clock forward jumps can shorten or
+  expire a grace period early (elapsed time is computed from `now - since`, with
+  future/negative entries conservatively clamped); a backward clock delays collection
+  until time catches up rather than deleting early.
+- Performance: snapshot verification hashes the canonical quiz content when checking
+  a corrupt/tampered snapshot, but a save reuses the verified snapshot text instead of
+  parsing and hashing it a second time after the checkpoint commit. GC still scans
+  library files only when a run selects snapshots, and caches the 128 most recent raw
+  library-text digests to skip JSON parse/validation/content hashing when a quiz is
+  unchanged across repeated sweeps.
 - Limits: snapshots are no longer retained forever. Unreferenced snapshots survive a
   game deletion/tombstone for the recovery grace period and are then collected; each
   distinct referenced quiz revision still costs one snapshot roughly the size of the
@@ -369,11 +391,13 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   finished-game generation advance and restart's fresh `sessionId` behave as
   before. A thrown snapshot write or checkpoint write fails the save: it never
   acknowledges success, and the queue keeps the value pending and reports the error
-  for retry. A checkpoint CAS returning `false` means the candidate was superseded by a
-  newer/stale-guard write: the queue drops that candidate, clears its journal and calls
-  `onSuperseded`, without treating it as a failed pending write. Snapshot creation is
-  idempotent and content-addressed, so concurrent tabs cannot overwrite another game's
-  snapshot.
+  for retry. A failed post-commit snapshot repair is retryable: the retry recognizes the
+  identical committed checkpoint text and repairs the snapshot before acknowledging
+  success. A checkpoint CAS returning `false` with different stored text means the
+  candidate was superseded by a newer/stale-guard write: the queue drops that candidate,
+  clears its journal and calls `onSuperseded`, without treating it as a failed pending
+  write. Snapshot creation is idempotent and content-addressed, so concurrent tabs
+  cannot overwrite another game's snapshot.
 - Compatibility: legacy `session.json` files with an embedded `quiz` and
   `schema: 1` load unchanged through `GameSession.fromState`; the next save
   upgrades them to this checkpoint envelope (legacy positional

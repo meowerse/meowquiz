@@ -407,4 +407,298 @@ describe("snapshot garbage collection", () => {
     expect(candidatesOf(await target.readText(DATA_LAYOUT.snapshotGc))).toEqual({});
     expect((await loadWorkspace(target)).session?.answeredCount).toBe(1);
   });
+
+  test("interleaved multi-writer runs merge ledger updates without dropping candidates", async () => {
+    const storage = new MemoryStorage();
+    const firstQuiz = quizWith("multi-first", "Multi first");
+    const firstRevision = await revisionOf(firstQuiz);
+    await savedSession(storage, firstQuiz, 100);
+    await clearSession(storage, 150);
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { enter?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    let paused = false;
+    const readText = storage.readText.bind(storage);
+    gated.readText = async (path) => {
+      if (!paused && path === DATA_LAYOUT.session) {
+        paused = true;
+        gate.enter?.();
+        await released;
+      }
+      return readText(path);
+    };
+
+    const firstRun = collectSessionSnapshots(gated, { now: 1_000, graceMs: 500 });
+    await entered;
+
+    const secondQuiz = quizWith("multi-second", "Multi second");
+    const secondRevision = await revisionOf(secondQuiz);
+    await savedSession(storage, secondQuiz, 200);
+    await clearSession(storage, 250);
+    const secondRun = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 500 });
+    expect(secondRun.pending.toSorted()).toEqual([firstRevision, secondRevision].toSorted());
+
+    gate.release?.();
+    const firstResult = await firstRun;
+    expect(firstResult.pending).toEqual([firstRevision]);
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({
+      [firstRevision]: 1_000,
+      [secondRevision]: 1_000,
+    });
+
+    const expired = await collectSessionSnapshots(storage, { now: 1_500, graceMs: 500 });
+    expect(expired.deleted.toSorted()).toEqual([firstRevision, secondRevision].toSorted());
+  });
+
+  test("a stale GC run cannot resurrect a candidate cleared by a concurrent reference", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("stale-writer", "Stale writer");
+    const revision = await revisionOf(quiz);
+    await savedSession(storage, quiz, 100);
+    await clearSession(storage, 200);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 1_000 } }),
+    );
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { enter?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    let paused = false;
+    const readText = storage.readText.bind(storage);
+    gated.readText = async (path) => {
+      if (!paused && path === DATA_LAYOUT.session) {
+        paused = true;
+        gate.enter?.();
+        await released;
+      }
+      return readText(path);
+    };
+
+    const staleRun = collectSessionSnapshots(gated, { now: 2_000, graceMs: 500 });
+    await entered;
+
+    await savedSession(storage, quiz, 300);
+    const referenced = await collectSessionSnapshots(storage, { now: 2_000, graceMs: 500 });
+    expect(referenced.kept).toEqual([revision]);
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({});
+    await clearSession(storage, 400);
+
+    gate.release?.();
+    const staleResult = await staleRun;
+    expect(staleResult.deleted).toEqual([]);
+    expect(staleResult.pending).toEqual([revision]);
+    expect(await storage.readText(sessionQuizPath(revision))).not.toBeNull();
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({});
+
+    const fresh = await collectSessionSnapshots(storage, { now: 2_001, graceMs: 500 });
+    expect(fresh.pending).toEqual([revision]);
+    expect(fresh.deleted).toEqual([]);
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({
+      [revision]: 2_001,
+    });
+    const expired = await collectSessionSnapshots(storage, { now: 2_501, graceMs: 500 });
+    expect(expired.deleted).toEqual([revision]);
+  });
+
+  test("corrupt and hostile ledger JSON is ignored safely", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("hostile-ledger", "Hostile ledger");
+    const revision = await revisionOf(quiz);
+    await savedSession(storage, quiz, 100);
+    await clearSession(storage, 200);
+    const hostile = [
+      "{not json",
+      "null",
+      "[]",
+      JSON.stringify({ v: 2, candidates: { [revision]: 0 } }),
+      JSON.stringify({ v: 1, candidates: [] }),
+      JSON.stringify({ v: 1, candidates: { [revision]: -5 } }),
+      JSON.stringify({ v: 1, candidates: { [revision]: "0", __proto__: 0, bad: 0 } }),
+      JSON.stringify({
+        v: 1,
+        candidates: { [revision]: "0" },
+        cleared: { [revision]: -1, bad: 0 },
+        cursor: "../escape",
+      }),
+      JSON.stringify({ v: 1, candidates: { [revision]: null }, cursor: 42 }),
+      JSON.stringify({ v: 1, candidates: { [revision]: "0" }, cleared: [] }),
+    ];
+    for (const text of hostile) {
+      await storage.writeTextAtomic(DATA_LAYOUT.snapshotGc, text);
+      const result = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+      expect(result.deleted).toEqual([]);
+      expect(result.pending).toEqual([revision]);
+      expect(await storage.readText(sessionQuizPath(revision))).not.toBeNull();
+    }
+    const expired = await collectSessionSnapshots(storage, { now: 1_100, graceMs: 100 });
+    expect(expired.deleted).toEqual([revision]);
+  });
+
+  test("a library save during snapshot removal keeps the matching snapshot", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("library-race", "Library race");
+    const revision = await revisionOf(quiz);
+    await savedSession(storage, quiz, 100);
+    await clearSession(storage, 200);
+    await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { enter?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    const remove = storage.remove.bind(storage);
+    gated.remove = async (path) => {
+      if (path === sessionQuizPath(revision)) {
+        gate.enter?.();
+        await released;
+      }
+      return remove(path);
+    };
+
+    const pending = collectSessionSnapshots(gated, { now: 1_200, graceMs: 100 });
+    await entered;
+    const library = new QuizLibrary(storage);
+    const saved = await library.save(quiz);
+    expect(await revisionOf(saved.quiz)).toBe(revision);
+    gate.release?.();
+    const result = await pending;
+    expect(result.deleted).toEqual([]);
+    expect(result.kept).toContain(revision);
+    expect(await storage.readText(sessionQuizPath(revision))).not.toBeNull();
+    expect((await library.load(saved.id))?.title).toBe(quiz.title);
+  });
+
+  test("a post-commit snapshot repair failure is retryable with the same stamp", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("repair-retry", "Repair retry");
+    const revision = await revisionOf(quiz);
+    const session = GameSession.create(quiz, ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+
+    const snapshotPath = sessionQuizPath(revision);
+    const gated = Object.create(storage) as MemoryStorage;
+    const writeAtomic = storage.writeTextAtomic.bind(storage);
+    let failRepair = false;
+    gated.writeTextAtomic = async (path, text) => {
+      if (path === snapshotPath && failRepair) throw new Error("repair disk full");
+      return writeAtomic(path, text);
+    };
+    const writeIfNewer = storage.writeTextIfNewer.bind(storage);
+    let firstSessionWrite = true;
+    gated.writeTextIfNewer = async (path, text, stamp, readStamp, guard) => {
+      if (path === DATA_LAYOUT.session && firstSessionWrite) {
+        firstSessionWrite = false;
+        // Simulate GC collecting the snapshot between saveSession's verification and commit.
+        await storage.remove(snapshotPath);
+        const wrote = await writeIfNewer(path, text, stamp, readStamp, guard);
+        failRepair = true;
+        return wrote;
+      }
+      return writeIfNewer(path, text, stamp, readStamp, guard);
+    };
+
+    await expect(saveSession(gated, session, 100)).rejects.toThrow("repair disk full");
+    expect(await storage.readText(DATA_LAYOUT.session)).not.toBeNull();
+    expect(await storage.readText(snapshotPath)).toBeNull();
+
+    await expect(saveSession(gated, session, 100)).rejects.toThrow("repair disk full");
+    expect(await storage.readText(snapshotPath)).toBeNull();
+
+    failRepair = false;
+    expect(await saveSession(gated, session, 100)).toBe(true);
+    expect(await storage.readText(snapshotPath)).not.toBeNull();
+    const loaded = (await loadWorkspace(storage)).session;
+    expect(loaded?.sessionId).toBe(session.sessionId);
+    expect(loaded?.answeredCount).toBe(1);
+  });
+
+  test("restored orphan snapshot gets fresh grace from restore time", async () => {
+    const source = new MemoryStorage();
+    const quiz = quizWith("restored-orphan", "Restored orphan");
+    const revision = await revisionOf(quiz);
+    await savedSession(source, quiz, 100);
+    await clearSession(source, 200);
+    const archive = await exportBackup(source);
+
+    const target = new MemoryStorage();
+    await target.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+    await restoreBackup(target, archive.bytes, "local", 50_000);
+    expect(await target.readText(sessionQuizPath(revision))).not.toBeNull();
+
+    const fresh = await collectSessionSnapshots(target, { now: 50_000, graceMs: 1_000 });
+    expect(fresh.deleted).toEqual([]);
+    expect(fresh.pending).toEqual([revision]);
+    const before = await collectSessionSnapshots(target, { now: 50_999, graceMs: 1_000 });
+    expect(before.pending).toEqual([revision]);
+    const after = await collectSessionSnapshots(target, { now: 51_000, graceMs: 1_000 });
+    expect(after.deleted).toEqual([revision]);
+  });
+
+  test("restore repairs a restored snapshot collected before its checkpoint is written", async () => {
+    const source = new MemoryStorage();
+    const quiz = quizWith("restore-gc-race", "Restore GC race");
+    const revision = await revisionOf(quiz);
+    const session = await savedSession(source, quiz, 100, true);
+    const archive = await exportBackup(source);
+
+    const target = new MemoryStorage();
+    const gated = Object.create(target) as MemoryStorage;
+    const gate: { enter?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    let paused = false;
+    const writeBytes = target.writeBytesAtomic.bind(target);
+    gated.writeBytesAtomic = async (path, bytes) => {
+      await writeBytes(path, bytes);
+      if (!paused && path === sessionQuizPath(revision)) {
+        paused = true;
+        gate.enter?.();
+        await released;
+      }
+    };
+
+    const restoring = restoreBackup(gated, archive.bytes, "local", 10_000);
+    await entered;
+    // The checkpoint is not on disk yet; an expired sweep collects the just-restored snapshot.
+    const collected = await collectSessionSnapshots(target, { now: 20_000, graceMs: 100 });
+    expect(collected.deleted).toEqual([revision]);
+    expect(await target.readText(sessionQuizPath(revision))).toBeNull();
+
+    gate.release?.();
+    const restored = await restoring;
+    expect(restored.session).toBe(true);
+    expect(await target.readText(sessionQuizPath(revision))).not.toBeNull();
+    const loaded = await loadWorkspace(target);
+    expect(loaded.session?.sessionId).toBe(session.sessionId);
+    expect(loaded.session?.answeredCount).toBe(1);
+
+    const kept = await collectSessionSnapshots(target, { now: 30_000, graceMs: 100 });
+    expect(kept.kept).toEqual([revision]);
+    expect(kept.deleted).toEqual([]);
+    expect(await target.readText(sessionQuizPath(revision))).not.toBeNull();
+  });
 });

@@ -33,7 +33,7 @@ export class MemoryStorage implements StorageAdapter {
     const safe = assertSafePath(path);
     const bytes = this.files.get(safe);
     if (readStamp(bytes ? new TextDecoder().decode(bytes) : null) >= stamp) return false;
-    this.files.set(safe, new TextEncoder().encode(contents));
+    await this.writeTextAtomic(safe, contents);
     return true;
   }
 
