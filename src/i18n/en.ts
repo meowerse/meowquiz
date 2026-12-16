@@ -220,6 +220,7 @@ export const en: Record<MsgKey, string> = {
   "arenaUi.exportNotice":
     "You’re responsible for exported files. Local results stay here until you delete them.",
   "arenaUi.copy": "Copy table",
+  "arenaUi.table": "Table",
   "arenaUi.csv": "Download CSV",
   "arenaUi.separator": "Separator",
   "arenaUi.print": "Print / PDF",

@@ -24,8 +24,35 @@ function download(name: string, body: string, type: string) {
   const anchor = document.createElement("a");
   anchor.href = URL.createObjectURL(new Blob([body], { type }));
   anchor.download = name;
+  document.body.append(anchor);
   anchor.click();
+  anchor.remove();
   setTimeout(() => URL.revokeObjectURL(anchor.href), 30000);
+}
+async function copyText(text: string) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      /* Permission or insecure context: fall back to a selected text field. */
+    }
+  }
+  const field = document.createElement("textarea");
+  field.className = "ar-clipboard";
+  field.value = text;
+  field.readOnly = true;
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  document.body.append(field);
+  field.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    field.remove();
+    focused?.focus();
+  }
+  if (!copied) throw Error("copy");
 }
 function option(i: number, text: string | undefined) {
   return String.fromCharCode(i + 65) + ". " + text;
@@ -151,20 +178,20 @@ export function Dashboard({
   }
   async function copy() {
     try {
-      await navigator.clipboard.writeText(
-        tsv(rows(tab === "questions" ? "questions" : "participants")),
-      );
+      await copyText(tsv(rows(table)));
       setNotice(t("arenaUi.copied"));
     } catch {
       setNotice(t("arenaUi.error"));
     }
   }
+  const unanswered = questions.reduce((total, q) => total + q.unanswered, 0);
   const stats = [
     [t("arenaUi.duration"), t("arenaUi.seconds", { n: Math.round(summary.durationMs / 1000) })],
     [t("arenaUi.participants"), players.length],
     [t("arenaUi.questions"), questions.length],
     [t("arenaUi.accuracy"), percent(summary.meanAccuracy)],
     [t("arenaUi.median"), summary.medianPoints ?? "—"],
+    [t("arenaUi.unanswered"), unanswered],
   ];
   return (
     <article className="ar-stack" data-testid="arena-results" data-individual={!!player}>
@@ -193,7 +220,8 @@ export function Dashboard({
             {t("arenaUi.copy")}
           </button>
           <select
-            aria-label={t("arenaUi.csv")}
+            data-testid="arena-table"
+            aria-label={t("arenaUi.table")}
             value={table}
             onChange={(e) => setTable(e.target.value as Table)}
           >
@@ -257,12 +285,17 @@ export function Dashboard({
         <p>
           {t("arenaUi.exportNotice")} {t("arenaUi.savedNotice")}
         </p>
-        {notice && <strong role="status">{notice}</strong>}
+        {notice && (
+          <strong role="status" aria-live="polite">
+            {notice}
+          </strong>
+        )}
       </div>
       <nav className="ar-row">
         {(["summary", "participants", "questions"] as const).map((k) => (
           <button
             key={k}
+            data-testid={`arena-tab-${k}`}
             aria-pressed={!player && tab === k}
             onClick={() => {
               setPid("");
@@ -275,7 +308,7 @@ export function Dashboard({
         ))}
       </nav>
       {player && (
-        <section className="ar-card">
+        <section className="ar-card" data-testid="arena-player">
           <button onClick={() => setPid("")}>{t("arenaUi.close")}</button>
           <h3>
             {player.nick} · #{player.rank} · {player.points}
@@ -303,7 +336,11 @@ export function Dashboard({
           ))}
         </section>
       )}
-      <section className="ar-report ar-card" hidden={!!player || tab !== "summary"}>
+      <section
+        className="ar-report ar-card"
+        data-testid="arena-summary"
+        hidden={!!player || tab !== "summary"}
+      >
         <h3>{t("arenaUi.summary")}</h3>
         <div className="ar-stats">
           {stats.map(([name, value]) => (
@@ -320,7 +357,11 @@ export function Dashboard({
           </p>
         ))}
       </section>
-      <section className="ar-report ar-card" hidden={!!player || tab !== "participants"}>
+      <section
+        className="ar-report ar-card"
+        data-testid="arena-participants"
+        hidden={!!player || tab !== "participants"}
+      >
         <h3>{t("arenaUi.participants")}</h3>
         <div className="ar-scroll">
           <table>
@@ -332,6 +373,7 @@ export function Dashboard({
                     aria-sort={k === sort ? (descending ? "descending" : "ascending") : "none"}
                   >
                     <button
+                      data-testid={`arena-sort-${k}`}
                       onClick={() => {
                         setDescending(sort === k && !descending);
                         setSort(k);
@@ -357,9 +399,17 @@ export function Dashboard({
           </table>
         </div>
       </section>
-      <section className="ar-report ar-card" hidden={!!player || tab !== "questions"}>
+      <section
+        className="ar-report ar-card"
+        data-testid="arena-questions"
+        hidden={!!player || tab !== "questions"}
+      >
         <h3>{t("arenaUi.questions")}</h3>
-        <button onClick={() => setDifficulty(!difficulty)}>
+        <button
+          data-testid="arena-question-sort"
+          aria-pressed={difficulty}
+          onClick={() => setDifficulty(!difficulty)}
+        >
           {difficulty ? t("arenaUi.order") : t("arenaUi.sort")}
         </button>
         {questions.map((q) => (

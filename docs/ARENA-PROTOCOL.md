@@ -41,6 +41,8 @@ E2 must atomically persist the snapshot and delete live data and player credenti
 
 Local imports go through `parseSnapshot` with a 2 MB limit. Use `csv` or `tsv` with raw cells including headers. Only finite numeric values bypass formula protection. Pass semicolon for Russian decimal comma and comma for English decimal point. No network, persistence, routes or UI are part of E1.
 
+XLSX export is intentionally not shipped: CSV/TSV and JSON cover spreadsheet and archival use without adding an OOXML/ZIP writer to the first-load bundle budget (see `PERFORMANCE.md`). Revisit only if workbook formatting becomes a requirement, and load any XLSX generator lazily.
+
 ## Connected implementation
 
 The browser uses `/arena?host=1` for setup, `/arena?code=…` for players and `/arena?viewer=…` for projectors. Only invitations belong in URLs. The device credential travels in the WebSocket subprotocol. The client waits for the authoritative state on reconnect before retrying an unconfirmed answer to the same open question.
