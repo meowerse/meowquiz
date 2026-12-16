@@ -80,7 +80,9 @@ Behavior:
   id migration moves media and rewrites the saved checkpoint's `quizId` to the new id (before the
   old folder is removed), so a stale in-memory save follows the migrated `quizId`.
 - Deleting a quiz keeps only the images its saved game uses (the game stays playable); other
-  quizzes' media is removed as before. Saved snapshots are retained after game deletion (no GC).
+  quizzes' media is removed as before. Unreferenced quiz snapshots are kept for the recovery
+  grace period (7 days by default) and then collected by reference-aware GC; snapshots of the
+  current saved game, matching library quizzes and active sessions stay.
 - Backups contain `media/`, `session.json` and `session-quiz/` snapshots together, so a
   restorable game keeps both its quiz content and its images.
 - Image headers (PNG/JPEG/WebP/GIF/BMP) are read before decoding; edges outside `1..8192` px, or an unreadable header, are rejected (`src/core/image-size.ts`). Backup (512 MiB), bundle (64 MiB) and legacy JSON (8 MiB) files are size-checked before they are read.

@@ -6,6 +6,7 @@ import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
 import { dropJournal, loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
+import { collectSessionSnapshots } from "../services/snapshot-gc";
 import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
@@ -223,6 +224,17 @@ function HostApp({
       ),
     [queues],
   );
+  const maintainSnapshots = useCallback(
+    (afterSessionWrite = false): void => {
+      const task = afterSessionWrite
+        ? queues.session
+            .flush()
+            .then((saved) => (saved ? collectSessionSnapshots(storage) : undefined))
+        : collectSessionSnapshots(storage);
+      void task.catch(() => undefined);
+    },
+    [queues, storage],
+  );
   // A page change drains the queues too (nothing waits for an unload).
   const pageName = route.name;
   useEffect(() => {
@@ -366,6 +378,8 @@ function HostApp({
           const fromSettings = list.find((item) => item.id === workspace.settings.lastQuizId);
           return fromSettings?.id ?? list[0]?.id ?? "";
         });
+        // References (workspace, library) are loaded before maintenance may collect snapshots.
+        maintainSnapshots();
       } catch (error) {
         if (active) setNotice({ message: messageOf(error), tone: "danger" });
       } finally {
@@ -375,7 +389,7 @@ function HostApp({
     return () => {
       active = false;
     };
-  }, [library, storage]);
+  }, [library, storage, maintainSnapshots]);
 
   useEffect(() => {
     if (!ready) return;
@@ -660,6 +674,7 @@ function HostApp({
     setSelectedId((current) =>
       list.some((quiz) => quiz.id === current) ? current : (list[0]?.id ?? ""),
     );
+    maintainSnapshots();
     // Do not bump here: a live session must not immediately overwrite the
     // restored session.json before the host restarts.
     setNotice(
@@ -769,6 +784,7 @@ function HostApp({
     setVerdict(null);
     bump();
     queues.session.save(null);
+    maintainSnapshots(true);
     nav.back(HOME);
   };
 
@@ -1137,6 +1153,7 @@ function HostApp({
             onDelete={() => {
               setSavedSession(null);
               queues.session.save(null);
+              maintainSnapshots(true);
             }}
             onSettings={() => setSettingsOpen(true)}
             onFullscreen={() => {

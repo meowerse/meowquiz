@@ -315,7 +315,7 @@ export async function saveSession(
       : session.quiz.id;
   const text = serializeSession(session, stamp, revision, quizId);
   const generation = generations.get(session) ?? stamp;
-  return writeIfNewer(
+  const wrote = await writeIfNewer(
     storage,
     DATA_LAYOUT.session,
     text,
@@ -335,6 +335,10 @@ export async function saveSession(
     },
     { kind: "session", generation, sessionId: session.sessionId, quizId },
   );
+  // Snapshot GC in another tab may collect between the pre-check and this checkpoint commit.
+  // Repair after a committed checkpoint so a resumable game never names a missing snapshot.
+  if (wrote) await ensureQuizSnapshot(storage, session, revision);
+  return wrote;
 }
 
 interface QueueHooks {

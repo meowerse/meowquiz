@@ -334,9 +334,35 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   only when its `contentHash` equals `quizRevision`. Editing, renaming or deleting the
   library quiz therefore cannot change a running game. Library rename retargets
   `checkpoint.quizId` and keeps its media folder; a stale in-memory save follows the
-  stored rename target during CAS instead of reverting `quizId`. The snapshot survives
-  quiz deletion and game deletion/tombstone (no GC). Connected room seeds and promotion
-  read the same hydrated session; room state still carries its own quiz copy.
+  stored rename target during CAS instead of reverting `quizId`. Connected room seeds
+  and promotion read the same hydrated session; room state still carries its own quiz
+  copy.
+- Snapshot garbage collection (`src/services/snapshot-gc.ts`):
+  `collectSessionSnapshots(storage, options)` keeps a snapshot while it is referenced
+  by the current saved checkpoint (`session.json`), by any library quiz whose
+  canonical `contentHash` equals the revision (so aliases/renames and immutable ids
+  need no special case), or by an explicit `keepRevisions` lease for an active
+  in-memory game. A bounded run inspects at most `limit` snapshots (default 64, with a
+  cursor in root `session-quiz-gc.json`) and does not touch names that are not
+  lowercase 64-hex revision files. An unreferenced snapshot is first recorded in the
+  ledger with the scan time and is deleted only on a later run once a configurable
+  `graceMs` (default `DEFAULT_SNAPSHOT_GRACE_MS`, 7 days) has elapsed; referencing it
+  again clears the ledger entry. The ledger is written atomically before any removal,
+  and a failed metadata write aborts the sweep. The sweep re-checks the checkpoint
+  before and after each removal and restores the snapshot if another tab committed a
+  checkpoint concurrently; `saveSession` also re-verifies the snapshot after a
+  committed checkpoint, closing the snapshot-write/checkpoint-write race. A crash
+  between ledger and deletion only delays the next collection by one grace period.
+  Maintenance runs after workspace/library load on startup, after backup restore, and
+  after deleting/clearing a saved game; `session-quiz-gc.json` is excluded from
+  backups and legacy import, and each cloud account's scoped root has its own ledger.
+- Limits: snapshots are no longer retained forever. Unreferenced snapshots survive a
+  game deletion/tombstone for the recovery grace period and are then collected; each
+  distinct referenced quiz revision still costs one snapshot roughly the size of the
+  quiz file, while each gameplay save writes only the small checkpoint. Backup size
+  limits are unchanged (`MAX_BACKUP` 512 MB), so retained snapshots count against that
+  cap; backups export whatever snapshots are present when exported, and restoring a
+  backup writes its checkpoint and snapshots together.
 - Durability and concurrency: `savedAt`, `sessionGeneration` and the deletion
   tombstone `{ "savedAt", "deleted": true }` stay at the root envelope, so the
   save queue, cross-tab CAS, superseded/stale write rejection, generation floor,
@@ -358,11 +384,6 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   session snapshots accepts only `session-quiz/<revision>.json` (lowercase 64-hex
   SHA-256 revision); restoring a tombstone still yields no game. `session-quiz/` is
   excluded from legacy import, but counted in storage stats.
-- Limits: snapshots are retained after game deletion/tombstone and are not
-  garbage-collected; each distinct quiz revision costs one snapshot roughly the
-  size of the quiz file, while each gameplay save writes only the small
-  checkpoint. Backup size limits are unchanged (`MAX_BACKUP` 512 MB), so
-  retained snapshots count against that cap.
 
 Editor `/editor/<ref>` routes use the immutable local id itself for random local ids and cloud `q_` uids. Legacy title-derived ids keep the old 32-bit FNV-1a base36 ref even when URL-safe; after migration `quiz-aliases.json` (whose keys are old quiz ids, not hashes) resolves both the old id and its old hash ref to the new id by hashing alias keys, preserving old bookmarks/deep links. `resolveStoredQuizId` still returns an alias target id when the target quiz file was deleted, but orphan recovery draft scans run only in cloud spaces, so an old link finds an orphan recovery draft there; in local spaces the missing quiz does not load and its old link does not scan orphan drafts (deleted quiz itself never loads). Schema-2 parsing/serialization and content hashes are untouched; an existing bookmark cannot distinguish two legacy quizzes with the same old id, but old local filenames were unique on disk.
 
