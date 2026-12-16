@@ -139,6 +139,8 @@ function launchProfile(dir: string): Promise<BrowserContext> {
 }
 
 function rawChromiumExecutable(): string {
+  const override = process.env["MQ_DURABILITY_CHROMIUM"];
+  if (override) return override;
   const full = chromium.executablePath();
   if (existsSync(full)) return full;
   // CI installs `--only-shell`, so the full Chrome binary is absent; use the headless shell.
@@ -171,16 +173,28 @@ async function launchRawChromium(dir: string): Promise<{
     executable,
     [
       ...(headlessShell ? [] : ["--headless=new"]),
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-gpu",
       "--no-first-run",
       "--no-default-browser-check",
       "--remote-debugging-port=0",
       `--user-data-dir=${dir}`,
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
+  let stderr = "";
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderr = `${stderr}${chunk.toString()}`.slice(-4000);
+  });
+  let exited: number | null = null;
+  child.once("exit", (code) => {
+    exited = code ?? 0;
+  });
   let port: number | null = null;
   for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (exited !== null) break;
     try {
       const candidate = Number(readFileSync(portFile, "utf8").split("\n")[0]);
       if (candidate > 0) {
@@ -191,7 +205,12 @@ async function launchRawChromium(dir: string): Promise<{
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  if (!port) throw new Error("Chromium did not expose a DevTools port");
+  if (!port) {
+    child.kill("SIGKILL");
+    throw new Error(
+      `Chromium did not expose a DevTools port (exit=${String(exited)}, file=${executable}): ${stderr}`,
+    );
+  }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const context = browser.contexts()[0] ?? (await browser.newContext());
   await context.addInitScript(SEED_MANUAL_VERDICT);
