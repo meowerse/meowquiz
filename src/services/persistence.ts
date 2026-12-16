@@ -305,7 +305,7 @@ function serializeSession(
   generations.set(session, generation);
   return JSON.stringify({
     schema: 1,
-    checkpoint: { ...session.toCheckpoint(quizRevision), quizId },
+    checkpoint: { ...session.toCheckpoint(quizRevision, stamp), quizId },
     sessionGeneration: generation,
     savedAt: stamp,
   });

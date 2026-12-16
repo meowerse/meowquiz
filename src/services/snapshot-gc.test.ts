@@ -618,10 +618,13 @@ describe("snapshot garbage collection", () => {
     expect(await storage.readText(DATA_LAYOUT.session)).not.toBeNull();
     expect(await storage.readText(snapshotPath)).toBeNull();
 
+    // A same-stamp retry after wall-clock time moved must recognize the committed checkpoint.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await expect(saveSession(gated, session, 100)).rejects.toThrow("repair disk full");
     expect(await storage.readText(snapshotPath)).toBeNull();
 
     failRepair = false;
+    await new Promise((resolve) => setTimeout(resolve, 5));
     expect(await saveSession(gated, session, 100)).toBe(true);
     expect(await storage.readText(snapshotPath)).not.toBeNull();
     const loaded = (await loadWorkspace(storage)).session;
