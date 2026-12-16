@@ -19,7 +19,7 @@ import type { Page } from "@playwright/test";
 import { writeWorker } from "../tools/gen-sw";
 import { expect, startGame, test } from "./fixtures";
 
-const PORT = 4191;
+const PORT = Number(process.env["MQ_E2E_PORT"] ?? 4173) + 18;
 const base = resolve(".scratch-xb/update-builds");
 const live = join(base, "live");
 let server: ChildProcess | undefined;

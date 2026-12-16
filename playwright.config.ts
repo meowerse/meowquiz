@@ -1,5 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const port = process.env["MQ_E2E_PORT"] ?? "4173";
+const origin = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
@@ -7,7 +10,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: origin,
     trace: "retain-on-failure",
     // Existing specs select by Russian text; i18n.spec.ts / *-en specs override the locale.
     locale: "ru-RU",
@@ -22,8 +25,9 @@ export default defineConfig({
     ? undefined
     : {
         command: "bun tools/serve-dist.ts",
-        url: "http://127.0.0.1:4173",
+        url: origin,
         reuseExistingServer: false,
         timeout: 30_000,
+        env: { PORT: port },
       },
 });
