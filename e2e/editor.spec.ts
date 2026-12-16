@@ -148,6 +148,7 @@ test("repairing a modified demo saves a fresh copy and leaves user edits intact"
   const seen: string[] = [];
   for (let index = 0; index < 2; index += 1) {
     await items.nth(index).click();
+    await expect(items.nth(index)).toHaveClass(/is-active/);
     seen.push(await question.inputValue());
   }
   expect(seen.toSorted()).toEqual(["Личная версия демо", original].toSorted());
