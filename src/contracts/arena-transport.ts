@@ -55,7 +55,8 @@ export interface ArenaState {
   progress?: { answered: number; total: number; ids: string[] };
 }
 // WS ARENA_API + "/" + roomId + "/ws", [ARENA_PROTOCOL, "tok." + token].
-// Automatic state or results on upgrade. Echo ping nonce, optional raw "hb" every 20s.
+// Automatic state or results on upgrade. Raw "hb" every 20 s is transport liveness
+// (Workers auto-response, never gameplay RTT); JSON ping/pong measures RTT by nonce.
 export type ArenaClientFrame =
   | Extract<PlayerFrame, { t: "answer" | "rename" }>
   | { t: "cmd"; rev: number; epoch: number; command: HostCommand }
