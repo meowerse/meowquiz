@@ -10,7 +10,12 @@ import { migrateLegacyData } from "./legacy";
 import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
 import { clearSession, loadWorkspace, saveSession, sessionQuizPath } from "./persistence";
-import { collectSessionSnapshots, DEFAULT_SNAPSHOT_GRACE_MS } from "./snapshot-gc";
+import {
+  collectSessionSnapshots,
+  DEFAULT_SNAPSHOT_GRACE_MS,
+  isSnapshotTextFor,
+  rebaseSnapshotLedger,
+} from "./snapshot-gc";
 import { resolveStoredQuizId } from "./quiz-aliases";
 
 function quizWith(id: string, title: string, text = "Q"): Quiz {
@@ -38,6 +43,11 @@ async function savedSession(storage: MemoryStorage, quiz: Quiz, stamp: number, a
 function candidatesOf(text: string | null): Record<string, number> {
   const raw = JSON.parse(text ?? "{}") as { candidates?: Record<string, number> };
   return raw.candidates ?? {};
+}
+
+function cursorOf(text: string | null): string {
+  const raw = JSON.parse(text ?? "{}") as { cursor?: string };
+  return raw.cursor ?? "";
 }
 
 describe("snapshot garbage collection", () => {
@@ -352,15 +362,15 @@ describe("snapshot garbage collection", () => {
       gate.entered = resolve;
     });
     const wrapped = Object.create(storage) as MemoryStorage;
-    const remove = storage.remove.bind(storage);
-    wrapped.remove = async (path) => {
+    const remove = storage.removeTextIfEqual.bind(storage);
+    wrapped.removeTextIfEqual = async (path, expected) => {
       if (path === sessionQuizPath(revision)) {
         gate.entered?.();
         await new Promise<void>((resolve) => {
           gate.release = resolve;
         });
       }
-      return remove(path);
+      return remove(path, expected);
     };
     const pendingGc = collectSessionSnapshots(wrapped, { now: 2_000, graceMs: 100 });
     await entered;
@@ -562,13 +572,13 @@ describe("snapshot garbage collection", () => {
     const released = new Promise<void>((resolve) => {
       gate.release = resolve;
     });
-    const remove = storage.remove.bind(storage);
-    gated.remove = async (path) => {
+    const remove = storage.removeTextIfEqual.bind(storage);
+    gated.removeTextIfEqual = async (path, expected) => {
       if (path === sessionQuizPath(revision)) {
         gate.enter?.();
         await released;
       }
-      return remove(path);
+      return remove(path, expected);
     };
 
     const pending = collectSessionSnapshots(gated, { now: 1_200, graceMs: 100 });
@@ -703,5 +713,293 @@ describe("snapshot garbage collection", () => {
     expect(kept.kept).toEqual([revision]);
     expect(kept.deleted).toEqual([]);
     expect(await target.readText(sessionQuizPath(revision))).not.toBeNull();
+  });
+
+  test("wrapped batches advance the cursor past referenced leading snapshots", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const entries: { quiz: Quiz; revision: string }[] = [];
+    let stamp = 100;
+    for (const name of ["wrap-a", "wrap-b", "wrap-c"]) {
+      const quiz = quizWith(name, `Wrap ${name}`);
+      const revision = await revisionOf(quiz);
+      await savedSession(storage, quiz, stamp++);
+      entries.push({ quiz, revision });
+    }
+    entries.sort((left, right) => (left.revision < right.revision ? -1 : 1));
+    const [first, second, third] = entries;
+    if (!first || !second || !third) throw new Error("missing wrap entries");
+    await library.save(first.quiz);
+    await library.save(second.quiz);
+    await clearSession(storage, 300);
+
+    const run1 = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 500, limit: 2 });
+    expect(run1.kept.toSorted()).toEqual([first.revision, second.revision].toSorted());
+    expect(cursorOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toBe(second.revision);
+
+    const run2 = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 500, limit: 2 });
+    expect(run2.pending).toEqual([third.revision]);
+    expect(cursorOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toBe(third.revision);
+
+    const run3 = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 500, limit: 2 });
+    expect(run3.kept.toSorted()).toEqual([first.revision, second.revision].toSorted());
+    expect(cursorOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toBe(second.revision);
+
+    const run4 = await collectSessionSnapshots(storage, { now: 1_500, graceMs: 500, limit: 2 });
+    expect(run4.deleted).toEqual([third.revision]);
+    expect(await storage.readText(sessionQuizPath(third.revision))).toBeNull();
+  });
+
+  test("concurrent initial ledger creation merges both first writers", async () => {
+    const storage = new MemoryStorage();
+    const revisions: string[] = [];
+    let stamp = 100;
+    for (const name of ["init-a", "init-b"]) {
+      const quiz = quizWith(name, `Init ${name}`);
+      revisions.push(await revisionOf(quiz));
+      await savedSession(storage, quiz, stamp++);
+    }
+    await clearSession(storage, 300);
+    revisions.sort();
+    const firstRevision = revisions[0] as string;
+    const secondRevision = revisions[1] as string;
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { entered?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.entered = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    const writeAbsent = storage.writeTextIfAbsent.bind(storage);
+    let paused = false;
+    gated.writeTextIfAbsent = async (path, contents) => {
+      if (!paused && path === DATA_LAYOUT.snapshotGc) {
+        paused = true;
+        gate.entered?.();
+        await released;
+      }
+      return writeAbsent(path, contents);
+    };
+
+    const firstRun = collectSessionSnapshots(gated, { now: 1_000, graceMs: 500 });
+    await entered;
+    await rebaseSnapshotLedger(storage, [secondRevision], 1_000);
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({
+      [secondRevision]: 1_000,
+    });
+    gate.release?.();
+    const result = await firstRun;
+    expect(result.pending.toSorted()).toEqual([firstRevision, secondRevision].toSorted());
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({
+      [firstRevision]: 1_000,
+      [secondRevision]: 1_000,
+    });
+  });
+
+  test("gated exact ledger CAS conflict retries and merges without dropping updates", async () => {
+    const storage = new MemoryStorage();
+    const revisions: string[] = [];
+    let stamp = 100;
+    for (const name of ["cas-a", "cas-b"]) {
+      const quiz = quizWith(name, `CAS ${name}`);
+      revisions.push(await revisionOf(quiz));
+      await savedSession(storage, quiz, stamp++);
+    }
+    await clearSession(storage, 300);
+    revisions.sort();
+    const firstRevision = revisions[0] as string;
+    const secondRevision = revisions[1] as string;
+    await storage.writeTextAtomic(DATA_LAYOUT.snapshotGc, '{"v":1,"candidates":{}}');
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const writeNewer = storage.writeTextIfNewer.bind(storage);
+    let forcedConflicts = 0;
+    gated.writeTextIfNewer = async (path, contents, stampValue, readStamp, guard) => {
+      if (path === DATA_LAYOUT.snapshotGc && forcedConflicts === 0) {
+        await rebaseSnapshotLedger(storage, [secondRevision], 1_000);
+        const wrote = await writeNewer(path, contents, stampValue, readStamp, guard);
+        if (!wrote) forcedConflicts += 1;
+        return wrote;
+      }
+      return writeNewer(path, contents, stampValue, readStamp, guard);
+    };
+
+    const result = await collectSessionSnapshots(gated, { now: 1_000, graceMs: 500, limit: 1 });
+    expect(forcedConflicts).toBe(1);
+    expect(result.pending).toEqual([firstRevision]);
+    expect(candidatesOf(await storage.readText(DATA_LAYOUT.snapshotGc))).toEqual({
+      [firstRevision]: 1_000,
+      [secondRevision]: 1_000,
+    });
+  });
+
+  test("a corrupt old snapshot being repaired by a concurrent save is not resurrected", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("corrupt-save", "Corrupt save");
+    const revision = await revisionOf(quiz);
+    await savedSession(storage, quiz, 100);
+    await clearSession(storage, 200);
+    const path = sessionQuizPath(revision);
+    await storage.writeTextAtomic(path, '{"schema":1,"revision":"bad"}');
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { entered?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.entered = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    const removeEqual = storage.removeTextIfEqual.bind(storage);
+    gated.removeTextIfEqual = async (target, expected) => {
+      if (target === path) {
+        gate.entered?.();
+        await released;
+      }
+      return removeEqual(target, expected);
+    };
+
+    const pendingGc = collectSessionSnapshots(gated, { now: 1_000, graceMs: 100 });
+    await entered;
+    const writer = GameSession.create(quiz, ["A", "B"]);
+    writer.openQuestion(0, 0);
+    writer.resolve(true);
+    expect(await saveSession(storage, writer, 300)).toBe(true);
+    const repaired = await storage.readText(path);
+    expect(await isSnapshotTextFor(repaired, revision)).toBe(true);
+    gate.release?.();
+    const collected = await pendingGc;
+    expect(collected.deleted).toEqual([]);
+    expect(collected.kept).toContain(revision);
+    expect(await storage.readText(path)).not.toBe('{"schema":1,"revision":"bad"}');
+    expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
+    expect((await loadWorkspace(storage)).session?.answeredCount).toBe(1);
+  });
+
+  test("a corrupt old snapshot replaced by a concurrent restore keeps the restored bytes", async () => {
+    const source = new MemoryStorage();
+    const quiz = quizWith("corrupt-restore", "Corrupt restore");
+    const revision = await revisionOf(quiz);
+    const session = await savedSession(source, quiz, 100, true);
+    const archive = await exportBackup(source);
+
+    const target = new MemoryStorage();
+    const path = sessionQuizPath(revision);
+    await target.writeTextAtomic(path, "not a snapshot");
+    await target.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+    const gated = Object.create(target) as MemoryStorage;
+    const gate: { entered?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.entered = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    const removeEqual = target.removeTextIfEqual.bind(target);
+    gated.removeTextIfEqual = async (targetPath, expected) => {
+      if (targetPath === path) {
+        gate.entered?.();
+        await released;
+      }
+      return removeEqual(targetPath, expected);
+    };
+
+    const pendingGc = collectSessionSnapshots(gated, { now: 20_000, graceMs: 100 });
+    await entered;
+    await restoreBackup(target, archive.bytes, "local", 10_000);
+    const restored = await target.readText(path);
+    expect(await isSnapshotTextFor(restored, revision)).toBe(true);
+    gate.release?.();
+    const collected = await pendingGc;
+    expect(collected.deleted).toEqual([]);
+    expect(collected.kept).toContain(revision);
+    expect(await target.readText(path)).toBe(restored);
+    const loaded = await loadWorkspace(target);
+    expect(loaded.session?.sessionId).toBe(session.sessionId);
+    expect(loaded.session?.answeredCount).toBe(1);
+  });
+
+  test("reconstructs a valid snapshot from the library when a corrupt old one is collected", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    const quiz = quizWith("corrupt-library", "Corrupt library");
+    const revision = await revisionOf(quiz);
+    await savedSession(storage, quiz, 100);
+    await clearSession(storage, 200);
+    const path = sessionQuizPath(revision);
+    await storage.writeTextAtomic(path, "tampered");
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { entered?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.entered = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    const removeEqual = storage.removeTextIfEqual.bind(storage);
+    gated.removeTextIfEqual = async (target, expected) => {
+      if (target === path) {
+        gate.entered?.();
+        await released;
+      }
+      return removeEqual(target, expected);
+    };
+
+    const pendingGc = collectSessionSnapshots(gated, { now: 1_000, graceMs: 100 });
+    await entered;
+    const saved = await library.save(quiz);
+    expect(await revisionOf(saved.quiz)).toBe(revision);
+    gate.release?.();
+    const collected = await pendingGc;
+    expect(collected.deleted).toEqual([]);
+    expect(collected.kept).toContain(revision);
+    expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
+  });
+
+  test("scans the library at most once per phase for a multi-snapshot stale batch", async () => {
+    const storage = new MemoryStorage();
+    const library = new QuizLibrary(storage);
+    await library.save(quizWith("", "Library scan quiz"));
+    const stale: string[] = [];
+    let stamp = 100;
+    for (const name of ["scan-a", "scan-b", "scan-c", "scan-d"]) {
+      const quiz = quizWith(name, `Scan ${name}`);
+      stale.push(await revisionOf(quiz));
+      await savedSession(storage, quiz, stamp++);
+    }
+    await clearSession(storage, 300);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({
+        v: 1,
+        candidates: Object.fromEntries(stale.map((revision) => [revision, 0])),
+      }),
+    );
+
+    const counted = Object.create(storage) as MemoryStorage;
+    const readText = storage.readText.bind(storage);
+    let libraryReads = 0;
+    counted.readText = async (path) => {
+      if (path.startsWith(`${DATA_LAYOUT.quizzes}/`)) libraryReads += 1;
+      return readText(path);
+    };
+    const result = await collectSessionSnapshots(counted, { now: 1_000, graceMs: 100 });
+    expect(result.deleted.toSorted()).toEqual(stale.toSorted());
+    // Initial reference scan plus one post-removal scan, not two scans per stale snapshot.
+    expect(libraryReads).toBe(2);
   });
 });

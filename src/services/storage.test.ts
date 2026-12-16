@@ -4,6 +4,7 @@ import { createDemoQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { MemoryStorage } from "./memory";
 import { redirectSavedSessionQuiz, saveSession, stampOf, writeIfNewer } from "./persistence";
+import { scoped } from "./scoped-storage";
 import { TauriStorage } from "./storage";
 
 type Call = { command: string; args: Record<string, unknown> | undefined };
@@ -81,6 +82,26 @@ describe("TauriStorage", () => {
       storage.writeTextIfNewer("../escape.json", "{}", 10, stampOf, { kind: "saved_at" }),
     ).rejects.toThrow();
     expect(calls).toHaveLength(0);
+  });
+
+  test("writeTextIfAbsent and removeTextIfEqual call native locked primitives", async () => {
+    const { calls, invoke } = recordingInvoke(() => true);
+    const storage = new TauriStorage(invoke);
+    expect(await storage.writeTextIfAbsent("quizzes\\demo.json", "{}")).toBe(true);
+    expect(await storage.removeTextIfEqual("quizzes/demo.json", "{}")).toBe(true);
+    expect(calls).toEqual([
+      {
+        command: "write_text_if_absent",
+        args: { path: "quizzes/demo.json", contents: "{}" },
+      },
+      {
+        command: "remove_text_if_equal",
+        args: { path: "quizzes/demo.json", expected: "{}" },
+      },
+    ]);
+    await expect(storage.writeTextIfAbsent("../escape.json", "{}")).rejects.toThrow();
+    await expect(storage.removeTextIfEqual("../escape.json", "{}")).rejects.toThrow();
+    expect(calls).toHaveLength(2);
   });
 
   test("requires a matching guard instead of silently ignoring readStamp", async () => {
@@ -169,6 +190,25 @@ describe("persistence native guard wiring", () => {
     expect(calls[0]?.args?.guard).toEqual(session);
     expect(await writeIfNewer(storage, DATA_LAYOUT.session, "{}", 100)).toBe(true);
     expect(calls[1]?.args?.guard).toEqual({ kind: "saved_at" });
+  });
+
+  test("memory atomic create-if-absent and remove-if-equal primitives", async () => {
+    const storage = new MemoryStorage();
+    expect(await storage.writeTextIfAbsent("gc.json", "first")).toBe(true);
+    expect(await storage.writeTextIfAbsent("gc.json", "second")).toBe(false);
+    expect(await storage.readText("gc.json")).toBe("first");
+    expect(await storage.removeTextIfEqual("gc.json", "second")).toBe(false);
+    expect(await storage.readText("gc.json")).toBe("first");
+    expect(await storage.removeTextIfEqual("gc.json", "first")).toBe(true);
+    expect(await storage.readText("gc.json")).toBeNull();
+    expect(await storage.removeTextIfEqual("gc.json", "first")).toBe(false);
+
+    const root = new MemoryStorage();
+    const space = scoped(root, "accounts/abc");
+    expect(await space.writeTextIfAbsent("gc.json", "first")).toBe(true);
+    expect(await root.readText("accounts/abc/gc.json")).toBe("first");
+    expect(await space.removeTextIfEqual("gc.json", "first")).toBe(true);
+    expect(await root.readText("accounts/abc/gc.json")).toBeNull();
   });
 
   test("writeIfNewer keeps readStamp callback semantics on fallback and browser/memory adapters", async () => {

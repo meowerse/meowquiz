@@ -23,6 +23,7 @@ export function scoped(base: StorageAdapter, prefix: string): StorageAdapter {
     }),
     readText: (path) => base.readText(at(path)),
     writeTextAtomic: (path, contents) => base.writeTextAtomic(at(path), contents),
+    writeTextIfAbsent: (path, contents) => base.writeTextIfAbsent(at(path), contents),
     ...(conditionalWrite
       ? {
           writeTextIfNewer: (
@@ -37,6 +38,7 @@ export function scoped(base: StorageAdapter, prefix: string): StorageAdapter {
     readBytes: (path) => base.readBytes(at(path)),
     writeBytesAtomic: (path, bytes) => base.writeBytesAtomic(at(path), bytes),
     remove: (path) => base.remove(at(path)),
+    removeTextIfEqual: (path, expected) => base.removeTextIfEqual(at(path), expected),
     rename: (from, to) => base.rename(at(from), at(to)),
     list: (path) => base.list(at(path)),
     listRoot: () => base.list(root),

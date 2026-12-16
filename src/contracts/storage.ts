@@ -13,6 +13,8 @@ export interface StorageAdapter {
   info(): Promise<StorageInfo>;
   readText(path: string): Promise<string | null>;
   writeTextAtomic(path: string, contents: string): Promise<void>;
+  /** Atomically create a text file only if it does not exist; returns false if present. */
+  writeTextIfAbsent(path: string, contents: string): Promise<boolean>;
   /**
    * Compare and write in one transaction when supported; equal stamps keep the first value.
    * Native adapters use `guard` to reproduce the `readStamp` callback inside their lock.
@@ -27,6 +29,8 @@ export interface StorageAdapter {
   readBytes(path: string): Promise<Uint8Array | null>;
   writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void>;
   remove(path: string): Promise<void>;
+  /** Atomically remove a text file only when its current text equals `expected`. */
+  removeTextIfEqual(path: string, expected: string): Promise<boolean>;
   rename(from: string, to: string): Promise<void>;
   list(path: string): Promise<string[]>;
   /** Top-level names in the data root; used by legacy import, never traversal. */

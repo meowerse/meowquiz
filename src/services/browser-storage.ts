@@ -82,6 +82,16 @@ export class BrowserStorage implements StorageAdapter {
     });
   }
 
+  async writeTextIfAbsent(path: string, contents: string): Promise<boolean> {
+    const safe = assertSafePath(path);
+    return this.run("readwrite", async (store) => {
+      const existing = await request<Entry | undefined>(store.get(safe));
+      if (existing !== undefined) return false;
+      await request(store.put({ kind: "text", text: contents } satisfies Entry, safe));
+      return true;
+    });
+  }
+
   async writeTextIfNewer(
     path: string,
     contents: string,
@@ -132,6 +142,22 @@ export class BrowserStorage implements StorageAdapter {
         (key) => typeof key === "string" && (key === safe || key.startsWith(`${safe}/`)),
       );
       for (const key of targets) store.delete(key);
+    });
+  }
+
+  async removeTextIfEqual(path: string, expected: string): Promise<boolean> {
+    const safe = assertSafePath(path);
+    return this.run("readwrite", async (store) => {
+      const entry = await request<Entry | undefined>(store.get(safe));
+      const text =
+        entry?.kind === "text"
+          ? entry.text
+          : entry?.kind === "bytes"
+            ? new TextDecoder().decode(entry.bytes)
+            : null;
+      if (text !== expected) return false;
+      await request(store.delete(safe));
+      return true;
     });
   }
 

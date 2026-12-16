@@ -23,6 +23,13 @@ export class MemoryStorage implements StorageAdapter {
     this.files.set(assertSafePath(path), new TextEncoder().encode(contents));
   }
 
+  async writeTextIfAbsent(path: string, contents: string): Promise<boolean> {
+    const safe = assertSafePath(path);
+    if (this.files.has(safe)) return false;
+    this.files.set(safe, new TextEncoder().encode(contents));
+    return true;
+  }
+
   async writeTextIfNewer(
     path: string,
     contents: string,
@@ -52,6 +59,14 @@ export class MemoryStorage implements StorageAdapter {
     for (const key of this.files.keys()) {
       if (key.startsWith(prefix)) this.files.delete(key);
     }
+  }
+
+  async removeTextIfEqual(path: string, expected: string): Promise<boolean> {
+    const safe = assertSafePath(path);
+    const bytes = this.files.get(safe);
+    if (!bytes || new TextDecoder().decode(bytes) !== expected) return false;
+    this.files.delete(safe);
+    return true;
   }
 
   async rename(from: string, to: string): Promise<void> {

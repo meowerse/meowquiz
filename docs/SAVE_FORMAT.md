@@ -88,7 +88,7 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - **Undo record**: `session.json` may also carry `lastUndo` (`themeIndex`, `questionIndex`, `teamId`, `awarded`) so undo survives a reload. It is restored only when the question is still answered and the referenced team still exists (including archived teams); sessions without it load with undo off. Older files that stored positional `teamIndex` are mapped to the deterministic team id on load; new saves always write `teamId`. `schema` stays `1`.
 - **Team identity and mid-game management**: every `teams[]` entry carries an immutable `id` (unique string; old sessions without ids load with deterministic `team-1`…`team-N` by position, and saving/reloading keeps those ids stable), its palette slot `colorIndex` (0–11, persisted so recolouring survives reload) and optional `archived: true`. `currentTeamId` names the team whose turn it is (older files with only `currentTeamIndex` map it to the matching id). Answers record attribution in `answerHistory` (`{themeIndex, questionIndex, teamId, awarded}`), so archiving a team preserves its past answers and undo works across roster changes. Archived teams remain in `teams[]` (total still 2–12, at least one active) so they can be restored; active play, `SessionView`, projector views and standings include only active teams. Adding appends a zero-score team until 12 total; renaming requires a unique non-empty name; reordering swaps active neighbours while `currentTeamId` stays the current turn; a team with no participation history (no score, answer history or undo reference) can be removed and a team with history can be archived instead. Connected rooms send the same operations as `GameCommand`s keyed by `teamId`; legacy seed bodies with `currentTeamIndex` remain accepted while new seeds may carry `teamIds`, `colorIndexes`, `archived`, `currentTeamId` and `answerHistory`. An undo whose team was archived still restores its score and history; because an archived team cannot be on turn, the next active team in order takes the turn. Backups carry `session.json` verbatim, so ids, colours, active/archived state, order and history round-trip. Restart drops archived teams while keeping active ids, names and colours (adding default teams only if fewer than two active remain). Connected room clients and the room Worker deploy in lockstep: the public/privileged view shapes changed from `currentTeamIndex` to team ids/`currentTeamId`, so team management is not negotiated through a feature flag.
 - **Structure constraints** (`QuizSet.validate_structure()`): non-empty `title`, `1..10` themes (`QuizSet.MIN_THEMES..MAX_THEMES`), and `1..10` questions per theme (`QuizTheme.MIN_QUESTIONS..MAX_QUESTIONS`; ragged counts across themes are allowed). Unfinished drafts that satisfy structure validation can be saved and edited; `Saves.list_playable_quizzes()` restricts the main menu to quizzes passing full content validation (`QuizSet.is_playable()`). New blank quizzes and the built-in demo default to 5×5.
-- The quiz `id` is the immutable local file name (`<id>.json`) and is not duplicated inside the JSON payload. Legacy title/slug ids are migrated to random local ids on startup; `quiz-aliases.json` maps each old quiz id (keys are old ids, not hashes) to the new id. Old FNV bookmark refs are matched by hashing alias keys at lookup, and old ids keep resolving in `QuizLibrary.load`, the editor route, settings `lastQuizId`, saved-session `quizId` and editor draft keys. Alias additions are serialized and merged with exact-text CAS once the file exists; creating the file for the first time uses `writeTextAtomic` plus readback, which is not a CAS, so two concurrent first writers can lose one alias (shortcut: replace with atomic create-if-absent once every storage adapter supports it).
+- The quiz `id` is the immutable local file name (`<id>.json`) and is not duplicated inside the JSON payload. Legacy title/slug ids are migrated to random local ids on startup; `quiz-aliases.json` maps each old quiz id (keys are old ids, not hashes) to the new id. Old FNV bookmark refs are matched by hashing alias keys at lookup, and old ids keep resolving in `QuizLibrary.load`, the editor route, settings `lastQuizId`, saved-session `quizId` and editor draft keys. Alias additions are serialized and merged with exact-text CAS once the file exists; creating the file for the first time uses atomic create-if-absent (`writeTextIfAbsent`), so concurrent first writers merge instead of losing an alias.
 
 ### Settings File (`<storage_root>/settings.json`)
 
@@ -265,6 +265,14 @@ and rename, then fsyncs the parent directory on Unix where supported, only when 
 stamps keep the first committed value and a superseded writer returns `false`; IO and lock
 failures reject the promise. Multiple desktop processes can share one portable root safely.
 
+Every storage adapter also provides atomic `writeTextIfAbsent` (create only when missing) and
+`removeTextIfEqual` (remove only when the exact text still matches). Memory and scoped adapters
+perform them synchronously/forwarded; BrowserStorage uses one IndexedDB readwrite transaction;
+Tauri runs both under the same process mutex and OS root lock, with `writeTextIfAbsent` returning
+`false` when the target exists and `removeTextIfEqual` comparing decoded text before removing a
+regular file. The GC ledger and alias maps use create-if-absent for their first write, and
+snapshot deletion uses the conditional remove so a concurrent repair/restore wins.
+
 Deleting a game writes `{ "savedAt": <stamp>, "deleted": true }` to `session.json` instead of
 removing it. This is the deletion form of the stamped session envelope; it is not a schema-1
 game. Readers treat it as no game, but preserve its stamp as the next queue's floor. Live games
@@ -348,23 +356,29 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   not lowercase 64-hex revision files. An unreferenced snapshot is first recorded in
   the ledger with the scan time and is deleted only on a later run once a configurable
   `graceMs` (default `DEFAULT_SNAPSHOT_GRACE_MS`, 7 days) has elapsed; referencing it
-  again clears the ledger entry. The ledger is written with atomic text CAS (`exact`
-  guard) and a fresh read on contention; a monotonic per-revision merge keeps
-  `firstSeen` from moving earlier, records a `cleared` timestamp so stale writers
-  cannot resurrect a cleared candidate, and ignores corrupt, malformed, negative or
-  hostile entries. A failed metadata write aborts the sweep before any removal; a
-  crash between ledger and deletion only delays the next collection by one grace
-  period. Before and after each removal the sweep rechecks the checkpoint, the
-  caller's keep set, a fresh library hash scan, and (after removal) fresh ledger
-  grace; it restores the snapshot if another tab committed a checkpoint, saved a
-  matching library quiz, or rebased the ledger concurrently. `saveSession` checks the
+  again clears the ledger entry. The ledger's first write uses atomic create-if-absent
+  and later writes use atomic text CAS (`exact` guard) with a fresh read on contention;
+  a per-revision merge keeps `firstSeen` from moving earlier, records a `cleared`
+  timestamp so stale writers cannot resurrect a cleared candidate, and ignores corrupt,
+  malformed, negative or hostile entries. The cursor advances across a normal pass and
+  is allowed to move backward on a wrapped batch so referenced leading snapshots do not
+  starve later orphans forever. A failed metadata write aborts the sweep before any
+  removal; a crash between ledger and deletion only delays the next collection by one
+  grace period. Each removal uses atomic remove-if-equal against the exact inspected
+  text, so a concurrent repair, save or restore replaces the bytes and wins. After the
+  batch, the sweep rescans the checkpoint, the caller's keep set, the library and fresh
+  ledger grace once (not per snapshot) and restores referenced/deferred removals using
+  verified captured bytes, a snapshot reconstructed from a matching library quiz, or a
+  concurrent valid repair; captured corrupt/tampered bytes are never restored, and
+  absent-file restoration uses atomic create-if-absent. `saveSession` checks the
   snapshot text, commits the checkpoint, and repairs the snapshot from the verified
   text without parsing or hashing the whole quiz twice; a repair failure throws, and a
   retry with the same stamp recognizes the identical committed checkpoint so recovery
   remains retryable. Backup restore rebases ledger entries for every restored snapshot
   to a fresh grace before and after writing, writes `session.json` after its snapshots,
-  and re-verifies/repairs the restored checkpoint's snapshot afterwards, so a
-  concurrent sweep cannot leave a restored save without its snapshot or start an
+  and re-verifies/repairs the restored checkpoint's snapshot afterwards with
+  create-if-absent/exact-CAS retries that keep an already valid same-revision snapshot,
+  so a concurrent sweep cannot leave a restored save without its snapshot or start an
   orphan's grace from an old ledger deadline. Maintenance runs after workspace/library
   load on startup, after backup restore, and after deleting/clearing a saved game;
   `session-quiz-gc.json` is excluded from backups and legacy import, and each cloud
@@ -374,10 +388,11 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   until time catches up rather than deleting early.
 - Performance: snapshot verification hashes the canonical quiz content when checking
   a corrupt/tampered snapshot, but a save reuses the verified snapshot text instead of
-  parsing and hashing it a second time after the checkpoint commit. GC still scans
-  library files only when a run selects snapshots, and caches the 128 most recent raw
-  library-text digests to skip JSON parse/validation/content hashing when a quiz is
-  unchanged across repeated sweeps.
+  parsing and hashing it a second time after the checkpoint commit. GC scans library
+  files once for the initial reference set and at most once more after a batch removal
+  (never per stale snapshot), and caches the 128 most recent raw library-text digests
+  to skip JSON parse/validation/content hashing when a quiz is unchanged across
+  repeated sweeps; the bounded cache trades memory for fewer hashes on large libraries.
 - Limits: snapshots are no longer retained forever. Unreferenced snapshots survive a
   game deletion/tombstone for the recovery grace period and are then collected; each
   distinct referenced quiz revision still costs one snapshot roughly the size of the

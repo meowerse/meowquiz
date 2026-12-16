@@ -3,7 +3,7 @@ import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
 import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
-import { rebaseSnapshotLedger } from "./snapshot-gc";
+import { isSnapshotTextFor, rebaseSnapshotLedger } from "./snapshot-gc";
 import { t } from "../i18n";
 
 /** Thrown by our own size guards inside the unzip filter; passed through, not re-wrapped. */
@@ -204,6 +204,42 @@ async function dropTransferredRecord(storage: StorageAdapter): Promise<void> {
  * merge: existing quizzes with the same id are replaced, everything else stays.
  * Nothing is deleted, so a partial backup can never wipe the current library.
  */
+/**
+ * Restores one snapshot without racing a concurrent GC removal/repair: an already valid
+ * same-revision snapshot is kept, and writes are create-if-absent or exact-CAS retried.
+ */
+async function restoreSnapshotLooking(
+  storage: StorageAdapter,
+  path: string,
+  revision: string,
+  expected: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const current = await storage.readText(path);
+    if (current === expected) return;
+    if (current !== null && (await isSnapshotTextFor(current, revision))) return;
+    if (current === null) {
+      if (await storage.writeTextIfAbsent(path, expected)) return;
+      continue;
+    }
+    if (storage.writeTextIfNewer) {
+      const wrote = await storage.writeTextIfNewer(
+        path,
+        expected,
+        1,
+        (text) => (text === current ? 0 : Number.POSITIVE_INFINITY),
+        { kind: "exact", expected: current },
+      );
+      if (wrote) return;
+      continue;
+    }
+    if ((await storage.readText(path)) !== current) continue;
+    await storage.writeTextAtomic(path, expected);
+    return;
+  }
+  throw new Error(t("op.actionFailed"));
+}
+
 function restoredCheckpointRevision(text: string): string | null {
   try {
     const raw: unknown = JSON.parse(text);
@@ -321,11 +357,8 @@ export async function restoreBackup(
     const sessionText = strFromU8(sessionBytes);
     const revision = restoredCheckpointRevision(sessionText);
     const restored = revision ? restoredSnapshots.get(revision) : undefined;
-    if (restored) {
-      const expected = strFromU8(restored.bytes);
-      if ((await storage.readText(restored.path)) !== expected) {
-        await storage.writeBytesAtomic(restored.path, restored.bytes);
-      }
+    if (revision && restored) {
+      await restoreSnapshotLooking(storage, restored.path, revision, strFromU8(restored.bytes));
     }
   }
   const aliasBytes = files[DATA_LAYOUT.quizAliases];

@@ -83,7 +83,11 @@ export function recordQuizAliases(
       if (!changed) return aliases;
       const nextText = serializeQuizAliases(aliases);
       if (nextText === text) return aliases;
-      if (storage.writeTextIfNewer && text !== null) {
+      if (text === null) {
+        if (await storage.writeTextIfAbsent(DATA_LAYOUT.quizAliases, nextText)) return aliases;
+        continue;
+      }
+      if (storage.writeTextIfNewer) {
         const wrote = await storage.writeTextIfNewer(
           DATA_LAYOUT.quizAliases,
           nextText,
@@ -94,9 +98,6 @@ export function recordQuizAliases(
         if (wrote) return aliases;
         continue;
       }
-      // shortcut: some platforms reject exact CAS creation of a missing alias file, so the
-      // fallback writeTextAtomic + readback is not a CAS: two concurrent first writers can lose
-      // one alias. Upgrade when atomic create-if-absent works on every storage adapter.
       await storage.writeTextAtomic(DATA_LAYOUT.quizAliases, nextText);
       if ((await storage.readText(DATA_LAYOUT.quizAliases)) === nextText) return aliases;
     }

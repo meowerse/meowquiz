@@ -901,6 +901,32 @@ pub async fn write_text_if_newer(
     .await
 }
 
+fn write_text_if_absent_in(root: &Path, path: &str, contents: &str) -> Result<bool, String> {
+    safe_join(root, path)?;
+    let _write_guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+    let _root_lock = lock_root(root)?;
+    let target = safe_join(root, path)?;
+    match fs::symlink_metadata(&target) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            write_bytes_locked(&target, contents.as_bytes())?;
+            Ok(true)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn write_text_if_absent(path: String, contents: String) -> Result<bool, String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        write_text_if_absent_in(root, &path, &contents)
+    })
+    .await
+}
+
 fn remove_entry_in(root: &Path, path: &str) -> Result<(), String> {
     safe_join(root, path)?;
     let _write_guard = WRITE_LOCK
@@ -929,6 +955,49 @@ pub async fn remove_entry(path: String) -> Result<(), String> {
     run_blocking(move || {
         let (root, _, _) = data_root();
         remove_entry_in(root, &path)
+    })
+    .await
+}
+
+fn remove_text_if_equal_in(root: &Path, path: &str, expected: &str) -> Result<bool, String> {
+    safe_join(root, path)?;
+    let _write_guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+    let _root_lock = lock_root(root)?;
+    let target = safe_join(root, path)?;
+    let metadata = match fs::symlink_metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.to_string()),
+    };
+    if is_link_or_reparse(&metadata) {
+        return Err(format!("недопустимый путь: {path}"));
+    }
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let bytes = match fs::read(&target) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.to_string()),
+    };
+    if decode_utf8_text(&bytes) != expected {
+        return Ok(false);
+    }
+    fs::remove_file(&target).map_err(|error| error.to_string())?;
+    sync_parent(&target)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn remove_text_if_equal(
+    path: String,
+    expected: String,
+) -> Result<bool, String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        remove_text_if_equal_in(root, &path, &expected)
     })
     .await
 }
@@ -2147,6 +2216,57 @@ mod tests {
             .get("savedAt")
             .and_then(|value| value.as_f64())
             .is_some());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn atomic_create_if_absent_has_one_winner_and_never_overwrites() {
+        let root = temp_root("absent");
+        let path = "session-quiz-gc.json";
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let winners = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut threads = Vec::new();
+        for index in 0..8 {
+            let root = root.clone();
+            let barrier = barrier.clone();
+            let winners = winners.clone();
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                let contents = format!(r#"{{"writer":{index}}}"#);
+                let wrote = super::write_text_if_absent_in(&root, path, &contents).unwrap();
+                if wrote {
+                    winners.lock().unwrap().push(index);
+                }
+            }));
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let winners = winners.lock().unwrap();
+        assert_eq!(winners.len(), 1);
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join(path)).unwrap()).unwrap();
+        assert_eq!(value["writer"].as_u64(), Some(winners[0] as u64));
+        assert!(!super::write_text_if_absent_in(&root, path, "other").unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join(path)).unwrap(),
+            format!(r#"{{"writer":{}}}"#, winners[0])
+        );
+        assert!(super::write_text_if_absent_in(&root, "../escape.json", "{}").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_text_if_equal_removes_only_matching_text() {
+        let root = temp_root("remove-equal");
+        let path = "session-quiz-gc.json";
+        assert!(!super::remove_text_if_equal_in(&root, path, "missing").unwrap());
+        assert!(super::write_text_if_absent_in(&root, path, "current").unwrap());
+        assert!(!super::remove_text_if_equal_in(&root, path, "other").unwrap());
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "current");
+        assert!(super::remove_text_if_equal_in(&root, path, "current").unwrap());
+        assert!(!root.join(path).exists());
+        assert!(super::remove_text_if_equal_in(&root, "../escape.json", "x").is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,5 +1,6 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { contentHash } from "../core/content-hash";
+import { parseQuiz, serializeQuiz, validateStructure } from "../core/quiz";
 import { isQuizRevision } from "../core/session";
 import { sessionQuizPath } from "./persistence";
 
@@ -128,44 +129,77 @@ async function cachedQuizHash(text: string): Promise<string | null> {
   }
 }
 
-async function collectLibraryRevisions(storage: StorageAdapter): Promise<Set<string>> {
+async function verifiedSnapshotFromText(text: string, revision: string): Promise<string | null> {
+  try {
+    const raw = parseJson(text);
+    if (
+      !isRecord(raw) ||
+      raw.schema !== 1 ||
+      raw.revision !== revision ||
+      !isRecord(raw.quiz) ||
+      !isQuizRevision(revision)
+    ) {
+      return null;
+    }
+    const quiz = parseQuiz(raw.quiz, "q");
+    if (validateStructure(quiz).length > 0) return null;
+    if ((await contentHash(serializeQuiz(quiz))) !== revision) return null;
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+/** True only for a well-formed immutable snapshot whose quiz hashes to `revision`. */
+export async function isSnapshotTextFor(text: string | null, revision: string): Promise<boolean> {
+  if (text === null) return false;
+  return (await verifiedSnapshotFromText(text, revision)) !== null;
+}
+
+interface ReferenceScan {
+  refs: Set<string>;
+  /** Verified snapshot text reconstructed from library quizzes selected by `wanted`. */
+  snapshots: Map<string, string>;
+}
+
+async function collectLibraryReferences(
+  storage: StorageAdapter,
+  wanted?: ReadonlySet<string>,
+): Promise<{ revisions: Set<string>; snapshots: Map<string, string> }> {
   const revisions = new Set<string>();
+  const snapshots = new Map<string, string>();
   const names = await storage.list(DATA_LAYOUT.quizzes);
   for (const name of names) {
     if (!name.toLowerCase().endsWith(".json")) continue;
     const text = await storage.readText(`${DATA_LAYOUT.quizzes}/${name}`);
     if (text === null) continue;
     const hash = await cachedQuizHash(text);
-    if (hash !== null) revisions.add(hash);
+    if (hash === null) continue;
+    revisions.add(hash);
+    if (!wanted?.has(hash) || snapshots.has(hash)) continue;
+    try {
+      const quiz = parseQuiz(JSON.parse(text) as unknown, "q");
+      if (validateStructure(quiz).length > 0) continue;
+      if ((await contentHash(serializeQuiz(quiz))) !== hash) continue;
+      snapshots.set(hash, JSON.stringify({ schema: 1, revision: hash, quiz: serializeQuiz(quiz) }));
+    } catch {
+      // Corrupt library quiz cannot reconstruct a snapshot; skip it.
+    }
   }
-  return revisions;
+  return { revisions, snapshots };
 }
 
 async function collectReferences(
   storage: StorageAdapter,
   keep: ReadonlySet<string>,
-): Promise<Set<string>> {
+  wanted?: ReadonlySet<string>,
+): Promise<ReferenceScan> {
   const refs = new Set(keep);
   const sessionRevision = checkpointRevision(await storage.readText(DATA_LAYOUT.session));
   if (sessionRevision) refs.add(sessionRevision);
-  for (const revision of await collectLibraryRevisions(storage)) refs.add(revision);
-  return refs;
-}
-
-async function isReferencedNow(
-  storage: StorageAdapter,
-  revision: string,
-  keep: ReadonlySet<string>,
-): Promise<boolean> {
-  if (keep.has(revision)) return true;
-  try {
-    const sessionRevision = checkpointRevision(await storage.readText(DATA_LAYOUT.session));
-    if (sessionRevision === revision) return true;
-    return (await collectLibraryRevisions(storage)).has(revision);
-  } catch {
-    // An unreadable session/library must never turn into permission to delete its snapshot.
-    return true;
-  }
+  const library = await collectLibraryReferences(storage, wanted);
+  for (const revision of library.revisions) refs.add(revision);
+  return { refs, snapshots: library.snapshots };
 }
 
 async function hasFreshLedgerGrace(
@@ -205,6 +239,25 @@ async function writeTextExact(
   return true;
 }
 
+async function restoreVerifiedSnapshot(
+  storage: StorageAdapter,
+  path: string,
+  revision: string,
+  verified: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < LEDGER_ATTEMPTS; attempt += 1) {
+    const current = await storage.readText(path);
+    if (current === verified) return;
+    if (current !== null && (await isSnapshotTextFor(current, revision))) return;
+    if (current === null) {
+      if (await storage.writeTextIfAbsent(path, verified)) return;
+      continue;
+    }
+    if (await writeTextExact(storage, path, verified, current)) return;
+  }
+  throw new Error("snapshot restore contention");
+}
+
 async function updateLedger<T>(
   storage: StorageAdapter,
   apply: (state: GcState) => T,
@@ -217,8 +270,7 @@ async function updateLedger<T>(
     if (before === null && isEmptyState(state)) return { state, result };
     if (nextText === (before ?? "")) return { state, result };
     if (before === null) {
-      await storage.writeTextAtomic(DATA_LAYOUT.snapshotGc, nextText);
-      if ((await storage.readText(DATA_LAYOUT.snapshotGc)) === nextText) {
+      if (await storage.writeTextIfAbsent(DATA_LAYOUT.snapshotGc, nextText)) {
         return { state, result };
       }
       continue;
@@ -313,7 +365,9 @@ async function runGc(
         state.cursor = "";
       } else if (selected.length > 0) {
         const last = selected[selected.length - 1] ?? "";
-        state.cursor = state.cursor && state.cursor > last ? state.cursor : last;
+        // A wrapped batch may move the cursor backward so earlier referenced snapshots do not
+        // starve later orphans forever. Monotonicity only matters within one sequential pass.
+        state.cursor = last;
       }
     }
     return selected;
@@ -327,7 +381,8 @@ async function runGc(
     deferred: revisions.length - selected.length,
     ignored,
   };
-  const refs = selected.length > 0 ? await collectReferences(storage, keep) : new Set<string>();
+  const refs =
+    selected.length > 0 ? (await collectReferences(storage, keep)).refs : new Set<string>();
 
   const classified = await updateLedger(storage, (state) => {
     const kept: string[] = [];
@@ -363,25 +418,52 @@ async function runGc(
   result.kept.push(...classified.result.kept);
   result.pending.push(...classified.result.pending);
 
+  const removedSnapshots = new Map<string, { path: string; verified: string | null }>();
   for (const revision of classified.result.stale) {
     const path = sessionQuizPath(revision);
     const savedText = await storage.readText(path);
     if (savedText === null) continue;
-    if (await isReferencedNow(storage, revision, keep)) {
+    const verified = await verifiedSnapshotFromText(savedText, revision);
+    // Remove only the exact stale bytes we inspected: a concurrent repair or restore wins.
+    if (!(await storage.removeTextIfEqual(path, savedText))) {
       result.kept.push(revision);
       continue;
     }
-    await storage.remove(path);
-    // A concurrent checkpoint/library save or restore may reference this revision during removal.
-    let restore = await isReferencedNow(storage, revision, keep);
-    if (!restore) restore = await hasFreshLedgerGrace(storage, revision, now, graceMs);
-    if (restore) {
-      if ((await storage.readText(path)) === null) {
-        await storage.writeTextAtomic(path, savedText);
+    removedSnapshots.set(revision, { path, verified });
+  }
+
+  if (removedSnapshots.size > 0) {
+    // One fresh library/session scan decides restoration for the whole batch; per-revision
+    // scans made a full batch cost up to 2×limit library reads and hashes.
+    let fresh: ReferenceScan | null = null;
+    try {
+      fresh = await collectReferences(storage, keep, new Set(removedSnapshots.keys()));
+    } catch {
+      // An unreadable session/library must never leave a referenced snapshot deleted.
+      fresh = null;
+    }
+    for (const [revision, removed] of removedSnapshots) {
+      const restore =
+        fresh === null ||
+        fresh.refs.has(revision) ||
+        (await hasFreshLedgerGrace(storage, revision, now, graceMs));
+      if (!restore) {
+        result.deleted.push(revision);
+        continue;
       }
-      result.kept.push(revision);
-    } else {
-      result.deleted.push(revision);
+      const restored = removed.verified ?? fresh?.snapshots.get(revision) ?? null;
+      if (restored !== null) {
+        await restoreVerifiedSnapshot(storage, removed.path, revision, restored);
+        result.kept.push(revision);
+        continue;
+      }
+      // Never resurrect corrupt/tampered bytes; keep a concurrent valid repair if present.
+      const current = await storage.readText(removed.path);
+      if (current !== null && (await isSnapshotTextFor(current, revision))) {
+        result.kept.push(revision);
+      } else {
+        result.deleted.push(revision);
+      }
     }
   }
 
