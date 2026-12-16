@@ -1,3 +1,4 @@
+import { memo, useCallback, useLayoutEffect, useRef } from "react";
 import type { GameSession } from "../../core/session";
 import {
   Button,
@@ -9,6 +10,7 @@ import {
 } from "../components";
 import { Icon } from "../icons";
 import { t } from "../../i18n";
+import { useLanguage } from "../../i18n/react";
 import { useStageFocus } from "../motion";
 import { deviceEntryLabel } from "../device-entry";
 
@@ -18,6 +20,68 @@ const BOARD_TEXT = {
     return t("board.undoAnswer");
   },
 };
+
+const BoardGrid = memo(function BoardGrid({
+  themes,
+  answered,
+  onOpen,
+}: {
+  themes: GameSession["quiz"]["themes"];
+  answered: string;
+  onOpen: (themeIndex: number, questionIndex: number) => void;
+}) {
+  useLanguage();
+  const answeredSet = new Set(answered ? answered.split("|") : []);
+  const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
+  const cells = [
+    ...themes.map((theme, index) => (
+      <div className="board-header" key={`theme-${index}`} title={theme.name}>
+        {theme.name}
+      </div>
+    )),
+    ...Array.from({ length: rows }).flatMap((_, questionIndex) =>
+      themes.map((theme, themeIndex) => {
+        const question = theme.questions[questionIndex];
+        const key = `${themeIndex}-${questionIndex}`;
+        if (!question) return <div className="board-tile is-empty" key={key} aria-hidden="true" />;
+        const isAnswered = answeredSet.has(`${themeIndex}:${questionIndex}`);
+        return (
+          <button
+            type="button"
+            key={key}
+            className={`board-tile ${isAnswered ? "is-answered" : ""}`.trim()}
+            disabled={isAnswered}
+            onClick={() => onOpen(themeIndex, questionIndex)}
+            data-testid={`tile-${themeIndex}-${questionIndex}`}
+            data-tile={`${themeIndex}-${questionIndex}`}
+            aria-label={t("board.tileLabel", {
+              name: theme.name,
+              questionIndex: (questionIndex + 1) * 100,
+            })}
+          >
+            <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
+            {isAnswered ? (
+              <span className="board-done">
+                <Icon name="check" size={18} />
+              </span>
+            ) : null}
+          </button>
+        );
+      }),
+    ),
+  ];
+
+  return (
+    <div
+      className="board-grid"
+      data-testid="board-grid"
+      data-columns={themes.length}
+      data-rows={rows}
+    >
+      {cells}
+    </div>
+  );
+});
 
 export function Board({
   session,
@@ -54,44 +118,14 @@ export function Board({
   const themes = session.quiz.themes;
   const activeTeams = session.activeTeams;
   const dense = activeTeams.length > DENSE_TEAMS;
-  const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
-  const cells = [
-    ...themes.map((theme, index) => (
-      <div className="board-header" key={`theme-${index}`} title={theme.name}>
-        {theme.name}
-      </div>
-    )),
-    ...Array.from({ length: rows }).flatMap((_, questionIndex) =>
-      themes.map((theme, themeIndex) => {
-        const question = theme.questions[questionIndex];
-        const key = `${themeIndex}-${questionIndex}`;
-        if (!question) return <div className="board-tile is-empty" key={key} aria-hidden="true" />;
-        const answered = session.isAnswered(themeIndex, questionIndex);
-        return (
-          <button
-            type="button"
-            key={key}
-            className={`board-tile ${answered ? "is-answered" : ""}`.trim()}
-            disabled={answered}
-            onClick={() => onOpen(themeIndex, questionIndex)}
-            data-testid={`tile-${themeIndex}-${questionIndex}`}
-            data-tile={`${themeIndex}-${questionIndex}`}
-            aria-label={t("board.tileLabel", {
-              name: theme.name,
-              questionIndex: (questionIndex + 1) * 100,
-            })}
-          >
-            <span className="board-value tabular">{(questionIndex + 1) * 100}</span>
-            {answered ? (
-              <span className="board-done">
-                <Icon name="check" size={18} />
-              </span>
-            ) : null}
-          </button>
-        );
-      }),
-    ),
-  ];
+  const onOpenRef = useRef(onOpen);
+  useLayoutEffect(() => {
+    onOpenRef.current = onOpen;
+  }, [onOpen]);
+  const open = useCallback((themeIndex: number, questionIndex: number): void => {
+    onOpenRef.current(themeIndex, questionIndex);
+  }, []);
+  const answered = [...session.answered].sort().join("|");
 
   return (
     <main className="app board-screen">
@@ -149,14 +183,7 @@ export function Board({
         </header>
       )}
 
-      <div
-        className="board-grid"
-        data-testid="board-grid"
-        data-columns={themes.length}
-        data-rows={rows}
-      >
-        {cells}
-      </div>
+      <BoardGrid themes={themes} answered={answered} onOpen={open} />
 
       {viewerConnected ? (
         <aside
