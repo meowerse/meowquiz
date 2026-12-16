@@ -1,0 +1,60 @@
+# Accessibility audit
+
+Scope: menu, editor, team setup, board, question, verdict (full-screen and docked), viewer/projector,
+results, settings/data, library panel and sign-out, public library/discover and moderation, Arena
+setup/live/results, and the phone remote. Visual tokens, CSP, Trusted Types, offline behaviour and
+bundle budget were not changed.
+
+## Existing coverage kept
+
+- Axe WCAG A/AA scans on menu, settings tabs, editor, setup, board, question, reveal, verdict,
+  presenter mode, results and projector at 1280/1920 and 320/390/844 phone sizes; English scans;
+  dynamic teams, settings/confirm dialogs and Arena results at phone/desktop sizes.
+- 44×44 touch targets, 320 px overflow, 960/1280/1920 geometry, themes, reduced motion and
+  `prefers-reduced-motion`, projector answer redaction, verdict focus trap/restoration, modal
+  Esc/backdrop/browser Back and locked-dialog announcements.
+- Static colour guard (`bun tools/check-colours.ts`) plus token tests continue to own contrast and
+  raw-colour bans; no colour values changed in this pass.
+
+## Fixes in this pass
+
+- **Menu skip link** now moves real focus to the main menu panel (`tabindex="-1"` target, no focus
+  ring around the panel), not just scroll position.
+- **Editor category tabs** are a complete ARIA tablist: roving `tabindex`, `aria-controls`, an
+  `id`/`aria-labelledby` tabpanel, and ArrowLeft/ArrowRight/Home/End keyboard movement. The editor
+  screen receives focus when opened from the menu.
+- **Screen-entry focus** after SPA navigation: editor, results and public library focus their main
+  landmark when nothing else holds focus. A closing dialog that briefly retains focus is waited out
+  once instead of stealing focus from a user control.
+- **Settings switches** use `aria-labelledby` + `aria-describedby` so visible hints are announced
+  without polluting the switch name; Space toggles and the shortcuts dialog returns focus to its
+  opener.
+- **Timers**: operator, projector and Arena countdowns expose `role="timer"` with
+  `aria-live="off"`; operator pause/resume works from the keyboard, and paused time stays put.
+- **Full-screen verdict** dialog is named by its headline and described by the award and team, so a
+  screen reader hears the score as well as correct/incorrect.
+- **Score edits** in the score dialog, team dialog and host rail use polite live updates; the
+  results screen receives focus after finishing early.
+- **Form errors**: team rename and Arena nickname errors are linked to their inputs with
+  `aria-invalid` + `aria-describedby` (and keep `role="alert"`).
+- **Live feedback**: persistent polite status regions for operator/library/editor notices and Arena
+  results, so notices inserted after a save/error/copy are announced rather than mounted with text.
+- **Public library** root is a `<main>` landmark, receives focus on entry and hides its programmatic
+  focus ring; its discover screen is tested axe-clean at 320 px.
+
+## Tests added
+
+- `e2e/a11y-keyboard.spec.ts`: skip link, editor tablist keyboard semantics, switch description and
+  keyboard toggle, shortcuts-sheet focus return, timer roles/pause/resume, verdict description,
+  team-error association, results focus and score announcements, persistent editor live region.
+- `e2e-library/a11y.spec.ts`: public discover main landmark, entry focus, 320 px fit and axe clean.
+- `e2e-connected/arena.spec.ts`: invalid nickname association and non-live Arena timer.
+
+## Remaining owner / hardware checks
+
+- Real screen-reader passes (NVDA on Windows, VoiceOver on macOS/iOS, TalkBack on Android) are not
+  possible in headless Chromium here; automated role/name/description assertions are the proxy.
+- Physical projector overscan, Tauri second-monitor fullscreen, high-contrast/forced-colors and
+  200% OS zoom on real devices remain owner checks.
+- WebKit/Firefox reduced-motion and picker quirks are covered by the existing cross-browser scripts,
+  not by this Linux Chromium run.

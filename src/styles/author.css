@@ -146,6 +146,13 @@
   align-self: center;
 }
 
+.editor-theme-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
 .editor-main .editor-title-card {
   gap: 4px;
   padding: 4px;

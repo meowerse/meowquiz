@@ -62,6 +62,7 @@ function TeamManageRow({
 }: TeamManageRowProps) {
   const [draft, setDraft] = useState(team.name);
   const [error, setError] = useState("");
+  const errorId = useId();
   const current = team.id === currentTeamId;
   const canRemove =
     !disabled && !hasHistory && teams.length > QUIZ_LIMITS.minTeams && activeCount > 1;
@@ -109,6 +110,8 @@ function TeamManageRow({
               className="input team-manage-input"
               data-testid="team-rename-input"
               aria-label={t("teamMenu.nameLabel", { name: team.name })}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? errorId : undefined}
               placeholder={t("teamMenu.namePlaceholder")}
               value={draft}
               maxLength={80}
@@ -136,7 +139,9 @@ function TeamManageRow({
         ) : (
           <span className="team-manage-name">{team.name}</span>
         )}
-        <span className="team-manage-score tabular">{team.score}</span>
+        <span className="team-manage-score tabular" aria-live="polite">
+          {team.score}
+        </span>
         {current ? (
           <span className="badge badge-ok" data-testid="team-current-badge">
             {t("teamMenu.current")}
@@ -213,7 +218,7 @@ function TeamManageRow({
         </div>
       )}
       {editing && error ? (
-        <p className="field-error team-manage-error" role="alert">
+        <p className="field-error team-manage-error" id={errorId} role="alert">
           {error}
         </p>
       ) : null}
@@ -348,7 +353,9 @@ export function TeamDialog({
                   <div className="team-manage-main">
                     <TeamDot colorIndex={team.colorIndex} />
                     <span className="team-manage-name">{team.name}</span>
-                    <span className="team-manage-score tabular">{team.score}</span>
+                    <span className="team-manage-score tabular" aria-live="polite">
+                      {team.score}
+                    </span>
                     <span className="badge">{t("teamMenu.archived")}</span>
                   </div>
                   <div className="team-manage-actions">

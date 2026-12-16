@@ -8,6 +8,10 @@
   background: var(--surface);
   color: var(--text);
 }
+.pub:focus,
+.pub:focus-visible {
+  outline: none;
+}
 .pub :is(h1, h2, h3, p, ul) {
   margin: 0;
 }

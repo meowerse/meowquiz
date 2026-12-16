@@ -182,7 +182,7 @@ export function Menu({
         </div>
       </header>
 
-      <section className="menu-panel" id="main">
+      <section className="menu-panel" id="main" tabIndex={-1}>
         <Card className="launch-card">
           {resume ? (
             <section className="resume-block" aria-labelledby="resume-heading">

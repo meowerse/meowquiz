@@ -5490,7 +5490,9 @@ button.rs-pick {
 
 /* Programmatic focus on a new screen is not a control: no ring around the whole window. */
 .app:focus,
-.app:focus-visible {
+.app:focus-visible,
+.menu-panel:focus,
+.menu-panel:focus-visible {
   outline: none;
 }
 

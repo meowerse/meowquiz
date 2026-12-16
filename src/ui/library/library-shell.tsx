@@ -233,9 +233,11 @@ export default function LibraryShell({
 
   return (
     <>
-      {notice ? (
-        <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
-      ) : null}
+      <Notice
+        message={notice?.message ?? ""}
+        tone={notice?.tone ?? "info"}
+        {...(notice ? { onDismiss: () => setNotice(null) } : {})}
+      />
       <Fragment key={`${cloud ? `cloud:${identity?.k}` : "device"}:${listRev}`}>
         {renderHost({
           storage: hostStorage,

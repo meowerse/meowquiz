@@ -3,6 +3,7 @@ import { Button, DENSE_TEAMS, Eyebrow, PresenterButton, TeamDot } from "../compo
 import { Icon } from "../icons";
 import { t } from "../../i18n";
 import { deviceEntryLabel } from "../device-entry";
+import { useStageFocus } from "../motion";
 
 function standings(session: GameSession): { team: GameSession["teams"][number]; rank: number }[] {
   let previousScore: number | null = null;
@@ -34,6 +35,7 @@ export function Results({
   presenter?: boolean;
   onPresenter: () => void;
 }) {
+  useStageFocus("main.results-screen");
   const rows = standings(session);
   const topScore = rows[0]?.team.score ?? 0;
   const winners = rows.filter((row) => row.team.score === topScore).map((row) => row.team);

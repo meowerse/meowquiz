@@ -393,6 +393,8 @@ export function ViewerStage({
                     .replace(/\s+/g, " ")
                     .trim()}
                   data-testid="viewer-timer"
+                  role="timer"
+                  aria-live="off"
                   data-timer-state={
                     timerWaiting
                       ? "waiting"

@@ -922,9 +922,11 @@ function HostApp({
 
   return (
     <ServicesProvider storage={storage} cloud={cloud} requestSignOut={requestSignOut}>
-      {notice ? (
-        <Notice message={notice.message} tone={notice.tone} onDismiss={() => setNotice(null)} />
-      ) : null}
+      <Notice
+        message={notice?.message ?? ""}
+        tone={notice?.tone ?? "info"}
+        {...(notice ? { onDismiss: () => setNotice(null) } : {})}
+      />
 
       {__MQ_ARENA__ && hostAvailable() && route.name === "arena" && route.ref === "host" ? (
         <ServicesProvider storage={cloud && otherLibrary ? otherLibrary.storage : storage}>

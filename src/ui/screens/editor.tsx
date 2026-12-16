@@ -7,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
 import { newSessionId } from "../../core/ids";
@@ -60,6 +61,7 @@ import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
 import { nav } from "../navigation-react";
+import { useStageFocus } from "../motion";
 import { quizRef, quizRefMatches } from "../routes";
 
 function messageOf(error: unknown): string {
@@ -159,6 +161,7 @@ export function Editor({
   routeRef.current = onRoute;
   const unknownRef = useRef(onUnknown);
   unknownRef.current = onUnknown;
+  useStageFocus("main.editor-screen");
   const { storage, cloud } = useServices();
   // Cloud space: stable uid file names; every save schedules a sync push (spec 2.8).
   const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
@@ -1045,6 +1048,20 @@ export function Editor({
     summary.title.toLowerCase().includes(search.trim().toLowerCase()),
   );
   const theme = draft?.themes[activeTheme] ?? draft?.themes[0] ?? null;
+  const themeTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onThemeTabKey = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const count = draft?.themes.length ?? 0;
+    if (!count) return;
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    let next = -1;
+    if (step) next = (index + step + count) % count;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = count - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    setActiveTheme(next);
+    themeTabRefs.current[next]?.focus();
+  };
 
   return (
     <main
@@ -1146,28 +1163,24 @@ export function Editor({
         </div>
       </header>
 
-      {notice || removed ? (
-        <div className="editor-feedback">
-          {notice ? (
-            <Notice
-              inline
-              message={notice.message}
-              tone={notice.tone}
-              onDismiss={() => setNotice(null)}
-            />
-          ) : null}
+      <div className="editor-feedback">
+        <Notice
+          inline
+          message={notice?.message ?? ""}
+          tone={notice?.tone ?? "info"}
+          {...(notice ? { onDismiss: () => setNotice(null) } : {})}
+        />
 
-          {removed ? (
-            <Notice
-              inline
-              message={t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })}
-              tone="info"
-              action={{ label: t("editor.restore"), onClick: restoreOption }}
-              onDismiss={() => setRemoved(null)}
-            />
-          ) : null}
-        </div>
-      ) : null}
+        {removed ? (
+          <Notice
+            inline
+            message={t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })}
+            tone="info"
+            action={{ label: t("editor.restore"), onClick: restoreOption }}
+            onDismiss={() => setRemoved(null)}
+          />
+        ) : null}
+      </div>
       <div className="editor-grid" inert={Boolean(paused)}>
         <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
           <div className="search-row">
@@ -1307,9 +1320,16 @@ export function Editor({
                       key={index}
                       type="button"
                       role="tab"
+                      id={`editor-theme-tab-${index}`}
                       aria-selected={index === activeTheme}
+                      aria-controls="editor-theme-panel"
+                      tabIndex={index === activeTheme ? 0 : -1}
                       className={`theme-tab ${index === activeTheme ? "is-active" : ""}`.trim()}
+                      ref={(node) => {
+                        themeTabRefs.current[index] = node;
+                      }}
                       onClick={() => setActiveTheme(index)}
+                      onKeyDown={(event) => onThemeTabKey(event, index)}
                     >
                       {item.name || t("editor.themeTab", { index: index + 1 })}
                     </button>
@@ -1337,609 +1357,630 @@ export function Editor({
                 />
               </div>
 
-              <Card className="editor-theme-head">
-                <input
-                  className="input"
-                  value={theme.name}
-                  onChange={(event) =>
-                    updateDraft(
-                      {
-                        ...draft,
-                        themes: draft.themes.map((item, index) =>
-                          index === activeTheme ? { ...item, name: event.target.value } : item,
-                        ),
-                      },
-                      `theme:${activeTheme}`,
-                    )
-                  }
-                  aria-label={t("editor.themeName")}
-                  data-testid="editor-theme-name"
-                />
-                <Button
-                  variant="ghost"
-                  icon="chevronLeft"
-                  disabled={activeTheme === 0}
-                  onClick={() => {
-                    lastTarget.current = null;
-                    setRemoved(null); // the remembered option belongs to one quiz position
-                    const themes = moveItem(draft.themes, activeTheme, -1);
-                    updateDraft({ ...draft, themes });
-                    setActiveTheme(Math.max(0, activeTheme - 1));
-                  }}
-                >
-                  {t("editor.moveLeft")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  icon="chevronRight"
-                  disabled={activeTheme >= draft.themes.length - 1}
-                  onClick={() => {
-                    lastTarget.current = null;
-                    setRemoved(null); // the remembered option belongs to one quiz position
-                    const themes = moveItem(draft.themes, activeTheme, 1);
-                    updateDraft({ ...draft, themes });
-                    setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
-                  }}
-                >
-                  {t("editor.moveRight")}
-                </Button>
-                <Button
-                  variant="danger"
-                  icon="trash"
-                  disabled={draft.themes.length <= 1}
-                  onClick={() =>
-                    setConfirm({
-                      title: t("editor.deleteThemeTitle"),
-                      message: t("editor.deleteThemeBody", { name: theme.name }),
-                      run: () => {
-                        updateDraft({
+              <div
+                className="editor-theme-panel"
+                id="editor-theme-panel"
+                role="tabpanel"
+                aria-labelledby={`editor-theme-tab-${activeTheme}`}
+              >
+                <Card className="editor-theme-head">
+                  <input
+                    className="input"
+                    value={theme.name}
+                    onChange={(event) =>
+                      updateDraft(
+                        {
                           ...draft,
-                          themes: draft.themes.filter((_, index) => index !== activeTheme),
-                        });
-                        setRemoved(null);
-                        setActiveTheme(0);
-                      },
+                          themes: draft.themes.map((item, index) =>
+                            index === activeTheme ? { ...item, name: event.target.value } : item,
+                          ),
+                        },
+                        `theme:${activeTheme}`,
+                      )
+                    }
+                    aria-label={t("editor.themeName")}
+                    data-testid="editor-theme-name"
+                  />
+                  <Button
+                    variant="ghost"
+                    icon="chevronLeft"
+                    disabled={activeTheme === 0}
+                    onClick={() => {
+                      lastTarget.current = null;
+                      setRemoved(null); // the remembered option belongs to one quiz position
+                      const themes = moveItem(draft.themes, activeTheme, -1);
+                      updateDraft({ ...draft, themes });
+                      setActiveTheme(Math.max(0, activeTheme - 1));
+                    }}
+                  >
+                    {t("editor.moveLeft")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    icon="chevronRight"
+                    disabled={activeTheme >= draft.themes.length - 1}
+                    onClick={() => {
+                      lastTarget.current = null;
+                      setRemoved(null); // the remembered option belongs to one quiz position
+                      const themes = moveItem(draft.themes, activeTheme, 1);
+                      updateDraft({ ...draft, themes });
+                      setActiveTheme(Math.min(draft.themes.length - 1, activeTheme + 1));
+                    }}
+                  >
+                    {t("editor.moveRight")}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    icon="trash"
+                    disabled={draft.themes.length <= 1}
+                    onClick={() =>
+                      setConfirm({
+                        title: t("editor.deleteThemeTitle"),
+                        message: t("editor.deleteThemeBody", { name: theme.name }),
+                        run: () => {
+                          updateDraft({
+                            ...draft,
+                            themes: draft.themes.filter((_, index) => index !== activeTheme),
+                          });
+                          setRemoved(null);
+                          setActiveTheme(0);
+                        },
+                      })
+                    }
+                  >
+                    {t("editor.deleteTheme")}
+                  </Button>
+                </Card>
+
+                <div className="question-list">
+                  {theme.questions.map((question, questionIndex) => {
+                    if (question.type === "unsupported") return null; // read-only quizzes never open here
+                    const label = t("editor.questionLabel", {
+                      activeTheme: activeTheme + 1,
+                      questionIndex: questionIndex + 1,
+                    });
+                    return (
+                      <Card key={questionIndex} className="editor-question">
+                        <div className="editor-question-head">
+                          <span className="question-number tabular">
+                            <span className="visually-hidden">{t("editor.question")} </span>
+                            {questionIndex + 1}
+                          </span>
+                          <span className="value-chip tabular">
+                            {t("ui.pointsShort", { value: (questionIndex + 1) * 100 })}
+                          </span>
+                          <div
+                            className="type-toggle"
+                            role="group"
+                            aria-label={t("editor.typeLabel", { label })}
+                          >
+                            <button
+                              type="button"
+                              className={`type-option ${question.type === "text" ? "is-active" : ""}`.trim()}
+                              aria-pressed={question.type === "text"}
+                              onClick={() =>
+                                updateQuestion(activeTheme, questionIndex, (current) =>
+                                  current.type === "text"
+                                    ? current
+                                    : { type: "text", text: current.text, answer: "" },
+                                )
+                              }
+                            >
+                              {t("editor.typeText")}
+                            </button>
+                            <button
+                              type="button"
+                              className={`type-option ${question.type === "choice" ? "is-active" : ""}`.trim()}
+                              aria-pressed={question.type === "choice"}
+                              onClick={() =>
+                                updateQuestion(activeTheme, questionIndex, (current) =>
+                                  current.type === "choice"
+                                    ? current
+                                    : {
+                                        type: "choice",
+                                        text: current.text,
+                                        options: ["", "", "", ""],
+                                        correctIndex: 0,
+                                      },
+                                )
+                              }
+                            >
+                              {t("editor.typeChoice")}
+                            </button>
+                          </div>
+                          <div className="editor-question-tools">
+                            <IconButton
+                              name="chevronUp"
+                              label={t("editor.moveUp")}
+                              disabled={questionIndex === 0}
+                              onClick={() => {
+                                lastTarget.current = null;
+                                setRemoved(null); // the remembered option belongs to one quiz position
+                                updateDraft({
+                                  ...draft,
+                                  themes: draft.themes.map((item, index) =>
+                                    index !== activeTheme
+                                      ? item
+                                      : {
+                                          ...item,
+                                          questions: moveItem(item.questions, questionIndex, -1),
+                                        },
+                                  ),
+                                });
+                              }}
+                            />
+                            <IconButton
+                              name="chevronDown"
+                              label={t("editor.moveDown")}
+                              disabled={questionIndex >= theme.questions.length - 1}
+                              onClick={() => {
+                                lastTarget.current = null;
+                                setRemoved(null); // the remembered option belongs to one quiz position
+                                updateDraft({
+                                  ...draft,
+                                  themes: draft.themes.map((item, index) =>
+                                    index !== activeTheme
+                                      ? item
+                                      : {
+                                          ...item,
+                                          questions: moveItem(item.questions, questionIndex, 1),
+                                        },
+                                  ),
+                                });
+                              }}
+                            />
+                            <IconButton
+                              name="trash"
+                              label={t("editor.deleteQuestionN", {
+                                questionIndex: questionIndex + 1,
+                              })}
+                              disabled={theme.questions.length <= 1}
+                              onClick={() =>
+                                setConfirm({
+                                  title: t("editor.deleteQuestionTitle"),
+                                  message: t("editor.deleteQuestionBody", { label }),
+                                  run: () => {
+                                    lastTarget.current = null;
+                                    setRemoved(null); // the remembered option belongs to one quiz position
+                                    updateDraft({
+                                      ...draft,
+                                      themes: draft.themes.map((item, index) =>
+                                        index !== activeTheme
+                                          ? item
+                                          : {
+                                              ...item,
+                                              questions: item.questions.filter(
+                                                (_, position) => position !== questionIndex,
+                                              ),
+                                            },
+                                      ),
+                                    });
+                                  },
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <label className="field">
+                          <span className="field-label">{t("editor.question")}</span>
+                          <textarea
+                            className="input textarea"
+                            rows={question.type === "text" ? 3 : 2}
+                            value={question.text}
+                            onChange={(event) =>
+                              updateQuestion(
+                                activeTheme,
+                                questionIndex,
+                                (current) => ({
+                                  ...current,
+                                  text: event.target.value,
+                                }),
+                                fieldKey(activeTheme, questionIndex, "text"),
+                              )
+                            }
+                            onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                            onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                            onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                            onClick={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
+                            data-testid={`editor-question-${questionIndex}`}
+                          />
+                        </label>
+                        {question.text.includes("[[img:") ? (
+                          <div className="editor-preview" aria-label={t("editor.questionPreview")}>
+                            <RichText
+                              text={question.text}
+                              storage={storage}
+                              quizId={mediaId || previousId}
+                              zoomable
+                            />
+                          </div>
+                        ) : null}
+                        <div className="media-row">
+                          <Button
+                            variant="ghost"
+                            icon="image"
+                            disabled={imagesBlocked}
+                            onClick={() => {
+                              setPendingImage(
+                                withCaret({
+                                  theme: activeTheme,
+                                  question: questionIndex,
+                                  field: "text",
+                                }),
+                              );
+                              fileInput.current?.click();
+                            }}
+                          >
+                            {t("editor.addImage")}
+                          </Button>
+                          <div
+                            className="size-toggle"
+                            role="group"
+                            aria-label={t("editor.imageSize")}
+                          >
+                            {(["s", "m", "l"] as const).map((size) => (
+                              <button
+                                key={size}
+                                type="button"
+                                className={`size-option ${imageSize === size ? "is-active" : ""}`.trim()}
+                                aria-pressed={imageSize === size}
+                                title={
+                                  size === "s"
+                                    ? t("editor.sizeSmall")
+                                    : size === "m"
+                                      ? t("editor.sizeMedium")
+                                      : t("editor.sizeLarge")
+                                }
+                                onClick={() => setImageSize(size)}
+                              >
+                                {size.toUpperCase()}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {question.type === "text" ? (
+                          <div className="field">
+                            <span className="field-label">{t("editor.answer")}</span>
+                            <div className="answer-row">
+                              <input
+                                className="input"
+                                aria-label={t("editor.answerN", {
+                                  questionIndex: questionIndex + 1,
+                                })}
+                                value={question.answer}
+                                onChange={(event) =>
+                                  updateQuestion(
+                                    activeTheme,
+                                    questionIndex,
+                                    (current) =>
+                                      current.type === "text"
+                                        ? { ...current, answer: event.target.value }
+                                        : current,
+                                    fieldKey(activeTheme, questionIndex, "answer"),
+                                  )
+                                }
+                                onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                                onSelect={trackCaret(
+                                  fieldKey(activeTheme, questionIndex, "answer"),
+                                )}
+                                onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                                onClick={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
+                                data-testid={`editor-answer-${questionIndex}`}
+                              />
+                              <IconButton
+                                name="image"
+                                disabled={imagesBlocked}
+                                label={t("editor.answerImageN", {
+                                  questionIndex: questionIndex + 1,
+                                })}
+                                onClick={() => {
+                                  setPendingImage(
+                                    withCaret({
+                                      theme: activeTheme,
+                                      question: questionIndex,
+                                      field: "answer",
+                                    }),
+                                  );
+                                  fileInput.current?.click();
+                                }}
+                              />
+                            </div>
+                            {question.answer.includes("[[img:") ? (
+                              <div
+                                className="editor-preview"
+                                aria-label={t("editor.answerPreview")}
+                              >
+                                <RichText
+                                  text={question.answer}
+                                  storage={storage}
+                                  quizId={mediaId || previousId}
+                                  zoomable
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <fieldset className="options-editor">
+                            <legend className="field-label">{t("editor.options")}</legend>
+                            {question.options.map((option, optionIndex) => (
+                              <div className="option-editor" key={optionIndex}>
+                                <div className="option-editor-row">
+                                  <label className="option-choice">
+                                    <input
+                                      type="radio"
+                                      name={`correct-${activeTheme}-${questionIndex}`}
+                                      checked={question.correctIndex === optionIndex}
+                                      onChange={() =>
+                                        updateQuestion(activeTheme, questionIndex, (current) =>
+                                          current.type === "choice"
+                                            ? { ...current, correctIndex: optionIndex }
+                                            : current,
+                                        )
+                                      }
+                                      aria-label={t("editor.correctOptionN", {
+                                        optionIndex: optionIndex + 1,
+                                      })}
+                                    />
+                                    <span className="option-letter" aria-hidden="true">
+                                      {OPTION_LETTERS[optionIndex]}
+                                    </span>
+                                  </label>
+                                  <input
+                                    className="input"
+                                    aria-label={t("editor.optionN", {
+                                      optionIndex: optionIndex + 1,
+                                    })}
+                                    value={option}
+                                    data-option={`${activeTheme}:${questionIndex}:${optionIndex}`}
+                                    data-testid={`editor-option-${questionIndex}-${optionIndex}`}
+                                    placeholder={t("editor.optionN", {
+                                      optionIndex: optionIndex + 1,
+                                    })}
+                                    onKeyDown={(event) => {
+                                      if (!event.altKey) return;
+                                      const delta =
+                                        event.key === "ArrowUp"
+                                          ? -1
+                                          : event.key === "ArrowDown"
+                                            ? 1
+                                            : 0;
+                                      if (!delta) return;
+                                      event.preventDefault();
+                                      editOptions(
+                                        questionIndex,
+                                        (set) => moveOption(set, optionIndex, delta),
+                                        optionIndex + delta,
+                                      );
+                                    }}
+                                    onChange={(event) =>
+                                      updateQuestion(
+                                        activeTheme,
+                                        questionIndex,
+                                        (current) =>
+                                          current.type === "choice"
+                                            ? {
+                                                ...current,
+                                                options: replaceOption(
+                                                  current.options,
+                                                  optionIndex,
+                                                  event.target.value,
+                                                ),
+                                              }
+                                            : current,
+                                        fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                      )
+                                    }
+                                    onFocus={trackCaret(
+                                      fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                    )}
+                                    onSelect={trackCaret(
+                                      fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                    )}
+                                    onKeyUp={trackCaret(
+                                      fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                    )}
+                                    onClick={trackCaret(
+                                      fieldKey(activeTheme, questionIndex, "option", optionIndex),
+                                    )}
+                                  />
+                                  <div className="option-actions">
+                                    <IconButton
+                                      name="image"
+                                      disabled={imagesBlocked}
+                                      label={t("editor.optionImageN", {
+                                        optionIndex: optionIndex + 1,
+                                      })}
+                                      onClick={() => {
+                                        setPendingImage(
+                                          withCaret({
+                                            theme: activeTheme,
+                                            question: questionIndex,
+                                            field: "option",
+                                            option: optionIndex,
+                                          }),
+                                        );
+                                        fileInput.current?.click();
+                                      }}
+                                    />
+                                    <IconButton
+                                      name="chevronUp"
+                                      label={t("editor.optionUp", {
+                                        letter: OPTION_LETTERS[optionIndex] ?? "",
+                                      })}
+                                      disabled={optionIndex === 0}
+                                      onClick={() =>
+                                        editOptions(
+                                          questionIndex,
+                                          (set) => moveOption(set, optionIndex, -1),
+                                          optionIndex - 1,
+                                        )
+                                      }
+                                    />
+                                    <IconButton
+                                      name="chevronDown"
+                                      label={t("editor.optionDown", {
+                                        letter: OPTION_LETTERS[optionIndex] ?? "",
+                                      })}
+                                      disabled={optionIndex === question.options.length - 1}
+                                      onClick={() =>
+                                        editOptions(
+                                          questionIndex,
+                                          (set) => moveOption(set, optionIndex, 1),
+                                          optionIndex + 1,
+                                        )
+                                      }
+                                    />
+                                    <IconButton
+                                      name="trash"
+                                      label={t("editor.optionRemove", {
+                                        letter: OPTION_LETTERS[optionIndex] ?? "",
+                                      })}
+                                      disabled={question.options.length <= QUIZ_LIMITS.minOptions}
+                                      onClick={() =>
+                                        removeOption(questionIndex, optionIndex, question)
+                                      }
+                                    />
+                                  </div>
+                                </div>
+                                {graphemeLength(plainText(option)) > LONG_OPTION_CHARS ? (
+                                  <p className="field-hint">{t("editor.optionLong")}</p>
+                                ) : null}
+                                {option.includes("[[img:") ? (
+                                  <div
+                                    className="editor-preview"
+                                    aria-label={t("editor.optionPreviewN", {
+                                      optionIndex: optionIndex + 1,
+                                    })}
+                                  >
+                                    <RichText
+                                      text={option}
+                                      storage={storage}
+                                      quizId={mediaId || previousId}
+                                      zoomable
+                                    />
+                                  </div>
+                                ) : null}
+                              </div>
+                            ))}
+                            <div className="option-editor-tools">
+                              <Button
+                                variant="secondary"
+                                icon="plus"
+                                disabled={question.options.length >= QUIZ_LIMITS.maxOptions}
+                                data-testid={`editor-option-add-${questionIndex}`}
+                                onClick={() =>
+                                  editOptions(
+                                    questionIndex,
+                                    (set) => addOption(set, QUIZ_LIMITS.maxOptions),
+                                    question.options.length,
+                                  )
+                                }
+                              >
+                                {t("editor.optionAdd")}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                icon="refresh"
+                                data-testid={`editor-option-shuffle-${questionIndex}`}
+                                onClick={() =>
+                                  editOptions(questionIndex, (set) => {
+                                    const { options, correctIndex } = shuffleOptionsOnce(
+                                      set,
+                                      cryptoInt,
+                                    );
+                                    return { options, correctIndex };
+                                  })
+                                }
+                              >
+                                {t("editor.optionsShuffle")}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                data-testid={`editor-option-tf-${questionIndex}`}
+                                onClick={() =>
+                                  question.options.some((o) => o.trim())
+                                    ? setConfirm({
+                                        title: t("editor.tfPreset"),
+                                        message: t("editor.tfReplace"),
+                                        run: () => applyTrueFalse(questionIndex),
+                                      })
+                                    : applyTrueFalse(questionIndex)
+                                }
+                              >
+                                {t("editor.tfPreset")}
+                              </Button>
+                            </div>
+                            {question.options.length >= QUIZ_LIMITS.maxOptions ? (
+                              <p className="field-hint">{t("editor.optionsMax")}</p>
+                            ) : null}
+                          </fieldset>
+                        )}
+                        <label className="field">
+                          <span className="field-label">{t("editor.hostNote")}</span>
+                          <textarea
+                            className="input"
+                            rows={2}
+                            value={question.notes ?? ""}
+                            placeholder={t("editor.hostNoteHint")}
+                            onChange={(event) =>
+                              updateQuestion(
+                                activeTheme,
+                                questionIndex,
+                                (current) => ({
+                                  ...current,
+                                  notes: event.target.value,
+                                }),
+                                `notes:${activeTheme}:${questionIndex}`,
+                              )
+                            }
+                            data-testid={`editor-notes-${activeTheme}-${questionIndex}`}
+                          />
+                        </label>
+                      </Card>
+                    );
+                  })}
+                </div>
+
+                <Button
+                  variant="secondary"
+                  icon="plus"
+                  disabled={theme.questions.length >= 10}
+                  onClick={() =>
+                    updateDraft({
+                      ...draft,
+                      themes: draft.themes.map((item, index) =>
+                        index !== activeTheme
+                          ? item
+                          : {
+                              ...item,
+                              questions: [
+                                ...item.questions,
+                                { type: "text", text: "", answer: "" },
+                              ],
+                            },
+                      ),
                     })
                   }
                 >
-                  {t("editor.deleteTheme")}
+                  {t("editor.addQuestion")}
                 </Button>
-              </Card>
 
-              <div className="question-list">
-                {theme.questions.map((question, questionIndex) => {
-                  if (question.type === "unsupported") return null; // read-only quizzes never open here
-                  const label = t("editor.questionLabel", {
-                    activeTheme: activeTheme + 1,
-                    questionIndex: questionIndex + 1,
-                  });
-                  return (
-                    <Card key={questionIndex} className="editor-question">
-                      <div className="editor-question-head">
-                        <span className="question-number tabular">
-                          <span className="visually-hidden">{t("editor.question")} </span>
-                          {questionIndex + 1}
-                        </span>
-                        <span className="value-chip tabular">
-                          {t("ui.pointsShort", { value: (questionIndex + 1) * 100 })}
-                        </span>
-                        <div
-                          className="type-toggle"
-                          role="group"
-                          aria-label={t("editor.typeLabel", { label })}
-                        >
-                          <button
-                            type="button"
-                            className={`type-option ${question.type === "text" ? "is-active" : ""}`.trim()}
-                            aria-pressed={question.type === "text"}
-                            onClick={() =>
-                              updateQuestion(activeTheme, questionIndex, (current) =>
-                                current.type === "text"
-                                  ? current
-                                  : { type: "text", text: current.text, answer: "" },
-                              )
-                            }
-                          >
-                            {t("editor.typeText")}
-                          </button>
-                          <button
-                            type="button"
-                            className={`type-option ${question.type === "choice" ? "is-active" : ""}`.trim()}
-                            aria-pressed={question.type === "choice"}
-                            onClick={() =>
-                              updateQuestion(activeTheme, questionIndex, (current) =>
-                                current.type === "choice"
-                                  ? current
-                                  : {
-                                      type: "choice",
-                                      text: current.text,
-                                      options: ["", "", "", ""],
-                                      correctIndex: 0,
-                                    },
-                              )
-                            }
-                          >
-                            {t("editor.typeChoice")}
-                          </button>
-                        </div>
-                        <div className="editor-question-tools">
-                          <IconButton
-                            name="chevronUp"
-                            label={t("editor.moveUp")}
-                            disabled={questionIndex === 0}
-                            onClick={() => {
-                              lastTarget.current = null;
-                              setRemoved(null); // the remembered option belongs to one quiz position
-                              updateDraft({
-                                ...draft,
-                                themes: draft.themes.map((item, index) =>
-                                  index !== activeTheme
-                                    ? item
-                                    : {
-                                        ...item,
-                                        questions: moveItem(item.questions, questionIndex, -1),
-                                      },
-                                ),
-                              });
-                            }}
-                          />
-                          <IconButton
-                            name="chevronDown"
-                            label={t("editor.moveDown")}
-                            disabled={questionIndex >= theme.questions.length - 1}
-                            onClick={() => {
-                              lastTarget.current = null;
-                              setRemoved(null); // the remembered option belongs to one quiz position
-                              updateDraft({
-                                ...draft,
-                                themes: draft.themes.map((item, index) =>
-                                  index !== activeTheme
-                                    ? item
-                                    : {
-                                        ...item,
-                                        questions: moveItem(item.questions, questionIndex, 1),
-                                      },
-                                ),
-                              });
-                            }}
-                          />
-                          <IconButton
-                            name="trash"
-                            label={t("editor.deleteQuestionN", {
-                              questionIndex: questionIndex + 1,
-                            })}
-                            disabled={theme.questions.length <= 1}
-                            onClick={() =>
-                              setConfirm({
-                                title: t("editor.deleteQuestionTitle"),
-                                message: t("editor.deleteQuestionBody", { label }),
-                                run: () => {
-                                  lastTarget.current = null;
-                                  setRemoved(null); // the remembered option belongs to one quiz position
-                                  updateDraft({
-                                    ...draft,
-                                    themes: draft.themes.map((item, index) =>
-                                      index !== activeTheme
-                                        ? item
-                                        : {
-                                            ...item,
-                                            questions: item.questions.filter(
-                                              (_, position) => position !== questionIndex,
-                                            ),
-                                          },
-                                    ),
-                                  });
-                                },
-                              })
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      <label className="field">
-                        <span className="field-label">{t("editor.question")}</span>
-                        <textarea
-                          className="input textarea"
-                          rows={question.type === "text" ? 3 : 2}
-                          value={question.text}
-                          onChange={(event) =>
-                            updateQuestion(
-                              activeTheme,
-                              questionIndex,
-                              (current) => ({
-                                ...current,
-                                text: event.target.value,
-                              }),
-                              fieldKey(activeTheme, questionIndex, "text"),
-                            )
-                          }
-                          onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
-                          onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
-                          onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
-                          onClick={trackCaret(fieldKey(activeTheme, questionIndex, "text"))}
-                          data-testid={`editor-question-${questionIndex}`}
-                        />
-                      </label>
-                      {question.text.includes("[[img:") ? (
-                        <div className="editor-preview" aria-label={t("editor.questionPreview")}>
-                          <RichText
-                            text={question.text}
-                            storage={storage}
-                            quizId={mediaId || previousId}
-                            zoomable
-                          />
-                        </div>
-                      ) : null}
-                      <div className="media-row">
-                        <Button
-                          variant="ghost"
-                          icon="image"
-                          disabled={imagesBlocked}
-                          onClick={() => {
-                            setPendingImage(
-                              withCaret({
-                                theme: activeTheme,
-                                question: questionIndex,
-                                field: "text",
-                              }),
-                            );
-                            fileInput.current?.click();
-                          }}
-                        >
-                          {t("editor.addImage")}
-                        </Button>
-                        <div
-                          className="size-toggle"
-                          role="group"
-                          aria-label={t("editor.imageSize")}
-                        >
-                          {(["s", "m", "l"] as const).map((size) => (
-                            <button
-                              key={size}
-                              type="button"
-                              className={`size-option ${imageSize === size ? "is-active" : ""}`.trim()}
-                              aria-pressed={imageSize === size}
-                              title={
-                                size === "s"
-                                  ? t("editor.sizeSmall")
-                                  : size === "m"
-                                    ? t("editor.sizeMedium")
-                                    : t("editor.sizeLarge")
-                              }
-                              onClick={() => setImageSize(size)}
-                            >
-                              {size.toUpperCase()}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {question.type === "text" ? (
-                        <div className="field">
-                          <span className="field-label">{t("editor.answer")}</span>
-                          <div className="answer-row">
-                            <input
-                              className="input"
-                              aria-label={t("editor.answerN", { questionIndex: questionIndex + 1 })}
-                              value={question.answer}
-                              onChange={(event) =>
-                                updateQuestion(
-                                  activeTheme,
-                                  questionIndex,
-                                  (current) =>
-                                    current.type === "text"
-                                      ? { ...current, answer: event.target.value }
-                                      : current,
-                                  fieldKey(activeTheme, questionIndex, "answer"),
-                                )
-                              }
-                              onFocus={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
-                              onSelect={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
-                              onKeyUp={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
-                              onClick={trackCaret(fieldKey(activeTheme, questionIndex, "answer"))}
-                              data-testid={`editor-answer-${questionIndex}`}
-                            />
-                            <IconButton
-                              name="image"
-                              disabled={imagesBlocked}
-                              label={t("editor.answerImageN", { questionIndex: questionIndex + 1 })}
-                              onClick={() => {
-                                setPendingImage(
-                                  withCaret({
-                                    theme: activeTheme,
-                                    question: questionIndex,
-                                    field: "answer",
-                                  }),
-                                );
-                                fileInput.current?.click();
-                              }}
-                            />
-                          </div>
-                          {question.answer.includes("[[img:") ? (
-                            <div className="editor-preview" aria-label={t("editor.answerPreview")}>
-                              <RichText
-                                text={question.answer}
-                                storage={storage}
-                                quizId={mediaId || previousId}
-                                zoomable
-                              />
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <fieldset className="options-editor">
-                          <legend className="field-label">{t("editor.options")}</legend>
-                          {question.options.map((option, optionIndex) => (
-                            <div className="option-editor" key={optionIndex}>
-                              <div className="option-editor-row">
-                                <label className="option-choice">
-                                  <input
-                                    type="radio"
-                                    name={`correct-${activeTheme}-${questionIndex}`}
-                                    checked={question.correctIndex === optionIndex}
-                                    onChange={() =>
-                                      updateQuestion(activeTheme, questionIndex, (current) =>
-                                        current.type === "choice"
-                                          ? { ...current, correctIndex: optionIndex }
-                                          : current,
-                                      )
-                                    }
-                                    aria-label={t("editor.correctOptionN", {
-                                      optionIndex: optionIndex + 1,
-                                    })}
-                                  />
-                                  <span className="option-letter" aria-hidden="true">
-                                    {OPTION_LETTERS[optionIndex]}
-                                  </span>
-                                </label>
-                                <input
-                                  className="input"
-                                  aria-label={t("editor.optionN", { optionIndex: optionIndex + 1 })}
-                                  value={option}
-                                  data-option={`${activeTheme}:${questionIndex}:${optionIndex}`}
-                                  data-testid={`editor-option-${questionIndex}-${optionIndex}`}
-                                  placeholder={t("editor.optionN", {
-                                    optionIndex: optionIndex + 1,
-                                  })}
-                                  onKeyDown={(event) => {
-                                    if (!event.altKey) return;
-                                    const delta =
-                                      event.key === "ArrowUp"
-                                        ? -1
-                                        : event.key === "ArrowDown"
-                                          ? 1
-                                          : 0;
-                                    if (!delta) return;
-                                    event.preventDefault();
-                                    editOptions(
-                                      questionIndex,
-                                      (set) => moveOption(set, optionIndex, delta),
-                                      optionIndex + delta,
-                                    );
-                                  }}
-                                  onChange={(event) =>
-                                    updateQuestion(
-                                      activeTheme,
-                                      questionIndex,
-                                      (current) =>
-                                        current.type === "choice"
-                                          ? {
-                                              ...current,
-                                              options: replaceOption(
-                                                current.options,
-                                                optionIndex,
-                                                event.target.value,
-                                              ),
-                                            }
-                                          : current,
-                                      fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                    )
-                                  }
-                                  onFocus={trackCaret(
-                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                  )}
-                                  onSelect={trackCaret(
-                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                  )}
-                                  onKeyUp={trackCaret(
-                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                  )}
-                                  onClick={trackCaret(
-                                    fieldKey(activeTheme, questionIndex, "option", optionIndex),
-                                  )}
-                                />
-                                <div className="option-actions">
-                                  <IconButton
-                                    name="image"
-                                    disabled={imagesBlocked}
-                                    label={t("editor.optionImageN", {
-                                      optionIndex: optionIndex + 1,
-                                    })}
-                                    onClick={() => {
-                                      setPendingImage(
-                                        withCaret({
-                                          theme: activeTheme,
-                                          question: questionIndex,
-                                          field: "option",
-                                          option: optionIndex,
-                                        }),
-                                      );
-                                      fileInput.current?.click();
-                                    }}
-                                  />
-                                  <IconButton
-                                    name="chevronUp"
-                                    label={t("editor.optionUp", {
-                                      letter: OPTION_LETTERS[optionIndex] ?? "",
-                                    })}
-                                    disabled={optionIndex === 0}
-                                    onClick={() =>
-                                      editOptions(
-                                        questionIndex,
-                                        (set) => moveOption(set, optionIndex, -1),
-                                        optionIndex - 1,
-                                      )
-                                    }
-                                  />
-                                  <IconButton
-                                    name="chevronDown"
-                                    label={t("editor.optionDown", {
-                                      letter: OPTION_LETTERS[optionIndex] ?? "",
-                                    })}
-                                    disabled={optionIndex === question.options.length - 1}
-                                    onClick={() =>
-                                      editOptions(
-                                        questionIndex,
-                                        (set) => moveOption(set, optionIndex, 1),
-                                        optionIndex + 1,
-                                      )
-                                    }
-                                  />
-                                  <IconButton
-                                    name="trash"
-                                    label={t("editor.optionRemove", {
-                                      letter: OPTION_LETTERS[optionIndex] ?? "",
-                                    })}
-                                    disabled={question.options.length <= QUIZ_LIMITS.minOptions}
-                                    onClick={() =>
-                                      removeOption(questionIndex, optionIndex, question)
-                                    }
-                                  />
-                                </div>
-                              </div>
-                              {graphemeLength(plainText(option)) > LONG_OPTION_CHARS ? (
-                                <p className="field-hint">{t("editor.optionLong")}</p>
-                              ) : null}
-                              {option.includes("[[img:") ? (
-                                <div
-                                  className="editor-preview"
-                                  aria-label={t("editor.optionPreviewN", {
-                                    optionIndex: optionIndex + 1,
-                                  })}
-                                >
-                                  <RichText
-                                    text={option}
-                                    storage={storage}
-                                    quizId={mediaId || previousId}
-                                    zoomable
-                                  />
-                                </div>
-                              ) : null}
-                            </div>
-                          ))}
-                          <div className="option-editor-tools">
-                            <Button
-                              variant="secondary"
-                              icon="plus"
-                              disabled={question.options.length >= QUIZ_LIMITS.maxOptions}
-                              data-testid={`editor-option-add-${questionIndex}`}
-                              onClick={() =>
-                                editOptions(
-                                  questionIndex,
-                                  (set) => addOption(set, QUIZ_LIMITS.maxOptions),
-                                  question.options.length,
-                                )
-                              }
-                            >
-                              {t("editor.optionAdd")}
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              icon="refresh"
-                              data-testid={`editor-option-shuffle-${questionIndex}`}
-                              onClick={() =>
-                                editOptions(questionIndex, (set) => {
-                                  const { options, correctIndex } = shuffleOptionsOnce(
-                                    set,
-                                    cryptoInt,
-                                  );
-                                  return { options, correctIndex };
-                                })
-                              }
-                            >
-                              {t("editor.optionsShuffle")}
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              data-testid={`editor-option-tf-${questionIndex}`}
-                              onClick={() =>
-                                question.options.some((o) => o.trim())
-                                  ? setConfirm({
-                                      title: t("editor.tfPreset"),
-                                      message: t("editor.tfReplace"),
-                                      run: () => applyTrueFalse(questionIndex),
-                                    })
-                                  : applyTrueFalse(questionIndex)
-                              }
-                            >
-                              {t("editor.tfPreset")}
-                            </Button>
-                          </div>
-                          {question.options.length >= QUIZ_LIMITS.maxOptions ? (
-                            <p className="field-hint">{t("editor.optionsMax")}</p>
-                          ) : null}
-                        </fieldset>
-                      )}
-                      <label className="field">
-                        <span className="field-label">{t("editor.hostNote")}</span>
-                        <textarea
-                          className="input"
-                          rows={2}
-                          value={question.notes ?? ""}
-                          placeholder={t("editor.hostNoteHint")}
-                          onChange={(event) =>
-                            updateQuestion(
-                              activeTheme,
-                              questionIndex,
-                              (current) => ({
-                                ...current,
-                                notes: event.target.value,
-                              }),
-                              `notes:${activeTheme}:${questionIndex}`,
-                            )
-                          }
-                          data-testid={`editor-notes-${activeTheme}-${questionIndex}`}
-                        />
-                      </label>
-                    </Card>
-                  );
-                })}
+                {errors.length > 0 ? (
+                  <Card tone="soft" className="error-list">
+                    <Eyebrow>{t("editor.errors")}</Eyebrow>
+                    <ul>
+                      {errors.slice(0, 6).map((error, index) => (
+                        <li key={index}>{error}</li>
+                      ))}
+                    </ul>
+                    {errors.length > 6 ? (
+                      <p className="hint">{t("editor.moreErrors", { count: errors.length - 6 })}</p>
+                    ) : null}
+                  </Card>
+                ) : null}
               </div>
-
-              <Button
-                variant="secondary"
-                icon="plus"
-                disabled={theme.questions.length >= 10}
-                onClick={() =>
-                  updateDraft({
-                    ...draft,
-                    themes: draft.themes.map((item, index) =>
-                      index !== activeTheme
-                        ? item
-                        : {
-                            ...item,
-                            questions: [...item.questions, { type: "text", text: "", answer: "" }],
-                          },
-                    ),
-                  })
-                }
-              >
-                {t("editor.addQuestion")}
-              </Button>
-
-              {errors.length > 0 ? (
-                <Card tone="soft" className="error-list">
-                  <Eyebrow>{t("editor.errors")}</Eyebrow>
-                  <ul>
-                    {errors.slice(0, 6).map((error, index) => (
-                      <li key={index}>{error}</li>
-                    ))}
-                  </ul>
-                  {errors.length > 6 ? (
-                    <p className="hint">{t("editor.moreErrors", { count: errors.length - 6 })}</p>
-                  ) : null}
-                </Card>
-              ) : null}
             </>
           ) : (
             <Card className="editor-empty">

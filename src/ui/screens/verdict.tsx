@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { VerdictInfo } from "../../contracts/session";
 import { Button } from "../components";
 import { Icon } from "../icons";
@@ -75,6 +75,9 @@ export function Verdict({
   readOnly?: boolean;
 }) {
   const screen = useRef<HTMLElement>(null);
+  const headlineId = useId();
+  const awardId = useId();
+  const teamId = useId();
   // The latest callback without re-running the modal effect on every operator render.
   const continueRef = useRef(onContinue);
   continueRef.current = onContinue;
@@ -132,20 +135,30 @@ export function Verdict({
   return (
     <section
       ref={screen}
-      {...(readOnly ? {} : { role: "dialog", "aria-modal": true })}
+      {...(readOnly
+        ? { "aria-label": verdict.correct ? t("verdict.correct") : t("question.wrong") }
+        : {
+            role: "dialog",
+            "aria-modal": true,
+            "aria-labelledby": headlineId,
+            "aria-describedby": `${awardId} ${teamId}`,
+          })}
       className={`verdict-screen ${tone} ${readOnly ? "is-embedded" : ""}`.trim()}
       data-testid="verdict-screen"
       data-verdict={verdict.correct ? "correct" : "wrong"}
-      aria-label={verdict.correct ? t("verdict.correct") : t("question.wrong")}
     >
       <div className="verdict-mark" aria-hidden="true">
         <Icon name={verdict.correct ? "thumbUp" : "thumbDown"} size={72} />
       </div>
-      <h1 className="eyebrow verdict-headline">
+      <h1 className="eyebrow verdict-headline" id={headlineId}>
         {verdict.correct ? t("verdict.correct") : t("question.wrong")}
       </h1>
-      <p className="verdict-award tabular">{verdict.correct ? `+${verdict.awarded}` : "0"}</p>
-      <p className="verdict-team">{verdict.teamName}</p>
+      <p className="verdict-award tabular" id={awardId}>
+        {verdict.correct ? `+${verdict.awarded}` : "0"}
+      </p>
+      <p className="verdict-team" id={teamId}>
+        {verdict.teamName}
+      </p>
       <VerdictCountdown verdict={verdict} />
       {readOnly ? null : (
         <div className="verdict-actions">
