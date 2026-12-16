@@ -21,6 +21,7 @@ export function Results({
   onMenu,
   onOpenViewer,
   onScores,
+  onTeams,
   presenter = false,
   onPresenter,
 }: {
@@ -29,6 +30,7 @@ export function Results({
   onMenu: () => void;
   onOpenViewer: () => void;
   onScores: () => void;
+  onTeams: () => void;
   presenter?: boolean;
   onPresenter: () => void;
 }) {
@@ -48,8 +50,11 @@ export function Results({
         <header className="toolbar">
           <span className="toolbar-title">{session.quiz.title}</span>
           <div className="toolbar-actions">
-            <Button variant="ghost" icon="users" onClick={onScores}>
+            <Button variant="ghost" icon="pencil" onClick={onScores}>
               {t("board.editScores")}
+            </Button>
+            <Button variant="ghost" icon="users" onClick={onTeams}>
+              {t("board.teams")}
             </Button>
             <Button variant="ghost" icon="monitor" onClick={onOpenViewer}>
               {deviceEntryLabel()}
@@ -75,7 +80,7 @@ export function Results({
       <section className="standings" aria-label={t("results.finalStandings")}>
         <ol className="standings-list" data-dense={rows.length > DENSE_TEAMS ? "true" : undefined}>
           {rows.map(({ team, rank }) => (
-            <li key={team.name} className="standings-row" data-winner={rank === 1 || undefined}>
+            <li key={team.id} className="standings-row" data-winner={rank === 1 || undefined}>
               <span className="rank tabular">#{rank}</span>
               <TeamDot colorIndex={team.colorIndex} />
               <span className="standings-name">{team.name}</span>

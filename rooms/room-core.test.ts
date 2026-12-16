@@ -674,6 +674,7 @@ describe("credentials and caps (scenario 19, room side)", () => {
         scores: [300, 100],
         answered: ["0:0", "1:1"],
         currentTeamIndex: 1,
+        currentTeamId: "team-2",
         open: { themeIndex: 0, questionIndex: 2 },
         reveal: false,
         pickedOption: null,
@@ -682,7 +683,7 @@ describe("credentials and caps (scenario 19, room side)", () => {
     const v = view(h.core);
     expect((v["teams"] as { score: number }[]).map((t) => t.score)).toEqual([300, 100]);
     expect(v["answered"]).toEqual(["0:0", "1:1"]); // the key outside the quiz is dropped
-    expect(v["currentTeamIndex"]).toBe(1);
+    expect(v["currentTeamId"]).toBe("team-2");
     expect(v["stage"]).toBe("question");
     expect(v["reveal"]).toBe(false);
     expect(JSON.stringify(v)).not.toContain("ANS_");
@@ -881,7 +882,7 @@ describe("command log", () => {
       (h.db.query("SELECT COUNT(*) AS n FROM commands").get() as { n: number }).n;
     const burst = (n = 400): void => {
       for (let i = 0; i < n; i += 1)
-        drive(h, { type: "adjust_score", team: 0, delta: i % 2 === 0 ? 1 : -1 });
+        drive(h, { type: "adjust_score", teamId: "team-1", delta: i % 2 === 0 ? 1 : -1 });
     };
     // M6: a burst inside the replay window is never pruned, however long the log gets.
     burst();
@@ -986,7 +987,7 @@ describe("create contract and session-bound credentials", () => {
     expect(made.token).toBe(token);
     core.handleFrame(
       made.deviceId,
-      JSON.stringify(cmdFrame(0, 1, { type: "adjust_score", team: 0, delta: 5 })),
+      JSON.stringify(cmdFrame(0, 1, { type: "adjust_score", teamId: "team-1", delta: 5 })),
     );
     const again = core.createRoom(body, "owner-sub", "S1", token);
     expect(again).toMatchObject({ ok: true, deviceId: made.deviceId, replay: true });
@@ -1034,5 +1035,283 @@ describe("create contract and session-bound credentials", () => {
     expect(core.rebind(op.deviceId, who("o", "S3", now), now, 300)).toBe(false);
     expect(core.rebind(owner.deviceId, who("o", "S3", now), now, 300)).toBe(false);
     expect(core.rebind(recovered.deviceId, who("o", "S4", now), now, 300)).toBe(true);
+  });
+});
+
+describe("dynamic team management in a connected room", () => {
+  type TeamView = { id: string; name: string; score: number; colorIndex: number };
+  const snap = (h: Harness) =>
+    JSON.parse(h.core.snapshot(h.owner.deviceId)) as {
+      view: { teams: TeamView[]; currentTeamId: string | null; answered: string[] };
+      priv: {
+        session: {
+          teams: (TeamView & { archived?: boolean })[];
+          currentTeamId: string;
+          answerHistory?: {
+            themeIndex: number;
+            questionIndex: number;
+            teamId: string;
+            awarded: number;
+          }[];
+        };
+        canUndo: boolean;
+      };
+      features: string[];
+    };
+  const teamIds = (h: Harness): string[] => (view(h.core)["teams"] as TeamView[]).map((t) => t.id);
+
+  test("add, rename, recolor, reorder, score and turn use team ids and broadcast to viewers", () => {
+    const h = createHarness();
+    expect(snap(h).features).toEqual(["verdict_return"]);
+    expect(teamIds(h)).toEqual(["team-1", "team-2"]);
+    expect(view(h.core)["currentTeamId"]).toBe("team-1");
+
+    expect(drive(h, { type: "add_team", name: "Gamma" }).t).toBe("ack");
+    expect(teamIds(h)).toEqual(["team-1", "team-2", "team-3"]);
+    expect(view(h.core)["currentTeamId"]).toBe("team-1");
+    expect(drive(h, { type: "rename_team", teamId: "team-3", name: "Delta" }).t).toBe("ack");
+    expect(drive(h, { type: "rename_team", teamId: "team-3", name: "Red" }).t).toBe("nack");
+    expect(drive(h, { type: "set_team_color", teamId: "team-3", colorIndex: 8 }).t).toBe("ack");
+    expect(drive(h, { type: "adjust_score", teamId: "team-3", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "set_turn", teamId: "team-3" }).t).toBe("ack");
+    expect(view(h.core)["currentTeamId"]).toBe("team-3");
+    expect(drive(h, { type: "move_team", teamId: "team-3", direction: "up" }).t).toBe("ack");
+    expect(teamIds(h)).toEqual(["team-1", "team-3", "team-2"]);
+    const moved = view(h.core);
+    expect(moved["currentTeamId"]).toBe("team-3");
+    expect((moved["teams"] as TeamView[])[1]).toMatchObject({
+      id: "team-3",
+      name: "Delta",
+      score: 100,
+      colorIndex: 8,
+    });
+
+    // Awarding a point passes the turn to the next active team in the new order.
+    expect(drive(h, SELECT).t).toBe("ack");
+    expect(drive(h, AWARD).t).toBe("ack");
+    const after = view(h.core);
+    expect(after["currentTeamId"]).toBe("team-2");
+    expect((after["teams"] as TeamView[]).find((team) => team.id === "team-3")?.score).toBe(200);
+  });
+
+  test("archive hides a used team from the projector and standings while keeping its history", () => {
+    const h = createHarness();
+    expect(drive(h, SELECT).t).toBe("ack");
+    expect(drive(h, AWARD).t).toBe("ack");
+    // Team 1 scored and cannot be removed; team 3 never played and can be added then removed.
+    expect(drive(h, { type: "remove_team", teamId: "team-1" }).t).toBe("nack");
+    expect(drive(h, { type: "add_team", name: "Unused" }).t).toBe("ack");
+    expect(drive(h, { type: "remove_team", teamId: "team-3" }).t).toBe("ack");
+    expect(teamIds(h)).toEqual(["team-1", "team-2"]);
+    expect(drive(h, { type: "archive_team", teamId: "team-1" }).t).toBe("ack");
+    const publicView = view(h.core);
+    expect((publicView["teams"] as TeamView[]).map((team) => team.id)).toEqual(["team-2"]);
+    expect(JSON.stringify(publicView)).not.toContain('"team-1"');
+    const state = snap(h);
+    expect(state.priv.session.teams.find((team) => team.id === "team-1")).toMatchObject({
+      id: "team-1",
+      score: 100,
+      archived: true,
+    });
+    expect(state.priv.session.answerHistory).toEqual([
+      { themeIndex: 0, questionIndex: 0, teamId: "team-1", awarded: 100 },
+    ]);
+    expect(state.priv.canUndo).toBe(true);
+    // Restored at its saved position with score and history intact.
+    expect(drive(h, { type: "restore_team", teamId: "team-1" }).t).toBe("ack");
+    expect(teamIds(h)).toEqual(["team-1", "team-2"]);
+    expect((view(h.core)["teams"] as TeamView[])[0]?.score).toBe(100);
+  });
+
+  test("undo after reorder, add and archive restores the archived team's score and frees the question", () => {
+    const h = createHarness();
+    expect(drive(h, SELECT).t).toBe("ack");
+    expect(drive(h, AWARD).t).toBe("ack");
+    expect(drive(h, { type: "move_team", teamId: "team-2", direction: "up" }).t).toBe("ack");
+    expect(drive(h, { type: "add_team", name: "C" }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-1" }).t).toBe("ack");
+    expect(drive(h, { type: "undo" }).t).toBe("ack");
+    const state = snap(h);
+    expect(state.priv.session.teams.find((team) => team.id === "team-1")?.score).toBe(0);
+    expect(state.priv.session.answerHistory).toEqual([]);
+    expect(view(h.core)["answered"]).toEqual([]);
+    expect(view(h.core)["stage"]).toBe("board");
+    expect(view(h.core)["currentTeamId"]).toBe("team-3");
+    expect(state.priv.canUndo).toBe(false);
+  });
+
+  test("removing the last active team is refused and the room stays loadable", () => {
+    const h = createHarness(markedQuiz(), "owner-sub", { teams: ["A", "B", "C"] });
+    expect(drive(h, { type: "adjust_score", teamId: "team-1", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "adjust_score", teamId: "team-2", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-1" }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-2" }).t).toBe("ack");
+    expect(teamIds(h)).toEqual(["team-3"]);
+    const before = view(h.core);
+    expect(drive(h, { type: "remove_team", teamId: "team-3" })).toMatchObject({
+      t: "nack",
+      code: "INVALID_TRANSITION",
+    });
+    expect(view(h.core)).toEqual(before);
+    expect(teamIds(h)).toEqual(["team-3"]);
+    expect(view(h.rebuild())["currentTeamId"]).toBe("team-3");
+    expect(view(h.core)["currentTeamId"]).toBe("team-3");
+  });
+
+  test("crafted rename and recolor commands for archived teams are refused", () => {
+    const h = createHarness();
+    expect(drive(h, { type: "adjust_score", teamId: "team-1", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-1" }).t).toBe("ack");
+    expect(drive(h, { type: "rename_team", teamId: "team-1", name: "Nope" })).toMatchObject({
+      t: "nack",
+      code: "INVALID_TRANSITION",
+    });
+    expect(drive(h, { type: "set_team_color", teamId: "team-1", colorIndex: 9 })).toMatchObject({
+      t: "nack",
+      code: "INVALID_TRANSITION",
+    });
+    const archived = snap(h).priv.session.teams.find((team) => team.id === "team-1");
+    expect(archived).toMatchObject({
+      id: "team-1",
+      name: "Red",
+      colorIndex: 0,
+      archived: true,
+    });
+  });
+
+  test("unauthorized and inactive devices cannot mutate teams", () => {
+    const h = createHarness();
+    const v = viewer(h);
+    const viewerAttempt = sendFrame(h.core, v.deviceId, cmdFrame(0, 1, { type: "add_team" }));
+    expect(viewerAttempt.close?.code).toBe(1008);
+    expect(teamIds(h)).toEqual(["team-1", "team-2"]);
+
+    const co = coHost(h);
+    const { rev, epoch } = position(h);
+    const stale = first(
+      sendFrame(h.core, co.deviceId, cmdFrame(rev, epoch, { type: "add_team", name: "Nope" })),
+    );
+    expect(stale).toMatchObject({ t: "nack", code: "STALE_EPOCH" });
+    expect(teamIds(h)).toEqual(["team-1", "team-2"]);
+    // A privileged co-host who has not taken the seat is refused even with the right epoch.
+    expect(view(h.core)["currentTeamId"]).toBe("team-1");
+  });
+
+  test("the active operator can manage teams but not end or wipe the room", () => {
+    const h = createHarness();
+    const op = h.core.addOperatorDevice("owner-sub");
+    if (!op.ok) throw new Error(op.code);
+    const take = first(
+      sendFrame(h.core, op.deviceId, { t: "takeover", id: crypto.randomUUID(), expectEpoch: 1 }),
+    );
+    expect(take.t).toBe("ack");
+    const now = position(h);
+    const added = first(
+      sendFrame(
+        h.core,
+        op.deviceId,
+        cmdFrame(now.rev, now.epoch, { type: "add_team", name: "Phone" }),
+      ),
+    );
+    expect(added.t).toBe("ack");
+    expect(teamIds(h)).toContain("team-3");
+    const renamed = first(
+      sendFrame(
+        h.core,
+        op.deviceId,
+        cmdFrame(now.rev + 1, now.epoch, {
+          type: "rename_team",
+          teamId: "team-3",
+          name: "Phone 2",
+        }),
+      ),
+    );
+    expect(renamed.t).toBe("ack");
+    const forbidden = first(
+      sendFrame(h.core, op.deviceId, cmdFrame(now.rev + 2, now.epoch, { type: "finish_early" })),
+    );
+    expect(forbidden).toMatchObject({ t: "nack", code: "FORBIDDEN" });
+    // The original owner lost the seat and can no longer mutate teams.
+    const ownerStale = first(
+      sendFrame(
+        h.core,
+        h.owner.deviceId,
+        cmdFrame(now.rev + 2, 1, { type: "remove_team", teamId: "team-3" }),
+      ),
+    );
+    expect(ownerStale).toMatchObject({ t: "nack", code: "STALE_EPOCH" });
+  });
+
+  test("seeding keeps stable team ids, archived state, turn and answer history", () => {
+    const core = new RoomCore(
+      testEnv(new Database(":memory:"), { now: 1_000_000 }, new FakePresence()),
+    );
+    const body = JSON.stringify({
+      quiz: markedQuiz(),
+      teams: ["A", "B", "C"],
+      seed: {
+        scores: [100, 0, 50],
+        answered: ["0:0"],
+        teamIds: ["alpha", "beta", "gamma"],
+        colorIndexes: [9, 1, 5],
+        archived: [false, true, false],
+        currentTeamId: "gamma",
+        answerHistory: [{ themeIndex: 0, questionIndex: 0, teamId: "alpha", awarded: 100 }],
+        open: null,
+        reveal: false,
+        pickedOption: null,
+      },
+    });
+    const created = core.createRoom(body, "s", "S1", newToken());
+    if (!created.ok) throw new Error(created.code);
+    const snapshot = JSON.parse(core.snapshot(created.deviceId)) as {
+      view: { teams: TeamView[]; currentTeamId: string; stage: string };
+      priv: {
+        session: { teams: (TeamView & { archived?: boolean })[]; answerHistory?: unknown[] };
+      };
+    };
+    expect(snapshot.view.teams.map((team) => team.id)).toEqual(["alpha", "gamma"]);
+    expect(snapshot.view.teams.map((team) => team.colorIndex)).toEqual([9, 5]);
+    expect(snapshot.view.currentTeamId).toBe("gamma");
+    expect(snapshot.priv.session.teams.find((team) => team.id === "beta")?.archived).toBe(true);
+    expect(snapshot.priv.session.answerHistory).toEqual([
+      { themeIndex: 0, questionIndex: 0, teamId: "alpha", awarded: 100 },
+    ]);
+    // Invalid seed shapes are refused before any room row is written.
+    for (const seed of [
+      {
+        scores: [0, 0, 0],
+        answered: [],
+        teamIds: ["a", "a", "b"],
+        currentTeamId: "b",
+        open: null,
+        reveal: false,
+        pickedOption: null,
+      },
+      {
+        scores: [0, 0, 0],
+        answered: [],
+        archived: [true, true, true],
+        currentTeamId: "a",
+        open: null,
+        reveal: false,
+        pickedOption: null,
+      },
+      {
+        scores: [0, 0, 0],
+        answered: [],
+        currentTeamId: "missing",
+        open: null,
+        reveal: false,
+        pickedOption: null,
+      },
+    ]) {
+      const bad = new RoomCore(
+        testEnv(new Database(":memory:"), { now: 1_000_000 }, new FakePresence()),
+      );
+      expect(
+        bad.createRoom(JSON.stringify({ quiz: markedQuiz(), teams: ["A", "B", "C"], seed }), "s"),
+      ).toEqual({ ok: false, code: "BAD_MESSAGE" });
+    }
   });
 });

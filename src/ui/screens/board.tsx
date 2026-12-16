@@ -27,6 +27,7 @@ export function Board({
   onOpenViewer,
   onSettings,
   onScores,
+  onTeams,
   onFullscreen,
   viewerConnected = false,
   presenter = false,
@@ -41,16 +42,18 @@ export function Board({
   onOpenViewer: () => void;
   onSettings: () => void;
   onScores: () => void;
+  onTeams: () => void;
   onFullscreen: () => void;
   viewerConnected?: boolean;
   presenter?: boolean;
   onPresenter: () => void;
-  onSetTurn?: (teamIndex: number) => void;
-  onAdjustScore?: (teamIndex: number, delta: number) => void;
+  onSetTurn?: (teamId: string) => void;
+  onAdjustScore?: (teamId: string, delta: number) => void;
 }) {
   useStageFocus();
   const themes = session.quiz.themes;
-  const dense = session.teams.length > DENSE_TEAMS;
+  const activeTeams = session.activeTeams;
+  const dense = activeTeams.length > DENSE_TEAMS;
   const rows = Math.max(1, ...themes.map((theme) => theme.questions.length));
   const cells = [
     ...themes.map((theme, index) => (
@@ -136,7 +139,8 @@ export function Board({
             >
               {BOARD_TEXT.undo}
             </Button>
-            <IconButton name="users" label={t("board.editScores")} onClick={onScores} />
+            <IconButton name="pencil" label={t("board.editScores")} onClick={onScores} />
+            <IconButton name="users" label={t("board.teams")} onClick={onTeams} />
             <IconButton name="monitor" label={deviceEntryLabel()} onClick={onOpenViewer} />
             <IconButton name="maximize" label={t("ui.fullscreen")} onClick={onFullscreen} />
             <IconButton name="settings" label={t("ui.settings")} onClick={onSettings} />
@@ -161,17 +165,19 @@ export function Board({
           data-dense={dense ? "true" : undefined}
           aria-label={t("board.turnAndScoreLong")}
         >
-          <span className="host-rail-label">{t("board.turnAndScore")}</span>
-          {session.teams.map((team, index) => (
+          <span className="host-rail-label">
+            {dense ? t("board.denseHint") : t("board.turnAndScore")}
+          </span>
+          {activeTeams.map((team) => (
             <div
-              key={`${team.name}-${index}`}
-              className={`host-team ${index === session.currentTeamIndex ? "is-active" : ""}`.trim()}
+              key={team.id}
+              className={`host-team ${team.id === session.currentTeamId ? "is-active" : ""}`.trim()}
             >
               <button
                 type="button"
                 className="host-team-pick"
-                onClick={() => onSetTurn?.(index)}
-                aria-pressed={index === session.currentTeamIndex}
+                onClick={() => onSetTurn?.(team.id)}
+                aria-pressed={team.id === session.currentTeamId}
                 aria-label={t("board.passTurn", { name: team.name })}
               >
                 <TeamDot colorIndex={team.colorIndex} />
@@ -184,7 +190,7 @@ export function Board({
                   <button
                     type="button"
                     className="mini-button"
-                    onClick={() => onAdjustScore(index, -100)}
+                    onClick={() => onAdjustScore(team.id, -100)}
                     aria-label={t("board.minus100", { name: team.name })}
                   >
                     −100
@@ -192,7 +198,7 @@ export function Board({
                   <button
                     type="button"
                     className="mini-button"
-                    onClick={() => onAdjustScore(index, 100)}
+                    onClick={() => onAdjustScore(team.id, 100)}
                     aria-label={t("board.plus100", { name: team.name })}
                   >
                     +100
@@ -215,7 +221,7 @@ export function Board({
               </>
             ) : null}
           </div>
-          <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
+          <Scoreboard teams={activeTeams} currentTeamId={session.currentTeamId} />
         </footer>
       )}
     </main>

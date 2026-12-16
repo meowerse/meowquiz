@@ -43,6 +43,7 @@ import { TeamSetup } from "./screens/team-setup";
 import type { Promotion } from "../sync/connected/promotion";
 import { VerdictView } from "./screens/verdict";
 import { ScoreDialog } from "./score-dialog";
+import { TeamDialog } from "./team-dialog";
 import { DevicesSheet } from "./devices-sheet";
 import { ServicesProvider } from "./services-context";
 import { getLanguage, setLanguagePref, t } from "../i18n";
@@ -184,6 +185,7 @@ function HostApp({
   const [notice, setNotice] = useState<NoticeState>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scoresOpen, setScoresOpen] = useState(false);
+  const [teamsOpen, setTeamsOpen] = useState(false);
   const [viewerConnected, setViewerConnected] = useState(false);
   const [presenterPref, setPresenterPref] = useState(readPresenter);
   const [, setThemeTick] = useState(0);
@@ -245,7 +247,7 @@ function HostApp({
   // The tile of the question in play: the morph target when the board comes back.
   const lastTile = useRef<[number, number] | null>(null);
   const dialogsOpen = useRef(false);
-  dialogsOpen.current = settingsOpen || scoresOpen || leaveAsk;
+  dialogsOpen.current = settingsOpen || scoresOpen || teamsOpen || leaveAsk;
   const viewerRef = useRef(viewerConnected);
   viewerRef.current = viewerConnected;
 
@@ -730,6 +732,7 @@ function HostApp({
     setSession(null);
     setVerdict(null);
     setScoresOpen(false);
+    setTeamsOpen(false);
     bump();
   };
 
@@ -771,12 +774,7 @@ function HostApp({
 
   const restart = (): void => {
     if (!session) return;
-    setSession(
-      GameSession.create(
-        session.quiz,
-        session.teams.map((team) => team.name),
-      ),
-    );
+    setSession(session.restarted());
     setVerdict(null);
     bump();
   };
@@ -982,6 +980,7 @@ function HostApp({
             onMenu={toMenuAndClear}
             onOpenViewer={devicesEntry}
             onScores={() => setScoresOpen(true)}
+            onTeams={() => setTeamsOpen(true)}
             presenter={presenter}
             onPresenter={togglePresenter}
           />
@@ -1014,18 +1013,19 @@ function HostApp({
               session.undoLastResolution();
               bump();
             }}
-            onSetTurn={(index) => {
-              session.setCurrentTeam(index);
+            onSetTurn={(teamId) => {
+              session.setCurrentTeam(teamId);
               bump();
             }}
-            onAdjustScore={(index, delta) => {
-              session.adjustTeamScore(index, delta);
+            onAdjustScore={(teamId, delta) => {
+              session.adjustTeamScore(teamId, delta);
               bump();
             }}
             onMenu={() => setLeaveAsk(true)}
             onOpenViewer={devicesEntry}
             onSettings={() => setSettingsOpen(true)}
             onScores={() => setScoresOpen(true)}
+            onTeams={() => setTeamsOpen(true)}
             onFullscreen={() => {
               void toggleFullscreen().catch((error: unknown) =>
                 setNotice({ message: messageOf(error), tone: "danger" }),
@@ -1173,6 +1173,55 @@ function HostApp({
             if (saved) nav.back(HOME);
           });
         }}
+      />
+
+      <TeamDialog
+        open={teamsOpen && session !== null}
+        teams={session?.teams ?? []}
+        currentTeamId={session?.currentTeamId ?? null}
+        hasHistory={(teamId) => session?.hasTeamHistory(teamId) ?? false}
+        onAdd={(name) => {
+          if (!session) return;
+          session.addTeam(name);
+          bump();
+        }}
+        onRename={(teamId, name) => {
+          if (!session) return;
+          session.renameTeam(teamId, name);
+          bump();
+        }}
+        onColor={(teamId, colorIndex) => {
+          if (!session) return;
+          session.setTeamColor(teamId, colorIndex);
+          bump();
+        }}
+        onMove={(teamId, direction) => {
+          if (!session) return;
+          session.moveTeam(teamId, direction);
+          bump();
+        }}
+        onAdjustScore={(teamId, delta) => {
+          if (!session) return;
+          session.adjustTeamScore(teamId, delta);
+          if (session.isFinished()) setVerdict(null);
+          bump();
+        }}
+        onRemove={(teamId) => {
+          if (!session) return;
+          session.removeTeam(teamId);
+          bump();
+        }}
+        onArchive={(teamId) => {
+          if (!session) return;
+          session.archiveTeam(teamId);
+          bump();
+        }}
+        onRestore={(teamId) => {
+          if (!session) return;
+          session.restoreTeam(teamId);
+          bump();
+        }}
+        onClose={() => setTeamsOpen(false)}
       />
 
       <ScoreDialog

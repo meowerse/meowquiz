@@ -56,10 +56,16 @@ function isTeamList(value: unknown): boolean {
     value.every(
       (team) =>
         isRecord(team) &&
+        typeof team.id === "string" &&
+        team.id.length > 0 &&
         typeof team.name === "string" &&
         typeof team.score === "number" &&
         Number.isFinite(team.score) &&
-        typeof team.colorIndex === "number",
+        typeof team.colorIndex === "number" &&
+        Number.isInteger(team.colorIndex) &&
+        team.colorIndex >= 0 &&
+        team.colorIndex < QUIZ_LIMITS.maxTeams &&
+        team.archived === undefined,
     )
   );
 }
@@ -89,7 +95,12 @@ export function isSessionView(value: unknown): value is SessionView {
   if (typeof value.sessionId !== "string" || !isSafeSeq(value.seq)) return false;
   if (!isStage(value.stage) || !isAudienceQuiz(value.quiz)) return false;
   if (typeof value.quizId !== "string" || !isTeamList(value.teams)) return false;
-  if (!Number.isSafeInteger(value.currentTeamIndex)) return false;
+  if (value.currentTeamId !== null && typeof value.currentTeamId !== "string") return false;
+  const teams = value.teams as { id: string }[];
+  if (value.currentTeamId !== null && !teams.some((team) => team.id === value.currentTeamId)) {
+    return false;
+  }
+  if (teams.length > 0 && value.currentTeamId === null) return false;
   if (!Array.isArray(value.answered) || !value.answered.every((k) => typeof k === "string")) {
     return false;
   }

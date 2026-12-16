@@ -297,7 +297,19 @@ export class RoomCore {
     const seed = parsed.data.seed;
     if (seed) {
       if (seed.scores.length !== session.teams.length) return fail("BAD_MESSAGE");
-      if (seed.currentTeamIndex >= session.teams.length) return fail("BAD_MESSAGE");
+      if (seed.archived && seed.archived.length !== session.teams.length) {
+        return fail("BAD_MESSAGE");
+      }
+      if (seed.colorIndexes && seed.colorIndexes.length !== session.teams.length) {
+        return fail("BAD_MESSAGE");
+      }
+      if (
+        seed.teamIds &&
+        (seed.teamIds.length !== session.teams.length ||
+          new Set(seed.teamIds).size !== seed.teamIds.length)
+      ) {
+        return fail("BAD_MESSAGE");
+      }
       // Canonical, unique `t:q` keys only: anything else would be silently dropped by fromState.
       const canonical = seed.answered.every((key) => {
         const [t, q] = key.split(":").map(Number);
@@ -307,11 +319,32 @@ export class RoomCore {
         return fail("BAD_MESSAGE");
       }
       const state = session.toState(now);
+      const seededTeams = state.teams.map((team, index) => ({
+        id: seed.teamIds?.[index] ?? team.id,
+        name: team.name,
+        score: seed.scores[index] ?? 0,
+        colorIndex: seed.colorIndexes?.[index] ?? team.colorIndex,
+        ...(seed.archived?.[index] === true ? { archived: true } : {}),
+      }));
+      if (!seededTeams.some((team) => !team.archived)) return fail("BAD_MESSAGE");
+      let requestedTeamId: string | undefined;
+      if (seed.currentTeamId !== undefined) {
+        const target = seededTeams.find((team) => team.id === seed.currentTeamId);
+        if (!target || target.archived) return fail("BAD_MESSAGE");
+        requestedTeamId = target.id;
+      } else if (seed.currentTeamIndex !== undefined) {
+        const target = seededTeams[seed.currentTeamIndex];
+        if (!target || target.archived) return fail("BAD_MESSAGE");
+        requestedTeamId = target.id;
+      } else {
+        requestedTeamId = seededTeams.find((team) => !team.archived)?.id;
+      }
       const seeded = GameSession.fromState({
         ...state,
-        teams: state.teams.map((team, index) => ({ ...team, score: seed.scores[index] ?? 0 })),
+        teams: seededTeams,
         answered: seed.answered,
-        currentTeamIndex: seed.currentTeamIndex,
+        currentTeamId: requestedTeamId ?? state.currentTeamId,
+        ...(seed.answerHistory ? { answerHistory: seed.answerHistory } : {}),
         open: seed.open,
         reveal: seed.reveal,
         pickedOption: seed.pickedOption,

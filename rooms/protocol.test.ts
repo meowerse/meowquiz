@@ -9,6 +9,7 @@ import {
   audienceQuizSchema,
   clientFrameSchema,
   createRoomSchema,
+  FEATURES,
   gameCommandSchema,
   publicViewSchema,
   viewerFrameSchema,
@@ -77,8 +78,10 @@ describe("wire protocol", () => {
       clientFrameSchema.safeParse({ ...ok, c: { type: "start_timer", seconds: 301 } }).success,
     ).toBe(false);
     expect(
-      clientFrameSchema.safeParse({ ...ok, c: { type: "adjust_score", team: 0, delta: 10001 } })
-        .success,
+      clientFrameSchema.safeParse({
+        ...ok,
+        c: { type: "adjust_score", teamId: "team-1", delta: 10001 },
+      }).success,
     ).toBe(false);
     expect(clientFrameSchema.safeParse({ t: "resume", rev: -1 }).success).toBe(false);
     expect(clientFrameSchema.safeParse({ t: "nope" }).success).toBe(false);
@@ -128,6 +131,60 @@ describe("verdict auto-return on the wire", () => {
     expect(publicViewSchema.safeParse({ ...view, verdict: partial }).success).toBe(false);
     expect(
       publicViewSchema.safeParse({ ...view, verdict: { ...verdict, hint: "x" } }).success,
+    ).toBe(false);
+  });
+});
+
+describe("dynamic team commands and views", () => {
+  test("only negotiated capabilities are announced (team management deploys in lockstep)", () => {
+    expect([...FEATURES]).toEqual(["verdict_return"]);
+    expect(FEATURES).not.toContain("team_management");
+  });
+
+  test("team commands validate ids, names, colors and directions strictly", () => {
+    for (const c of [
+      { type: "add_team" },
+      { type: "add_team", name: "C" },
+      { type: "rename_team", teamId: "team-1", name: "New" },
+      { type: "set_team_color", teamId: "team-1", colorIndex: 11 },
+      { type: "move_team", teamId: "team-1", direction: "up" },
+      { type: "remove_team", teamId: "team-1" },
+      { type: "archive_team", teamId: "team-1" },
+      { type: "restore_team", teamId: "team-1" },
+      { type: "adjust_score", teamId: "team-1", delta: 100 },
+      { type: "set_turn", teamId: "team-1" },
+    ]) {
+      expect(ok(c)).toBe(true);
+    }
+    for (const c of [
+      { type: "add_team", name: "x".repeat(81) },
+      { type: "rename_team", teamId: "", name: "New" },
+      { type: "rename_team", teamId: "team-1", name: "x".repeat(81) },
+      { type: "set_team_color", teamId: "team-1", colorIndex: 12 },
+      { type: "set_team_color", teamId: "team-1", colorIndex: -1 },
+      { type: "move_team", teamId: "team-1", direction: "left" },
+      { type: "remove_team", teamId: "" },
+      { type: "adjust_score", team: 0, delta: 100 },
+      { type: "set_turn", team: 0 },
+    ]) {
+      expect(ok(c)).toBe(false);
+    }
+  });
+
+  test("public views carry stable team ids and currentTeamId, never archived teams", () => {
+    const view = publicView(false) as Record<string, unknown>;
+    expect(view["currentTeamId"]).toBe("team-1");
+    expect(view["teams"]).toEqual([
+      { id: "team-1", name: "A", score: 0, colorIndex: 0 },
+      { id: "team-2", name: "B", score: 0, colorIndex: 1 },
+    ]);
+    expect("currentTeamIndex" in view).toBe(false);
+    expect(publicViewSchema.safeParse({ ...view, currentTeamIndex: 0 }).success).toBe(false);
+    const teams = (view["teams"] as Record<string, unknown>[]).map((team) => ({ ...team }));
+    delete teams[0]?.["id"];
+    expect(publicViewSchema.safeParse({ ...view, teams }).success).toBe(false);
+    expect(
+      publicViewSchema.safeParse({ ...view, teams: [{ ...teams[0], archived: true }] }).success,
     ).toBe(false);
   });
 });

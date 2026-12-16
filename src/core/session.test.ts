@@ -131,11 +131,11 @@ describe("undo, score adjust and finish", () => {
 
   test("manual score adjustment is clamped to valid teams", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
-    expect(session.adjustTeamScore(0, 500)).toBe(true);
+    expect(session.adjustTeamScore("team-1", 500)).toBe(true);
     expect(teamAt(session, 0).score).toBe(500);
-    expect(session.adjustTeamScore(0, -200)).toBe(true);
+    expect(session.adjustTeamScore("team-1", -200)).toBe(true);
     expect(teamAt(session, 0).score).toBe(300);
-    expect(session.adjustTeamScore(9, 100)).toBe(false);
+    expect(session.adjustTeamScore("missing", 100)).toBe(false);
   });
 
   test("a restored pick needs a reveal: an unrevealed pick is dropped", () => {
@@ -156,10 +156,10 @@ describe("undo, score adjust and finish", () => {
 
   test("the host can hand the turn to another team", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
-    expect(session.setCurrentTeam(1)).toBe(true);
+    expect(session.setCurrentTeam("team-2")).toBe(true);
     expect(session.currentTeam?.name).toBe("B");
-    expect(session.setCurrentTeam(-1)).toBe(false);
-    expect(session.setCurrentTeam(9)).toBe(false);
+    expect(session.setCurrentTeam("missing")).toBe(false);
+    expect(session.setCurrentTeam("")).toBe(false);
     expect(session.currentTeam?.name).toBe("B");
     expect(GameSession.fromState(session.toState())?.currentTeam?.name).toBe("B");
   });
@@ -330,5 +330,263 @@ describe("persistence round trip", () => {
     expect(restored).not.toBeNull();
     expect(restored?.answeredCount).toBe(1);
     expect(restored?.isFinished()).toBe(false);
+  });
+});
+
+describe("dynamic team management", () => {
+  test("stable ids, deterministic legacy ids, turn and undo references", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    expect(session.teams.map((team) => team.id)).toEqual(["team-1", "team-2", "team-3"]);
+    session.openQuestion(0, 0);
+    expect(session.resolve(true)).toBe(100);
+    session.openQuestion(0, 1);
+    expect(session.resolve(false)).toBe(0);
+    expect(session.currentTeamId).toBe("team-3");
+    const state = session.toState(0);
+    expect(state.currentTeamId).toBe("team-3");
+    expect(state.answerHistory?.map((record) => record.teamId)).toEqual(["team-1", "team-2"]);
+    expect(state.lastUndo).toEqual({
+      themeIndex: 0,
+      questionIndex: 1,
+      teamId: "team-2",
+      awarded: 0,
+    });
+    expect("currentTeamIndex" in state).toBe(false);
+
+    // A pre-identity save: no ids, positional turn and positional undo.
+    const legacy = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    for (const team of legacy["teams"] as Record<string, unknown>[]) delete team["id"];
+    delete legacy["currentTeamId"];
+    delete legacy["answerHistory"];
+    delete legacy["lastUndo"];
+    legacy["currentTeamIndex"] = 2;
+    legacy["lastUndo"] = { themeIndex: 0, questionIndex: 1, teamIndex: 1, awarded: 0 };
+    const loaded = GameSession.fromState(legacy);
+    expect(loaded?.teams.map((team) => team.id)).toEqual(["team-1", "team-2", "team-3"]);
+    expect(loaded?.currentTeamId).toBe("team-3");
+    expect(loaded?.canUndo()).toBe(true);
+    const saved = loaded?.toState(0);
+    expect(saved?.lastUndo?.teamId).toBe("team-2");
+    const reloaded = GameSession.fromState(JSON.parse(JSON.stringify(saved)));
+    expect(reloaded?.teams.map((team) => team.id)).toEqual(["team-1", "team-2", "team-3"]);
+    expect(reloaded?.toState(0).teams).toEqual(saved?.teams);
+    expect(reloaded?.currentTeamId).toBe("team-3");
+  });
+
+  test("add respects the 12-team limit, starts at zero, appends and validates rename/color", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    const added = session.addTeam();
+    expect(added).toMatchObject({ name: "Команда 3", score: 0, colorIndex: 2 });
+    expect(session.activeTeams.map((team) => team.name)).toEqual(["A", "B", "Команда 3"]);
+    expect(session.addTeam("")).toBeNull();
+    expect(session.addTeam("a")).toBeNull();
+    const named = session.addTeam("Delta");
+    expect(named?.name).toBe("Delta");
+    expect(session.addTeam("delta")).toBeNull();
+    expect(session.renameTeam(named?.id ?? "", "B")).toBe(false);
+    expect(session.renameTeam(named?.id ?? "", "  ")).toBe(false);
+    expect(session.renameTeam("missing", "X")).toBe(false);
+    expect(session.renameTeam(named?.id ?? "", " Дельта ")).toBe(true);
+    expect(session.team(named?.id ?? "")?.name).toBe("Дельта");
+    expect(session.setTeamColor(named?.id ?? "", 11)).toBe(true);
+    expect(session.setTeamColor(named?.id ?? "", 12)).toBe(false);
+    expect(session.setTeamColor(named?.id ?? "", -1)).toBe(false);
+    expect(session.setTeamColor("missing", 1)).toBe(false);
+    const state = session.toState(0);
+    expect(state.teams.find((team) => team.id === named?.id)?.colorIndex).toBe(11);
+    expect(GameSession.fromState(state)?.team(named?.id ?? "")?.colorIndex).toBe(11);
+    while (session.teams.length < 12) expect(session.addTeam()).not.toBeNull();
+    expect(session.addTeam()).toBeNull();
+  });
+
+  test("reorder keeps the current turn and skips archived teams", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    expect(session.setCurrentTeam("team-1")).toBe(true);
+    expect(session.moveTeam("team-3", "up")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-1", "team-3", "team-2"]);
+    expect(session.currentTeamId).toBe("team-1");
+    expect(session.moveTeam("team-1", "up")).toBe(false);
+    expect(session.moveTeam("team-2", "down")).toBe(false);
+    expect(session.setTeamColor("team-3", 7)).toBe(true);
+    expect(session.adjustTeamScore("team-3", 100)).toBe(true);
+    expect(session.archiveTeam("team-3")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-1", "team-2"]);
+    expect(session.moveTeam("team-1", "down")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-2", "team-1"]);
+    expect(session.teams.map((team) => team.id)).toEqual(["team-2", "team-3", "team-1"]);
+    expect(session.currentTeamId).toBe("team-1");
+    expect(session.restoreTeam("team-3")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-2", "team-3", "team-1"]);
+  });
+
+  test("cannot remove the last active team or edit archived team metadata", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    expect(session.adjustTeamScore("team-1", 100)).toBe(true);
+    expect(session.adjustTeamScore("team-2", 100)).toBe(true);
+    expect(session.renameTeam("team-1", "Old")).toBe(true);
+    expect(session.setTeamColor("team-1", 5)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    expect(session.archiveTeam("team-2")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-3"]);
+    const before = session.toState(0);
+    expect(session.removeTeam("team-3")).toBe(false);
+    expect(session.renameTeam("team-1", "Nope")).toBe(false);
+    expect(session.setTeamColor("team-1", 9)).toBe(false);
+    expect(session.team("team-1")).toMatchObject({
+      name: "Old",
+      colorIndex: 5,
+      archived: true,
+    });
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-3"]);
+    expect(session.currentTeamId).toBe("team-3");
+    expect(session.toState(0).teams).toEqual(before.teams);
+    expect(GameSession.fromState(session.toState(0))).not.toBeNull();
+  });
+
+  test("restart drops archived teams and preserves active ids, names and colours", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    expect(session.renameTeam("team-2", "Beta")).toBe(true);
+    expect(session.setTeamColor("team-2", 7)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    session.restart();
+    expect(
+      session.teams.map(({ id, name, colorIndex, score }) => ({ id, name, colorIndex, score })),
+    ).toEqual([
+      { id: "team-2", name: "Beta", colorIndex: 7, score: 0 },
+      { id: "team-3", name: "C", colorIndex: 2, score: 0 },
+    ]);
+    expect(session.archivedTeams).toEqual([]);
+    expect(session.currentTeamId).toBe("team-2");
+    expect(session.answeredCount).toBe(0);
+    expect(session.answerHistory).toEqual([]);
+    expect(GameSession.fromState(session.toState(0))?.teams.map((team) => team.id)).toEqual([
+      "team-2",
+      "team-3",
+    ]);
+  });
+
+  test("restarted returns a fresh session identity without mutating the finished game", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    session.archiveTeam("team-1");
+    const before = session.toState(0);
+    const next = session.restarted();
+    expect(next).not.toBe(session);
+    expect(next.sessionId).not.toBe(session.sessionId);
+    expect(session.toState(0)).toEqual(before);
+    expect(next.archivedTeams).toEqual([]);
+    expect(next.currentTeamId).toBe("team-2");
+    expect(next.answeredCount).toBe(0);
+    expect(next.teams.map(({ id, name, score }) => ({ id, name, score }))).toEqual([
+      { id: "team-2", name: "B", score: 0 },
+      { id: "team-3", name: "C", score: 0 },
+    ]);
+    expect(GameSession.fromState(next.toState(0))?.sessionId).toBe(next.sessionId);
+  });
+
+  test("restart with one active keeps it and adds a default team so the save reloads", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    expect(session.adjustTeamScore("team-1", 100)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-2"]);
+    session.restart();
+    expect(
+      session.teams.map(({ id, name, colorIndex, score }) => ({ id, name, colorIndex, score })),
+    ).toEqual([
+      { id: "team-2", name: "B", colorIndex: 1, score: 0 },
+      { id: "team-1", name: "Команда 2", colorIndex: 0, score: 0 },
+    ]);
+    expect(session.archivedTeams).toEqual([]);
+    expect(session.currentTeamId).toBe("team-2");
+    const restored = GameSession.fromState(session.toState(0));
+    expect(restored?.activeTeams.map((team) => team.id)).toEqual(["team-2", "team-1"]);
+    expect(restored?.currentTeamId).toBe("team-2");
+  });
+
+  test("remove is only for unused teams, archive only for teams with history", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C", "D"]);
+    expect(session.removeTeam("team-1")).toBe(true);
+    expect(session.teams.map((team) => team.id)).toEqual(["team-2", "team-3", "team-4"]);
+    // Two total teams cannot drop below the minimum.
+    expect(session.removeTeam("team-2")).toBe(true);
+    expect(session.teams.map((team) => team.id)).toEqual(["team-3", "team-4"]);
+    expect(session.removeTeam("team-3")).toBe(false);
+    // A team with an answer cannot be removed; it can be archived and restored.
+    const scoring = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    scoring.openQuestion(0, 0);
+    scoring.resolve(true);
+    expect(scoring.removeTeam("team-1")).toBe(false);
+    expect(scoring.archiveTeam("team-1")).toBe(true);
+    expect(scoring.activeTeams.map((team) => team.id)).toEqual(["team-2", "team-3"]);
+    expect(scoring.team("team-1")?.score).toBe(100);
+    expect(scoring.answerHistory).toEqual([
+      { themeIndex: 0, questionIndex: 0, teamId: "team-1", awarded: 100 },
+    ]);
+    expect(scoring.rankedTeams().map((team) => team.id)).toEqual(["team-2", "team-3"]);
+    expect(scoring.winner?.id).toBe("team-2");
+    expect(scoring.canUndo()).toBe(true);
+    expect(scoring.restoreTeam("team-1")).toBe(true);
+    expect(scoring.activeTeams[0]?.id).toBe("team-1");
+    expect(scoring.team("team-1")?.score).toBe(100);
+    // An untouched team can be archived only when it has history; manual score counts.
+    const untouched = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    expect(untouched.archiveTeam("team-1")).toBe(false);
+    expect(untouched.adjustTeamScore("team-1", 100)).toBe(true);
+    expect(untouched.archiveTeam("team-1")).toBe(true);
+    expect(untouched.removeTeam("team-1")).toBe(false);
+    expect(untouched.restoreTeam("team-1")).toBe(true);
+  });
+
+  test("undo uses stable team ids across reorder, add, remove and archive", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    expect(session.resolve(true)).toBe(100);
+    expect(session.currentTeamId).toBe("team-2");
+    expect(session.moveTeam("team-2", "up")).toBe(true);
+    expect(session.addTeam("D")?.id).toBe("team-4");
+    expect(session.removeTeam("team-4")).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    expect(session.canUndo()).toBe(true);
+    expect(session.undoLastResolution()).toBe(true);
+    expect(session.team("team-1")?.score).toBe(0);
+    expect(session.answerHistory).toEqual([]);
+    expect(session.isAnswered(0, 0)).toBe(false);
+    expect(session.canUndo()).toBe(false);
+    // The archived undo target could not take the turn; the next active team in order does.
+    expect(session.currentTeamId).toBe("team-3");
+    expect(session.restoreTeam("team-1")).toBe(true);
+    expect(session.currentTeam?.id).toBe("team-3");
+  });
+
+  test("finished results stay correct across archive, add, remove and reorder", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    session.finishEarly();
+    expect(session.stage).toBe("results");
+    expect(session.isFinished()).toBe(true);
+    expect(session.adjustTeamScore("team-2", 500)).toBe(true);
+    expect(session.adjustTeamScore("team-3", 200)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    expect(session.winner?.id).toBe("team-2");
+    expect(session.rankedTeams().map((team) => team.id)).toEqual(["team-2", "team-3"]);
+    const added = session.addTeam("D");
+    expect(added).not.toBeNull();
+    expect(session.stage).toBe("results");
+    expect(session.isFinished()).toBe(true);
+    expect(session.activeTeams).toHaveLength(3);
+    expect(session.removeTeam(added?.id ?? "")).toBe(true);
+    expect(session.activeTeams).toHaveLength(2);
+    expect(session.moveTeam("team-3", "up")).toBe(true);
+    expect(session.rankedTeams().map((team) => team.id)).toEqual(["team-2", "team-3"]);
+    expect(session.stage).toBe("results");
+    const restored = GameSession.fromState(session.toState(0));
+    expect(restored?.isFinished()).toBe(true);
+    expect(restored?.activeTeams.map((team) => team.id)).toEqual(["team-3", "team-2"]);
+    expect(restored?.archivedTeams.map((team) => team.id)).toEqual(["team-1"]);
+    expect(restored?.team("team-1")?.score).toBe(100);
   });
 });

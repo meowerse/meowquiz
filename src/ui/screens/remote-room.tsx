@@ -98,6 +98,7 @@ export function RoomPanel({
   canUndo,
   isOwner,
   isOperator,
+  onTeams,
   expiresFallback,
 }: {
   snap: RemoteSnapshot;
@@ -109,6 +110,7 @@ export function RoomPanel({
   canUndo: boolean;
   isOwner: boolean;
   isOperator: boolean;
+  onTeams: () => void;
   expiresFallback: number;
 }) {
   const [pairError, setPairError] = useState("");
@@ -139,6 +141,15 @@ export function RoomPanel({
             onClick={() => session.command({ type: "undo" })}
           >
             {t("connect.r.undo")}
+          </Button>
+          <Button
+            variant="secondary"
+            icon="users"
+            data-testid="remote-teams"
+            disabled={off || !isOperator}
+            onClick={onTeams}
+          >
+            {t("board.teams")}
           </Button>
           {limited ? null : (
             <Button

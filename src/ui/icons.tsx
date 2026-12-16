@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 export type IconName =
+  | "archive"
   | "back"
   | "check"
   | "chevronDown"
@@ -38,6 +39,12 @@ export type IconName =
   | "x";
 
 const PATHS: Record<IconName, ReactNode> = {
+  archive: (
+    <>
+      <rect x="3" y="4" width="18" height="4" rx="1" />
+      <path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4" />
+    </>
+  ),
   back: <path d="M15 18l-6-6 6-6" />,
   more: (
     <>

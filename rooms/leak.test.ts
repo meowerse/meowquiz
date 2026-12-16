@@ -71,10 +71,14 @@ function randomCommand(next: () => number, pickMax = 5): Cmd {
     () =>
       ({
         type: "adjust_score",
-        team: Math.floor(next() * 3),
+        teamId: ["team-1", "team-2", "missing"][Math.floor(next() * 3)],
         delta: Math.floor(next() * 21) - 10,
       }) as Cmd,
-    () => ({ type: "set_turn", team: Math.floor(next() * 3) }) as Cmd,
+    () =>
+      ({
+        type: "set_turn",
+        teamId: ["team-1", "team-2", "missing"][Math.floor(next() * 3)],
+      }) as Cmd,
     () => (next() < 0.02 ? { type: "finish_early" } : { type: "reveal_answer" }),
     () => (next() < 0.05 ? { type: "restart" } : { type: "continue" }),
   ]);

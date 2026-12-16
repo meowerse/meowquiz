@@ -157,7 +157,7 @@ function ViewerResults({ view }: { view: SessionView }) {
       <p className="winner-score tabular">{top}</p>
       <ol className="standings-list" data-dense={ranked.length > DENSE_TEAMS ? "true" : undefined}>
         {ranked.map((team, index) => (
-          <li key={team.name} className="standings-row">
+          <li key={team.id} className="standings-row">
             <span className="rank tabular">#{index + 1}</span>
             <TeamDot colorIndex={team.colorIndex} />
             <span className="standings-name">{team.name}</span>
@@ -255,7 +255,9 @@ export function ViewerStage({
   useLanguage();
   const view = useStagedView(incoming);
   const { storage } = useServices();
-  const currentTeam = view ? (view.teams[view.currentTeamIndex] ?? null) : null;
+  const currentTeam = view
+    ? (view.teams.find((team) => team.id === view.currentTeamId) ?? null)
+    : null;
   const [, setTick] = useState(0);
   const timerWaiting = Boolean(
     view && !view.timerRunning && typeof view.timerStartsAt === "number" && view.timerDuration > 0,
@@ -417,7 +419,7 @@ export function ViewerStage({
               </div>
             </div>
           ) : null}
-          <Scoreboard teams={view.teams} currentIndex={view.currentTeamIndex} />
+          <Scoreboard teams={view.teams} currentTeamId={view.currentTeamId} />
         </footer>
       ) : null}
     </main>
