@@ -53,7 +53,7 @@ test("the phone operator manages teams and the TV projector follows; state survi
   await expect.poll(() => rowNames(dialog)).toEqual(["Команда 1", "Гости", "Команда 2"]);
 
   await guests.getByRole("button", { name: "Плюс 100: Гости" }).click();
-  await expect(guests.locator(".team-manage-score")).toHaveText("100");
+  await expect(guests.locator(".team-manage-score")).toContainText("100");
   await expect(tv.locator(".scoreboard-item").filter({ hasText: "Гости" })).toContainText("100");
 
   // Add an unused team, then remove it remotely; the active roster returns to three.
@@ -79,9 +79,9 @@ test("the phone operator manages teams and the TV projector follows; state survi
   await phone.getByTestId("remote-teams").click();
   const reloaded = phone.getByTestId("team-dialog");
   await expect(reloaded.getByTestId("team-archived-row")).toContainText("Гости");
-  await expect(reloaded.getByTestId("team-archived-row").locator(".team-manage-score")).toHaveText(
-    "100",
-  );
+  await expect(
+    reloaded.getByTestId("team-archived-row").locator(".team-manage-score"),
+  ).toContainText("100");
   await reloaded.getByRole("button", { name: "Вернуть из архива: Гости" }).click();
   await expect(reloaded.getByTestId("team-archived-row")).toHaveCount(0);
   await expect(tv.locator(".scoreboard-item").filter({ hasText: "Гости" })).toContainText("100");

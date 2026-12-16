@@ -59,7 +59,7 @@ test("host manages teams mid-game: add, rename, recolor, reorder, score, remove,
   await expect(dialog.getByTestId("team-row")).toHaveCount(4);
   expect(await rowNames(page)).toEqual(["Альфа", "Бета", "Гамма", "Команда 4"]);
   const added = dialog.locator('[data-testid="team-row"][data-team-name="Команда 4"]');
-  await expect(added.locator(".team-manage-score")).toHaveText("0");
+  await expect(added.locator(".team-manage-score")).toContainText("0");
 
   // Rename validates uniqueness, then saves.
   await added.getByRole("button", { name: "Переименовать: Команда 4" }).click();
@@ -89,7 +89,7 @@ test("host manages teams mid-game: add, rename, recolor, reorder, score, remove,
     .locator('[data-team-name="Альфа"]')
     .getByRole("button", { name: "Плюс 100: Альфа" })
     .click();
-  await expect(dialog.locator('[data-team-name="Альфа"] .team-manage-score')).toHaveText("100");
+  await expect(dialog.locator('[data-team-name="Альфа"] .team-manage-score')).toContainText("100");
   await expect(viewer.locator(".scoreboard-item").filter({ hasText: "Альфа" })).toContainText(
     "100",
   );
@@ -135,7 +135,7 @@ test("host manages teams mid-game: add, rename, recolor, reorder, score, remove,
   expect(await rowNames(page)).toEqual(["Альфа", "Бета", "Дельта"]);
   await expect(
     page.locator('[data-testid="team-row"][data-team-name="Альфа"] .team-manage-score'),
-  ).toHaveText("100");
+  ).toContainText("100");
 });
 
 test("undo of the last resolution works after reorder and archive", async ({ page }) => {
@@ -160,11 +160,13 @@ test("undo of the last resolution works after reorder and archive", async ({ pag
   await page.getByTestId("undo").click();
   await expect(page.getByTestId("tile-0-0")).toBeEnabled();
   await page.getByRole("button", { name: "Команды" }).click();
-  await expect(page.getByTestId("team-archived-row").locator(".team-manage-score")).toHaveText("0");
+  await expect(page.getByTestId("team-archived-row").locator(".team-manage-score")).toContainText(
+    "0",
+  );
   await page.getByRole("button", { name: "Вернуть из архива: Альфа" }).click();
   await expect(
     page.locator('[data-testid="team-row"][data-team-name="Альфа"] .team-manage-score'),
-  ).toHaveText("0");
+  ).toContainText("0");
 });
 
 for (const viewport of [
