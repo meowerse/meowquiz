@@ -97,7 +97,7 @@ export async function ledgerWipe(lib: PublicLibrary, sub: string, now: number): 
       sub,
     ).all<{ pid: string; updated_at: number }>()
   ).results;
-  if (rows.length)
+  if (rows.length && lib.d.blob)
     await putLedger(
       lib.d.blob,
       {

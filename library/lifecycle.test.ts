@@ -1587,14 +1587,17 @@ describe("D1-only storage lifecycle", () => {
     }
   });
 
-  test("media, public history or an orphaned write keep even resumed jobs pending", async () => {
+  test("media, public media refs or an orphaned write keep even resumed jobs pending", async () => {
     for (const prior of ["media", "public", "orphan", "bound"]) {
       const s = await setup();
       if (prior === "media") {
         await s.seed(A);
         s.db.exec("DELETE FROM state");
       }
-      if (prior === "public") listing(s, "p1", A);
+      if (prior === "public")
+        s.db.exec(
+          "INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at) VALUES ('p1', 1, 1, 'h', '{}', '[\"x.png\"]', 1, 'ready', 1)",
+        );
       if (prior === "orphan") {
         const { r2Blob } = await import("./blob");
         await r2Blob(s.env).put("pub-ledger/test", PNG, await hexOf(PNG));
@@ -1614,5 +1617,59 @@ describe("D1-only storage lifecycle", () => {
       }
       if (prior === "media") expect(s.count("media", A)).toBe(1);
     }
+  });
+
+  test("public text history does not contradict text-only: receiver purge completes without R2", async () => {
+    const receipt = "x".repeat(43);
+    const s = await setup({
+      PUBLIC_LIBRARY: "1",
+      PUB_KEY_SECRET: "k",
+      TEXT_ONLY: "1",
+      TEXT_ONLY_RECEIPT: receipt,
+    });
+    delete s.env.BLOB;
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run(receipt);
+    listing(s, "pa", A);
+    s.db.exec(`INSERT INTO pub_publishers (sub, created_at) VALUES ('${A}', 1);
+      INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at)
+        VALUES ('pa', 1, 1, 'h', '{}', '[]', 2, 'ready', 1);
+      INSERT INTO pub_mod_log (id, pid, action, reason, actor_kh, at)
+        VALUES ('m1', 'pa', 'auto_review', 'reports_threshold', 'kh', 1)`);
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(state(s, "pa")).toEqual({ state: "erased", publisher_sub: "" });
+    expect(s.job(A)).toEqual({ phase: "settle", cursor: "rooms" });
+    s.clock.now += SETTLE_MS;
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("done");
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_publishers WHERE sub = ?").get(A)).toEqual({
+      n: 0,
+    });
+  });
+
+  test("text-only scheduled cron still reconciles a purge job and sweeps public text rows", async () => {
+    const receipt = "x".repeat(43);
+    const s = await setup({
+      PUBLIC_LIBRARY: "1",
+      PUB_KEY_SECRET: "k",
+      TEXT_ONLY: "1",
+      TEXT_ONLY_RECEIPT: receipt,
+    });
+    delete s.env.BLOB;
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run(receipt);
+    listing(s, "pa", A);
+    s.db.exec(
+      "INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at) VALUES ('pa', 1, 1, 'h', '{}', '[]', 2, 'ready', 1)",
+    );
+    s.db.exec(
+      `INSERT INTO lifecycle_jobs (id, kind, sub, phase, cursor, created_at, updated_at)
+       VALUES ('old', 'purge', '${A}', 'done', 'rooms', ${s.clock.now - 9000}, ${s.clock.now - 5000})`,
+    );
+    await runCron(s.env, { waitUntil: () => undefined });
+    expect(s.db.query("SELECT * FROM pub_listings WHERE pid = 'pa'").get()).toBeNull();
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_versions").get()).toEqual({ n: 0 });
+    expect(s.db.query("SELECT v FROM state WHERE k = 'pub_purge_mark'").get()).toEqual({
+      v: `${s.clock.now - 5000}:${A}`,
+    });
   });
 });

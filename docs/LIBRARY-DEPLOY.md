@@ -37,7 +37,26 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
    mode is only for a deployment that has **never** used object storage. Check the
    database and prior deployments before initial activation. Never use it to recover
    from a bucket outage. Local images continue to work. Connected games and private
-   sync accept text quizzes only. Keep public publishing disabled.
+   sync accept text quizzes only. Public publishing stays OFF in `library/wrangler.jsonc`
+   by default; the owner enables the text-only public library via env. Text-only
+   activation:
+
+   - Leave `PUBLIC_MEDIA=0` and do not bind `BLOB`. Set `PUB_KEY_SECRET` on the Worker
+     (secret, never in the repo) before enabling; without it every public route is 404
+     (fail closed). It keys the public `kh` pseudonyms, not storage, and is
+     NON-ROTATABLE (back it up with `BFF_TOKEN_KEY`).
+   - When the owner wants the public library, set `PUBLIC_LIBRARY=1` (or `allowlist`
+     plus `PUBLIC_ALLOWLIST`) in the Worker env. Text quizzes then publish, discover,
+     play/copy, report, moderate, erase and sweep from D1 with R2 off. Image-bearing
+     publications remain refused (`MEDIA_NOT_ALLOWED`), no public image is stored or
+     served, and the media routes stay 404.
+   - The hourly cron still runs public reconcile/sweep and account erasure in text-only
+     mode; only private media GC is skipped. There is no R2 write-ahead ledger in this
+     mode, so the restore runbook's ledger replay applies only to a bucket-backed
+     deployment. Public text rows in D1 are not treated as R2 history; `r2_used`,
+     media balances/refs and `pub_media` still fail closed, and a bound `BLOB` still
+     contradicts `TEXT_ONLY=1`.
+
 2. For a fresh install, create the EU database once and commit its ID in
    `library/wrangler.jsonc`. The production database already exists.
 

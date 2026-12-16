@@ -407,8 +407,9 @@ describe("text-only Worker", () => {
     await lib.unpinMedia("room");
     Object.assign(s.env, { PUBLIC_LIBRARY: "1", PUBLIC_MEDIA: "1", PUB_KEY_SECRET: "test" });
     expect((await s.app.request(`${APP}/api/library/public/v1/discover`, {}, s.env)).status).toBe(
-      404,
+      200,
     );
+    s.env.PUBLIC_LIBRARY = "0";
     await runCron(s.env, ctx);
     expect(s.db.query("SELECT * FROM state").all()).toEqual([]);
   });

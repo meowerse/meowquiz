@@ -7,7 +7,7 @@ import type { Env } from "../env";
 import { body, doc, uidOf } from "../test-harness";
 import { newTestDb } from "../test-d1";
 import { createApp } from "../worker";
-import { gracedRefused, publicEraser, resetIsolateState } from "./routes";
+import { gracedRefused, modeOf, publicEraser, resetIsolateState, runPublicCron } from "./routes";
 
 const APP = "https://app.test";
 const PUB = "/api/library/public/v1";
@@ -117,6 +117,19 @@ const ANON_ROUTES = (pid: string) => [
 ];
 
 describe("flags (PB17)", () => {
+  test("modeOf: TEXT_ONLY=1 keeps PUBLIC_LIBRARY, missing PUB_KEY_SECRET fails closed", () => {
+    expect(modeOf({ TEXT_ONLY: "1", PUBLIC_LIBRARY: "1", PUB_KEY_SECRET: "k" } as Env)).toBe(
+      "open",
+    );
+    expect(
+      modeOf({ TEXT_ONLY: "1", PUBLIC_LIBRARY: "allowlist", PUB_KEY_SECRET: "k" } as Env),
+    ).toBe("allowlist");
+    expect(modeOf({ TEXT_ONLY: "1", PUBLIC_LIBRARY: "0", PUB_KEY_SECRET: "k" } as Env)).toBe("off");
+    expect(modeOf({ TEXT_ONLY: "1", PUBLIC_LIBRARY: "1" } as Env)).toBe("off");
+    expect(modeOf({ TEXT_ONLY: "1", PUBLIC_LIBRARY: "allowlist" } as Env)).toBe("off");
+    expect(modeOf({ TEXT_ONLY: "1" } as Env)).toBe("off");
+  });
+
   test("PUBLIC_LIBRARY=0 (and a missing key secret) is 404 on every public route", async () => {
     for (const over of [
       { PUBLIC_LIBRARY: "0" },
@@ -200,6 +213,106 @@ describe("flags (PB17)", () => {
     );
     expect(r.status).toBe(422);
     expect(await r.json()).toMatchObject({ code: "MEDIA_NOT_ALLOWED" });
+  });
+
+  test("text-only (TEXT_ONLY=1, no BLOB): publish, discover, search, copy, report and moderation work", async () => {
+    const s = await setup({ TEXT_ONLY: "1", PUBLIC_MEDIA: "1" });
+    delete s.env.BLOB;
+    const alice = await s.login("acct_alice");
+    const bob = await s.login("acct_bob");
+    const { res, item } = await s.publish(alice, 1, "Planet text");
+    expect(res.status).toBe(201);
+    expect(item).toMatchObject({ state: "live", hasMedia: false });
+    const discover = await s.call(`${PUB}/discover`, null);
+    expect(discover.status).toBe(200);
+    expect(await discover.json()).toMatchObject({
+      items: [{ pid: item.pid, hasMedia: false }],
+    });
+    const search = await s.call(`${PUB}/search?q=planet`, null);
+    expect(search.status).toBe(200);
+    expect(await search.json()).toMatchObject({ items: [{ pid: item.pid }] });
+    const copy = await s.call(`${PUB}/p/${item.pid}/open`, null, s.json({ intent: "copy" }));
+    expect(copy.status).toBe(200);
+    expect(await copy.json()).toMatchObject({ pid: item.pid, doc: { schema: 2 }, media: [] });
+    const report = await s.call(
+      `${PUB}/p/${item.pid}/reports`,
+      bob,
+      s.json({ category: "spam", ver: 1, detail: "" }),
+    );
+    expect(report.status).toBe(201);
+    s.db.exec("INSERT INTO pub_roles (sub, role, added_at) VALUES ('acct_bob', 'moderator', 1)");
+    const mod = await s.call(
+      `${PUB}/mod/p/${item.pid}/action`,
+      bob,
+      s.json({ action: "quarantine", reason: "spam" }),
+    );
+    expect(mod.status).toBe(200);
+    expect(await mod.json()).toMatchObject({ state: "quarantined" });
+    expect(s.blob.objects.size).toBe(0);
+  });
+
+  test("text-only no-BLOB: image-bearing publish is still refused and stores nothing", async () => {
+    const s = await setup({ TEXT_ONLY: "1", PUBLIC_MEDIA: "1" });
+    delete s.env.BLOB;
+    const cookie = await s.login("acct_alice");
+    const uid = uidOf(10);
+    const d = {
+      schema: 2,
+      title: "I",
+      version: "1",
+      themes: [
+        {
+          name: "A",
+          questions: [{ type: "text", text: "[[img:aaaaaaaaaaaaaaaaaaaaaaaa.png]]", answer: "a" }],
+        },
+      ],
+    };
+    const { contentHash } = await import("../../src/core/content-hash");
+    const hash = await contentHash(d);
+    s.db.exec(
+      `INSERT INTO revisions (sub, uid, rev, content_hash, doc, refs, bytes, created_at) VALUES ('acct_alice', '${uid}', 1, '${hash}', '${JSON.stringify(d)}', '[]', 9, 1)`,
+    );
+    const r = await s.call(
+      `${PUB}/mine`,
+      cookie,
+      s.json({
+        uid,
+        rev: 1,
+        hash,
+        category: "general",
+        language: "en",
+        visibility: "public",
+        ack: true,
+      }),
+    );
+    expect(r.status).toBe(422);
+    expect(await r.json()).toMatchObject({ code: "MEDIA_NOT_ALLOWED" });
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_listings").get()).toEqual({ n: 0 });
+    expect(s.db.query("SELECT COUNT(*) AS n FROM pub_versions").get()).toEqual({ n: 0 });
+  });
+
+  test("text-only cron fails closed without PUB_KEY_SECRET and reconciles with it", async () => {
+    const s = await setup({ TEXT_ONLY: "1" });
+    delete s.env.BLOB;
+    delete s.env.PUB_KEY_SECRET;
+    s.db.exec(
+      `INSERT INTO pub_listings (pid, publisher_sub, src_uid, state, visibility, title, category, language, created_at, published_at, updated_at)
+       VALUES ('p_a', 'acct_alice', 'q_a', 'live', 'public', 'T', 'general', 'en', 1, 1, 1)`,
+    );
+    s.db.exec(
+      "INSERT INTO lifecycle_jobs (id, kind, sub, phase, cursor, created_at, updated_at) VALUES ('old', 'purge', 'acct_alice', 'done', 'rooms', 1, 1)",
+    );
+    await runPublicCron(s.env, rawErasure);
+    expect(s.db.query("SELECT publisher_sub FROM pub_listings WHERE pid = 'p_a'").get()).toEqual({
+      publisher_sub: "acct_alice",
+    });
+    expect(s.db.query("SELECT v FROM state WHERE k = 'pub_purge_mark'").get()).toBeNull();
+    s.env.PUB_KEY_SECRET = "route-test-secret";
+    await runPublicCron(s.env, rawErasure);
+    expect(s.db.query("SELECT * FROM pub_listings WHERE pid = 'p_a'").get()).toBeNull();
+    expect(s.db.query("SELECT v FROM state WHERE k = 'pub_purge_mark'").get()).toEqual({
+      v: "1:acct_alice",
+    });
   });
 });
 

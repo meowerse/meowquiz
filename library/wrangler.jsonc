@@ -7,8 +7,14 @@
   // Provisioning is by config only. Resources are created by docs/LIBRARY-DEPLOY.md BEFORE deploy:
   //   wrangler d1 create meowquiz-library --jurisdiction=eu     -> paste database_id below
   // This deployment has never used R2. Do not switch a media deployment to text-only.
+  // Public text library: PUBLIC_LIBRARY stays off here; the owner enables it via env (1 or allowlist +
+  // PUBLIC_ALLOWLIST, with PUB_KEY_SECRET required and fail-closed when missing). Text quizzes publish,
+  // play, report, moderate, erase and sweep from D1 with no BLOB. PUBLIC_MEDIA stays 0 and image-bearing
+  // publications stay refused. PUB_KEY_SECRET keys public kh pseudonyms, not storage; text-only cron and
+  // lifecycle erasure still run. Never commit PUBLIC_LIBRARY=1 in this file.
   // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, ERASURE_PEPPER, TEXT_ONLY_RECEIPT, PREVIEW_MODE (closed |
-  // allowlist | open; missing = closed) and PREVIEW_ALLOWLIST (comma-separated subs).
+  // allowlist | open; missing = closed), PREVIEW_ALLOWLIST (comma-separated subs), PUB_KEY_SECRET and
+  // PUBLIC_ALLOWLIST (when allowlist mode is enabled).
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "meowquiz-library",
   "main": "entry.ts",
