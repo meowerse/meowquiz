@@ -33,7 +33,7 @@ Audit date: 2026-12-16. Scope: `package.json`, `bun.lock`, `bunfig.toml`, `.gith
 
 Only the dev/CLI Cloudflare toolchain moved:
 
-- `wrangler`: `4.169.1` -> `4.172.1` (published 2026-12-08, satisfies the 7-day cooldown).
+- `wrangler`: `4.169.1` -> `4.172.1` (published 2026-12-08, satisfies the 7-day cooldown). Deploy scripts (scripts/deploy-production.sh, scripts/deploy.sh) and docs/LIBRARY-DEPLOY.md are aligned to the same 4.172.1 pin.
 - Transitive: `miniflare` `5.20261127.1-beta` -> `5.20261207.1`, `workerd` `1.20261127.1` -> `1.20261207.1`, `@cloudflare/workers-utils` `0.59.0` -> `0.63.0`, added `@types/ws@8.5.10`, `miniflare`-scoped `@cloudflare/workers-types@5.20261207.1` and `zod@4.6.6`.
 - `ws`: vulnerable `8.21.0` removed. The lockfile now resolves a single `ws@8.23.1` (miniflare and `@vitest/browser`); `8.23.1` contains the fix for `GHSA-37g9-w4hg-h9qr` (fixed in `8.23.0`).
 - Production dependencies are unchanged: `fflate@0.8.3`, `react@19.3.1`, `react-dom@19.3.1`.
