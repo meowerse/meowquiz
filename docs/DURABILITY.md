@@ -35,21 +35,28 @@ persistence/editor/resume/multi-host specs and unit tests.
 - **Snapshot repair and retention**: corrupting the `session-quiz/<revision>.json` entry causes the
   next save to reject it and atomically rewrite a valid snapshot (`schema: 1`, matching revision and
   quiz); reload then resumes the revealed question. Snapshot GC is active: bounded maintenance runs
-  at startup, after session writes and on page changes keep snapshots referenced by `session.json`
-  checkpoints, the quiz library, active leases or fresh grace, and only collect unreferenced
-  snapshots after a 7-day grace (ledger `session-quiz-gc.json`, excluded from backups). Before
-  deleting validated snapshot bytes, GC durably copies them to
-  `session-quiz-quarantine/<revision>.json` (excluded from backups, legacy import, storage stats and
-  normal `session-quiz/` listings; revision names are validated 64 lowercase hex). A failed
+  at startup after workspace/library load, after backup restore, and after abandoning, deleting or
+  clearing a saved game (after its session write flushes), keeping snapshots referenced by
+  `session.json` checkpoints, the quiz library, active leases or fresh grace, and only collecting
+  unreferenced snapshots after a 7-day grace (ledger `session-quiz-gc.json`, excluded from
+  backups). Before deleting validated snapshot bytes, GC durably copies them to
+  `session-quiz-quarantine/<revision>.json` (the quarantine directory is excluded from backups,
+  legacy import, storage stats and normal `session-quiz/` listings; revision names are validated 64
+  lowercase hex). Loads validate and may read a quarantine copy when the primary snapshot is
+  missing, rechecking primary once after a quarantine miss to bridge a concurrent recovery; the
+  session-journal health check uses the same primary-or-quarantine validation. A failed
   post-removal reference check restores referenced copies immediately; a crash or restore write
-  failure leaves the quarantine copy, which loads may read when the primary snapshot is missing and
-  the next maintenance run restores it to `session-quiz/` before removing the quarantine file.
-  Referenced quarantine entries are restored, and unreferenced ones are purged only after a
-  successful reference scan. Pending session journals keep the saved game recoverable even if GC
-  has already collected an expired orphan snapshot: replay writes the snapshot then checkpoint from
-  the journal, and equal-stamp or lower-stamp journal paths clear the journal only after the stored
-  checkpoint and snapshot verify healthy. A newer committed checkpoint gets only its snapshot
-  repaired from the journal bytes, without overwriting the newer checkpoint.
+  failure leaves the quarantine copy, which the next maintenance run restores to `session-quiz/`.
+  Referenced quarantine entries are restored when primary is missing and the quarantine copy is
+  retained rather than purged, so a concurrent GC removal in flight cannot lose the only copy; purge
+  happens only after a successful reference scan confirms the revision unreferenced. Backups
+  materialize a referenced validated quarantine-only snapshot under canonical
+  `session-quiz/<revision>.json` so restored games keep it. Pending session journals keep the saved
+  game recoverable even if GC has already collected an expired orphan snapshot: replay writes the
+  snapshot then checkpoint from the journal, and equal-stamp or lower-stamp journal paths clear the
+  journal only after the stored checkpoint and snapshot (primary or validated quarantine) verify
+  healthy. A newer committed checkpoint gets only its snapshot repaired from the journal bytes,
+  without overwriting the newer checkpoint.
 - **Storage failures and retry**:
   - `QuotaExceededError` on `session.json` during scoring shows the localized "not saved to disk"
     notice, leaves the previous valid checkpoint untouched, and commits after the next save once

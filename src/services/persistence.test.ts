@@ -378,6 +378,32 @@ test("a missing snapshot falls back only to a library quiz with the exact revisi
   expect((await loadWorkspace(storage)).session).toBeNull();
 });
 
+test("snapshot loading rechecks primary after a quarantine miss", async () => {
+  const storage = new MemoryStorage();
+  const session = GameSession.create(createBlankQuiz("Игра"), ["A", "B"]);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  await saveSession(storage, session, 100);
+  const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+    checkpoint: { quizRevision: string };
+  };
+  const primaryPath = sessionQuizPath(raw.checkpoint.quizRevision);
+  const gated = Object.create(storage) as MemoryStorage;
+  const readText = storage.readText.bind(storage);
+  let primaryReads = 0;
+  gated.readText = async (path) => {
+    if (path === primaryPath) {
+      primaryReads += 1;
+      // Simulate recovery restoring primary then purging quarantine between reads.
+      if (primaryReads === 1) return null;
+    }
+    return readText(path);
+  };
+  const loaded = await readSavedSession(gated);
+  expect(loaded?.sessionId).toBe(session.sessionId);
+  expect(primaryReads).toBe(2);
+});
+
 test("no checkpoint save is acknowledged before the checkpoint write commits", async () => {
   const storage = new MemoryStorage();
   const session = GameSession.create(createDemoQuiz(), ["A", "B"]);

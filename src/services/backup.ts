@@ -4,6 +4,7 @@ import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
 import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
 import { isSnapshotTextFor, rebaseSnapshotLedger } from "./snapshot-gc";
+import { sessionQuizPath, sessionQuizQuarantinePath } from "./persistence";
 import { spaceAccountSub } from "./scoped-storage";
 import { t } from "../i18n";
 
@@ -129,6 +130,22 @@ export async function exportBackup(storage: StorageAdapter): Promise<BackupResul
   for (const name of ROOT_FILES) {
     const bytes = await storage.readBytes(name);
     if (bytes) files.set(name, bytes);
+  }
+  const sessionBytes = files.get(DATA_LAYOUT.session);
+  if (sessionBytes) {
+    const revision = restoredCheckpointRevision(strFromU8(sessionBytes));
+    const canonical = revision ? sessionQuizPath(revision) : null;
+    if (revision && canonical && !files.has(canonical)) {
+      // A GC crash can leave the checkpoint's only valid snapshot copy in quarantine.
+      try {
+        const text = await storage.readText(sessionQuizQuarantinePath(revision));
+        if (text !== null && (await isSnapshotTextFor(text, revision))) {
+          files.set(canonical, strToU8(text));
+        }
+      } catch {
+        // Unreadable quarantine: export the rest of the data unchanged.
+      }
+    }
   }
 
   const manifest: BackupManifest = {

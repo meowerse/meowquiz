@@ -214,7 +214,10 @@ synchronous `localStorage` journal (`meowquiz:journal:<encoded-scope>` for setti
 `local` for the device, URI-encoded in the key) survives a reload that kills an in-flight IndexedDB
 transaction and is replayed on the next load if newer; session replay writes the snapshot before
 its checkpoint through the normal save path, propagates write failures without dropping the
-journal, and verifies/repairs an equal-stamp snapshot before clearing. A newer journal stamp is
+journal, and verifies the stored checkpoint (including a validated quarantine snapshot fallback)
+before clearing. An equal-stamp unhealthy checkpoint repairs its snapshot from the journal; a
+lower-stamp journal with a different revision throws only when the stored checkpoint is unhealthy,
+while a healthy quarantine-backed checkpoint clears the journal normally. A newer journal stamp is
 never overwritten by an older tab's delayed write; account removal clears only that account's
 journals, and a successful restore drops both journals only when it replaced settings or session.
 The queues are flushed on `visibilitychange`/`pagehide`, when Settings closes, and before a restore.
@@ -343,7 +346,10 @@ checkpoint envelope (`schema: 1` kept additively at the root):
 - Resume first loads the snapshot named by the checkpoint. It accepts the snapshot only
   when `schema: 1`, the revision shape and value match, the quiz structure is valid and
   recomputed `contentHash(quiz)` equals `quizRevision`; a tampered or corrupt snapshot is
-  rejected. If missing or corrupt, a library quiz at `quizzes/<quizId>.json` is accepted
+  rejected. If the primary snapshot is missing or corrupt, a validated GC quarantine copy
+  at `session-quiz-quarantine/<quizRevision>.json` is accepted before any library fallback
+  (with one primary recheck after a quarantine miss to bridge a concurrent recovery). If
+  both are missing or corrupt, a library quiz at `quizzes/<quizId>.json` is accepted
   only when its `contentHash` equals `quizRevision`. Editing, renaming or deleting the
   library quiz therefore cannot change a running game. Library rename retargets
   `checkpoint.quizId` and keeps its media folder; a stale in-memory save follows the
@@ -370,7 +376,14 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   starve later orphans forever. A failed metadata write aborts the sweep before any
   removal; a crash between ledger and deletion only delays the next collection by one
   grace period. Each removal uses atomic remove-if-equal against the exact inspected
-  text, so a concurrent repair, save or restore replaces the bytes and wins. After the
+  text, so a concurrent repair, save or restore replaces the bytes and wins. Before
+  deleting validated snapshot bytes, GC durably copies them to
+  `session-quiz-quarantine/<revision>.json`; referenced quarantine entries are restored to
+  `session-quiz/` when missing and retained (not purged) while the revision remains
+  referenced, because a concurrent GC removal may still be in flight; they are purged only
+  after a successful reference scan confirms the revision unreferenced. A crash or failed
+  restore leaves the quarantine copy for the next maintenance run, and loads fall back to
+  it when the primary snapshot is missing. After the
   batch, the sweep rescans the checkpoint, the caller's keep set, the library and fresh
   ledger grace once (not per snapshot) and restores referenced/deferred removals using
   verified captured bytes, a snapshot reconstructed from a matching library quiz, or a
@@ -403,16 +416,19 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   distinct referenced quiz revision still costs one snapshot roughly the size of the
   quiz file, while each gameplay save writes only the small checkpoint. Backup size
   limits are unchanged (`MAX_BACKUP` 512 MB), so retained snapshots count against that
-  cap; backups export whatever snapshots are present when exported, and restoring a
-  backup writes its checkpoint and snapshots together.
+  cap; backups export present snapshots and materialize a referenced validated
+  quarantine-only snapshot under canonical `session-quiz/<revision>.json` (the quarantine
+  directory itself is excluded), and restoring a backup writes its checkpoint and
+  snapshots together.
 - Durability and concurrency: `savedAt`, `sessionGeneration` and the deletion
   tombstone `{ "savedAt", "deleted": true }` stay at the root envelope, so the
   save queue, cross-tab CAS, superseded/stale write rejection, generation floor,
   finished-game generation advance and restart's fresh `sessionId` behave as
   before. A synchronous scoped `localStorage` journal keeps the newest queued session state
   (generation included) so a reload/close that kills the in-flight IndexedDB transaction replays
-  snapshot + checkpoint on the next load; see `docs/DURABILITY.md` for real-browser measurements
-  and failure-mode tests. A thrown snapshot write or checkpoint write fails the save: it never
+  snapshot + checkpoint on the next load; equal- and lower-stamp paths validate the checkpoint
+  through primary-or-quarantine snapshots before clearing or repairing the journal; see
+  `docs/DURABILITY.md` for real-browser measurements and failure-mode tests. A thrown snapshot write or checkpoint write fails the save: it never
   acknowledges success, and the queue keeps the value pending and reports the error
   for retry. A failed post-commit snapshot repair is retryable: the retry recognizes the
   identical committed checkpoint text and repairs the snapshot before acknowledging
@@ -426,7 +442,8 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   upgrades them to this checkpoint envelope (legacy positional
   `currentTeamIndex`, legacy undo `teamIndex` and missing `answerHistory` are
   handled as before). Restoring an old backup with embedded-quiz `session.json`
-  keeps working; new backups include `session-quiz/*.json` so a restored
+  keeps working; new backups include `session-quiz/*.json` (materializing a referenced
+  validated quarantine-only snapshot under its canonical path) so a restored
   checkpoint resumes even without the library quiz. Backup path validation for
   session snapshots accepts only `session-quiz/<revision>.json` (lowercase 64-hex
   SHA-256 revision); restoring a tombstone still yields no game. `session-quiz/` is

@@ -1023,10 +1023,15 @@ describe("snapshot garbage collection", () => {
     expect(recovered.kept).toContain(revision);
     expect(recovered.deleted).toEqual([]);
     expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
-    expect(await storage.readText(quarantinePath)).toBeNull();
+    // A referenced quarantine copy stays until a scan confirms it unreferenced.
+    expect(await isSnapshotTextFor(await storage.readText(quarantinePath), revision)).toBe(true);
     const loaded = await loadWorkspace(storage);
     expect(loaded.session?.sessionId).toBe(session.sessionId);
     expect(loaded.session?.answeredCount).toBe(1);
+
+    await clearSession(storage, 2_000);
+    await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+    expect(await storage.readText(quarantinePath)).toBeNull();
   });
 
   test("a crash after snapshot removal is recovered from quarantine on the next maintenance run", async () => {
@@ -1069,11 +1074,76 @@ describe("snapshot garbage collection", () => {
     expect(recovered.kept).toContain(revision);
     expect(recovered.deleted).toEqual([]);
     expect(await isSnapshotTextFor(await restarted.readText(path), revision)).toBe(true);
-    expect(await restarted.readText(quarantinePath)).toBeNull();
+    expect(await isSnapshotTextFor(await restarted.readText(quarantinePath), revision)).toBe(true);
     const loaded = await loadWorkspace(restarted);
     expect(loaded.session?.sessionId).toBe(session.sessionId);
     expect(loaded.session?.answeredCount).toBe(1);
     expect(loaded.session?.teams[0]?.score).toBe(100);
+
+    await clearSession(restarted, 2_000);
+    await collectSessionSnapshots(restarted, { now: 1_100, graceMs: 100 });
+    expect(await restarted.readText(quarantinePath)).toBeNull();
+  });
+
+  test("concurrent referenced recovery never removes quarantine before an in-flight removal restores", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("quarantine-race", "Quarantine race");
+    const revision = await revisionOf(quiz);
+    const session = await savedSession(storage, quiz, 100, true);
+    const sessionText = await storage.readText(DATA_LAYOUT.session);
+    if (sessionText === null) throw new Error("missing session");
+    await clearSession(storage, 200);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+    const path = sessionQuizPath(revision);
+    const quarantinePath = sessionQuizQuarantinePath(revision);
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const gate: { entered?: () => void; release?: () => void } = {};
+    const entered = new Promise<void>((resolve) => {
+      gate.entered = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve;
+    });
+    const removeEqual = storage.removeTextIfEqual.bind(storage);
+    gated.removeTextIfEqual = async (target, expected) => {
+      if (target === path) {
+        gate.entered?.();
+        await released;
+      }
+      return removeEqual(target, expected);
+    };
+    const writeIfAbsent = storage.writeTextIfAbsent.bind(storage);
+    gated.writeTextIfAbsent = async (target, contents) => {
+      if (target === path) throw new Error("restore disk full");
+      return writeIfAbsent(target, contents);
+    };
+
+    // A writes quarantine, then pauses before removing the old primary snapshot.
+    const writerA = collectSessionSnapshots(gated, { now: 1_000, graceMs: 100 });
+    await entered;
+    expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
+    expect(await isSnapshotTextFor(await storage.readText(quarantinePath), revision)).toBe(true);
+
+    // A concurrent checkpoint commits while A is paused; B recovery sees primary present.
+    await storage.writeTextAtomic(DATA_LAYOUT.session, sessionText);
+    const readerB = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+    expect(readerB.kept).toContain(revision);
+    expect(await isSnapshotTextFor(await storage.readText(quarantinePath), revision)).toBe(true);
+
+    // A resumes: removes primary, then its restore fails.
+    gate.release?.();
+    await expect(writerA).rejects.toThrow("restore disk full");
+    expect(await storage.readText(path)).toBeNull();
+    expect(await isSnapshotTextFor(await storage.readText(quarantinePath), revision)).toBe(true);
+
+    const recovered = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+    expect(recovered.kept).toContain(revision);
+    expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
+    expect((await loadWorkspace(storage)).session?.sessionId).toBe(session.sessionId);
   });
 
   test("scans the library at most once per phase for a multi-snapshot stale batch", async () => {

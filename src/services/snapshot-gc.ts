@@ -302,20 +302,23 @@ async function recoverQuarantinedSnapshots(
     refs = null;
   }
   for (const entry of entries) {
-    const restore =
-      refs === null ||
-      refs.has(entry.revision) ||
-      (await hasFreshLedgerGrace(storage, entry.revision, now, graceMs));
-    if (restore) {
-      await restoreVerifiedSnapshot(
-        storage,
-        sessionQuizPath(entry.revision),
-        entry.revision,
-        entry.verified,
-      );
+    const unreferenced =
+      refs !== null &&
+      !refs.has(entry.revision) &&
+      !(await hasFreshLedgerGrace(storage, entry.revision, now, graceMs));
+    if (unreferenced) {
+      // Confirmed unreferenced and past grace: the quarantine copy is safe to purge.
+      await storage.removeTextIfEqual(entry.path, entry.verified);
+      continue;
     }
-    // Referenced copies are restored first; unreferenced entries are safe to purge.
-    await storage.removeTextIfEqual(entry.path, entry.verified);
+    // Restore primary if missing, but keep the quarantine copy: a concurrent GC removal may
+    // already be in flight and crash before restoring, so only an unreferenced scan may purge it.
+    await restoreVerifiedSnapshot(
+      storage,
+      sessionQuizPath(entry.revision),
+      entry.revision,
+      entry.verified,
+    );
   }
 }
 
@@ -494,13 +497,8 @@ async function runGc(
     const quarantined =
       verified === null ? null : await quarantineVerifiedSnapshot(storage, revision, verified);
     // Remove only the exact stale bytes we inspected: a concurrent repair or restore wins.
+    // Keep the quarantine copy until a reference scan confirms the revision unreferenced.
     if (!(await storage.removeTextIfEqual(path, savedText))) {
-      if (quarantined !== null) {
-        const current = await storage.readText(path);
-        if (current !== null && (await isSnapshotTextFor(current, revision))) {
-          await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), quarantined);
-        }
-      }
       result.kept.push(revision);
       continue;
     }
@@ -530,18 +528,12 @@ async function runGc(
       if (restored !== null) {
         await restoreVerifiedSnapshot(storage, removed.path, revision, restored);
         result.kept.push(revision);
-        if (removed.quarantined !== null) {
-          await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), removed.quarantined);
-        }
         continue;
       }
       // Never resurrect corrupt/tampered bytes; keep a concurrent valid repair if present.
       const current = await storage.readText(removed.path);
       if (current !== null && (await isSnapshotTextFor(current, revision))) {
         result.kept.push(revision);
-        if (removed.quarantined !== null) {
-          await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), removed.quarantined);
-        }
       } else {
         result.deleted.push(revision);
       }

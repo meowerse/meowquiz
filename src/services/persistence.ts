@@ -147,6 +147,21 @@ async function readQuarantinedSnapshotOnly(
   }
 }
 
+/** Primary snapshot or GC quarantine copy; rechecks primary after a quarantine miss. */
+async function readSnapshotOrQuarantine(
+  storage: StorageAdapter,
+  quizId: string,
+  revision: string,
+): Promise<Quiz | null> {
+  const primary = await readSnapshotOnly(storage, quizId, revision);
+  if (primary) return primary;
+  const quarantined = await readQuarantinedSnapshotOnly(storage, quizId, revision);
+  if (quarantined) return quarantined;
+  // A concurrent recovery may restore primary then purge quarantine between the first read and
+  // the quarantine read; one recheck keeps that transient state loadable.
+  return readSnapshotOnly(storage, quizId, revision);
+}
+
 /** Snapshot first; GC quarantine next; then only an exact-hash library copy may substitute. */
 async function readSnapshotQuiz(
   storage: StorageAdapter,
@@ -154,9 +169,7 @@ async function readSnapshotQuiz(
   revision: string,
 ): Promise<Quiz | null> {
   if (!isQuizRevision(revision)) return null;
-  const snapshot =
-    (await readSnapshotOnly(storage, quizId, revision)) ??
-    (await readQuarantinedSnapshotOnly(storage, quizId, revision));
+  const snapshot = await readSnapshotOrQuarantine(storage, quizId, revision);
   if (snapshot) return snapshot;
   try {
     const id = makeId(quizId);
@@ -391,7 +404,7 @@ async function storedSessionHealthy(
     if (typeof quizId !== "string" || typeof revision !== "string" || !isQuizRevision(revision)) {
       return false;
     }
-    const quiz = await readSnapshotOnly(storage, quizId, revision);
+    const quiz = await readSnapshotOrQuarantine(storage, quizId, revision);
     return quiz !== null && GameSession.fromCheckpoint(checkpoint, quiz) !== null;
   }
   return GameSession.fromState(raw) !== null;
