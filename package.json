@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vp dev",
     "build": "vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts",
-    "build:production": "VITE_MQ_TEXT_ONLY=1 VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts --target production",
+    "build:production": "VITE_MQ_TEXT_ONLY=1 VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 VITE_MQ_ARENA=1 VITE_MQ_PUBLIC=1 vp build && bun tools/gen-sw.ts && bun tools/check-no-synthetic.ts --target production",
     "preview": "vp preview",
     "tokens": "bun scripts/gen-tokens.mjs",
     "typecheck": "tsc --noEmit && tsc -p rooms/tsconfig.json && tsc -p rooms/tsconfig.test.json && tsc -p library/tsconfig.json && tsc -p library/tsconfig.test.json",
