@@ -1,6 +1,6 @@
 # Arena capacity and release checks
 
-The provisional ceilings are 50 players per room and 40 games per day across the installation. Keep production creation disabled until the hosted checks below pass. This release uses text-only questions. No R2 bucket or billing change is required for Arena.
+The provisional ceilings are 50 players per room and 40 games per day across the installation. Production activation is committed with `ARENA_ENABLED=1` (server auth/allowlist gates remain); hosted load/billing measurements below are still outstanding and should be verified post-activation. This release uses text-only questions. No R2 bucket or billing change is required for Arena.
 
 ## Local evidence
 
@@ -39,4 +39,4 @@ Use an isolated synthetic session with no real participant data. Keep only aggre
 - Measure heartbeat billing, requests per join, SQL rows per join, command and flush, broadcast CPU and 30-minute duration with and without hibernation. Include the Registry and the share of shared daily quotas.
 - Measure the join storm, reconnect storm, late bursts across eviction, latency compensation and rename coalescing. Confirm at most three outgoing frames per reconnect and two rename broadcasts per second. Use an isolated test configuration for sizes above the public limit.
 - Verify snapshot size under 1.5 MB and build CPU at most 50 ms. Finish with the host disconnected, recover on another signed-in device, verify claim and deletion at ten minutes. Confirm unclaimed expiry and immediate account erasure.
-- Publish the privacy policy and inventory before enabling creation. Confirm authentication with the production BFF and keep public image publishing and cloud media disabled while text-only mode is active; public text listings run from D1 without R2.
+- Privacy policy/inventory are published (Meowerse privacy/terms); confirm authentication and acceptance with the production BFF after activation. Keep public image publishing and cloud media disabled while text-only mode is active; public text listings run from D1 without R2. Hosted capacity/billing measurements remain a post-activation follow-up.

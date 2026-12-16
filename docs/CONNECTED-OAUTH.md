@@ -13,23 +13,24 @@ holds an HttpOnly `__Host-mq_sid` cookie. Deploy and rollback: `docs/LIBRARY-DEP
 | `ROOM_AUTH`       | `bff`. `synthetic` exists only for `dev`/`test` (the test harness passes it with `--var`)                    |
 | `ALLOWED_ORIGINS` | `https://quiz.alxnko.dev` (exact; a WebSocket upgrade and every cookie non-GET need it)                      |
 | `ROOMS_PAUSED`    | `0`; `1` makes room creation answer 503 (running rooms continue)                                             |
+| `ARENA_ENABLED`   | `1`; `0` makes Arena creation answer 503 (running Arena rooms continue)                                     |
 | service `SESSION` | `meowquiz-library`: RPC `resolve`, `check`, and the room media trio `pinMedia`/`unpinMedia`/`readMedia` only |
 
 `bff` mode without `SESSION` or `ALLOWED_ORIGINS` answers 503 on every route (fail closed).
 
 ## Browser build
 
-`bun run build:production` (`VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 VITE_MQ_TEXT_ONLY=1`) is the single production build.
+`bun run build:production` (`VITE_MQ_CONNECTED=1 VITE_MQ_LIBRARY=1 VITE_MQ_TEXT_ONLY=1 VITE_MQ_ARENA=1 VITE_MQ_PUBLIC=1`) is the single production build; the deploy script sets `VITE_MQ_OPEN=1` by default for visible sign-in.
 The current D1-only deployment supports text quizzes and rejects room media. Media-enabled
 installations require the R2 binding and a matching frontend build, as described in LIBRARY-DEPLOY.md.
 The build controls whether sign-in links are visible. Sign-in is a top-level redirect to
 `/api/auth/login?return=...` (`fresh=1` forces a new password entry for the owner seat). The CSP has no Auth
 origin: Auth is reached by redirects and by the library Worker only.
 
-For public activation set `VITE_MQ_OPEN=1` for the production build after server acceptance.
-During the preview phase the server gate (`PREVIEW_MODE`, `PREVIEW_ALLOWLIST` on the library Worker) is the
-control. Both Library and Board hide sign-in unless the browser has visited `/?preview=1`.
-The preview query only changes visibility. The Worker still enforces access.
+For public activation `scripts/deploy-production.sh` defaults `VITE_MQ_OPEN=1`, so Library/Board show sign-in
+without `/?preview=1`; pass `VITE_MQ_OPEN=0` for a rollback build. Server access still follows `PREVIEW_MODE`
+(`open` for ordinary accounts, `allowlist` or `closed` for kill switch). The preview query only changes visibility;
+the Worker enforces access. Anonymous public-library text routes are separately governed by `PUBLIC_LIBRARY` and bypass `PREVIEW_MODE` when enabled.
 
 `bun run e2e:connected` builds with `VITE_MQ_CONNECTED=1` and `VITE_MQ_SYNTHETIC=1` itself and runs the
 synthetic mode (Authorization header, `x-synthetic-fresh`), never the production path.

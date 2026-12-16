@@ -5,7 +5,7 @@
 # exist fails the rooms deploy. Each stage is smoke-tested before the next one deploys.
 # Run from a clean checkout of origin/main (enforced). CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # come from the environment, never from this repo. See docs/LIBRARY-DEPLOY.md (owner steps, rollback).
-# The first deploy runs with PREVIEW_MODE=closed: the release is dark until the owner flips it.
+# Sign-in entry is visible by default (VITE_MQ_OPEN=1); server access still follows PREVIEW_MODE.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ORIGIN="https://quiz.alxnko.dev"
@@ -33,11 +33,12 @@ if grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:' library/wrangler.jsonc; t
   grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:[[:space:]]*"closed"' library/wrangler.jsonc || fail "library/wrangler.jsonc: committed PREVIEW_MODE is not closed"
 fi
 SECRETS="$($WR secret list --format json -c library/wrangler.jsonc)" || fail "cannot list library secrets"
-for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY ERASURE_PEPPER TEXT_ONLY_RECEIPT PREVIEW_MODE PREVIEW_ALLOWLIST; do
+for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY ERASURE_PEPPER TEXT_ONLY_RECEIPT PUB_KEY_SECRET PREVIEW_MODE PREVIEW_ALLOWLIST; do
   grep -q "\"$name\"" <<<"$SECRETS" || fail "library secret $name is not set (names only are checked)"
 done
 bun install --frozen-lockfile
-VITE_MQ_OPEN="${VITE_MQ_OPEN:-0}" bun run build:production # a red build stops here, before any deploy
+# Default 1 shows sign-in publicly; pass VITE_MQ_OPEN=0 for a rollback/preview build.
+VITE_MQ_OPEN="${VITE_MQ_OPEN:-1}" bun run build:production # a red build stops here, before any deploy
 
 # smoke METHOD PATH WANT_STATUS WANT_BODY_FRAGMENT [JSON_BODY]: retried 6 x 5 s (a new version takes seconds to propagate)
 smoke() {
@@ -87,4 +88,4 @@ echo "sha: $(git rev-parse HEAD)"
 echo "library version: $LIBRARY_VERSION"
 echo "rooms version: $ROOMS_VERSION"
 echo "frontend version: $FRONTEND_VERSION"
-echo "deployed production $(git rev-parse --short HEAD) (PREVIEW_MODE is whatever the secret says; closed on first deploy)"
+echo "deployed production $(git rev-parse --short HEAD)"
