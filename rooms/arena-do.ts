@@ -34,7 +34,6 @@ type Live = {
   viewerCode: string;
   seed: string;
   state: string;
-  pending: string;
   rev: number;
   idle: number;
   hard: number;
@@ -116,6 +115,10 @@ export class ArenaRoom {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS arena_joins(key_hash TEXT PRIMARY KEY, pid TEXT NOT NULL)",
     );
+    // Compact accepted-answer rows: one primary-keyed record per question and participant.
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS q_pending(q TEXT NOT NULL,pid TEXT NOT NULL,seq INTEGER NOT NULL,stored INTEGER NOT NULL,elapsed INTEGER NOT NULL,PRIMARY KEY(q,pid)) WITHOUT ROWID",
+    );
     const live = this.sql.exec<Live>("SELECT * FROM arena CROSS JOIN q_answers").toArray()[0];
     const room = this.sql
       .exec<{ quiz_json: string; quiz_rev: string }>("SELECT quiz_json,quiz_rev FROM room")
@@ -129,8 +132,55 @@ export class ArenaRoom {
       state.settings,
       Uint8Array.from(new TextEncoder().encode(live.seed)),
     );
-    this.round = round.restore(state, JSON.parse(live.pending));
+    const q = state.index >= 0 ? "q" + String(state.index).padStart(3, "0") : null;
+    this.migrateLegacyPending(q);
+    const pending = (
+      q
+        ? this.sql
+            .exec<{ pid: string; stored: number; elapsed: number }>(
+              "SELECT pid,stored,elapsed FROM q_pending WHERE q=? ORDER BY seq",
+              q,
+            )
+            .toArray()
+        : []
+    ).map((row): [string, [number, number]] => [row.pid, [row.stored, row.elapsed]]);
+    this.round = round.restore(state, pending);
     this.live = live;
+  }
+  /** Migrate rooms created before compact pending rows: one atomic copy, then ignore old JSON. */
+  private migrateLegacyPending(q: string | null) {
+    const columns = this.sql
+      .exec<{ name: string }>("PRAGMA table_info(q_answers)")
+      .toArray()
+      .map((row) => row.name);
+    if (!columns.includes("pending")) return;
+    const old = this.sql
+      .exec<{ pending: string | null }>("SELECT pending FROM q_answers")
+      .toArray()[0]?.pending;
+    if (!old || old === "[]") return;
+    let entries: [string, [number, number]][];
+    try {
+      entries = JSON.parse(old) as [string, [number, number]][];
+    } catch {
+      throw new Error("corrupt arena pending");
+    }
+    if (!Array.isArray(entries)) throw new Error("corrupt arena pending");
+    this.ctx.storage.transactionSync(() => {
+      if (q) {
+        entries.forEach(([pid, value], seq) => {
+          if (!Array.isArray(value) || value.length !== 2) throw new Error("corrupt arena pending");
+          this.sql.exec(
+            "INSERT OR IGNORE INTO q_pending(q,pid,seq,stored,elapsed) VALUES(?,?,?,?,?)",
+            q,
+            pid,
+            seq,
+            value[0],
+            value[1],
+          );
+        });
+      }
+      this.sql.exec("UPDATE q_answers SET pending='[]'");
+    });
   }
   async create(request: Request) {
     const token = request.headers.get("x-device-token") ?? "";
@@ -172,9 +222,12 @@ export class ArenaRoom {
         this.sql.exec(
           "CREATE TABLE arena(code TEXT,viewerCode TEXT,seed TEXT,state TEXT,rev INTEGER,idle INTEGER,hard INTEGER)",
         );
-        // The hot row contains only the current question. No checkpoint rewrite per answer.
-        this.sql.exec("CREATE TABLE q_answers(pending TEXT,flush INTEGER)");
-        this.sql.exec("INSERT INTO q_answers VALUES('[]',NULL)");
+        // The hot rows contain only the current question and compact answer records.
+        this.sql.exec("CREATE TABLE q_answers(flush INTEGER)");
+        this.sql.exec("INSERT INTO q_answers VALUES(NULL)");
+        this.sql.exec(
+          "CREATE TABLE q_pending(q TEXT NOT NULL,pid TEXT NOT NULL,seq INTEGER NOT NULL,stored INTEGER NOT NULL,elapsed INTEGER NOT NULL,PRIMARY KEY(q,pid)) WITHOUT ROWID",
+        );
         this.sql.exec("CREATE TABLE players(pid TEXT PRIMARY KEY, token_hash TEXT UNIQUE)");
         this.sql.exec("CREATE TABLE arena_joins(key_hash TEXT PRIMARY KEY, pid TEXT NOT NULL)");
         this.sql.exec(
@@ -191,7 +244,7 @@ export class ArenaRoom {
         );
         return id;
       });
-      this.live = { code, viewerCode, seed, state, pending: "[]", rev: 0, idle, hard, flush: null };
+      this.live = { code, viewerCode, seed, state, rev: 0, idle, hard, flush: null };
       this.round = round;
       await this.writeAsync(() => this.schedule());
     }
@@ -270,9 +323,15 @@ export class ArenaRoom {
     if (coalesce) live.flush ??= now + 500;
     else live.flush = null;
     live.state = JSON.stringify(this.round.checkpoint());
-    live.pending = JSON.stringify(this.round.submissions());
     this.sql.exec("UPDATE arena SET state=?,rev=?,idle=?", live.state, live.rev, live.idle);
-    this.sql.exec("UPDATE q_answers SET pending=?,flush=?", live.pending, live.flush);
+    this.sql.exec("UPDATE q_answers SET flush=?", live.flush);
+    this.trimPending();
+  }
+  /** Drop rows for an earlier question after open/skip; accepted rows are written incrementally. */
+  private trimPending() {
+    const q = this.round?.pendingKey();
+    if (q) this.sql.exec("DELETE FROM q_pending WHERE q<>?", q);
+    else this.sql.exec("DELETE FROM q_pending");
   }
   private async schedule() {
     const l = this.live;
@@ -464,14 +523,29 @@ export class ArenaRoom {
       const r = this.round,
         l = this.live;
       if (f.t === "answer") {
-        const before = r.submissions().length;
+        const before = r.pendingCount();
         const ack = r.answer(a.deviceId, f.q, f.r, now, a.rtt);
-        if (r.submissions().length !== before) {
+        if (r.pendingCount() !== before) {
+          const q = r.pendingKey();
+          const entry = r.pendingFor(a.deviceId);
+          if (!q || !entry) {
+            this.invalidate();
+            throw new Error("inconsistent pending answer");
+          }
           this.write(() => {
             this.ctx.storage.transactionSync(() => {
-              l.pending = JSON.stringify(r.submissions());
-              l.flush ??= now + 500;
-              this.sql.exec("UPDATE q_answers SET pending=?,flush=?", l.pending, l.flush);
+              if (l.flush === null) {
+                l.flush = now + 500;
+                this.sql.exec("UPDATE q_answers SET flush=?", l.flush);
+              }
+              this.sql.exec(
+                "INSERT INTO q_pending(q,pid,seq,stored,elapsed) VALUES(?,?,?,?,?)",
+                q,
+                a.deviceId,
+                before,
+                entry[0],
+                entry[1],
+              );
             });
           });
           await this.writeAsync(() => this.schedule());
@@ -603,6 +677,7 @@ export class ArenaRoom {
         );
         this.sql.exec("DELETE FROM players");
         this.sql.exec("DELETE FROM arena_joins");
+        this.sql.exec("DELETE FROM q_pending");
         this.sql.exec("DELETE FROM q_answers");
         this.sql.exec("DELETE FROM arena");
         this.sql.exec("DELETE FROM devices WHERE role='viewer'");

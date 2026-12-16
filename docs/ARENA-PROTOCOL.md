@@ -18,6 +18,17 @@ A player joining after opening becomes eligible on the next question. The snapsh
 
 Schedule `tick` at startsAt and deadline + 501 ms. The submission interval includes startsAt and the full 500 ms grace. Explicit reveal closes immediately. Only the first valid answer per player and key counts. Replays of that answer in the current question return the same `{stored:true}` even after reveal. Stale keys never score. No correctness check runs on receipt. The server caps client-influenced RTT at 50 ms measured (at most 25 ms time credit) and ignores pongs delayed more than 5 s. Competition awards 1000 to 500 for correct answers, Assessment a flat 1000.
 
+Accepted answers are durable compact rows keyed by question and participant (`q_pending(q,pid,seq,stored,elapsed)`), so an accepted answer is one idempotent insert instead of rewriting the pending collection JSON. Replay, reconnect restore after hibernation, first-answer-wins and later reveal/scoring read the same rows in acceptance order. A later question drops rows for the previous key in the same transaction that commits its opening; finishing deletes every live answer row before results are available. Rooms created before compact rows migrate their pending JSON once on load.
+
+### Heartbeat, wake and RTT
+
+Transport liveness and gameplay RTT are separate frames:
+
+- The browser sends the raw text frame `hb` every 20 s. The Room Durable Object configures `setWebSocketAutoResponse(new WebSocketRequestResponsePair("hb", "hb"))`, so the Workers runtime answers it without waking the object. Raw `hb` is not JSON, has no nonce, grants no RTT credit and cannot trigger an answer, reveal or reconnect replay.
+- Server-measured gameplay RTT uses JSON `{t:"ping",nonce}` after the socket receives authoritative state, answered by `{t:"pong",nonce}`. The nonce is generated per socket and stored in the socket attachment. Only a matching nonce measured within 5 s sets RTT, capped at 50 ms (25 ms time credit). A wrong nonce, replayed stale pong, delayed pong or raw `hb` never sets RTT.
+
+Both frame shapes remain under `ARENA_PROTOCOL = "meowquiz.room.v2"`; custom subprotocol framing and reconnect/replay state are unchanged.
+
 Shared order uses Fisher–Yates with HMAC-SHA256 over the question key. Individual order appends the player ID to the key before signing. Each descending step i uses big-endian digest word i−1 modulo i+1. The individual projector uses author order without letters. Map display indexes to stored indexes immediately and invert only for projections. Seed and mapping stay private.
 
 `projector` and `reconnect` reveal only the current prompt during read, then options at open. The reconnect view includes the player's own submitted display index. Correctness and counts by option appear only at reveal when enabled. Assessment defaults hide interim results and public rankings. Final phones receive personal score, rank and accuracy. Per-question detail requires showResults. Use the first three final leaders for the podium. Hidden names leave ranks and points only.
