@@ -1800,7 +1800,9 @@ dependencies = [
 name = "meowquiz"
 version = "0.4.0"
 dependencies = [
+ "libc",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

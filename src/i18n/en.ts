@@ -220,6 +220,7 @@ export const en: Record<MsgKey, string> = {
   "arenaUi.exportNotice":
     "You’re responsible for exported files. Local results stay here until you delete them.",
   "arenaUi.copy": "Copy table",
+  "arenaUi.table": "Table",
   "arenaUi.csv": "Download CSV",
   "arenaUi.separator": "Separator",
   "arenaUi.print": "Print / PDF",
@@ -257,6 +258,8 @@ export const en: Record<MsgKey, string> = {
   "app.title": "MeowQuiz",
   // --- err
   "err.invalidPath": "invalid path: {path}",
+  "err.writeGuardRequired": "native atomic compare-and-write requires a WriteGuard",
+  "err.writeGuardMismatch": "WriteGuard does not match the supplied readStamp",
   // --- quiz
   "quiz.fallbackId": "quiz",
   // --- val

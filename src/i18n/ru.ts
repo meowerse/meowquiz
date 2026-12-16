@@ -221,6 +221,7 @@ export const ru = {
   "arenaUi.exportNotice":
     "Вы отвечаете за экспортированные файлы. Локальные результаты хранятся до удаления.",
   "arenaUi.copy": "Скопировать таблицу",
+  "arenaUi.table": "Таблица",
   "arenaUi.csv": "Скачать CSV",
   "arenaUi.separator": "Разделитель",
   "arenaUi.print": "Печать / PDF",
@@ -259,6 +260,8 @@ export const ru = {
   "app.title": "MeowQuiz",
   // --- err
   "err.invalidPath": "недопустимый путь: {path}",
+  "err.writeGuardRequired": "для нативной атомарной записи нужен WriteGuard",
+  "err.writeGuardMismatch": "WriteGuard не соответствует переданному readStamp",
   // --- quiz
   "quiz.fallbackId": "набор",
   // --- val

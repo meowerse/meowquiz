@@ -3,6 +3,7 @@ import {
   type StorageAdapter,
   type StorageInfo,
   type StorageMeasure,
+  type WriteGuard,
 } from "../contracts/storage";
 import { t } from "../i18n";
 
@@ -86,6 +87,7 @@ export class BrowserStorage implements StorageAdapter {
     contents: string,
     stamp: number,
     readStamp: (text: string | null) => number,
+    _guard: WriteGuard,
   ): Promise<boolean> {
     const safe = assertSafePath(path);
     // The get and put share one readwrite transaction, serialized across all same-origin tabs.

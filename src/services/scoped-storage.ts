@@ -4,6 +4,7 @@ import {
   type StorageAdapter,
   type StorageInfo,
   type StorageMeasure,
+  type WriteGuard,
 } from "../contracts/storage";
 
 /**
@@ -29,7 +30,8 @@ export function scoped(base: StorageAdapter, prefix: string): StorageAdapter {
             contents: string,
             stamp: number,
             readStamp: (text: string | null) => number,
-          ) => conditionalWrite(at(path), contents, stamp, readStamp),
+            guard: WriteGuard,
+          ) => conditionalWrite(at(path), contents, stamp, readStamp, guard),
         }
       : {}),
     readBytes: (path) => base.readBytes(at(path)),

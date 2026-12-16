@@ -81,5 +81,11 @@ test("late joins, departures, polls, skips, ties, timing and hardest order", () 
   expect(stats.participants[1]).toMatchObject({ asked: 1, accuracy: 0 });
   expect(stats.participants[2]).toMatchObject({ asked: 2, accuracy: 0.5 });
   expect(stats.questions[0]).toMatchObject({ present: 2, distribution: [1, 1], correctRate: 0.5 });
+  expect(stats.questions[2]).toMatchObject({
+    present: 2,
+    distribution: [0, 0],
+    unanswered: 2,
+    correctRate: 0,
+  });
   expect(stats.medianPoints).toBe(1000);
 });

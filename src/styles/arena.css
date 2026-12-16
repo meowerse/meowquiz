@@ -220,6 +220,15 @@
 .ar-scroll {
   overflow-x: auto;
 }
+.ar-clipboard {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
 .arena table {
   width: 100%;
   border-collapse: collapse;
@@ -278,6 +287,9 @@
     max-width: none;
     padding: 0;
     border: 0;
+  }
+  .arena .ar-tools {
+    display: none;
   }
   .arena,
   .arena * {
