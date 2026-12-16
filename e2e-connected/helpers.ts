@@ -120,3 +120,30 @@ export async function joinDisplay(page: Page, code: string): Promise<void> {
   // The first snapshot has arrived (the waiting screen has no stage).
   await expect(page.getByTestId("viewer-root")).toHaveAttribute("data-stage", /.+/);
 }
+
+/** Parses WebSocket frames and returns paths where the answer text appears in string values. */
+export function leakedAnswer(frames: string[], answer: string): string[] {
+  const hits: string[] = [];
+  const walk = (value: unknown, trail: string): void => {
+    if (typeof value === "string") {
+      if (value.includes(answer)) hits.push(`${trail}=${value.slice(0, 80)}`);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, `${trail}[${index}]`));
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) walk(item, trail ? `${trail}.${key}` : key);
+    }
+  };
+  for (const raw of frames.flatMap((frame) => frame.split("\n"))) {
+    if (!raw) continue;
+    try {
+      walk(JSON.parse(raw), "");
+    } catch {
+      if (raw.includes(answer)) hits.push(`raw=${raw.slice(0, 80)}`);
+    }
+  }
+  return hits;
+}
