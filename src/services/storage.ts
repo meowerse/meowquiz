@@ -34,6 +34,13 @@ export class TauriStorage implements StorageAdapter {
     await this.writeBytesAtomic(path, new TextEncoder().encode(contents));
   }
 
+  async writeTextIfAbsent(path: string, contents: string): Promise<boolean> {
+    return this.invoke<boolean>("write_text_if_absent", {
+      path: assertSafePath(path),
+      contents,
+    });
+  }
+
   async writeTextIfNewer(
     path: string,
     contents: string,
@@ -70,6 +77,13 @@ export class TauriStorage implements StorageAdapter {
 
   async remove(path: string): Promise<void> {
     await this.invoke<void>("remove_entry", { path: assertSafePath(path) });
+  }
+
+  async removeTextIfEqual(path: string, expected: string): Promise<boolean> {
+    return this.invoke<boolean>("remove_text_if_equal", {
+      path: assertSafePath(path),
+      expected,
+    });
   }
 
   async rename(from: string, to: string): Promise<void> {

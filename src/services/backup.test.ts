@@ -1,11 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { exportBackup, restoreBackup } from "./backup";
 import { createBlankQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
-import { loadWorkspace, saveSession, sessionQueue, settingsJournal } from "./persistence";
+import {
+  loadWorkspace,
+  saveSession,
+  sessionQueue,
+  sessionQuizPath,
+  sessionQuizQuarantinePath,
+  settingsJournal,
+} from "./persistence";
 
 const encoder = new TextEncoder();
 
@@ -229,6 +236,54 @@ describe("portable backup", () => {
     expect(await target.readBytes(`media/${first.id}/pic.webp`)).toEqual(new Uint8Array([1]));
     expect((await loadWorkspace(target)).session?.quiz.id).toBe(first.id);
   });
+});
+
+test("backup materializes a referenced quarantine-only snapshot under its canonical path", async () => {
+  const source = new MemoryStorage();
+  const game = GameSession.create(createBlankQuiz("Карантин"), ["A", "B"]);
+  game.openQuestion(0, 0);
+  game.resolve(true);
+  await saveSession(source, game, 100);
+  const raw = JSON.parse((await source.readText("session.json")) ?? "{}") as {
+    checkpoint: { quizRevision: string };
+  };
+  const canonical = sessionQuizPath(raw.checkpoint.quizRevision);
+  const snapshot = await source.readText(canonical);
+  if (snapshot === null) throw new Error("missing snapshot");
+  await source.writeTextAtomic(sessionQuizQuarantinePath(raw.checkpoint.quizRevision), snapshot);
+  await source.remove(canonical);
+
+  const archive = await exportBackup(source);
+  const entries = unzipSync(archive.bytes);
+  expect(new TextDecoder().decode(entries[canonical])).toBe(snapshot);
+  expect(Object.keys(entries)).not.toContain(
+    sessionQuizQuarantinePath(raw.checkpoint.quizRevision),
+  );
+
+  const target = new MemoryStorage();
+  await restoreBackup(target, archive.bytes);
+  expect(await target.readText(canonical)).toBe(snapshot);
+  const restored = await loadWorkspace(target);
+  expect(restored.session?.sessionId).toBe(game.sessionId);
+  expect(restored.session?.answeredCount).toBe(1);
+});
+
+test("backup does not materialize an invalid quarantine snapshot", async () => {
+  const source = new MemoryStorage();
+  const game = GameSession.create(createBlankQuiz("Плохой карантин"), ["A", "B"]);
+  await saveSession(source, game, 100);
+  const raw = JSON.parse((await source.readText("session.json")) ?? "{}") as {
+    checkpoint: { quizRevision: string };
+  };
+  const canonical = sessionQuizPath(raw.checkpoint.quizRevision);
+  await source.remove(canonical);
+  await source.writeTextAtomic(
+    sessionQuizQuarantinePath(raw.checkpoint.quizRevision),
+    JSON.stringify({ schema: 1, revision: raw.checkpoint.quizRevision, quiz: { title: "broken" } }),
+  );
+
+  const entries = unzipSync((await exportBackup(source)).bytes);
+  expect(Object.keys(entries)).not.toContain(canonical);
 });
 
 test("backup round-trips a session tombstone without creating a resumable game", async () => {

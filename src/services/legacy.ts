@@ -232,7 +232,8 @@ export async function migrateLegacyData(
       lower === "settings.json" ||
       lower === "settings" ||
       lower === "session.json" ||
-      lower === DATA_LAYOUT.quizAliases
+      lower === DATA_LAYOUT.quizAliases ||
+      lower === DATA_LAYOUT.snapshotGc
     )
       continue;
     if (!lower.endsWith(".json")) continue;

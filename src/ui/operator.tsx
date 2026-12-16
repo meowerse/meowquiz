@@ -6,6 +6,7 @@ import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
 import { loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
+import { collectSessionSnapshots } from "../services/snapshot-gc";
 import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
@@ -226,6 +227,21 @@ function HostApp({
       ),
     [queues],
   );
+  const maintainSnapshots = useCallback(
+    (afterSessionWrite = false): void => {
+      const task = afterSessionWrite
+        ? queues.session
+            .flush()
+            .then((saved) => (saved ? collectSessionSnapshots(storage) : undefined))
+        : collectSessionSnapshots(storage);
+      void task.catch((error: unknown) => {
+        if (!import.meta.env.DEV) return;
+        // oxlint-disable-next-line no-console -- background snapshot maintenance failure is non-fatal diagnostics
+        console.warn("snapshot maintenance failed", error);
+      });
+    },
+    [queues, storage],
+  );
   // A page change drains the queues too (nothing waits for an unload).
   const pageName = route.name;
   useEffect(() => {
@@ -373,6 +389,8 @@ function HostApp({
           return fromSettings?.id ?? list[0]?.id ?? "";
         });
         setReady(true);
+        // References (workspace, library) are loaded before maintenance may collect snapshots.
+        maintainSnapshots();
       } catch (error) {
         // Never fall through with DEFAULT_SETTINGS: that would let later saves overwrite disk.
         if (active) setLoadError(messageOf(error));
@@ -381,7 +399,7 @@ function HostApp({
     return () => {
       active = false;
     };
-  }, [library, storage, scope, cloud?.sub, loadAttempt]);
+  }, [library, storage, scope, cloud?.sub, loadAttempt, maintainSnapshots]);
 
   useEffect(() => {
     if (!ready) return;
@@ -669,6 +687,7 @@ function HostApp({
     setSelectedId((current) =>
       list.some((quiz) => quiz.id === current) ? current : (list[0]?.id ?? ""),
     );
+    maintainSnapshots();
     // Do not bump here: a live session must not immediately overwrite the
     // restored session.json before the host restarts.
     setNotice(
@@ -787,6 +806,7 @@ function HostApp({
     setVerdict(null);
     bump();
     queues.session.save(null);
+    maintainSnapshots(true);
     nav.back(HOME);
   };
 
@@ -1166,6 +1186,7 @@ function HostApp({
             onDelete={() => {
               setSavedSession(null);
               queues.session.save(null);
+              maintainSnapshots(true);
             }}
             onSettings={() => setSettingsOpen(true)}
             onFullscreen={() => {
