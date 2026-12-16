@@ -70,6 +70,8 @@ function safeName(name: string): boolean {
 function isAllowedPath(path: string): boolean {
   if (ROOT_FILES.has(path)) return true;
   const [root, ...rest] = path.split("/");
+  if (root === DATA_LAYOUT.sessionQuiz)
+    return rest.length === 1 && rest[0] !== undefined && safeName(rest[0]);
   if (
     root !== DATA_LAYOUT.quizzes &&
     root !== DATA_LAYOUT.media &&
@@ -106,7 +108,12 @@ export interface BackupResult {
 
 export async function exportBackup(storage: StorageAdapter): Promise<BackupResult> {
   const files = new Map<string, Uint8Array>();
-  for (const root of [DATA_LAYOUT.quizzes, DATA_LAYOUT.media, DATA_LAYOUT.backgrounds]) {
+  for (const root of [
+    DATA_LAYOUT.quizzes,
+    DATA_LAYOUT.media,
+    DATA_LAYOUT.backgrounds,
+    DATA_LAYOUT.sessionQuiz,
+  ]) {
     await collect(storage, root, files);
   }
   for (const name of ROOT_FILES) {

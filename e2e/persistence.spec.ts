@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type * as Harness from "./storage-harness";
-import { expect, openMenu, startGame, test } from "./fixtures";
+import { expect, openMenu, savedText, startGame, test } from "./fixtures";
 
 const stepper = (page: import("@playwright/test").Page) =>
   page.getByRole("group", { name: "Команды" });
@@ -295,4 +295,63 @@ test("IndexedDB CAS serializes separate tabs, keeps equal stamps, and tombstones
   await expect(page.getByTestId("resume-game")).toBeHidden();
   await other.close();
   rmSync(harnessDir, { recursive: true, force: true });
+});
+
+test("a saved game persists a compact checkpoint and a separate immutable quiz snapshot", async ({
+  page,
+}) => {
+  await startGame(page);
+  await expect(page.getByTestId("question-stage")).toBeVisible();
+  await expect.poll(() => savedText(page)).toContain('"checkpoint":{"version":1');
+  const stored = await page.evaluate(
+    () =>
+      new Promise<{ session: string; snapshots: string[]; snapshot: string }>((resolve, reject) => {
+        const open = indexedDB.open("meowquiz");
+        open.addEventListener("error", () => reject(open.error));
+        open.addEventListener("success", () => {
+          const db = open.result;
+          const tx = db.transaction("files", "readonly");
+          const store = tx.objectStore("files");
+          const keys = store.getAllKeys();
+          keys.addEventListener("error", () => reject(keys.error));
+          keys.addEventListener("success", () => {
+            const snapshots = (keys.result as string[]).filter((key) =>
+              key.startsWith("session-quiz/"),
+            );
+            const get = store.get("session.json");
+            get.addEventListener("error", () => reject(get.error));
+            get.addEventListener("success", () => {
+              const session = (get.result as { text?: string } | undefined)?.text ?? "";
+              const snapshotKey = snapshots[0];
+              const snap = snapshotKey ? store.get(snapshotKey) : null;
+              if (!snap) {
+                db.close();
+                resolve({ session, snapshots, snapshot: "" });
+                return;
+              }
+              snap.addEventListener("error", () => reject(snap.error));
+              snap.addEventListener("success", () => {
+                const snapshot = (snap.result as { text?: string } | undefined)?.text ?? "";
+                db.close();
+                resolve({ session, snapshots, snapshot });
+              });
+            });
+          });
+        });
+      }),
+  );
+  const parsed = JSON.parse(stored.session) as {
+    checkpoint?: Record<string, unknown>;
+    quiz?: unknown;
+  };
+  expect(parsed.checkpoint).toBeDefined();
+  expect(parsed.quiz).toBeUndefined();
+  expect(stored.session).not.toContain('"themes"');
+  expect(stored.snapshots).toHaveLength(1);
+  const revision = parsed.checkpoint?.["quizRevision"];
+  expect(stored.snapshots[0]).toBe(`session-quiz/${String(revision)}.json`);
+  expect(stored.snapshot).toContain('"quiz"');
+  expect(stored.snapshot).toContain('"revision"');
+  await page.reload();
+  await expect(page.getByTestId("question-stage")).toBeVisible();
 });

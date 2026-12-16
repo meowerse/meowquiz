@@ -331,6 +331,46 @@ describe("persistence round trip", () => {
     expect(restored?.answeredCount).toBe(1);
     expect(restored?.isFinished()).toBe(false);
   });
+
+  test("a compact checkpoint carries all game state without the quiz and hydrates with its quiz", () => {
+    const quiz = createDemoQuiz();
+    const session = GameSession.create(quiz, ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    session.addTeam("D");
+    session.adjustTeamScore("team-4", 300);
+    session.archiveTeam("team-4");
+    session.setTeamColor("team-2", 5);
+    session.openQuestion(1, 2);
+    session.revealAnswer();
+    session.startTimer(60, 5_000);
+    const revision = "a".repeat(64);
+    const checkpoint = session.toCheckpoint(revision, 777);
+
+    expect(checkpoint.version).toBe(1);
+    expect(checkpoint.sessionId).toBe(session.sessionId);
+    expect(checkpoint.quizId).toBe(quiz.id);
+    expect(checkpoint.quizRevision).toBe(revision);
+    expect("quiz" in checkpoint).toBe(false);
+    expect(checkpoint.teams.find((team) => team.id === "team-4")?.archived).toBe(true);
+    expect(checkpoint.answerHistory).toHaveLength(1);
+    expect(checkpoint.lastUndo?.teamId).toBe("team-1");
+    expect(checkpoint.currentTeamId).toBe("team-2");
+    expect(checkpoint.reveal).toBe(true);
+    expect(checkpoint.timerDeadline).toBe(session.timerDeadline);
+
+    const restored = GameSession.fromCheckpoint(JSON.parse(JSON.stringify(checkpoint)), quiz);
+    expect(restored).not.toBeNull();
+    expect(restored?.toCheckpoint(revision, 777)).toEqual(checkpoint);
+    expect(restored?.toState(777)).toEqual(session.toState(777));
+    expect(restored?.timerRemaining(10_000)).toBe(session.timerRemaining(10_000));
+
+    expect(GameSession.fromCheckpoint({ ...checkpoint, version: 2 }, quiz)).toBeNull();
+    expect(GameSession.fromCheckpoint({ ...checkpoint, quizRevision: "../x" }, quiz)).toBeNull();
+    expect(GameSession.fromCheckpoint({ ...checkpoint, deleted: true }, quiz)).toBeNull();
+    expect(GameSession.fromCheckpoint(checkpoint, { ...quiz, id: "other" })).toBeNull();
+    expect(() => session.toCheckpoint("bad/rev")).toThrow();
+  });
 });
 
 describe("dynamic team management", () => {

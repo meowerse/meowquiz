@@ -1,12 +1,16 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
-import { createSaveQueue, type Journal, type SaveQueue } from "./save-queue";
-import { GameSession } from "../core/session";
+import type { Quiz } from "../contracts/quiz";
+import { contentHash } from "../core/content-hash";
+import { makeId } from "../core/ids";
+import { parseQuiz, serializeQuiz, validateStructure } from "../core/quiz";
+import { GameSession, isQuizRevision } from "../core/session";
 import {
   DEFAULT_SETTINGS,
   normalizeSettings,
   serializeSettings,
   type Settings,
 } from "../core/settings";
+import { createSaveQueue, type Journal, type SaveQueue } from "./save-queue";
 
 export interface Workspace {
   settings: Settings;
@@ -24,12 +28,119 @@ function parseJson(text: string | null): unknown {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** `savedAt`: the save-queue stamp inside settings.json / session.json (see save-queue.ts). */
 export function stampOf(text: string | null): number {
   const raw = parseJson(text);
   const stamp =
     typeof raw === "object" && raw !== null ? (raw as { savedAt?: unknown }).savedAt : 0;
   return typeof stamp === "number" && Number.isFinite(stamp) ? stamp : 0;
+}
+
+/** Immutable quiz snapshot path, content-addressed by the checkpoint's revision. */
+export function sessionQuizPath(revision: string): string {
+  if (!isQuizRevision(revision)) throw new Error("invalid quiz revision");
+  return `${DATA_LAYOUT.sessionQuiz}/${revision}.json`;
+}
+
+const revisions = new WeakMap<GameSession, Promise<string>>();
+
+/** SHA-256 of the canonical quiz content, computed once per GameSession. */
+function quizRevisionOf(session: GameSession): Promise<string> {
+  let pending = revisions.get(session);
+  if (!pending) {
+    pending = contentHash(serializeQuiz(session.quiz)).catch((error: unknown) => {
+      revisions.delete(session);
+      throw error;
+    });
+    revisions.set(session, pending);
+  }
+  return pending;
+}
+
+interface QuizSnapshot {
+  schema: 1;
+  revision: string;
+  quiz: ReturnType<typeof serializeQuiz>;
+}
+
+async function ensureQuizSnapshot(
+  storage: StorageAdapter,
+  session: GameSession,
+  revision: string,
+): Promise<void> {
+  const names = await storage.list(DATA_LAYOUT.sessionQuiz);
+  if (names.includes(`${revision}.json`)) return;
+  const snapshot: QuizSnapshot = {
+    schema: 1,
+    revision,
+    quiz: serializeQuiz(session.quiz),
+  };
+  await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(snapshot));
+}
+
+/** Snapshot first; if it is gone or corrupt, only a library copy with the exact hash can substitute. */
+async function readSnapshotQuiz(
+  storage: StorageAdapter,
+  quizId: string,
+  revision: string,
+): Promise<Quiz | null> {
+  if (!isQuizRevision(revision)) return null;
+  try {
+    const raw = parseJson(await storage.readText(sessionQuizPath(revision)));
+    if (
+      isRecord(raw) &&
+      (raw.schema === undefined || raw.schema === 1) &&
+      raw.revision === revision &&
+      isRecord(raw.quiz)
+    ) {
+      const quiz = parseQuiz(raw.quiz, quizId);
+      if (validateStructure(quiz).length === 0) return quiz;
+    }
+  } catch {
+    // fall through to the library copy
+  }
+  try {
+    const id = makeId(quizId);
+    if (!id) return null;
+    const raw = parseJson(await storage.readText(`${DATA_LAYOUT.quizzes}/${id}.json`));
+    if (raw !== null && (await contentHash(raw)) === revision) {
+      const quiz = parseQuiz(raw, quizId);
+      if (validateStructure(quiz).length === 0) return quiz;
+    }
+  } catch {
+    // unreadable library quiz cannot resurrect this save
+  }
+  return null;
+}
+
+async function sessionFromText(
+  storage: StorageAdapter,
+  text: string | null,
+): Promise<GameSession | null> {
+  const raw = parseJson(text);
+  if (!isRecord(raw) || raw.deleted === true) return null;
+  if ("checkpoint" in raw) {
+    const checkpoint = raw.checkpoint;
+    if (!isRecord(checkpoint) || checkpoint.version !== 1) return null;
+    const quizId = checkpoint.quizId;
+    const revision = checkpoint.quizRevision;
+    if (typeof quizId !== "string" || typeof revision !== "string" || !isQuizRevision(revision)) {
+      return null;
+    }
+    const quiz = await readSnapshotQuiz(storage, quizId, revision);
+    if (!quiz) return null;
+    return GameSession.fromCheckpoint(checkpoint, quiz);
+  }
+  return GameSession.fromState(raw);
+}
+
+/** Reads the saved game in either the compact checkpoint or legacy embedded-quiz envelope. */
+export async function readSavedSession(storage: StorageAdapter): Promise<GameSession | null> {
+  return sessionFromText(storage, await storage.readText(DATA_LAYOUT.session));
 }
 
 const generations = new WeakMap<GameSession, number>();
@@ -56,7 +167,7 @@ export const stamped = (json: string, stamp: number): string =>
 /**
  * Synchronous copy of the newest unsaved settings. A reload can kill an in-flight IndexedDB
  * transaction; localStorage survives it. Keyed by data scope so an account's pending value never
- * replays into another root. Small payload only: the session (a whole quiz) is queued, not journaled.
+ * replays into another root. Small payload only: the session checkpoint is queued, not journaled.
  */
 const journalKey = (scope: string): string => `meowquiz:journal:${scope}`;
 
@@ -115,7 +226,7 @@ export async function loadWorkspace(storage: StorageAdapter, scope?: string): Pr
   const settings = normalizeSettings(parseJson(settingsText) ?? DEFAULT_SETTINGS);
   const sessionText = await storage.readText(DATA_LAYOUT.session);
   const raw = parseJson(sessionText) as { deleted?: boolean; sessionGeneration?: number } | null;
-  const session = raw?.deleted ? null : GameSession.fromState(raw);
+  const session = await sessionFromText(storage, sessionText);
   if (session) generations.set(session, raw?.sessionGeneration ?? stampOf(sessionText));
   return {
     settings,
@@ -133,7 +244,7 @@ export async function saveSettings(
 }
 
 /** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */
-function serializeSession(session: GameSession, stamp: number): string {
+function serializeSession(session: GameSession, stamp: number, quizRevision: string): string {
   let generation = generations.get(session) ?? stamp;
   // Finishing is irreversible for other copies, but this tab may still undo its final answer.
   if (session.isFinished() && !finishedGenerations.has(session)) {
@@ -141,7 +252,12 @@ function serializeSession(session: GameSession, stamp: number): string {
     finishedGenerations.add(session);
   }
   generations.set(session, generation);
-  return JSON.stringify({ ...session.toState(), sessionGeneration: generation, savedAt: stamp });
+  return JSON.stringify({
+    schema: 1,
+    checkpoint: session.toCheckpoint(quizRevision),
+    sessionGeneration: generation,
+    savedAt: stamp,
+  });
 }
 
 export async function saveSession(
@@ -149,7 +265,10 @@ export async function saveSession(
   session: GameSession,
   stamp = Date.now(),
 ): Promise<boolean> {
-  const text = serializeSession(session, stamp);
+  const revision = await quizRevisionOf(session);
+  // The snapshot commits before the checkpoint that references it.
+  await ensureQuizSnapshot(storage, session, revision);
+  const text = serializeSession(session, stamp, revision);
   const generation = generations.get(session) ?? stamp;
   return writeIfNewer(storage, DATA_LAYOUT.session, text, stamp, (stored) => {
     const raw = parseJson(stored) as {
@@ -202,5 +321,33 @@ export async function clearSession(storage: StorageAdapter, stamp?: number): Pro
     DATA_LAYOUT.session,
     JSON.stringify({ savedAt: next, deleted: true }),
     next,
+  );
+}
+
+/** Library rename: retarget the session's quiz id in either envelope, exact-text CAS. */
+export async function redirectSavedSessionQuiz(
+  storage: StorageAdapter,
+  from: string,
+  to: string,
+): Promise<void> {
+  const text = await storage.readText(DATA_LAYOUT.session);
+  if (text === null) return;
+  const raw = JSON.parse(text) as unknown;
+  if (!isRecord(raw) || raw.deleted === true) return;
+  if ("checkpoint" in raw && isRecord(raw.checkpoint)) {
+    if (raw.checkpoint.quizId !== from) return;
+    raw.checkpoint.quizId = to;
+  } else {
+    if (raw.quizId !== from) return;
+    raw.quizId = to;
+  }
+  // Only redirect the exact snapshot read above: a concurrent delete/new game wins.
+  const stamp = Math.max(Date.now(), stampOf(text) + 1);
+  await writeIfNewer(
+    storage,
+    DATA_LAYOUT.session,
+    JSON.stringify({ ...raw, savedAt: stamp }),
+    stamp,
+    (current) => (current === text ? 0 : Infinity),
   );
 }

@@ -14,8 +14,7 @@ import {
   validateQuiz,
 } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
-import { GameSession } from "../core/session";
-import { writeIfNewer, stampOf } from "./persistence";
+import { readSavedSession, redirectSavedSessionQuiz } from "./persistence";
 import { clearMediaCache } from "./media";
 import { t } from "../i18n";
 
@@ -65,30 +64,11 @@ interface HeldSession {
  */
 async function readHeldSession(storage: StorageAdapter): Promise<HeldSession | null> {
   try {
-    const text = await storage.readText(DATA_LAYOUT.session);
-    const session = text === null ? null : GameSession.fromState(JSON.parse(text));
+    const session = await readSavedSession(storage);
     return session ? { quizId: session.quiz.id, refs: new Set(refsFromQuiz(session.quiz)) } : null;
   } catch {
     return null;
   }
-}
-
-/** Points a saved session at the renamed media folder; unparsable sessions are left untouched. */
-async function redirectSession(storage: StorageAdapter, from: string, to: string): Promise<void> {
-  const text = await storage.readText(DATA_LAYOUT.session);
-  if (text === null) return;
-  const state = JSON.parse(text) as { quizId?: unknown };
-  if (state.quizId !== from) return;
-  state.quizId = to;
-  // Only redirect the exact snapshot read above: a concurrent delete/new game wins.
-  const stamp = Math.max(Date.now(), stampOf(text) + 1);
-  await writeIfNewer(
-    storage,
-    DATA_LAYOUT.session,
-    JSON.stringify({ ...state, savedAt: stamp }),
-    stamp,
-    (current) => (current === text ? 0 : Infinity),
-  );
 }
 
 export interface LibraryOptions {
@@ -248,7 +228,7 @@ export class QuizLibrary {
 
     if (caseOnly) {
       await this.storage.writeTextAtomic(quizPath(id), serializeQuizText(saved));
-      await redirectSession(this.storage, previous, id).catch(() => undefined);
+      await redirectSavedSessionQuiz(this.storage, previous, id).catch(() => undefined);
       clearMediaCache(this.storage);
       this.options.onChange?.(id);
       return { quiz: saved, id };
@@ -291,7 +271,7 @@ export class QuizLibrary {
     }
     if (held && previous && previous !== id && held.quizId === previous) {
       // Before the old media folder goes away, so a crash never strands the session.
-      await redirectSession(this.storage, previous, id);
+      await redirectSavedSessionQuiz(this.storage, previous, id);
     }
     // A recovered orphan may share its original UID with a resumable game.
     if (
