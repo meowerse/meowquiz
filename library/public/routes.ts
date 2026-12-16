@@ -126,7 +126,7 @@ export async function runPublicCron(
   take: (n: number) => boolean = () => true,
 ): Promise<void> {
   if (!env.PUB_KEY_SECRET) return;
-  if (!take(1)) return; // reserve the first write’s D1 marker
+  if (!take(1)) return; // reserve the reconcile select’s budget
   const lib = buildPublic(env, erasure);
   // Own try: a purge row that keeps failing must not skip the sweep, replay and housekeeping.
   try {

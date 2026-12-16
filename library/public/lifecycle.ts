@@ -178,7 +178,8 @@ export async function reconcilePublic(
     ).all<{ sub: string }>()
   ).results.map((r) => r.sub);
   for (const sub of wipes) {
-    if (!sub || !take(3)) continue;
+    // Without R2 there is no ledger put: read + wipe batch only.
+    if (!sub || !take(lib.d.blob ? 3 : 2)) continue;
     await ledgerWipe(lib, sub, t);
     await d1.batch(wipeStatements(d1, sub, t));
   }

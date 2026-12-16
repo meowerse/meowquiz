@@ -45,6 +45,7 @@ export const storageUncertain = (parameter: "?1" | "?4") => `NOT EXISTS (
                      OR media_count <> 0 OR media_bytes <> 0)
           OR EXISTS (SELECT 1 FROM revisions WHERE refs <> '[]')
           OR EXISTS (SELECT 1 FROM pub_versions WHERE refs <> '[]')
+          OR EXISTS (SELECT 1 FROM pub_listings WHERE has_media <> 0)
           OR EXISTS (SELECT 1 FROM pub_publishers WHERE media_bytes <> 0)
           OR EXISTS (SELECT 1 FROM state WHERE k = 'pub_media_bytes' AND v <> '0')
           OR EXISTS (SELECT 1 FROM room_pins)

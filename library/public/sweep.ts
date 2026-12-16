@@ -58,17 +58,19 @@ export async function publicSweep(
     ).all<{ pid: string; state: string; has_media: number }>()
   ).results;
   for (const { pid, state, has_media } of due) {
-    // worst case per row: media list + media delete + one batch (a gone row is one delete)
-    if (!take(state === "gone" ? 1 : has_media === 1 ? 3 : 1)) return done;
     if (state === "gone") {
+      if (!take(1)) return done;
       await s("DELETE FROM pub_listings WHERE pid = ? AND state = 'gone'", pid).run();
       done++;
       continue;
     }
+    // Without a bucket a media row cannot be purged safely: keep it for a media deployment (and
+    // fail closed in storageUncertain) without charging the cron budget for a skipped row.
+    if (has_media === 1 && !blob) continue;
+    // worst case per row: media list + media delete + one batch (a gone row is one delete)
+    if (!take(has_media === 1 ? 3 : 1)) return done;
     // Held evidence is never swept before its own purge_after, which `due` already respects.
-    // Text-only listings own no R2 objects: no list, no delete (and never delete([]), unverified on R2).
     if (has_media === 1) {
-      if (!blob) continue; // no R2 in text-only mode: leave a media row for a media deployment
       await deleteKeys(blob, await blob.list(`pub/${pid}/`, 1000));
     }
     const tail =
@@ -126,9 +128,9 @@ export async function publicSweep(
     ).all<{ pid: string; ver: number; has_media: number }>()
   ).results;
   for (const { pid, ver, has_media } of old) {
+    if (has_media === 1 && !blob) continue;
     if (!take(has_media === 1 ? 3 : 1)) return done;
     if (has_media === 1) {
-      if (!blob) continue;
       await deleteKeys(blob, await blob.list(`pub/${pid}/${ver}/`, 1000));
     }
     await d1.batch([

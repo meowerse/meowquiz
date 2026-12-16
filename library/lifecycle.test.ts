@@ -1647,6 +1647,30 @@ describe("D1-only storage lifecycle", () => {
     });
   });
 
+  test("a public media marker contradicts text-only even when version refs are empty", async () => {
+    const receipt = "x".repeat(43);
+    const s = await setup({
+      PUBLIC_LIBRARY: "1",
+      PUB_KEY_SECRET: "k",
+      TEXT_ONLY: "1",
+      TEXT_ONLY_RECEIPT: receipt,
+    });
+    delete s.env.BLOB;
+    s.db.prepare("INSERT INTO state (k, v) VALUES ('text_only_receipt', ?)").run(receipt);
+    listing(s, "pm", A);
+    s.db.exec("UPDATE pub_listings SET has_media = 1 WHERE pid = 'pm'");
+    s.db.exec(
+      "INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at) VALUES ('pm', 1, 1, 'h', '{}', '[]', 2, 'ready', 1)",
+    );
+    expect((await s.postEvent(await s.t.purge(A))).status).toBe(202);
+    await s.settle();
+    expect(s.job(A)?.phase).toBe("r2");
+    s.clock.now += SETTLE_MS;
+    s.db.exec("UPDATE lifecycle_jobs SET phase = 'settle', next_at = 0");
+    await s.cron();
+    expect(s.job(A)?.phase).toBe("settle");
+  });
+
   test("text-only scheduled cron still reconciles a purge job and sweeps public text rows", async () => {
     const receipt = "x".repeat(43);
     const s = await setup({
