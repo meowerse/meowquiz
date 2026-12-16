@@ -397,6 +397,7 @@ export const en: Record<MsgKey, string> = {
   "score.title": "Score",
   "score.minus100": "Minus 100: {name}",
   "score.plus100": "Plus 100: {name}",
+  "score.teamLabel": "Team {name}:",
   // --- ui
   "ui.finishGame": "Finish game",
   "ui.done": "Done",

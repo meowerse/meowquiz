@@ -97,6 +97,11 @@ test("Arena keeps the host, a phone and the projector separate through reconnect
     await name.fill("A");
     await expect(name).toHaveAttribute("aria-invalid", "true");
     await expect(name).toHaveAccessibleDescription(/Use 2/);
+    const nameErrorId = await name.getAttribute("aria-describedby");
+    expect(nameErrorId).toBeTruthy();
+    const nameError = phone.locator(`[id="${nameErrorId}"]`);
+    await expect(nameError).toBeVisible();
+    await expect(nameError).not.toHaveAttribute("role", "alert");
     await name.fill("SilverFox");
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
     await phone.getByTestId("arena-rename").click();

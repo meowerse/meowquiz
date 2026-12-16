@@ -25,20 +25,23 @@ bundle budget were not changed.
   screen receives focus when opened from the menu.
 - **Screen-entry focus** after SPA navigation: editor, results and public library focus their main
   landmark when nothing else holds focus. A closing dialog that briefly retains focus is waited out
-  once instead of stealing focus from a user control.
+  with bounded animation-frame retries until it releases focus, instead of stealing focus from a
+  user control.
 - **Settings switches** use `aria-labelledby` + `aria-describedby` so visible hints are announced
-  without polluting the switch name; Space toggles and the shortcuts dialog returns focus to its
-  opener.
+  without polluting the switch name; Space toggles and the shortcuts dialog relies on native
+  `<dialog>` focus return to its opener.
 - **Timers**: operator, projector and Arena countdowns expose `role="timer"` with
   `aria-live="off"`; operator pause/resume works from the keyboard, and paused time stays put.
 - **Full-screen verdict** dialog is named by its headline and described by the award and team, so a
   screen reader hears the score as well as correct/incorrect.
-- **Score edits** in the score dialog, team dialog and host rail use polite live updates; the
-  results screen receives focus after finishing early.
+- **Score edits** in the score dialog, team dialog and host rail use polite, atomic live updates
+  that include the team name; the results screen receives focus after finishing early.
 - **Form errors**: team rename and Arena nickname errors are linked to their inputs with
-  `aria-invalid` + `aria-describedby` (and keep `role="alert"`).
+  `aria-invalid` + `aria-describedby`. Team rename keeps `role="alert"`; Arena nickname validation
+  stays visible and described without an assertive alert while typing.
 - **Live feedback**: persistent polite status regions for operator/library/editor notices and Arena
   results, so notices inserted after a save/error/copy are announced rather than mounted with text.
+  Editor notices include option removal and restore inside the persistent status region.
 - **Public library** root is a `<main>` landmark, receives focus on entry and hides its programmatic
   focus ring; its discover screen is tested axe-clean at 320 px.
 
@@ -46,9 +49,11 @@ bundle budget were not changed.
 
 - `e2e/a11y-keyboard.spec.ts`: skip link, editor tablist keyboard semantics, switch description and
   keyboard toggle, shortcuts-sheet focus return, timer roles/pause/resume, verdict description,
-  team-error association, results focus and score announcements, persistent editor live region.
+  team-error association, results focus (including delayed dialog close) and score announcements,
+  persistent editor save and option-removed live regions.
 - `e2e-library/a11y.spec.ts`: public discover main landmark, entry focus, 320 px fit and axe clean.
-- `e2e-connected/arena.spec.ts`: invalid nickname association and non-live Arena timer.
+- `e2e-connected/arena.spec.ts`: non-assertive invalid nickname association and non-live Arena
+  timer.
 
 ## Remaining owner / hardware checks
 

@@ -139,7 +139,8 @@ function TeamManageRow({
         ) : (
           <span className="team-manage-name">{team.name}</span>
         )}
-        <span className="team-manage-score tabular" aria-live="polite">
+        <span className="team-manage-score tabular" aria-live="polite" aria-atomic="true">
+          <span className="visually-hidden">{t("score.teamLabel", { name: team.name })} </span>
           {team.score}
         </span>
         {current ? (
@@ -353,7 +354,14 @@ export function TeamDialog({
                   <div className="team-manage-main">
                     <TeamDot colorIndex={team.colorIndex} />
                     <span className="team-manage-name">{team.name}</span>
-                    <span className="team-manage-score tabular" aria-live="polite">
+                    <span
+                      className="team-manage-score tabular"
+                      aria-live="polite"
+                      aria-atomic="true"
+                    >
+                      <span className="visually-hidden">
+                        {t("score.teamLabel", { name: team.name })}{" "}
+                      </span>
                       {team.score}
                     </span>
                     <span className="badge">{t("teamMenu.archived")}</span>
