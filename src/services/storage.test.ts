@@ -3,7 +3,7 @@ import { DATA_LAYOUT, type WriteGuard } from "../contracts/storage";
 import { createDemoQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { MemoryStorage } from "./memory";
-import { redirectSavedSessionQuiz, saveSession, writeIfNewer } from "./persistence";
+import { redirectSavedSessionQuiz, saveSession, stampOf, writeIfNewer } from "./persistence";
 import { TauriStorage } from "./storage";
 
 type Call = { command: string; args: Record<string, unknown> | undefined };
@@ -25,7 +25,13 @@ describe("TauriStorage", () => {
   test("writeTextIfNewer calls the native locked compare-and-write", async () => {
     const { calls, invoke } = recordingInvoke(() => true);
     const storage = new TauriStorage(invoke);
-    const wrote = await storage.writeTextIfNewer("quizzes\\demo.json", '{"savedAt":5}', 5, () => 0);
+    const wrote = await storage.writeTextIfNewer(
+      "quizzes\\demo.json",
+      '{"savedAt":5}',
+      5,
+      stampOf,
+      { kind: "saved_at" },
+    );
     expect(wrote).toBe(true);
     expect(calls).toEqual([
       {
@@ -62,16 +68,42 @@ describe("TauriStorage", () => {
       throw new Error("disk full");
     });
     const storage = new TauriStorage(invoke);
-    await expect(storage.writeTextIfNewer("settings.json", "{}", 10, () => 0)).rejects.toThrow(
-      "disk full",
-    );
+    await expect(
+      storage.writeTextIfNewer("settings.json", "{}", 10, stampOf, { kind: "saved_at" }),
+    ).rejects.toThrow("disk full");
     expect(calls.map((call) => call.command)).toEqual(["write_text_if_newer"]);
   });
 
   test("rejects unsafe paths before invoking native code", async () => {
     const { calls, invoke } = recordingInvoke(() => true);
     const storage = new TauriStorage(invoke);
-    await expect(storage.writeTextIfNewer("../escape.json", "{}", 10, () => 0)).rejects.toThrow();
+    await expect(
+      storage.writeTextIfNewer("../escape.json", "{}", 10, stampOf, { kind: "saved_at" }),
+    ).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
+  test("requires a matching guard instead of silently ignoring readStamp", async () => {
+    const { calls, invoke } = recordingInvoke(() => true);
+    const storage = new TauriStorage(invoke);
+    const missingGuard = storage.writeTextIfNewer as unknown as (
+      path: string,
+      contents: string,
+      stamp: number,
+      readStamp: (text: string | null) => number,
+    ) => Promise<boolean>;
+    await expect(missingGuard.call(storage, "settings.json", "{}", 10, stampOf)).rejects.toThrow();
+    await expect(
+      storage.writeTextIfNewer("settings.json", "{}", 10, () => 0, { kind: "saved_at" }),
+    ).rejects.toThrow();
+    await expect(
+      storage.writeTextIfNewer("session.json", "{}", 10, stampOf, {
+        kind: "session",
+        generation: 1,
+        sessionId: "s",
+        quizId: "q",
+      }),
+    ).rejects.toThrow();
     expect(calls).toHaveLength(0);
   });
 });
@@ -120,5 +152,45 @@ describe("persistence native guard wiring", () => {
     };
     await redirectSavedSessionQuiz(storage, "old", "new");
     expect(guard).toEqual({ kind: "exact", expected: original });
+  });
+
+  test("writeIfNewer forwards guards on the native path", async () => {
+    const { calls, invoke } = recordingInvoke(() => true);
+    const storage = new TauriStorage(invoke);
+    const session = {
+      kind: "session" as const,
+      generation: 100,
+      sessionId: "s1",
+      quizId: "q1",
+    };
+    expect(await writeIfNewer(storage, DATA_LAYOUT.session, "{}", 100, () => 0, session)).toBe(
+      true,
+    );
+    expect(calls[0]?.args?.guard).toEqual(session);
+    expect(await writeIfNewer(storage, DATA_LAYOUT.session, "{}", 100)).toBe(true);
+    expect(calls[1]?.args?.guard).toEqual({ kind: "saved_at" });
+  });
+
+  test("writeIfNewer keeps readStamp callback semantics on fallback and browser/memory adapters", async () => {
+    const fallback = new MemoryStorage();
+    Object.defineProperty(fallback, "writeTextIfNewer", { value: undefined, configurable: true });
+    expect(await writeIfNewer(fallback, DATA_LAYOUT.settings, '{"savedAt":5}', 10, () => 100)).toBe(
+      false,
+    );
+    expect(await fallback.readText(DATA_LAYOUT.settings)).toBeNull();
+    expect(await writeIfNewer(fallback, DATA_LAYOUT.settings, '{"savedAt":5}', 10, () => 0)).toBe(
+      true,
+    );
+    expect(await fallback.readText(DATA_LAYOUT.settings)).toBe('{"savedAt":5}');
+
+    const memory = new MemoryStorage();
+    expect(await writeIfNewer(memory, DATA_LAYOUT.settings, '{"savedAt":20}', 20, () => 100)).toBe(
+      false,
+    );
+    expect(await memory.readText(DATA_LAYOUT.settings)).toBeNull();
+    expect(await writeIfNewer(memory, DATA_LAYOUT.settings, '{"savedAt":20}', 20, () => 0)).toBe(
+      true,
+    );
+    expect(await memory.readText(DATA_LAYOUT.settings)).toBe('{"savedAt":20}');
   });
 });

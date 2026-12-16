@@ -7,6 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 /// Serializes native viewer creation so a double click cannot build two
 /// windows with the same label and orphan the first one.
 static VIEWER_OPENING: AtomicBool = AtomicBool::new(false);
@@ -23,7 +33,7 @@ const WRITE_LOCK_FILE: &str = ".meowquiz.lock";
 
 /// Mirrors the TypeScript `readStamp` callbacks so native comparison can run
 /// inside the locked critical section without calling back into JavaScript.
-#[derive(Deserialize)]
+#[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WriteGuard {
     SavedAt,
@@ -68,7 +78,35 @@ pub struct GodotImport {
 
 const MAX_IMPORT_DEPTH: u32 = 24;
 
-fn copy_file_if_missing(source: &Path, target: &Path) -> std::io::Result<bool> {
+fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+// Mirrors TextDecoder's default UTF-8 behaviour: one leading BOM is stripped
+// and invalid sequences become U+FFFD replacement characters.
+fn decode_utf8_text(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes);
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn copy_file_if_missing(root: &Path, source: &Path, target: &Path) -> std::io::Result<bool> {
+    let relative = target.strip_prefix(root).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "import target escaped root",
+        )
+    })?;
+    reject_link_components(root, relative, &target.to_string_lossy())
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     if target.exists() {
         return Ok(false);
     }
@@ -89,7 +127,7 @@ fn copy_file_if_missing(source: &Path, target: &Path) -> std::io::Result<bool> {
     result.map(|_| true)
 }
 
-fn copy_tree_if_missing(source: &Path, target: &Path, depth: u32) -> u32 {
+fn copy_tree_if_missing(root: &Path, source: &Path, target: &Path, depth: u32) -> u32 {
     if depth > MAX_IMPORT_DEPTH || !source.is_dir() {
         return 0;
     }
@@ -98,17 +136,17 @@ fn copy_tree_if_missing(source: &Path, target: &Path, depth: u32) -> u32 {
     };
     let mut copied = 0;
     for entry in entries.flatten() {
-        let Ok(file_type) = entry.file_type() else {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if file_type.is_symlink() {
+        if is_link_or_reparse(&metadata) {
             continue;
         }
-        let from = entry.path();
         let to = target.join(entry.file_name());
-        if file_type.is_dir() {
-            copied += copy_tree_if_missing(&from, &to, depth + 1);
-        } else if copy_file_if_missing(&from, &to).unwrap_or(false) {
+        if metadata.is_dir() {
+            copied += copy_tree_if_missing(root, &path, &to, depth + 1);
+        } else if copy_file_if_missing(root, &path, &to).unwrap_or(false) {
             copied += 1;
         }
     }
@@ -125,9 +163,8 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
             if path.is_dir() {
                 continue;
             }
-            if entry
-                .file_type()
-                .map(|kind| kind.is_symlink())
+            if fs::symlink_metadata(&path)
+                .map(|metadata| is_link_or_reparse(&metadata) || metadata.is_dir())
                 .unwrap_or(true)
             {
                 continue;
@@ -138,7 +175,7 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
                 continue;
             }
             // Flat quizzes are counted by the TypeScript migration.
-            let _ = copy_file_if_missing(&path, &root.join(&name));
+            let _ = copy_file_if_missing(root, &path, &root.join(&name));
         }
     }
     if let Ok(entries) = fs::read_dir(source.join("quizzes")) {
@@ -147,15 +184,14 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
             if !name.to_lowercase().ends_with(".json") || name.to_lowercase() == "settings.json" {
                 continue;
             }
-            if entry
-                .file_type()
-                .map(|kind| kind.is_symlink())
+            let path = entry.path();
+            if fs::symlink_metadata(&path)
+                .map(|metadata| is_link_or_reparse(&metadata) || metadata.is_dir())
                 .unwrap_or(true)
             {
                 continue;
             }
-            if copy_file_if_missing(&entry.path(), &root.join("quizzes").join(&name))
-                .unwrap_or(false)
+            if copy_file_if_missing(root, &path, &root.join("quizzes").join(&name)).unwrap_or(false)
             {
                 summary.quizzes += 1;
             }
@@ -165,7 +201,10 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
     if !settings_target.exists() {
         for name in ["settings.json", "settings"] {
             let from = source.join(name);
-            if !from.is_file() {
+            if fs::symlink_metadata(&from)
+                .map(|metadata| is_link_or_reparse(&metadata) || !metadata.is_file())
+                .unwrap_or(true)
+            {
                 continue;
             }
             let target = if name == "settings.json" {
@@ -173,15 +212,19 @@ fn import_project(source: &Path, root: &Path, summary: &mut GodotImport) {
             } else {
                 root.join("settings")
             };
-            if copy_file_if_missing(&from, &target).unwrap_or(false) {
+            if copy_file_if_missing(root, &from, &target).unwrap_or(false) {
                 summary.settings = true;
             }
             break;
         }
     }
-    summary.media += copy_tree_if_missing(&source.join("media"), &root.join("media"), 0);
-    summary.backgrounds +=
-        copy_tree_if_missing(&source.join("backgrounds"), &root.join("backgrounds"), 0);
+    summary.media += copy_tree_if_missing(root, &source.join("media"), &root.join("media"), 0);
+    summary.backgrounds += copy_tree_if_missing(
+        root,
+        &source.join("backgrounds"),
+        &root.join("backgrounds"),
+        0,
+    );
 }
 
 fn godot_user_roots() -> Vec<PathBuf> {
@@ -209,8 +252,7 @@ fn godot_user_roots() -> Vec<PathBuf> {
 
 /// Finds `justgame` projects in Godot's `user://` locations. Returns zero work
 /// on a machine that never ran the Godot build.
-#[tauri::command]
-pub fn import_godot_user_data() -> Result<GodotImport, String> {
+fn import_godot_user_data_in() -> Result<GodotImport, String> {
     let (root, _, _) = data_root();
     let marker = root.join(".godot-user-imported");
     if marker.exists() {
@@ -240,9 +282,16 @@ pub fn import_godot_user_data() -> Result<GodotImport, String> {
     }
     if summary.projects > 0 {
         // Deleted quizzes must not be resurrected from Godot's old tree.
-        let _ = fs::write(&marker, b"1");
+        if let Ok(marker) = safe_join(root, ".godot-user-imported") {
+            let _ = fs::write(marker, b"1");
+        }
     }
     Ok(summary)
+}
+
+#[tauri::command]
+pub async fn import_godot_user_data() -> Result<GodotImport, String> {
+    run_blocking(import_godot_user_data_in).await
 }
 
 #[derive(Serialize)]
@@ -262,11 +311,10 @@ pub struct DirMeasure {
 fn measure_tree(target: &Path, files: &mut u64, bytes: &mut u64) -> std::io::Result<()> {
     for entry in fs::read_dir(target)? {
         let entry = entry?;
-        let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if is_link_or_reparse(&metadata) {
             continue;
         }
-        let metadata = entry.metadata()?;
         if metadata.is_dir() {
             measure_tree(&entry.path(), files, bytes)?;
         } else {
@@ -277,16 +325,23 @@ fn measure_tree(target: &Path, files: &mut u64, bytes: &mut u64) -> std::io::Res
     Ok(())
 }
 
-#[tauri::command]
-pub fn measure_dir(path: String) -> Result<DirMeasure, String> {
-    let (root, _, _) = data_root();
-    let target = safe_join(root, &path)?;
+fn measure_dir_in(root: &Path, path: &str) -> Result<DirMeasure, String> {
+    let target = safe_join(root, path)?;
     let mut files = 0;
     let mut bytes = 0;
     if target.exists() {
         measure_tree(&target, &mut files, &mut bytes).map_err(|error| error.to_string())?;
     }
     Ok(DirMeasure { files, bytes })
+}
+
+#[tauri::command]
+pub async fn measure_dir(path: String) -> Result<DirMeasure, String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        measure_dir_in(root, &path)
+    })
+    .await
 }
 
 fn clamp_geometry(width: i64, height: i64, x: i64, y: i64) -> (u32, u32, i32, i32) {
@@ -368,16 +423,20 @@ fn export_extension_ok(filename: &str) -> bool {
     lower.ends_with(".mquiz") || lower.ends_with(".justquiz")
 }
 
-#[tauri::command]
-pub fn save_export(filename: String, bytes: Vec<u8>) -> Result<String, String> {
+fn save_export_in(filename: String, bytes: Vec<u8>) -> Result<String, String> {
     let (root, _, _) = data_root();
     if !export_extension_ok(&filename) {
         return Err("недопустимое расширение экспорта".to_string());
     }
     let relative = format!("exports/{filename}");
     let target = safe_join(root, &relative)?;
-    write_bytes_atomic(relative, bytes)?;
+    write_bytes_atomic_in(root, &relative, bytes)?;
     Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub async fn save_export(filename: String, bytes: Vec<u8>) -> Result<String, String> {
+    run_blocking(move || save_export_in(filename, bytes)).await
 }
 
 #[tauri::command]
@@ -425,6 +484,25 @@ fn pick_monitor(total: usize, requested: i32, primary: usize, operator: usize) -
     primary.min(total - 1)
 }
 
+fn reject_link_components(root: &Path, relative: &Path, label: &str) -> Result<(), String> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err(format!("недопустимый путь: {label}"));
+        };
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if is_link_or_reparse(&metadata) => {
+                return Err(format!("недопустимый путь: {label}"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(())
+}
+
 /// Reject anything that could escape the data root: absolute paths, parent
 /// traversal, and separators that are not plain components.
 fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
@@ -446,11 +524,14 @@ fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err("пустой путь".to_string());
     }
     let joined = root.join(candidate);
-    if joined.starts_with(root) {
-        Ok(joined)
-    } else {
-        Err(format!("недопустимый путь: {relative}"))
+    if !joined.starts_with(root) {
+        return Err(format!("недопустимый путь: {relative}"));
     }
+    // A symlink anywhere below root would escape the portable data folder even
+    // though the lexical join looks contained. Reject existing link/reparse
+    // components before any read, write, remove, rename or listing.
+    reject_link_components(root, candidate, relative)?;
+    Ok(joined)
 }
 
 fn writable(dir: &Path) -> bool {
@@ -502,8 +583,7 @@ fn data_root() -> &'static (PathBuf, bool, bool) {
     })
 }
 
-#[tauri::command]
-pub fn get_storage_info() -> StorageInfo {
+fn storage_info() -> StorageInfo {
     let (root, portable, fallback) = data_root();
     StorageInfo {
         root: root.to_string_lossy().to_string(),
@@ -513,10 +593,21 @@ pub fn get_storage_info() -> StorageInfo {
 }
 
 #[tauri::command]
-pub fn read_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
-    let (root, _, _) = data_root();
-    let target = safe_join(root, &path)?;
-    if target.is_dir() {
+pub async fn get_storage_info() -> Result<StorageInfo, String> {
+    run_blocking(|| Ok(storage_info())).await
+}
+
+fn read_bytes_in(root: &Path, path: &str) -> Result<Option<Vec<u8>>, String> {
+    let target = safe_join(root, path)?;
+    let metadata = match fs::symlink_metadata(&target) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    if is_link_or_reparse(&metadata) {
+        return Err(format!("недопустимый путь: {path}"));
+    }
+    if metadata.is_dir() {
         return Ok(None);
     }
     match fs::read(&target) {
@@ -526,10 +617,47 @@ pub fn read_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+#[tauri::command]
+pub async fn read_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        read_bytes_in(root, &path)
+    })
+    .await
+}
+
 /// Write to `<name>.<pid>.<seq>.tmp`, fsync, then swap into place. The previous
 /// file is copied to a per-write `.bak` first so a failed swap never destroys
 /// the only copy. Every error path removes the temp file. Callers hold both
 /// the process mutex and the cross-process root lock.
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> Result<(), String> {
+    match File::open(dir).and_then(|layer| layer.sync_all()) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+            ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+fn sync_parent(path: &Path) -> Result<(), String> {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => sync_dir(parent),
+        _ => Ok(()),
+    }
+}
+
 fn write_bytes_locked(target: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -564,8 +692,9 @@ fn write_bytes_locked(target: &Path, bytes: &[u8]) -> Result<(), String> {
         }
         match fs::rename(&tmp, target) {
             Ok(_) => {
+                let synced = sync_parent(target);
                 let _ = fs::remove_file(&backup);
-                Ok(())
+                synced
             }
             Err(error) => {
                 let _ = fs::copy(&backup, target);
@@ -578,33 +707,59 @@ fn write_bytes_locked(target: &Path, bytes: &[u8]) -> Result<(), String> {
         fs::rename(&tmp, target).map_err(|error| {
             let _ = fs::remove_file(&tmp);
             error.to_string()
-        })
+        })?;
+        sync_parent(target)
     }
+}
+
+fn open_lock_file(path: &Path) -> Result<File, String> {
+    let mut options = OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.file_type().is_file() || is_link_or_reparse(&metadata) {
+        return Err("файл блокировки должен быть обычным файлом".to_string());
+    }
+    Ok(file)
 }
 
 fn lock_root(root: &Path) -> Result<File, String> {
     fs::create_dir_all(root).map_err(|error| error.to_string())?;
-    let file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .open(root.join(WRITE_LOCK_FILE))
-        .map_err(|error| error.to_string())?;
+    let file = open_lock_file(&root.join(WRITE_LOCK_FILE))?;
     file.lock().map_err(|error| error.to_string())?;
     Ok(file)
 }
 
-#[tauri::command]
-pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
-    let (root, _, _) = data_root();
-    let target = safe_join(root, &path)?;
+fn write_bytes_atomic_in(root: &Path, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+    safe_join(root, path)?;
     // One writer at a time across threads and processes; concurrent restores
     // and debounced settings saves must not observe each other's temp file.
     let _guard = WRITE_LOCK
         .lock()
         .map_err(|_| "ошибка блокировки записи".to_string())?;
     let _root_lock = lock_root(root)?;
+    let target = safe_join(root, path)?;
     write_bytes_locked(&target, &bytes)
+}
+
+#[tauri::command]
+pub async fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        write_bytes_atomic_in(root, &path, bytes)
+    })
+    .await
 }
 
 fn parse_json_text(text: Option<&str>) -> Option<Value> {
@@ -674,18 +829,21 @@ fn guard_allows(guard: &WriteGuard, current: Option<&str>, stamp: f64) -> bool {
             quiz_id,
         } => {
             let parsed = parse_json_text(current);
-            let deleted = parsed
-                .as_ref()
-                .and_then(Value::as_object)
-                .and_then(|object| object.get("deleted"));
+            let object = parsed.as_ref().and_then(Value::as_object);
+            let deleted = object.and_then(|object| object.get("deleted"));
             let floor = if js_truthy(deleted) {
                 stamp_of_text(current)
             } else {
-                parsed
-                    .as_ref()
-                    .and_then(Value::as_object)
-                    .and_then(|object| finite_number(object.get("sessionGeneration")))
-                    .unwrap_or(0.0)
+                match object.and_then(|object| object.get("sessionGeneration")) {
+                    None | Some(Value::Null) => 0.0,
+                    Some(Value::Number(number)) => match number.as_f64() {
+                        Some(value) if value.is_finite() => value,
+                        _ => return false,
+                    },
+                    // JS compares the raw value with `>`; reject malformed
+                    // metadata instead of defaulting it to zero.
+                    Some(_) => return false,
+                }
             };
             if floor > *generation {
                 return false;
@@ -710,16 +868,18 @@ fn write_text_if_newer_in(
     stamp: f64,
     guard: &WriteGuard,
 ) -> Result<bool, String> {
-    let target = safe_join(root, relative)?;
-    let _guard = WRITE_LOCK
+    safe_join(root, relative)?;
+    let _write_guard = WRITE_LOCK
         .lock()
         .map_err(|_| "ошибка блокировки записи".to_string())?;
     let _root_lock = lock_root(root)?;
-    let current = match fs::read(&target) {
-        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+    let target = safe_join(root, relative)?;
+    let bytes = match fs::read(&target) {
+        Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.to_string()),
     };
+    let current = bytes.as_deref().map(decode_utf8_text);
     if !guard_allows(guard, current.as_deref(), stamp) {
         return Ok(false);
     }
@@ -728,45 +888,63 @@ fn write_text_if_newer_in(
 }
 
 #[tauri::command]
-pub fn write_text_if_newer(
+pub async fn write_text_if_newer(
     path: String,
     contents: String,
     stamp: f64,
     guard: WriteGuard,
 ) -> Result<bool, String> {
-    let (root, _, _) = data_root();
-    write_text_if_newer_in(root, &path, &contents, stamp, &guard)
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        write_text_if_newer_in(root, &path, &contents, stamp, &guard)
+    })
+    .await
 }
 
-#[tauri::command]
-pub fn remove_entry(path: String) -> Result<(), String> {
-    let (root, _, _) = data_root();
-    let target = safe_join(root, &path)?;
-    let _guard = WRITE_LOCK
+fn remove_entry_in(root: &Path, path: &str) -> Result<(), String> {
+    safe_join(root, path)?;
+    let _write_guard = WRITE_LOCK
         .lock()
         .map_err(|_| "ошибка блокировки записи".to_string())?;
     let _root_lock = lock_root(root)?;
-    if target.is_dir() {
-        fs::remove_dir_all(&target).map_err(|error| error.to_string())
-    } else if target.exists() {
-        fs::remove_file(&target).map_err(|error| error.to_string())
-    } else {
-        Ok(())
+    let target = safe_join(root, path)?;
+    match fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if is_link_or_reparse(&metadata) {
+                return Err(format!("недопустимый путь: {path}"));
+            }
+            if metadata.is_dir() {
+                fs::remove_dir_all(&target).map_err(|error| error.to_string())
+            } else {
+                fs::remove_file(&target).map_err(|error| error.to_string())
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
 #[tauri::command]
-pub fn rename_entry(from: String, to: String) -> Result<(), String> {
-    let (root, _, _) = data_root();
-    let source = safe_join(root, &from)?;
-    let target = safe_join(root, &to)?;
+pub async fn remove_entry(path: String) -> Result<(), String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        remove_entry_in(root, &path)
+    })
+    .await
+}
+
+fn rename_entry_in(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let source = safe_join(root, from)?;
+    let target = safe_join(root, to)?;
     if source == target {
         return Ok(());
     }
-    let _guard = WRITE_LOCK
+    let _write_guard = WRITE_LOCK
         .lock()
         .map_err(|_| "ошибка блокировки записи".to_string())?;
     let _root_lock = lock_root(root)?;
+    let source = safe_join(root, from)?;
+    let target = safe_join(root, to)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -780,22 +958,46 @@ pub fn rename_entry(from: String, to: String) -> Result<(), String> {
             return Err("цель уже существует".to_string());
         }
     }
-    fs::rename(&source, &target).map_err(|error| error.to_string())
+    fs::rename(&source, &target).map_err(|error| error.to_string())?;
+    sync_parent(&source)?;
+    if source.parent() != target.parent() {
+        sync_parent(&target)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub fn list_dir(path: String) -> Result<Vec<String>, String> {
-    let (root, _, _) = data_root();
-    let target = safe_join(root, &path)?;
+pub async fn rename_entry(from: String, to: String) -> Result<(), String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        rename_entry_in(root, &from, &to)
+    })
+    .await
+}
+
+fn list_dir_in(root: &Path, path: &str) -> Result<Vec<String>, String> {
+    let target = safe_join(root, path)?;
     read_names(&target)
+}
+
+#[tauri::command]
+pub async fn list_dir(path: String) -> Result<Vec<String>, String> {
+    run_blocking(move || {
+        let (root, _, _) = data_root();
+        list_dir_in(root, &path)
+    })
+    .await
 }
 
 /// Top-level names only; used by the one-time legacy import. The root itself is
 /// resolved by Rust, so no relative path ever comes from the caller.
 #[tauri::command]
-pub fn list_root() -> Result<Vec<String>, String> {
-    let (root, _, _) = data_root();
-    read_names(root)
+pub async fn list_root() -> Result<Vec<String>, String> {
+    run_blocking(|| {
+        let (root, _, _) = data_root();
+        read_names(root)
+    })
+    .await
 }
 
 fn read_names(target: &Path) -> Result<Vec<String>, String> {
@@ -809,17 +1011,25 @@ fn read_names(target: &Path) -> Result<Vec<String>, String> {
         if name == WRITE_LOCK_FILE {
             continue;
         }
+        let metadata = fs::symlink_metadata(entry.path()).map_err(|error| error.to_string())?;
+        if is_link_or_reparse(&metadata) {
+            continue;
+        }
         names.push(name);
     }
     names.sort();
     Ok(names)
 }
 
-#[tauri::command]
-pub fn open_data_folder() -> Result<(), String> {
+fn open_data_folder_in() -> Result<(), String> {
     let (root, _, _) = data_root();
     fs::create_dir_all(root).map_err(|error| error.to_string())?;
     open_in_file_manager(root).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn open_data_folder() -> Result<(), String> {
+    run_blocking(open_data_folder_in).await
 }
 
 fn available_monitors(app: &tauri::AppHandle) -> Result<(Vec<tauri::Monitor>, usize), String> {
@@ -1416,45 +1626,527 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         std::env::set_var("MEOWQUIZ_DATA_ROOT", &dir);
 
-        let info = super::get_storage_info();
-        assert!(info.portable);
-        assert!(!info.fallback);
-        let expected = format!("meowquiz-store-{}", std::process::id());
-        assert!(info.root.ends_with(&expected));
+        tauri::async_runtime::block_on(async {
+            let info = super::get_storage_info().await.unwrap();
+            assert!(info.portable);
+            assert!(!info.fallback);
+            let expected = format!("meowquiz-store-{}", std::process::id());
+            assert!(info.root.ends_with(&expected));
 
-        let path = "quizzes/demo.json".to_string();
-        super::write_bytes_atomic(path.clone(), b"one".to_vec()).unwrap();
-        assert_eq!(
-            super::read_bytes(path.clone()).unwrap(),
-            Some(b"one".to_vec())
-        );
+            let path = "quizzes/demo.json".to_string();
+            super::write_bytes_atomic(path.clone(), b"one".to_vec())
+                .await
+                .unwrap();
+            assert_eq!(
+                super::read_bytes(path.clone()).await.unwrap(),
+                Some(b"one".to_vec())
+            );
 
-        super::write_bytes_atomic(path.clone(), b"two".to_vec()).unwrap();
-        assert_eq!(
-            super::read_bytes(path.clone()).unwrap(),
-            Some(b"two".to_vec())
-        );
-        assert_eq!(
-            super::list_dir("quizzes".to_string()).unwrap(),
-            vec!["demo.json".to_string()]
-        );
-        assert!(super::list_root().unwrap().contains(&"quizzes".to_string()));
-        let measured = super::measure_dir("quizzes".to_string()).unwrap();
-        assert_eq!(measured.files, 1);
-        assert_eq!(measured.bytes, 3);
+            super::write_bytes_atomic(path.clone(), b"two".to_vec())
+                .await
+                .unwrap();
+            assert_eq!(
+                super::read_bytes(path.clone()).await.unwrap(),
+                Some(b"two".to_vec())
+            );
+            assert_eq!(
+                super::list_dir("quizzes".to_string()).await.unwrap(),
+                vec!["demo.json".to_string()]
+            );
+            assert!(super::list_root()
+                .await
+                .unwrap()
+                .contains(&"quizzes".to_string()));
+            let measured = super::measure_dir("quizzes".to_string()).await.unwrap();
+            assert_eq!(measured.files, 1);
+            assert_eq!(measured.bytes, 3);
 
-        super::rename_entry(path.clone(), "quizzes/renamed.json".to_string()).unwrap();
-        assert_eq!(super::read_bytes(path).unwrap(), None);
-        assert_eq!(
-            super::read_bytes("quizzes/renamed.json".to_string()).unwrap(),
-            Some(b"two".to_vec())
-        );
+            super::write_text_if_newer(
+                "settings.json".to_string(),
+                r#"{"savedAt":5}"#.to_string(),
+                5.0,
+                super::WriteGuard::SavedAt,
+            )
+            .await
+            .unwrap();
+            assert!(super::write_text_if_newer(
+                "settings.json".to_string(),
+                r#"{"savedAt":5,"superseded":true}"#.to_string(),
+                5.0,
+                super::WriteGuard::SavedAt,
+            )
+            .await
+            .is_ok());
+            assert_eq!(
+                super::read_bytes("settings.json".to_string())
+                    .await
+                    .unwrap(),
+                Some(br#"{"savedAt":5}"#.to_vec())
+            );
 
-        super::remove_entry("quizzes".to_string()).unwrap();
-        assert_eq!(
-            super::list_dir("quizzes".to_string()).unwrap(),
-            Vec::<String>::new()
-        );
+            super::rename_entry(path.clone(), "quizzes/renamed.json".to_string())
+                .await
+                .unwrap();
+            assert_eq!(super::read_bytes(path).await.unwrap(), None);
+            assert_eq!(
+                super::read_bytes("quizzes/renamed.json".to_string())
+                    .await
+                    .unwrap(),
+                Some(b"two".to_vec())
+            );
+
+            super::remove_entry("quizzes".to_string()).await.unwrap();
+            assert_eq!(
+                super::list_dir("quizzes".to_string()).await.unwrap(),
+                Vec::<String>::new()
+            );
+        });
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_guard_deserializes_all_typescript_shapes() {
+        let saved: super::WriteGuard = serde_json::from_str(r#"{"kind":"saved_at"}"#).unwrap();
+        assert_eq!(saved, super::WriteGuard::SavedAt);
+        let session: super::WriteGuard = serde_json::from_str(
+            r#"{"kind":"session","generation":100,"sessionId":"s1","quizId":"q1"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            session,
+            super::WriteGuard::Session {
+                generation: 100.0,
+                session_id: "s1".to_string(),
+                quiz_id: "q1".to_string(),
+            }
+        );
+        let exact: super::WriteGuard =
+            serde_json::from_str(r#"{"kind":"exact","expected":"current"}"#).unwrap();
+        assert_eq!(
+            exact,
+            super::WriteGuard::Exact {
+                expected: "current".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn malformed_session_metadata_fails_closed() {
+        let root = temp_root("cas-malformed-session");
+        let path = "session.json";
+        let guard = super::WriteGuard::Session {
+            generation: 100.0,
+            session_id: "s1".to_string(),
+            quiz_id: "q1".to_string(),
+        };
+        for current in [
+            r#"{"savedAt":50,"sessionGeneration":"999"}"#,
+            r#"{"savedAt":50,"sessionGeneration":"not-a-number"}"#,
+            r#"{"savedAt":50,"sessionGeneration":true}"#,
+            r#"{"savedAt":50,"sessionGeneration":{}}"#,
+        ] {
+            fs::write(root.join(path), current).unwrap();
+            let wrote =
+                super::write_text_if_newer_in(&root, path, r#"{"savedAt":200}"#, 200.0, &guard)
+                    .unwrap();
+            assert!(
+                !wrote,
+                "malformed session metadata was overwritten: {current}"
+            );
+            assert_eq!(fs::read_to_string(root.join(path)).unwrap(), current);
+        }
+        for current in [
+            r#"{"savedAt":50}"#,
+            r#"{"savedAt":50,"sessionGeneration":null}"#,
+        ] {
+            fs::write(root.join(path), current).unwrap();
+            assert!(super::write_text_if_newer_in(
+                &root,
+                path,
+                r#"{"savedAt":200}"#,
+                200.0,
+                &guard,
+            )
+            .unwrap());
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn guard_comparison_matches_text_decoder_bom_and_lossy_utf8() {
+        let root = temp_root("cas-text-decoder");
+        let bom_settings = b"\xEF\xBB\xBF{\"savedAt\":100}".to_vec();
+        fs::write(root.join("settings.json"), &bom_settings).unwrap();
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            "settings.json",
+            r#"{"savedAt":101}"#,
+            100.0,
+            &super::WriteGuard::SavedAt,
+        )
+        .unwrap());
+        assert_eq!(fs::read(root.join("settings.json")).unwrap(), bom_settings);
+
+        let malformed_json = b"\xEF\xBB\xBF{\"savedAt\":100,\"note\":\"\xFF\"}".to_vec();
+        fs::write(root.join("malformed.json"), &malformed_json).unwrap();
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            "malformed.json",
+            r#"{"savedAt":101}"#,
+            100.0,
+            &super::WriteGuard::SavedAt,
+        )
+        .unwrap());
+
+        let bom_session = b"\xEF\xBB\xBF{\"schema\":1,\"savedAt\":200,\"sessionGeneration\":500}";
+        fs::write(root.join("session.json"), bom_session).unwrap();
+        let stale = super::WriteGuard::Session {
+            generation: 100.0,
+            session_id: "s1".to_string(),
+            quiz_id: "q1".to_string(),
+        };
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            "session.json",
+            r#"{"savedAt":300}"#,
+            300.0,
+            &stale,
+        )
+        .unwrap());
+
+        fs::write(root.join("exact.json"), b"\xEF\xBB\xBFbefore").unwrap();
+        let exact_before = super::WriteGuard::Exact {
+            expected: "before".to_string(),
+        };
+        assert!(
+            super::write_text_if_newer_in(&root, "exact.json", "after", 5.0, &exact_before)
+                .unwrap()
+        );
+
+        fs::write(root.join("lossy.json"), b"cur\xFFnt").unwrap();
+        let exact_lossy = super::WriteGuard::Exact {
+            expected: "cur\u{FFFD}nt".to_string(),
+        };
+        assert!(
+            super::write_text_if_newer_in(&root, "lossy.json", "after", 6.0, &exact_lossy).unwrap()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_components_and_lock_are_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root("symlink-root");
+        let outside = temp_root("symlink-outside");
+        fs::write(outside.join("secret.json"), b"secret").unwrap();
+        fs::create_dir_all(root.join("quizzes")).unwrap();
+        fs::write(root.join("quizzes/real.json"), b"real").unwrap();
+        symlink(&outside, root.join("linked")).unwrap();
+        symlink(outside.join("secret.json"), root.join("alias.json")).unwrap();
+        symlink(outside.join("secret.json"), root.join("quizzes/alias.json")).unwrap();
+
+        assert!(safe_join(&root, "linked/secret.json").is_err());
+        assert!(safe_join(&root, "alias.json").is_err());
+        assert!(safe_join(&root, "quizzes/alias.json").is_err());
+        assert!(super::read_bytes_in(&root, "linked/secret.json").is_err());
+        assert!(super::read_bytes_in(&root, "alias.json").is_err());
+
+        assert!(super::write_text_if_newer_in(
+            &root,
+            "linked/new.json",
+            "{}",
+            10.0,
+            &super::WriteGuard::SavedAt,
+        )
+        .is_err());
+        assert!(!outside.join("new.json").exists());
+        assert!(super::write_bytes_atomic_in(&root, "linked/bytes.json", b"x".to_vec()).is_err());
+        assert!(!outside.join("bytes.json").exists());
+        assert!(super::write_text_if_newer_in(
+            &root,
+            "quizzes/alias.json",
+            "{}",
+            10.0,
+            &super::WriteGuard::SavedAt,
+        )
+        .is_err());
+        assert_eq!(fs::read(outside.join("secret.json")).unwrap(), b"secret");
+
+        assert!(super::remove_entry_in(&root, "linked/secret.json").is_err());
+        assert!(outside.join("secret.json").exists());
+        assert!(super::rename_entry_in(&root, "linked/secret.json", "renamed.json").is_err());
+        assert!(super::rename_entry_in(&root, "quizzes/real.json", "linked/target.json").is_err());
+        assert!(!outside.join("target.json").exists());
+        assert!(!root.join("renamed.json").exists());
+        assert!(super::list_dir_in(&root, "linked").is_err());
+        assert!(super::measure_dir_in(&root, "linked").is_err());
+        assert_eq!(
+            super::list_dir_in(&root, "quizzes").unwrap(),
+            vec!["real.json".to_string()]
+        );
+
+        let lock_target = outside.join("lock-target");
+        fs::write(&lock_target, b"untouched").unwrap();
+        symlink(&lock_target, root.join(super::WRITE_LOCK_FILE)).unwrap();
+        assert!(super::lock_root(&root).is_err());
+        assert!(super::write_text_if_newer_in(
+            &root,
+            "settings.json",
+            "{}",
+            10.0,
+            &super::WriteGuard::SavedAt,
+        )
+        .is_err());
+        assert!(super::write_bytes_atomic_in(&root, "settings.json", b"x".to_vec()).is_err());
+        assert_eq!(fs::read(&lock_target).unwrap(), b"untouched");
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn cross_process_helper() {
+        let Ok(mode) = std::env::var("MEOWQUIZ_XPROC_MODE") else {
+            return;
+        };
+        let root =
+            std::path::PathBuf::from(std::env::var("MEOWQUIZ_XPROC_ROOT").expect("helper root"));
+        if let Ok(start) = std::env::var("MEOWQUIZ_XPROC_START") {
+            wait_for_file(
+                std::path::Path::new(&start),
+                std::time::Duration::from_secs(20),
+            );
+        }
+        match mode.as_str() {
+            "hold_lock" => {
+                let _lock = super::lock_root(&root).unwrap();
+                fs::write(root.join("marker-locked"), b"1").unwrap();
+                let release = root.join("marker-release");
+                let start = std::time::Instant::now();
+                while !release.exists() {
+                    assert!(
+                        start.elapsed() < std::time::Duration::from_secs(20),
+                        "release marker timed out"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+            "cas_equal" => {
+                let index = std::env::var("MEOWQUIZ_XPROC_INDEX").unwrap();
+                let contents = format!(r#"{{"savedAt":50,"writer":{index}}}"#);
+                let wrote = super::write_text_if_newer_in(
+                    &root,
+                    "settings.json",
+                    &contents,
+                    50.0,
+                    &super::WriteGuard::SavedAt,
+                )
+                .unwrap();
+                fs::write(
+                    root.join(format!("result-{index}")),
+                    if wrote { b"1" } else { b"0" },
+                )
+                .unwrap();
+            }
+            "writer_loop" => {
+                let index: u64 = std::env::var("MEOWQUIZ_XPROC_INDEX")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let rounds: u64 = std::env::var("MEOWQUIZ_XPROC_ROUNDS")
+                    .unwrap_or_else(|_| "12".to_string())
+                    .parse()
+                    .unwrap();
+                for step in 0..rounds {
+                    let stamp = (index + 1) * 1000 + step;
+                    let contents =
+                        format!(r#"{{"savedAt":{stamp},"writer":{index},"step":{step}}}"#);
+                    super::write_text_if_newer_in(
+                        &root,
+                        "settings.json",
+                        &contents,
+                        stamp as f64,
+                        &super::WriteGuard::SavedAt,
+                    )
+                    .unwrap();
+                }
+                fs::write(root.join(format!("writer-done-{index}")), b"1").unwrap();
+            }
+            "reader_loop" => {
+                let writers: u32 = std::env::var("MEOWQUIZ_XPROC_WRITERS")
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let start = std::time::Instant::now();
+                let mut reads = 0_u32;
+                loop {
+                    assert!(
+                        start.elapsed() < std::time::Duration::from_secs(30),
+                        "reader timed out"
+                    );
+                    let bytes = fs::read(root.join("settings.json")).unwrap();
+                    let text = super::decode_utf8_text(&bytes);
+                    let value: serde_json::Value =
+                        serde_json::from_str(&text).expect("torn settings JSON");
+                    assert!(
+                        value
+                            .get("savedAt")
+                            .and_then(|value| value.as_f64())
+                            .is_some(),
+                        "missing savedAt"
+                    );
+                    reads += 1;
+                    let writers_done = (0..writers)
+                        .all(|index| root.join(format!("writer-done-{index}")).exists());
+                    if reads >= 20 && writers_done {
+                        break;
+                    }
+                }
+                fs::write(root.join("reader-ok"), b"1").unwrap();
+            }
+            other => panic!("unknown helper mode: {other}"),
+        }
+    }
+
+    fn wait_for_file(path: &std::path::Path, timeout: std::time::Duration) {
+        let start = std::time::Instant::now();
+        while !path.exists() {
+            assert!(
+                start.elapsed() < timeout,
+                "timed out waiting for {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn spawn_helper(
+        mode: &str,
+        root: &std::path::Path,
+        extra: &[(&str, &str)],
+    ) -> std::process::Child {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .arg("cross_process_helper")
+            .arg("--nocapture")
+            .env("MEOWQUIZ_XPROC_MODE", mode)
+            .env("MEOWQUIZ_XPROC_ROOT", root)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        for (key, value) in extra {
+            command.env(key, value);
+        }
+        command.spawn().unwrap()
+    }
+
+    fn finish_child(child: std::process::Child) {
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "child failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn cross_process_lock_blocks_another_process_until_release() {
+        let root = temp_root("xproc-lock");
+        let child = spawn_helper("hold_lock", &root, &[]);
+        wait_for_file(
+            &root.join("marker-locked"),
+            std::time::Duration::from_secs(10),
+        );
+        let path = root.join(super::WRITE_LOCK_FILE);
+        let other = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&path)
+            .unwrap();
+        assert!(other.try_lock().is_err());
+        fs::write(root.join("marker-release"), b"1").unwrap();
+        finish_child(child);
+        other.try_lock().unwrap();
+        other.unlock().unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_process_equal_stamps_keep_exactly_one_winner() {
+        let root = temp_root("xproc-equal");
+        let start = root.join("go");
+        let start_value = start.to_string_lossy().to_string();
+        let writers = 6_u32;
+        let mut children = Vec::new();
+        for index in 0..writers {
+            let index_value = index.to_string();
+            children.push(spawn_helper(
+                "cas_equal",
+                &root,
+                &[
+                    ("MEOWQUIZ_XPROC_INDEX", &index_value),
+                    ("MEOWQUIZ_XPROC_START", &start_value),
+                ],
+            ));
+        }
+        fs::write(&start, b"1").unwrap();
+        for child in children {
+            finish_child(child);
+        }
+        let mut winners = Vec::new();
+        for index in 0..writers {
+            let result = fs::read_to_string(root.join(format!("result-{index}"))).unwrap();
+            if result == "1" {
+                winners.push(index);
+            }
+        }
+        assert_eq!(winners.len(), 1);
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(value["savedAt"].as_u64(), Some(50));
+        assert_eq!(value["writer"].as_u64(), Some(winners[0] as u64));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cross_process_writers_never_expose_a_torn_file() {
+        let root = temp_root("xproc-torn");
+        assert!(super::write_text_if_newer_in(
+            &root,
+            "settings.json",
+            r#"{"savedAt":1,"seed":true}"#,
+            1.0,
+            &super::WriteGuard::SavedAt,
+        )
+        .unwrap());
+        let writers = 4_u32;
+        let mut children = Vec::new();
+        for index in 0..writers {
+            let index_value = index.to_string();
+            children.push(spawn_helper(
+                "writer_loop",
+                &root,
+                &[("MEOWQUIZ_XPROC_INDEX", &index_value)],
+            ));
+        }
+        let writers_value = writers.to_string();
+        let reader = spawn_helper(
+            "reader_loop",
+            &root,
+            &[("MEOWQUIZ_XPROC_WRITERS", &writers_value)],
+        );
+        for child in children {
+            finish_child(child);
+        }
+        finish_child(reader);
+        assert!(root.join("reader-ok").exists());
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+        assert!(value
+            .get("savedAt")
+            .and_then(|value| value.as_f64())
+            .is_some());
+        let _ = fs::remove_dir_all(&root);
     }
 }

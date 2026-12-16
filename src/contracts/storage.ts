@@ -22,7 +22,7 @@ export interface StorageAdapter {
     contents: string,
     stamp: number,
     readStamp: (text: string | null) => number,
-    guard?: WriteGuard,
+    guard: WriteGuard,
   ): Promise<boolean>;
   readBytes(path: string): Promise<Uint8Array | null>;
   writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void>;

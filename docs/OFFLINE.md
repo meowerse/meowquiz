@@ -104,7 +104,8 @@ site is installed to the Home Screen or Dock: keep a backup copy.
 On desktop, settings and session compare-and-write runs natively in Rust under an exclusive OS
 lock (`.meowquiz.lock` in the active data root: `flock` on Unix, `LockFileEx` on Windows). The
 OS releases the lock on exit or crash, so several desktop processes can share one portable root;
-equal stamps keep the first committed file and a superseded write returns `false`.
+equal stamps keep the first committed file and a superseded write returns `false`. Writes fsync
+the temp file, rename it into place, and fsync the parent directory on Unix where supported.
 
 ## After the first production deploy
 

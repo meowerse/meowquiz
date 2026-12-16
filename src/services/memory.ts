@@ -28,7 +28,7 @@ export class MemoryStorage implements StorageAdapter {
     contents: string,
     stamp: number,
     readStamp: (text: string | null) => number,
-    _guard?: WriteGuard,
+    _guard: WriteGuard,
   ): Promise<boolean> {
     const safe = assertSafePath(path);
     const bytes = this.files.get(safe);

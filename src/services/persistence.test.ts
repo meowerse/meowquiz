@@ -243,9 +243,9 @@ test("gameplay saves rewrite only the compact checkpoint; the quiz snapshot is w
     writes.push(path);
     return storage.writeTextAtomic(path, text);
   };
-  counted.writeTextIfNewer = async (path, text, stamp, readStamp) => {
+  counted.writeTextIfNewer = async (path, text, stamp, readStamp, guard) => {
     writes.push(path);
-    return storage.writeTextIfNewer(path, text, stamp, readStamp);
+    return storage.writeTextIfNewer(path, text, stamp, readStamp, guard);
   };
   expect(await saveSession(counted, session, 1000)).toBe(true);
   const sessionText = (await storage.readText(DATA_LAYOUT.session)) ?? "";

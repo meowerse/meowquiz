@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import {
   assertSafePath,
   type StorageAdapter,
@@ -8,6 +9,7 @@ import {
 import { getTauriInvoke } from "./shell";
 import { BrowserStorage } from "./browser-storage";
 import { MemoryStorage } from "./memory";
+import { stampOf } from "./persistence";
 
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -36,9 +38,13 @@ export class TauriStorage implements StorageAdapter {
     path: string,
     contents: string,
     stamp: number,
-    _readStamp: (text: string | null) => number,
-    guard: WriteGuard = { kind: "saved_at" },
+    readStamp: (text: string | null) => number,
+    guard: WriteGuard,
   ): Promise<boolean> {
+    if (!guard) throw new Error(t("err.writeGuardRequired"));
+    if ((guard.kind === "saved_at") !== (readStamp === stampOf)) {
+      throw new Error(t("err.writeGuardMismatch"));
+    }
     // The Rust command compares and writes under one OS file lock shared across processes.
     return this.invoke<boolean>("write_text_if_newer", {
       path: assertSafePath(path),

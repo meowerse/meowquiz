@@ -252,12 +252,16 @@ failed candidate for retry, and reports superseded candidates. Scoped cloud adap
 this capability into their own data root. MemoryStorage performs the comparison synchronously.
 Tauri runs the same comparison and write inside Rust under an exclusive OS file lock on
 `.meowquiz.lock` in the active data root (`flock` on Unix, `LockFileEx` on Windows via
-`std::fs::File::lock`). The OS releases the lock if the process crashes and the lock file is
-never removed; it is reserved from safe paths and hidden from root listings. The command reads
-the current file, evaluates the supplied guard (savedAt, session generation/identity, or exact
-text), and writes temp + fsync + rename only when newer. Equal stamps keep the first committed
-value and a superseded writer returns `false`; IO and lock failures reject the promise. Multiple
-desktop processes can share one portable root safely.
+`std::fs::File::lock`). The lock file is opened without following symlinks/reparse points and
+must be a regular file; its inode is never removed, and it is reserved from safe paths and hidden
+from root listings. Safe storage paths reject symlinked or reparse-point components below the
+root. The OS releases the lock if the process crashes. The command runs its I/O on a blocking
+thread pool so synchronous Tauri command dispatch never stalls on lock acquisition. It reads the
+current file with `TextDecoder`-compatible BOM stripping and invalid-UTF-8 replacement, evaluates
+the supplied guard (savedAt, session generation/identity, or exact text), and writes temp + fsync
+and rename, then fsyncs the parent directory on Unix where supported, only when newer. Equal
+stamps keep the first committed value and a superseded writer returns `false`; IO and lock
+failures reject the promise. Multiple desktop processes can share one portable root safely.
 
 Deleting a game writes `{ "savedAt": <stamp>, "deleted": true }` to `session.json` instead of
 removing it. This is the deletion form of the stamped session envelope; it is not a schema-1

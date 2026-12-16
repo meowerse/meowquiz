@@ -87,7 +87,7 @@ export class BrowserStorage implements StorageAdapter {
     contents: string,
     stamp: number,
     readStamp: (text: string | null) => number,
-    _guard?: WriteGuard,
+    _guard: WriteGuard,
   ): Promise<boolean> {
     const safe = assertSafePath(path);
     // The get and put share one readwrite transaction, serialized across all same-origin tabs.
