@@ -20,7 +20,8 @@
     "deploy:production": "bash scripts/deploy-production.sh",
     "e2e:webkit": "bash scripts/e2e-webkit.sh",
     "build:connected": "bun tools/build-connected.ts",
-    "e2e:connected": "VITE_MQ_TEXT_ONLY=1 bun run build:connected && playwright test -c playwright.connected.config.ts",
+    "build:arena-guest": "bun tools/build-arena-guest.ts",
+    "e2e:connected": "VITE_MQ_TEXT_ONLY=1 bun run build:connected && bun run build:arena-guest && playwright test -c playwright.connected.config.ts",
     "library:text": "VITE_MQ_OPEN=1 VITE_MQ_TEXT_ONLY=1 bun run library:e2e text-only.spec.ts",
     "library:e2e": "bun tools/build-library.ts && playwright test -c playwright.library.config.ts"
   },

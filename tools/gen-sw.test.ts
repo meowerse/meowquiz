@@ -178,6 +178,7 @@ test("navigations map to the precached html; unknown paths and other methods pas
     "/remote",
     "/remote/",
     "/library",
+    "/discover?p=p_0123456789abcdef0123456789abcdef",
     "/editor/abc12",
     "/setup",
     "/play",

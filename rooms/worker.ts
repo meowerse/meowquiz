@@ -25,6 +25,8 @@ import {
   type Principal,
 } from "./verifier";
 import { guarded, processAccount } from "./lifecycle-worker";
+import { ARENA_API, ARENA_PROTOCOL } from "../src/contracts/arena-transport";
+import { arenaCreateSchema, arenaJoinBodySchema } from "./arena-protocol";
 import { metric } from "./metrics";
 
 type Ctx = { Bindings: Env; Variables: { auth: Extract<AuthMode, { ok: true }> } };
@@ -216,10 +218,14 @@ function retryAfter(c: Context<Ctx>, gate: Gate): Response | null {
 
 // ---- rooms ---------------------------------------------------------------------------------
 
-app.post("/api/rooms", async (c) => {
+app.post("/api/rooms", (c) => create(c, false));
+app.post(ARENA_API, (c) => create(c, true));
+
+async function create(c: Context<Ctx>, arena: boolean): Promise<Response> {
   const principal = await c.var.auth.principal(c.req.raw);
   if (!principal) return c.json(UNAUTHENTICATED, 401);
   if (c.env.ROOMS_PAUSED === "1") return c.json({ error: "ROOMS_PAUSED" }, 503);
+  if (arena && c.env.ARENA_ENABLED !== "1") return c.json({ error: "ROOMS_PAUSED" }, 503);
   // Create contract: the owner device token is client-generated, `createKey` makes a retry safe.
   const blocked = retryAfter(c, await reg<Gate>(c.env, "createRoomGate", principal.sub));
   if (blocked) return blocked;
@@ -233,16 +239,19 @@ app.post("/api/rooms", async (c) => {
   if (!key.success) return c.json({ error: "BAD_MESSAGE" }, 400);
   // The library names the quiz references: validated BEFORE a slot is claimed. An invalid quiz
   // (or one the Room would refuse) is left to the Room to answer; no names = no pin RPC at all.
-  const names = quizMediaNames(body);
+  if (arena && !arenaCreateSchema.safeParse(safeJson(body)).success)
+    return c.json({ error: "QUIZ_INVALID" }, 422);
+  const names = arena ? null : quizMediaNames(body);
   if (names && !refsValid(names)) return c.json({ error: "QUIZ_INVALID" }, 422);
   const claim = await reg<ClaimResult>(
     c.env,
     "claimCreate",
     principal.sub,
-    key.data,
+    arena ? "arena:" + key.data : key.data,
     sha256Hex(token),
     c.env.ROOM.newUniqueId().toString(),
     principal.createdAt,
+    arena,
   );
   if (!claim.ok) return c.json({ error: claim.code }, STATUS[claim.code]);
   const stub = roomStub(c.env, claim.roomId);
@@ -271,29 +280,57 @@ app.post("/api/rooms", async (c) => {
     }
     if (!pinned.ok) return c.json({ error: "FORBIDDEN" }, 403); // the account is gone
   }
-  const response = await roomCall(stub, "/create", body, {
+  const response = await roomCall(stub, arena ? "/arena-create" : "/create", body, {
     ...asHeaders(principal),
     "x-device-token": token,
   });
   const created = (await response.clone().json()) as { error?: ErrorCode };
   if (created.error) {
     // A definitive refusal frees the slot (the same key may be retried with a corrected quiz).
-    await reg(c.env, "releaseCreate", principal.sub, key.data);
+    if (!arena || created.error !== "INTERNAL")
+      await reg(c.env, "releaseCreate", principal.sub, arena ? "arena:" + key.data : key.data);
     if (names && names.length > 0)
       await c.env.SESSION?.unpinMedia(claim.roomId).catch(() => undefined);
   } else {
     metric("room_created");
     // `true`: the account is erased or a revoke voids this session (create raced the sweep): sweep again, now.
     if (
-      (await reg<unknown>(c.env, "addOwner", principal.sub, claim.roomId, principal.createdAt)) ===
-      true
+      (await reg<unknown>(
+        c.env,
+        "addOwner",
+        principal.sub,
+        claim.roomId,
+        principal.createdAt,
+        arena,
+      )) === true
     ) {
       await processAccount(c.env, principal.sub);
       return c.json(NOT_FOUND, 404);
     }
   }
   return relay(c, response);
-});
+}
+
+app.post(ARENA_API + "/join", (c) => arenaJoin(c, "join"));
+app.post(ARENA_API + "/viewer", (c) => arenaJoin(c, "viewer"));
+
+async function arenaJoin(c: Context<Ctx>, kind: "join" | "viewer") {
+  const address = addressOf(c);
+  const blocked = retryAfter(c, await reg<Gate>(c.env, "arenaJoinGate", address));
+  if (blocked) return blocked;
+  const raw = await readLimited(c.req.raw, 1024);
+  const parsed = arenaJoinBodySchema.safeParse(raw && safeJson(raw));
+  const route = parsed.success
+    ? await reg<{ roomId: string } | null>(c.env, "lookup", "arena:" + parsed.data.code, "viewer")
+    : null;
+  const stub = route && roomStub(c.env, route.roomId);
+  if (parsed.success && stub) {
+    const response = await roomCall(stub, "/arena-" + kind, JSON.stringify(parsed.data));
+    if (response.status !== 400) return response;
+  }
+  await reg(c.env, "redeemFailed", address);
+  return c.json({ error: "CODE_INVALID" }, 400);
+}
 
 /**
  * The names a create body references, or `null` when the body is not a valid quiz (the Room then
@@ -307,7 +344,9 @@ function quizMediaNames(body: string): string[] | null {
 app.get("/api/rooms/mine", async (c) => {
   const principal = await c.var.auth.principal(c.req.raw);
   if (!principal) return c.json(UNAUTHENTICATED, 401);
-  return c.json({ rooms: await reg<string[]>(c.env, "owned", principal.sub) });
+  return c.json({
+    rooms: await reg<string[]>(c.env, "owned", principal.sub, c.req.query("mode") === "arena"),
+  });
 });
 
 // Owner recovery REVOKES the owner's other devices, so it needs (1) the account, (2) proof it
@@ -327,7 +366,15 @@ app.post("/api/rooms/:id/devices", async (c) => {
   const blocked = retryAfter(c, await reg<Gate>(c.env, "recoveryGate", sub));
   if (blocked) return blocked;
   metric("owner_recovery");
-  return relay(c, await roomCall(stub, "/devices", "", asHeaders(fresh)));
+  return relay(
+    c,
+    await roomCall(
+      stub,
+      c.req.query("mode") === "arena" ? "/arena-devices" : "/devices",
+      "",
+      asHeaders(fresh),
+    ),
+  );
 });
 
 // Same-account second operator: the account that owns the room adds another operator device with
@@ -341,7 +388,15 @@ app.post("/api/rooms/:id/operators/self", async (c) => {
   const blocked = retryAfter(c, await reg<Gate>(c.env, "selfOperatorGate", sub));
   if (blocked) return blocked;
   metric("operator_self");
-  return relay(c, await roomCall(stub, "/operators", "", asHeaders(principal)));
+  return relay(
+    c,
+    await roomCall(
+      stub,
+      c.req.query("mode") === "arena" ? "/arena-operators" : "/operators",
+      "",
+      asHeaders(principal),
+    ),
+  );
 });
 
 // ---- flow B: viewer / privileged codes -----------------------------------------------------
@@ -512,14 +567,17 @@ app.get("/api/rooms/:id/media/:name", async (c) => {
 
 // ---- WebSocket -----------------------------------------------------------------------------
 
-app.get("/api/rooms/:id/ws", async (c) => {
+app.get("/api/rooms/:id/ws", (c) => upgrade(c, SUBPROTOCOL, c.req.param("id") ?? ""));
+app.get(ARENA_API + "/:id/ws", (c) => upgrade(c, ARENA_PROTOCOL, c.req.param("id") ?? ""));
+
+async function upgrade(c: Context<Ctx>, protocol: string, id: string) {
   if (c.req.header("upgrade")?.toLowerCase() !== "websocket")
     return c.json({ error: "BAD_MESSAGE" }, 426);
   const offered = (c.req.header("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim());
-  if (!offered.includes(SUBPROTOCOL)) return c.json({ error: "UNSUPPORTED_PROTOCOL" }, 426);
+  if (!offered.includes(protocol)) return c.json({ error: "UNSUPPORTED_PROTOCOL" }, 426);
   const token = offered.find((p) => p.startsWith(TOKEN_PREFIX))?.slice(TOKEN_PREFIX.length) ?? "";
   if (!TOKEN_PATTERN.test(token)) return c.json({ error: "FORBIDDEN" }, 401);
-  const stub = roomStub(c.env, c.req.param("id"));
+  const stub = roomStub(c.env, id);
   if (!stub) return c.json(NOT_FOUND, 404);
   // The cookie principal binds PRIVILEGED devices to a live session; viewer devices ignore it.
   // No principal (no cookie, absent or foreign Origin) = viewer only; the Room closes a privileged
@@ -537,7 +595,7 @@ app.get("/api/rooms/:id/ws", async (c) => {
     } else if (!(error instanceof PreviewOnlyError)) throw error;
   }
   return stub.fetch(forwardUpgrade(c.req.raw, principal, authUnavailable));
-});
+}
 
 // ---- test-only introspection (ENVIRONMENT=test; the R-AUTH gate already ran) ----------------
 

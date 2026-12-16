@@ -79,7 +79,8 @@ const stmt = (d: ReceiverDeps, sql: string, ...values: unknown[]): D1Stmt =>
   d.db.prepare(sql).bind(...values);
 
 /** Has this library ever seen the account? (R7: every Meowerse logout and purge reaches every recipient.) */
-const KNOWN = `(EXISTS(SELECT 1 FROM sessions WHERE sub = ?1) OR EXISTS(SELECT 1 FROM accounts WHERE sub = ?1))`;
+const KNOWN = `(EXISTS(SELECT 1 FROM sessions WHERE sub = ?1) OR EXISTS(SELECT 1 FROM accounts WHERE sub = ?1)
+  OR EXISTS(SELECT 1 FROM pub_publishers WHERE sub = ?1) OR EXISTS(SELECT 1 FROM pub_listings WHERE publisher_sub = ?1))`;
 /** A revoke still open for the account must be raised by a later one even when its sessions are already gone. */
 const KNOWN_OR_OPEN = `(${KNOWN} OR EXISTS(SELECT 1 FROM lifecycle_revokes WHERE sub = ?1))`;
 

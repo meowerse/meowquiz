@@ -13,6 +13,7 @@ const METHODS = new Set([
   "claimPairing",
   "pollPairing",
   "redeemGate",
+  "arenaJoinGate",
   "redeemFailed",
   "createRoomGate",
   "pairingGate",

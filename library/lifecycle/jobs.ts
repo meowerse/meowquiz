@@ -36,19 +36,21 @@ const CHUNK = 1000;
 export const SETTLE_MS = 10 * 60_000;
 // This receipt is provisioned once on a verified empty database, outside migrations.
 // A D1 restore cannot restore the matching Worker secret after the move to R2.
+// Public text listings/versions/mod-log are D1-only. Only media evidence and the R2 write marker
+// contradict text-only, so a text-only deployment can publish and erase public text quizzes.
 export const storageUncertain = (parameter: "?1" | "?4") => `NOT EXISTS (
             SELECT 1 FROM state WHERE k = 'text_only_receipt' AND length(v) = 43 AND v = ${parameter})
           OR EXISTS (SELECT 1 FROM state WHERE k = 'r2_used')
           OR EXISTS (SELECT 1 FROM accounts WHERE uploads_today <> 0 OR upload_bytes_today <> 0
                      OR media_count <> 0 OR media_bytes <> 0)
           OR EXISTS (SELECT 1 FROM revisions WHERE refs <> '[]')
-          OR EXISTS (SELECT 1 FROM pub_versions)
+          OR EXISTS (SELECT 1 FROM pub_versions WHERE refs <> '[]')
+          OR EXISTS (SELECT 1 FROM pub_listings WHERE has_media <> 0)
           OR EXISTS (SELECT 1 FROM pub_publishers WHERE media_bytes <> 0)
           OR EXISTS (SELECT 1 FROM state WHERE k = 'pub_media_bytes' AND v <> '0')
           OR EXISTS (SELECT 1 FROM room_pins)
           OR EXISTS (SELECT 1 FROM media) OR EXISTS (SELECT 1 FROM media_refs)
-          OR EXISTS (SELECT 1 FROM pub_listings) OR EXISTS (SELECT 1 FROM pub_media)
-          OR EXISTS (SELECT 1 FROM pub_mod_log)`;
+          OR EXISTS (SELECT 1 FROM pub_media)`;
 const CHILD_TABLES = ["media_refs", "revisions", "media", "quizzes", "room_pins"] as const;
 const RETAIN_INBOX_MS = 8 * 86_400_000;
 const RETAIN_DONE_MS = 30 * 86_400_000;

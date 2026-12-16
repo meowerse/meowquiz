@@ -1,0 +1,45 @@
+# Arena v1 foundation
+
+E1 supplies the pure rules and wire types. Board, connected rooms and distribution flags are unchanged. Only choice questions with 2–6 options are playable. True/false is a two-option choice. Unsupported questions fail creation. The summary reader can exclude a future poll, but the v1 snapshot parser accepts choice only.
+
+## Authority and boundaries
+
+- Create one `ArenaRound` from a validated quiz, revision hash, room settings and a private random seed of at least 128 bits. The engine copies authored options and drops notes and extensions. Use the host language at creation.
+- The E2 room must authenticate principals, serialize operations, pass server receipt times in integer milliseconds and pass only server-measured RTT. Validate participant frames with `playerFrameSchema` before dispatch. Player sockets cannot send host commands. Scope command IDs to a room and rename IDs to a player. Persist replay state and restore pending submissions across eviction in E2.
+- A player code grants only a player token. E2 supplies a distinct opaque player ID and stores a token hash. Never use the token as the ID. Resume the latest authenticated socket, close its predecessor, and revoke on kick or end. A repeated join with the same ID resumes the same active player even when joining is locked. The cap counts 50 distinct admissions including kicked players.
+- Use generated names in the room language. Only validated names leave the authority. Reserve other players' generated names so a host reset is always possible. A host reset locks that player. Reset all restores names without changing individual locks. A successful player rename consumes one of three changes. Reserved and blocked skeletons take precedence over mixed-script errors for impersonation cases. Render all participant strings as plain text.
+- Use the existing socket budgets, join throttling and account limits in E2. Coalesce counts and names at most twice per second. Only privileged devices receive `hostProgress` IDs and `hostRoster`. Never broadcast the engine, a host record or a snapshot as an audience frame.
+
+## Round and answers
+
+`arena_start` requires a player. Questions run in authored order with zero-based fixed keys q000 through q099. Each goes through read, open and reveal. A zero read delay opens immediately. Next shows the leaderboard when enabled, then advances or completes. Skip discards the current submissions. A host end or expiry grades an open question once and excludes a question still being read.
+
+A player joining after opening becomes eligible on the next question. The snapshot stores inclusive firstQ and exclusive leftQ for a kick. Kicked participants retain earlier results and rank in host statistics but disappear from public lists. Ties use competition ranks. Rankings include adjustments, accuracy excludes them.
+
+Schedule `tick` at startsAt and deadline + 501 ms. The submission interval includes startsAt and the full 500 ms grace. Explicit reveal closes immediately. Only the first valid answer per player and key counts. Replays of that answer in the current question return the same `{stored:true}` even after reveal. Stale keys never score. No correctness check runs on receipt. The server caps client-influenced RTT at 50 ms measured (at most 25 ms time credit) and ignores pongs delayed more than 5 s. Competition awards 1000 to 500 for correct answers, Assessment a flat 1000.
+
+Shared order uses Fisher–Yates with HMAC-SHA256 over the question key. Individual order appends the player ID to the key before signing. Each descending step i uses big-endian digest word i−1 modulo i+1. The individual projector uses author order without letters. Map display indexes to stored indexes immediately and invert only for projections. Seed and mapping stay private.
+
+`projector` and `reconnect` reveal only the current prompt during read, then options at open. The reconnect view includes the player's own submitted display index. Correctness and counts by option appear only at reveal when enabled. Assessment defaults hide interim results and public rankings. Final phones receive personal score, rank and accuracy. Per-question detail requires showResults. Use the first three final leaders for the podium. Hidden names leave ranks and points only.
+
+## Results and export
+
+On completion, host end, idle or hard expiry, or owner close, call `snapshot` with a fresh 128-bit lowercase hex ID and creation time. The first successful build is retained. The quiz excerpt includes only reached questions. Answer tuples contain stored index, compensated elapsed milliseconds, points and correctness. The host summary returns ratios or null, response seconds rounded to tenths, and null for unavailable statistics.
+
+E2 must atomically persist the snapshot and delete live data and player credentials before final disconnect. Deliver only to owner and operator via results_ready and results_chunk (frames at most 64 KiB). Verify SHA-256 and durably save or explicitly export before results_ack. Match both ID and digest. Repeat matching acknowledgements retain the first claim time. Return RESULTS_MISMATCH on mismatch and results_gone after deletion. Delete 10 minutes after claim or explicit close, otherwise 24 hours after end bounded by 48 hours after room creation. Owner discard and account erasure delete immediately.
+
+Local imports go through `parseSnapshot` with a 2 MB limit. Use `csv` or `tsv` with raw cells including headers. Only finite numeric values bypass formula protection. Pass semicolon for Russian decimal comma and comma for English decimal point. No network, persistence, routes or UI are part of E1.
+
+## Connected implementation
+
+The browser uses `/arena?host=1` for setup, `/arena?code=…` for players and `/arena?viewer=…` for projectors. Only invitations belong in URLs. The device credential travels in the WebSocket subprotocol. The client waits for the authoritative state on reconnect before retrying an unconfirmed answer to the same open question.
+
+Use `GET /api/rooms/mine?mode=arena` and `POST /api/rooms/{id}/operators/self?mode=arena` to recover an Arena on the same account. Ordinary Board listings exclude Arena rooms. The Room rejects Board recovery against an Arena before any device revocation. Account erasure still covers both modes.
+
+The rooms Worker accepts new games only when `ARENA_ENABLED=1`. The connected UI additionally requires `VITE_MQ_ARENA=1`. See [capacity and launch checks](ARENA-CAPACITY.md).
+
+### Browser admission during storage failures
+
+Stale seats that cannot be revalidated are cleared locally: on expiry for host and player seats, and on terminal socket closes (revoked 4001, ended 4002, replaced 4003 for host/viewer, unsupported 1003 after room deletion), so a deleted room's Resume entry does not remain. Player 4003 does not clear the shared seat, because a replacement tab uses that same seat.
+
+Player tabs serialize first admission by room code using Web Locks. Inside the lock, reuse a valid seat or reserve local storage (including a random 22-character admission key) before requesting one. The join request carries that key; the Room durably records key hash -> participant and derives the token from the private room seed, so a retry with the same key returns the same seat and a new seat needs a new key. Without a lock or writable storage, show a localized storage warning and make no admission request. A definitive 4xx business refusal releases the reservation; a transport failure or 5xx keeps it as retryable with the same key. If the server admitted the player but the browser cannot persist the credential, retain the non-retryable reservation until the room's 24-hour maximum lifetime expires to prevent duplicate admissions. A room code alone cannot recover a lost player credential.

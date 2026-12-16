@@ -337,3 +337,21 @@ describe("publisher erasure under the keyed (HMAC) record", () => {
     );
   });
 });
+
+test("a text-only sweep keeps media rows without charging the cron budget", async () => {
+  const t = makePub({ blob: null });
+  t.db.exec(
+    `INSERT INTO pub_listings (pid, publisher_sub, src_uid, state, visibility, title, category, language, has_media, purge_after, created_at, updated_at)
+     VALUES ('pm', 'p', 'q', 'erased', 'public', 'T', 'general', 'en', 1, 1, 1, 1)`,
+  );
+  const takes: number[] = [];
+  const done = await publicSweep(t.pub, 20, (n) => {
+    takes.push(n);
+    return true;
+  });
+  expect(done).toBe(0);
+  expect(takes).toEqual([3, 1]);
+  expect(t.db.query("SELECT state FROM pub_listings WHERE pid = 'pm'").get()).toEqual({
+    state: "erased",
+  });
+});

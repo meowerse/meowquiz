@@ -7,6 +7,7 @@
   "main": "entry.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
+  "vars": { "ARENA_ENABLED": "1" },
   "assets": {
     "directory": "../dist-connected",
     "html_handling": "drop-trailing-slash",

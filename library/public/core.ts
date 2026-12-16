@@ -22,7 +22,8 @@ import { listingTerms, queryTerms } from "./search";
 
 export interface PubDeps {
   d1: D1Like;
-  blob: BlobStore;
+  /** R2 media/ledger store; `null` in a text-only deployment (D1 only, no ledger, no media). */
+  blob: BlobStore | null;
   now(): number;
   randomHex(bytes: number): string;
   /** HMAC-SHA256(PUB_KEY_SECRET, subject) hex[0:32]; subjects are `sub` or `ip:<addr>`. */
@@ -1007,7 +1008,7 @@ export class PublicLibrary {
         ? o.to
         : null;
     let key: string | null = null;
-    if ((o.ledger ?? true) && target) {
+    if ((o.ledger ?? true) && target && this.d.blob) {
       try {
         const entry: LedgerEntry = {
           action: o.action,
@@ -1086,7 +1087,7 @@ export class PublicLibrary {
     ];
     const res = await this.d.d1.batch(statements);
     if ((res[0]?.meta.changes ?? 0) === 0) {
-      if (key) {
+      if (key && this.d.blob) {
         try {
           await this.d.blob.delete([key]); // the write-ahead entry describes something that did not happen
         } catch {
@@ -1543,25 +1544,27 @@ export class PublicLibrary {
       const pids = first
         ? [r.pid, ...rows.map((x) => x.pid).filter((p) => p !== r.pid)]
         : rows.map((x) => x.pid);
-      try {
-        await putLedger(
-          this.d.blob,
-          {
-            action: a.action,
-            at: now,
-            to: on ? "quarantined" : null,
-            pids,
-            from: ["live", "review"],
-            base: Object.fromEntries([
-              ...(first ? [[r.pid, r.updated_at]] : []),
-              ...rows.map((x) => [x.pid, x.updated_at]),
-            ]),
-            ban: { until },
-          },
-          this.d.randomHex(4),
-        );
-      } catch {
-        return fail("RETRY_LATER");
+      if (this.d.blob) {
+        try {
+          await putLedger(
+            this.d.blob,
+            {
+              action: a.action,
+              at: now,
+              to: on ? "quarantined" : null,
+              pids,
+              from: ["live", "review"],
+              base: Object.fromEntries([
+                ...(first ? [[r.pid, r.updated_at]] : []),
+                ...rows.map((x) => [x.pid, x.updated_at]),
+              ]),
+              ban: { until },
+            },
+            this.d.randomHex(4),
+          );
+        } catch {
+          return fail("RETRY_LATER");
+        }
       }
       if (first)
         await this.d.d1.batch([

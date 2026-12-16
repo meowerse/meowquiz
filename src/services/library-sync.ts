@@ -164,6 +164,15 @@ export class SyncEngine {
     });
   }
 
+  /** A late discovery response cannot write into a locked or removed space. */
+  copyPublic(quiz: import("../contracts/quiz").Quiz) {
+    return this.run(async () => {
+      if (this.stopped || this.status === "gone" || this.status === "signin")
+        throw Error("session ended");
+      return this.userLibrary().save(quiz);
+    });
+  }
+
   // ---- queue, status, state -----------------------------------------------------------------
 
   private run<T>(fn: () => Promise<T>): Promise<T> {
@@ -856,6 +865,22 @@ export class SyncEngine {
     const canonical = serializeQuizText(quiz);
     await this.o.storage.writeTextAtomic(quizPath(uid), canonical);
     return { hash: await contentHash(JSON.parse(canonical)), text: canonical };
+  }
+
+  /** Only offer publication from a closed file matching the acknowledged cloud revision. */
+  cleanRevision(uid: string) {
+    return this.run(async () => {
+      const entry = this.state.entries[uid];
+      if (!entry || this.state.detached[uid] !== undefined || this.open.has(uid)) return null;
+      const file = await this.fileHash(uid);
+      if (!file || file.hash !== entry.baseHash) return null;
+      return {
+        uid,
+        rev: entry.baseRev,
+        hash: entry.baseHash,
+        title: parseQuiz(JSON.parse(file.text)).title,
+      };
+    });
   }
 
   /** Revision list of a cloud quiz (newest first). */

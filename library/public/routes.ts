@@ -1,5 +1,5 @@
 import type { Context, Hono } from "hono";
-import { r2Blob } from "../blob";
+import { r2Blob, type BlobStore } from "../blob";
 import { csrfOk, resolveSession, type BffDeps } from "../bff/session";
 import type { Env } from "../env";
 import type { D1Stmt } from "../d1";
@@ -38,9 +38,12 @@ const plain404 = (): Response =>
   new Response("Not found", { status: 404, headers: { "cache-control": "private, no-store" } });
 
 export type Mode = "off" | "allowlist" | "open";
-/** `PUBLIC_LIBRARY`: `0` (default, anything unknown) | `allowlist` | `1`. A missing PUB_KEY_SECRET fails closed. */
+/**
+ * `PUBLIC_LIBRARY`: `0` (default, anything unknown) | `allowlist` | `1`. A missing PUB_KEY_SECRET fails closed.
+ * TEXT_ONLY=1 does not disable the public library: text listings live in D1 without R2.
+ */
 export function modeOf(env: Env): Mode {
-  if (env.TEXT_ONLY === "1" || !env.PUB_KEY_SECRET) return "off";
+  if (!env.PUB_KEY_SECRET) return "off";
   return env.PUBLIC_LIBRARY === "1"
     ? "open"
     : env.PUBLIC_LIBRARY === "allowlist"
@@ -73,14 +76,20 @@ export function khOfSecret(secret: string): (subject: string) => Promise<string>
       .join("");
 }
 
+/** Public text library works without R2: TEXT_ONLY=1 or a missing bucket yields no blob (no ledger, no media). */
+function publicBlob(env: Env): BlobStore | null {
+  return env.TEXT_ONLY === "1" || env.TEXT_ONLY_RECEIPT || !env.BLOB ? null : r2Blob(env);
+}
+
 export function buildPublic(
   env: Env,
   erasure: Erasure,
   now: () => number = () => Date.now(),
 ): PublicLibrary {
+  const blob = publicBlob(env);
   return new PublicLibrary({
     d1: env.DB,
-    blob: r2Blob(env),
+    blob,
     now,
     erasure,
     randomHex: (n) =>
@@ -88,7 +97,7 @@ export function buildPublic(
         b.toString(16).padStart(2, "0"),
       ).join(""),
     khOf: khOfSecret(env.PUB_KEY_SECRET ?? ""),
-    mediaOn: env.PUBLIC_MEDIA === "1",
+    mediaOn: env.PUBLIC_MEDIA === "1" && blob !== null,
     readOnly: env.LIBRARY_READONLY === "1",
   });
 }
@@ -116,8 +125,8 @@ export async function runPublicCron(
   erasure: Erasure,
   take: (n: number) => boolean = () => true,
 ): Promise<void> {
-  if (env.TEXT_ONLY === "1" || !env.PUB_KEY_SECRET) return;
-  if (!take(1)) return; // reserve the first R2 write’s D1 marker
+  if (!env.PUB_KEY_SECRET) return;
+  if (!take(1)) return; // reserve the reconcile select’s budget
   const lib = buildPublic(env, erasure);
   // Own try: a purge row that keeps failing must not skip the sweep, replay and housekeeping.
   try {

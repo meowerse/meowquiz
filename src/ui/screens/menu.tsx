@@ -1,4 +1,6 @@
 import "../../styles/picker.css";
+import { hostAvailable } from "../../sync/connected/config";
+import { nav } from "../navigation-react";
 import type { HostProps } from "../library/cloud";
 import { useEffect, type ReactNode, useState, useSyncExternalStore } from "react";
 import { QUIZ_LIMITS } from "../../contracts/quiz";
@@ -340,6 +342,25 @@ export function Menu({
                 {t("editor.title")}
               </Button>
             </div>
+            {__MQ_ARENA__ && hostAvailable() ? (
+              <div className="arena-actions" role="group" aria-label={t("arenaUi.title")}>
+                <Button
+                  icon="users"
+                  variant="ghost"
+                  data-testid="arena-host"
+                  onClick={() => nav.push({ name: "arena", ref: "host" })}
+                >
+                  {t("arenaUi.hostGame")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  data-testid="arena-enter"
+                  onClick={() => nav.push({ name: "arena" })}
+                >
+                  {t("arenaUi.joinTitle")}
+                </Button>
+              </div>
+            ) : null}
             {account}
             {selected && !selected.playable ? (
               <Notice

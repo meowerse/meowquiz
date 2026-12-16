@@ -189,7 +189,8 @@ export function jobDeps(env: Env, now: () => number = Date.now): JobDeps {
     blob: env.TEXT_ONLY === "1" ? null : r2Blob(env),
     ...(env.ROOMS ? { rooms: env.ROOMS } : {}),
     publicErase,
-    storageConflict: !!(env.BLOB || env.PUB_KEY_SECRET),
+    // PUB_KEY_SECRET keys public kh pseudonyms, not storage; only a bound bucket contradicts text-only.
+    storageConflict: !!env.BLOB,
     textOnlyReceipt: env.TEXT_ONLY_RECEIPT ?? "",
     // Raw `sub` on purpose: it is the job's own key and needs no erasure lookup.
     deletePins: async (sub) => {
@@ -599,9 +600,10 @@ export async function runCron(env: Env, ctx: Ctx): Promise<void> {
   const lib = buildLibrary(env);
   if (budget.take()) await new LibraryStore(env.DB, erasure).pruneTombstones(Date.now());
   if (deps && budget.take()) await deps.store.deleteExpired(Date.now());
-  if (env.TEXT_ONLY === "1") return; // no media GC or public ledger
-  const rows = Math.min(GC_MAX, budget.remaining() - GC_FIXED);
-  if (rows >= 1 && budget.take(GC_FIXED + rows)) await lib.gc(rows);
+  if (env.TEXT_ONLY !== "1") {
+    const rows = Math.min(GC_MAX, budget.remaining() - GC_FIXED);
+    if (rows >= 1 && budget.take(GC_FIXED + rows)) await lib.gc(rows);
+  }
   // Last and on what is left of the shared budget (it charges its worst case per step and stops when out).
   // Its own try: a public failure never blocks anything, and nothing runs after it.
   try {

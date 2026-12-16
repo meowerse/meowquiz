@@ -11,6 +11,10 @@ import { createApp } from "../library/worker";
 
 const ORIGIN = process.env["E2E_ORIGIN"] ?? "http://127.0.0.1:4181";
 const { d1 } = newTestDb();
+await d1
+  .prepare("INSERT INTO pub_roles VALUES (?, 'moderator', ?)")
+  .bind("public-mod", Date.now())
+  .run();
 const blob = new MemoryBlob();
 const clock = {
   get now(): number {
@@ -40,6 +44,8 @@ const env: Env = {
     delete: (keys) => blob.delete(keys),
   },
   ENVIRONMENT: "test",
+  PUBLIC_LIBRARY: "1",
+  PUB_KEY_SECRET: "library-e2e-only",
   APP_ORIGIN: ORIGIN,
   AUTH_ISSUER: ISSUER,
   OIDC_CLIENT_ID: "mw_test",

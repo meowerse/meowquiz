@@ -43,12 +43,12 @@ const OWNER_ROW_TTL_MS = LIMITS.hardMs + 3_600_000;
 const CREATE_TTL_MS = 24 * 3_600_000;
 /** A claim parked on MEDIA_MISSING that nobody continues (upload failed, tab closed) frees its slot this soon. */
 export const MEDIA_WAIT_TTL_MS = 15 * 60_000;
-/** Active rooms per account (owned rooms + claims whose room is not registered yet). */
+/** Active rooms per account per mode: Board and Arena each keep their own two-room allowance. */
 export const MAX_ACTIVE_ROOMS = 2;
 
 export type ClaimResult =
   | { ok: true; roomId: string }
-  | { ok: false; code: "CONFLICT" | "ROOM_LIMIT" };
+  | { ok: false; code: "CONFLICT" | "ROOM_LIMIT" | "RATE_LIMITED" };
 
 export class RegistryCore {
   private readonly env: RegistryEnv;
@@ -75,7 +75,9 @@ export class RegistryCore {
     for (const alter of [
       "ALTER TABLE creates ADD COLUMN media_wait INTEGER",
       "ALTER TABLE creates ADD COLUMN session_created_at INTEGER",
+      "ALTER TABLE creates ADD COLUMN arena INTEGER",
       "ALTER TABLE owners ADD COLUMN session_created_at INTEGER",
+      "ALTER TABLE owners ADD COLUMN arena INTEGER",
     ]) {
       try {
         env.sql.exec(alter);
@@ -99,7 +101,8 @@ export class RegistryCore {
     expiresAt: number,
   ): boolean {
     const taken = this.rows<RouteRow>("SELECT * FROM routes WHERE code=?", code)[0];
-    if (taken && taken.revoked_at === null && taken.expires_at > this.env.now()) return false;
+    if (taken && taken.revoked_at === null && taken.expires_at > this.env.now())
+      return code.startsWith("arena:") && taken.room_id === roomId && taken.kind === kind;
     this.env.sql.exec(
       "INSERT OR REPLACE INTO routes VALUES(?,?,?,NULL,NULL,?,NULL,NULL)",
       code,
@@ -255,6 +258,12 @@ export class RegistryCore {
     return failed.ok ? this.hit(`redeem:${key}`, 10, 60_000) : failed;
   }
 
+  arenaJoinGate(ip: string): Gate {
+    const key = limitKey(ip);
+    const failed = this.blocked(`fail:${key}`, 20, 600_000);
+    return failed.ok ? this.hit(`arena:${key}`, 60, 60_000) : failed;
+  }
+
   redeemFailed(ip: string): void {
     this.hit(`fail:${limitKey(ip)}`, 20, 600_000);
   }
@@ -285,14 +294,15 @@ export class RegistryCore {
    * its rooms. The caller sweeps again. Without `sessionCreatedAt` (legacy rows, old callers) the
    * room counts as created by a session of its registration time.
    */
-  addOwner(sub: string, roomId: string, sessionCreatedAt?: number): boolean {
+  addOwner(sub: string, roomId: string, sessionCreatedAt?: number, arena = false): boolean {
     const at = Number.isSafeInteger(sessionCreatedAt) ? (sessionCreatedAt as number) : null;
     this.env.sql.exec(
-      "INSERT OR REPLACE INTO owners(sub,room_id,created_at,session_created_at) VALUES(?,?,?,?)",
+      "INSERT OR REPLACE INTO owners(sub,room_id,created_at,session_created_at,arena) VALUES(?,?,?,?,?)",
       sub,
       roomId,
       this.env.now(),
       at,
+      Number(arena),
     );
     this.env.sql.exec("UPDATE creates SET media_wait=NULL WHERE sub=? AND room_id=?", sub, roomId);
     return this.jobs.denied(sub, at ?? this.env.now());
@@ -328,6 +338,7 @@ export class RegistryCore {
     tokenHash: string,
     roomId: string,
     sessionCreatedAt?: number,
+    arena = false,
   ): ClaimResult {
     const now = this.env.now();
     this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
@@ -350,20 +361,24 @@ export class RegistryCore {
     }
     const active =
       this.rows<{ n: number }>(
-        `SELECT (SELECT COUNT(*) FROM owners WHERE sub=?1) +
-           (SELECT COUNT(*) FROM creates c WHERE c.sub=?1
+        `SELECT (SELECT COUNT(*) FROM owners WHERE sub=?1 AND COALESCE(arena,0)=?2) +
+           (SELECT COUNT(*) FROM creates c WHERE c.sub=?1 AND COALESCE(c.arena,0)=?2
               AND NOT EXISTS(SELECT 1 FROM owners o WHERE o.sub=c.sub AND o.room_id=c.room_id)) AS n`,
         sub,
+        Number(arena),
       )[0]?.n ?? 0;
     if (active >= MAX_ACTIVE_ROOMS) return { ok: false, code: "ROOM_LIMIT" };
+    if (arena && !this.hit("daily-arena", 40, LIMITS.hardMs).ok)
+      return { ok: false, code: "RATE_LIMITED" };
     this.env.sql.exec(
-      "INSERT INTO creates(sub,key,room_id,token_hash,created_at,session_created_at) VALUES(?,?,?,?,?,?)",
+      "INSERT INTO creates(sub,key,room_id,token_hash,created_at,session_created_at,arena) VALUES(?,?,?,?,?,?,?)",
       sub,
       key,
       roomId,
       tokenHash,
       now,
       Number.isSafeInteger(sessionCreatedAt) ? (sessionCreatedAt as number) : null,
+      Number(arena),
     );
     return { ok: true, roomId };
   }
@@ -395,10 +410,11 @@ export class RegistryCore {
     this.env.sql.exec("DELETE FROM creates WHERE sub=? AND key=?", sub, key);
   }
 
-  owned(sub: string): string[] {
+  owned(sub: string, arena = false): string[] {
     return this.rows<{ room_id: string }>(
-      "SELECT room_id FROM owners WHERE sub=? ORDER BY created_at",
+      "SELECT room_id FROM owners WHERE sub=? AND COALESCE(arena,0)=? ORDER BY created_at",
       sub,
+      Number(arena),
     ).map((r) => r.room_id);
   }
 
@@ -408,8 +424,16 @@ export class RegistryCore {
   prune(): boolean {
     const now = this.env.now();
     this.env.sql.exec("DELETE FROM routes WHERE expires_at<=?", now);
-    this.env.sql.exec("DELETE FROM hits WHERE window_start<?", now - 3_600_000);
-    this.env.sql.exec("DELETE FROM owners WHERE created_at<?", now - OWNER_ROW_TTL_MS);
+    this.env.sql.exec(
+      "DELETE FROM hits WHERE window_start < CASE WHEN key='daily-arena' THEN ? ELSE ? END",
+      now - LIMITS.hardMs,
+      now - 3_600_000,
+    );
+    this.env.sql.exec(
+      "DELETE FROM owners WHERE created_at < CASE WHEN arena=1 THEN ? ELSE ? END",
+      now - 2 * LIMITS.hardMs,
+      now - OWNER_ROW_TTL_MS,
+    );
     this.env.sql.exec("DELETE FROM creates WHERE created_at<?", now - CREATE_TTL_MS);
     this.expireMediaWaits(now);
     this.jobs.prune();

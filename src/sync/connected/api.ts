@@ -133,26 +133,47 @@ export async function createRoom(
  * The account that owns a room adds this device as another operator: no code, nothing revoked.
  * (Recovery, which revokes the owner's other devices, is `recoverOwner`.)
  */
-export async function joinOwnRoom(auth: AuthSession, roomId: string): Promise<DeviceCreds> {
+export async function joinOwnRoom(
+  auth: AuthSession,
+  roomId: string,
+  mode: "board" | "arena" = "board",
+): Promise<DeviceCreds> {
   return (
-    await call<DeviceCreds>(`/api/rooms/${encodeURIComponent(roomId)}/operators/self`, {
-      headers: auth.headers(),
-      body: {},
-    })
+    await call<DeviceCreds>(
+      `/api/rooms/${encodeURIComponent(roomId)}/operators/self${mode === "arena" ? "?mode=arena" : ""}`,
+      {
+        headers: auth.headers(),
+        body: {},
+      },
+    )
   ).body;
 }
 
-export async function ownedRooms(auth: AuthSession): Promise<string[]> {
-  return (await call<{ rooms: string[] }>("/api/rooms/mine", { headers: auth.headers() })).body
-    .rooms;
+export async function ownedRooms(
+  auth: AuthSession,
+  mode: "board" | "arena" = "board",
+): Promise<string[]> {
+  return (
+    await call<{ rooms: string[] }>(
+      mode === "arena" ? "/api/rooms/mine?mode=arena" : "/api/rooms/mine",
+      { headers: auth.headers() },
+    )
+  ).body.rooms;
 }
 
-export async function recoverOwner(auth: AuthSession, roomId: string): Promise<DeviceCreds> {
+export async function recoverOwner(
+  auth: AuthSession,
+  roomId: string,
+  mode: "board" | "arena" = "board",
+): Promise<DeviceCreds> {
   return (
-    await call<DeviceCreds>(`/api/rooms/${encodeURIComponent(roomId)}/devices`, {
-      headers: auth.headers(true),
-      body: { confirmDisconnectOthers: true },
-    })
+    await call<DeviceCreds>(
+      `/api/rooms/${encodeURIComponent(roomId)}/devices${mode === "arena" ? "?mode=arena" : ""}`,
+      {
+        headers: auth.headers(true),
+        body: { confirmDisconnectOthers: true },
+      },
+    )
   ).body;
 }
 
