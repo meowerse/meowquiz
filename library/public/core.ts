@@ -271,24 +271,40 @@ export class PublicLibrary {
 
   // ---- global day counters + breaker ------------------------------------------------------------
 
-  /** Day rollover of the global counters; statements are idempotent and safe to prepend to any batch. */
-  private dayStatements(now: number): D1Stmt[] {
-    const day = dayOf(now);
-    return [
-      ...["pub_doc_bytes", "pub_media_bytes", "pub_publishes_day", "pub_opens_day", "pub_day"].map(
-        (k) => this.s("INSERT OR IGNORE INTO state (k, v) VALUES (?, '0')", k),
-      ),
-      this.s(
-        "UPDATE state SET v = '0' WHERE k IN ('pub_publishes_day', 'pub_opens_day') AND (SELECT v FROM state WHERE k = 'pub_day') <> ?",
-        String(day),
-      ),
-      this.s("UPDATE state SET v = ? WHERE k = 'pub_day'", String(day)),
-    ];
+  /**
+   * One statement initializes the global counter rows and rolls the day only when `pub_day` differs, so a
+   * same-day publish writes none of them. `opens` folds the hot open increment into the same upsert (one
+   * state row changed per counted open); the `WHERE` clauses skip same-value upserts.
+   */
+  private dayStatement(now: number, opens = 0): D1Stmt {
+    const day = String(dayOf(now));
+    return this.s(
+      `INSERT INTO state (k, v) VALUES
+         ('pub_doc_bytes', '0'), ('pub_media_bytes', '0'), ('pub_publishes_day', '0'),
+         ('pub_opens_day', CAST(?2 AS TEXT)), ('pub_day', ?1)
+       ON CONFLICT(k) DO UPDATE SET v = CASE
+         WHEN state.k = 'pub_day' THEN ?1
+         WHEN state.k = 'pub_opens_day' THEN CAST(CASE
+           WHEN COALESCE((SELECT v FROM state WHERE k = 'pub_day'), '') = ?1
+           THEN CAST(state.v AS INTEGER) + ?2 ELSE ?2 END AS TEXT)
+         WHEN state.k = 'pub_publishes_day' THEN CASE
+           WHEN COALESCE((SELECT v FROM state WHERE k = 'pub_day'), '') = ?1 THEN state.v ELSE '0' END
+         ELSE state.v END
+       WHERE (state.k = 'pub_day' AND state.v <> ?1)
+         OR (state.k = 'pub_publishes_day'
+             AND COALESCE((SELECT v FROM state WHERE k = 'pub_day'), '') <> ?1 AND state.v <> '0')
+         OR (state.k = 'pub_opens_day'
+             AND (COALESCE((SELECT v FROM state WHERE k = 'pub_day'), '') <> ?1 OR ?2 <> 0))`,
+      day,
+      opens,
+    );
   }
   private async counter(k: string, now: number): Promise<number> {
-    const day = await this.one<{ v: string }>("SELECT v FROM state WHERE k = 'pub_day'");
-    if (k.endsWith("_day") && day?.v !== String(dayOf(now))) return 0;
-    const r = await this.one<{ v: string }>("SELECT v FROM state WHERE k = ?", k);
+    const r = await this.one<{ day: string | null; v: string | null }>(
+      "SELECT (SELECT v FROM state WHERE k = 'pub_day') AS day, (SELECT v FROM state WHERE k = ?) AS v",
+      k,
+    );
+    if (k.endsWith("_day") && r?.day !== String(dayOf(now))) return 0;
     return Number(r?.v ?? 0);
   }
   /** Owner kill switch: `INSERT OR REPLACE INTO state VALUES ('pub_breaker','1')` sheds every public route (503). */
@@ -461,15 +477,12 @@ export class PublicLibrary {
       : { meta: { changes: 0 } };
     if (ins.meta.changes === 1) {
       await this.d.d1.batch([
-        ...this.dayStatements(now),
+        this.dayStatement(now, 1),
         this.s(
           intent === "play"
             ? "UPDATE pub_listings SET plays = plays + 1 WHERE pid = ? AND state = 'live'"
             : "UPDATE pub_listings SET copies = copies + 1 WHERE pid = ? AND state = 'live'",
           pid,
-        ),
-        this.s(
-          "UPDATE state SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT) WHERE k = 'pub_opens_day'",
         ),
       ]);
     }
@@ -615,7 +628,7 @@ export class PublicLibrary {
     const row = { title, description, themes: snap.themes };
     try {
       const res = await this.d.d1.batch([
-        ...this.dayStatements(now),
+        this.dayStatement(now),
         this.s(
           `INSERT OR IGNORE INTO pub_publishers (sub, created_at, day) SELECT ?1, ?3, ?4 WHERE
            NOT EXISTS (SELECT 1 FROM erased_subjects WHERE sub IN (SELECT value FROM json_each(?6)))
@@ -667,8 +680,8 @@ export class PublicLibrary {
           ...base,
         ),
       ]);
-      if ((res[this.dayStatements(now).length + 1]?.meta.changes ?? 0) === 0)
-        return this.whyRefused(sub, now);
+      // [0] day upsert, [1] publisher init, [2] listing insert.
+      if ((res[2]?.meta.changes ?? 0) === 0) return this.whyRefused(sub, now);
     } catch {
       // pl_src unique race (lost ack / double submit): answer with what is there.
       const raced = await this.one<Row>(
@@ -746,9 +759,8 @@ export class PublicLibrary {
     const base = [sub, pid, now, dayOf(now), bytes, await this.d.erasure.lookup(sub)];
     const newRow = `EXISTS (SELECT 1 FROM pub_versions WHERE pid = ?2 AND ver = ${ver})`;
     const g = `${GUARD(false)} AND EXISTS (SELECT 1 FROM pub_listings WHERE pid = ?2 AND publisher_sub = ?1 AND state = 'live' AND cur_ver = ${l.cur_ver})`;
-    const nd = this.dayStatements(now).length;
     const res = await this.d.d1.batch([
-      ...this.dayStatements(now),
+      this.dayStatement(now),
       this.s(
         `INSERT INTO pub_versions (pid, ver, src_rev, content_hash, doc, refs, bytes, state, created_at, fp)
          SELECT ?2, ${ver}, ?7, ?8, ?9, '[]', ?5, 'ready', ?3, ?10 WHERE ${g}`,
@@ -794,7 +806,8 @@ export class PublicLibrary {
         ...base,
       ),
     ]);
-    if ((res[nd]?.meta.changes ?? 0) === 0) return this.whyRefused(sub, now);
+    // [0] day upsert, [1] new version insert.
+    if ((res[1]?.meta.changes ?? 0) === 0) return this.whyRefused(sub, now);
     const made = await this.mineRow(sub, pid);
     return made ? ok({ item: mineItem(made), created: true }) : fail("NOT_FOUND");
   }
