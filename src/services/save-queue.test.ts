@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, normalizeSettings } from "../core/settings";
 import { MemoryStorage } from "./memory";
 import {
   loadWorkspace,
+  migrateLegacyJournal,
   saveSession,
   sessionQueue,
   sessionQuizPath,
@@ -343,6 +344,159 @@ describe("settings journal", () => {
     expect(workspace.session?.answeredCount).toBe(1);
     expect(await storage.readText(snapshotPath)).toBe(goodSnapshot);
     expect(store.has(key)).toBe(false);
+  });
+
+  async function equalStampJournal(storage: MemoryStorage, game: GameSession, scope: string) {
+    const journaling = Object.create(storage) as MemoryStorage;
+    journaling.writeTextIfNewer = async () => {
+      throw new Error("journal only");
+    };
+    const realNow = Date.now;
+    Date.now = () => 300;
+    try {
+      const queue = sessionQueue(journaling, {}, scope);
+      queue.save(game);
+      expect(await queue.flush()).toBe(false);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(store.get(`meowquiz:journal:${scope}:session`)).toBeTruthy();
+  }
+
+  test("an equal-stamp checkpoint with a missing snapshot is repaired from the journal", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    game.openQuestion(0, 0);
+    game.resolve(true);
+    expect(await saveSession(storage, game, 300)).toBe(true);
+    const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+      checkpoint: { quizRevision: string };
+    };
+    await equalStampJournal(storage, game, "equal-missing");
+    await storage.remove(sessionQuizPath(raw.checkpoint.quizRevision));
+
+    const workspace = await loadWorkspace(storage, "equal-missing");
+    expect(workspace.session?.teams[0]?.score).toBe(100);
+    expect(workspace.session?.answeredCount).toBe(1);
+    expect(await storage.readText(sessionQuizPath(raw.checkpoint.quizRevision))).toBeTruthy();
+    expect(store.has("meowquiz:journal:equal-missing:session")).toBe(false);
+  });
+
+  test("an equal-stamp checkpoint with corrupt session fields is repaired from the journal", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    game.openQuestion(0, 0);
+    game.resolve(true);
+    expect(await saveSession(storage, game, 300)).toBe(true);
+    const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+      checkpoint: Record<string, unknown>;
+    };
+    await equalStampJournal(storage, game, "equal-corrupt");
+    // Snapshot stays valid; only the checkpoint's session fields are corrupt.
+    raw.checkpoint["teams"] = [];
+    await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(raw));
+
+    const workspace = await loadWorkspace(storage, "equal-corrupt");
+    expect(workspace.session?.teams[0]?.score).toBe(100);
+    expect(workspace.session?.answeredCount).toBe(1);
+    const repaired = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+      checkpoint: { teams?: unknown[] };
+      savedAt?: number;
+    };
+    expect(repaired.checkpoint.teams).toHaveLength(2);
+    expect(repaired.savedAt).toBeGreaterThan(300);
+    expect(store.has("meowquiz:journal:equal-corrupt:session")).toBe(false);
+  });
+
+  test("an equal-stamp legacy session with corrupt fields is repaired from the journal", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    game.openQuestion(0, 0);
+    game.resolve(true);
+    const legacy = { ...game.toState(0), savedAt: 300 };
+    await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(legacy));
+    await equalStampJournal(storage, game, "equal-legacy");
+    legacy.teams = [];
+    await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(legacy));
+
+    const workspace = await loadWorkspace(storage, "equal-legacy");
+    expect(workspace.session?.teams[0]?.score).toBe(100);
+    expect(workspace.session?.answeredCount).toBe(1);
+    expect(await storage.readText(DATA_LAYOUT.session)).toContain('"checkpoint"');
+    expect(store.has("meowquiz:journal:equal-legacy:session")).toBe(false);
+  });
+
+  test("a legacy raw-sub settings journal migrates to the hashed scope on load", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const sub = "acct_alice";
+    const k = "a".repeat(32);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.settings,
+      JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 2, savedAt: 50 }),
+    );
+    store.set(
+      `meowquiz:journal:${sub}`,
+      JSON.stringify({
+        stamp: 100,
+        text: JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 9 }),
+      }),
+    );
+    store.set(
+      "meowquiz:journal:local",
+      JSON.stringify({
+        stamp: 100,
+        text: JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 7 }),
+      }),
+    );
+
+    const workspace = await loadWorkspace(storage, k, sub);
+    expect(workspace.settings.teamCount).toBe(9);
+    expect(store.has(`meowquiz:journal:${sub}`)).toBe(false);
+    expect(store.has(`meowquiz:journal:${k}`)).toBe(false);
+    const local = JSON.parse(store.get("meowquiz:journal:local") ?? "{}") as { text: string };
+    expect(local.text).toContain('"teamCount":7');
+    expect(
+      normalizeSettings(JSON.parse((await storage.readText(DATA_LAYOUT.settings)) ?? "{}"))
+        .teamCount,
+    ).toBe(9);
+  });
+
+  test("legacy journal migration keeps the newer entry and removes the legacy key", () => {
+    store.clear();
+    const sub = "acct_alice";
+    const k = "b".repeat(32);
+    settingsJournal(k).put(200, { ...DEFAULT_SETTINGS, teamCount: 6 });
+    store.set(
+      `meowquiz:journal:${sub}`,
+      JSON.stringify({
+        stamp: 100,
+        text: JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 9 }),
+      }),
+    );
+    migrateLegacyJournal(k, sub);
+    expect(store.has(`meowquiz:journal:${sub}`)).toBe(false);
+    expect(JSON.parse(store.get(`meowquiz:journal:${k}`) ?? "{}")).toMatchObject({ stamp: 200 });
+
+    settingsJournal(k).put(200, { ...DEFAULT_SETTINGS, teamCount: 6 });
+    store.set(
+      `meowquiz:journal:${sub}`,
+      JSON.stringify({
+        stamp: 300,
+        text: JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 8 }),
+      }),
+    );
+    migrateLegacyJournal(k, sub);
+    expect(store.has(`meowquiz:journal:${sub}`)).toBe(false);
+    const moved = JSON.parse(store.get(`meowquiz:journal:${k}`) ?? "{}") as {
+      stamp: number;
+      text: string;
+    };
+    expect(moved.stamp).toBe(300);
+    expect(moved.text).toContain('"teamCount":8');
   });
 
   test("a stale journaled deletion does not tombstone a newer concurrent save", async () => {

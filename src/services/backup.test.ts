@@ -299,6 +299,34 @@ test("session-only restore clears both the settings and session journals", async
   expect(workspace.settings.teamCount).toBe(DEFAULT_SETTINGS.teamCount);
 });
 
+test("restoring an account space also clears its legacy raw-sub journals", async () => {
+  const store = memoryJournals();
+  const k = "a".repeat(32);
+  const archive = await exportBackup(seeded());
+  const target = new MemoryStorage();
+  await target.writeTextAtomic("sync.json", JSON.stringify({ v: 1, sub: "acct_alice" }));
+  const { DEFAULT_SETTINGS } = await import("../core/settings");
+  settingsJournal(k).put(100, { ...DEFAULT_SETTINGS, teamCount: 7 });
+  store.set(
+    "meowquiz:journal:acct_alice",
+    JSON.stringify({
+      stamp: 90,
+      text: JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 5 }),
+    }),
+  );
+  store.set("meowquiz:journal:acct_alice:session", JSON.stringify({ stamp: 90, deleted: true }));
+  store.set(
+    "meowquiz:journal:local",
+    JSON.stringify({ stamp: 90, text: JSON.stringify({ ...DEFAULT_SETTINGS, teamCount: 3 }) }),
+  );
+
+  await restoreBackup(target, archive.bytes, k);
+  expect(store.has(`meowquiz:journal:${k}`)).toBe(false);
+  expect(store.has("meowquiz:journal:acct_alice")).toBe(false);
+  expect(store.has("meowquiz:journal:acct_alice:session")).toBe(false);
+  expect(store.has("meowquiz:journal:local")).toBe(true);
+});
+
 test("a failed restore preserves the pending pre-restore journals", async () => {
   const store = memoryJournals();
   const scope = "restore-fail";

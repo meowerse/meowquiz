@@ -605,6 +605,263 @@ test("a second operator tab is gated; closing the first promotes it and replays 
   expect(problems).toEqual([]);
 });
 
+test("a failed startup replay stays in retry state and never overwrites stored settings", async ({
+  page,
+}) => {
+  await openMenu(page);
+  const group = page.getByRole("group", { name: "Команды" });
+  await group.getByRole("button").last().click();
+  await group.getByRole("button").last().click();
+  await expect(group.locator("output")).toHaveText("4");
+  await expect
+    .poll(async () => {
+      const stored = JSON.parse((await readEntry(page, "settings.json")) ?? "{}") as {
+        teamCount?: number;
+      };
+      return stored.teamCount;
+    })
+    .toBe(4);
+
+  await startGame(page);
+  await expect.poll(() => savedText(page)).toContain('"open":{"themeIndex":0,"questionIndex":1}');
+  await page.getByTestId("reveal-answer").click();
+  await expect.poll(() => savedText(page)).toContain('"reveal":true');
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    const flag = window as unknown as { failSessionPut: boolean };
+    flag.failSessionPut = true;
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      if (flag.failSessionPut && this.name === "files" && args[1] === "session.json") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+  });
+  await page.getByTestId("verdict-correct").click();
+  await expect(page.getByRole("status").filter({ hasText: "Не сохранено на диск" })).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("meowquiz:journal:local:session")),
+  ).toContain('"score":200');
+  const settingsBefore = await readEntry(page, "settings.json");
+
+  await page.evaluate(() => localStorage.setItem("mq:fail-replay", "1"));
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    const dbName = "meowquiz";
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- injected into the page
+    const openDb = () =>
+      new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName, 1);
+        request.addEventListener("upgradeneeded", () => {
+          if (!request.result.objectStoreNames.contains("files"))
+            request.result.createObjectStore("files");
+        });
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", () => reject(request.error));
+      });
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- injected into the page
+    const requestOf = <T>(source: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        source.addEventListener("success", () => resolve(source.result));
+        source.addEventListener("error", () => reject(source.error));
+      });
+    const run = async <T>(
+      mode: IDBTransactionMode,
+      work: (store: IDBObjectStore) => Promise<T>,
+    ): Promise<T> => {
+      const db = await openDb();
+      try {
+        return await new Promise<T>((resolve, reject) => {
+          const tx = db.transaction("files", mode);
+          const store = tx.objectStore("files");
+          let value: T;
+          void work(store).then(
+            (result) => {
+              value = result;
+            },
+            (error: unknown) => {
+              try {
+                tx.abort();
+              } catch {
+                // already aborted
+              }
+              reject(error);
+            },
+          );
+          tx.addEventListener("complete", () => {
+            db.close();
+            resolve(value);
+          });
+          tx.addEventListener("error", () => {
+            db.close();
+            reject(tx.error ?? new Error("idb error"));
+          });
+          tx.addEventListener("abort", () => {
+            db.close();
+            reject(tx.error ?? new Error("idb aborted"));
+          });
+        });
+      } catch (error) {
+        db.close();
+        throw error;
+      }
+    };
+    const storedKeys = async (): Promise<string[]> =>
+      run("readonly", async (store) => {
+        const keys = await requestOf(store.getAllKeys());
+        return keys.filter((key): key is string => typeof key === "string");
+      });
+    const writeText = async (path: string, text: string) =>
+      run("readwrite", async (store) => {
+        await requestOf(store.put({ kind: "text", text }, path));
+      });
+    Reflect.set(window, "mqTauriCalls", calls);
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      invoke: async (command: string, args: Record<string, unknown> = {}) => {
+        calls.push(command);
+        if (command === "get_window_geometry") return { width: 1111, height: 777, x: 5, y: 7 };
+        if (
+          command === "window_is_fullscreen" ||
+          command === "window_is_maximized" ||
+          command === "window_is_minimized" ||
+          command === "viewer_window_open"
+        ) {
+          return false;
+        }
+        if (command === "get_storage_info")
+          return { root: "mock", portable: true, fallback: false };
+        if (command === "list_root")
+          return storedKeys().then((keys) => keys.filter((key) => !key.includes("/")));
+        if (command === "list_dir") {
+          const prefix = `${String(args["path"])}/`;
+          return storedKeys().then((keys) =>
+            [
+              ...new Set(
+                keys
+                  .filter((key) => key.startsWith(prefix))
+                  .map((key) => key.slice(prefix.length).split("/")[0])
+                  .filter((name): name is string => Boolean(name)),
+              ),
+            ].toSorted(),
+          );
+        }
+        if (command === "measure_dir") return { files: 0, bytes: 0 };
+        if (command === "read_bytes") {
+          const path = String(args["path"]);
+          return run("readonly", async (store) => {
+            const entry = (await requestOf(store.get(path))) as
+              | { kind: "text"; text: string }
+              | { kind: "bytes"; bytes: ArrayBuffer }
+              | undefined;
+            if (!entry) return null;
+            return Array.from(
+              entry.kind === "text"
+                ? new TextEncoder().encode(entry.text)
+                : new Uint8Array(entry.bytes),
+            );
+          });
+        }
+        if (command === "write_bytes_atomic") {
+          const path = String(args["path"]);
+          const encoded = new Uint8Array(args["bytes"] as number[]);
+          if (path.endsWith(".json")) await writeText(path, new TextDecoder().decode(encoded));
+          else {
+            await run("readwrite", async (store) => {
+              await requestOf(store.put({ kind: "bytes", bytes: encoded.buffer }, path));
+            });
+          }
+          return null;
+        }
+        if (command === "write_text_if_newer") {
+          const path = String(args["path"]);
+          if (localStorage.getItem("mq:fail-replay") === "1" && path === "session.json") {
+            throw new DOMException("quota", "QuotaExceededError");
+          }
+          const stamp = Number(args["stamp"]);
+          return run("readwrite", async (store) => {
+            const entry = (await requestOf(store.get(path))) as
+              | { kind: "text"; text: string }
+              | { kind: "bytes"; bytes: ArrayBuffer }
+              | undefined;
+            const text =
+              entry?.kind === "text"
+                ? entry.text
+                : entry?.kind === "bytes"
+                  ? new TextDecoder().decode(entry.bytes)
+                  : null;
+            const parsed = JSON.parse(text ?? "null") as { savedAt?: unknown } | null;
+            const savedAt = typeof parsed?.savedAt === "number" ? parsed.savedAt : 0;
+            if (savedAt >= stamp) return false;
+            await requestOf(store.put({ kind: "text", text: String(args["contents"]) }, path));
+            return true;
+          });
+        }
+        if (command === "remove_entry") {
+          const path = String(args["path"]);
+          await run("readwrite", async (store) => {
+            const keys = await requestOf(store.getAllKeys());
+            for (const key of keys) {
+              if (typeof key === "string" && (key === path || key.startsWith(`${path}/`)))
+                store.delete(key);
+            }
+            return null;
+          });
+          return null;
+        }
+        if (command === "rename_entry") {
+          const from = String(args["from"]);
+          const to = String(args["to"]);
+          await run("readwrite", async (store) => {
+            const keys = await requestOf(store.getAllKeys());
+            for (const key of keys) {
+              if (typeof key !== "string" || (key !== from && !key.startsWith(`${from}/`)))
+                continue;
+              const entry = await requestOf(store.get(key));
+              if (entry) store.put(entry, `${to}${key.slice(from.length)}`);
+              store.delete(key);
+            }
+            return null;
+          });
+          return null;
+        }
+        return null;
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByTestId("load-error")).toBeVisible();
+  await expect(page.getByTestId("load-retry")).toBeVisible();
+  await expect(page.getByTestId("start-game")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(Settings|Настройки)$/ })).toHaveCount(0);
+  // Wait for two native viewer-poll ticks: any Tauri geometry poll must have run before defaults
+  // could overwrite stored settings.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          ((Reflect.get(window, "mqTauriCalls") as string[] | undefined) ?? []).filter(
+            (command) => command === "viewer_window_open",
+          ).length,
+      ),
+    )
+    .toBeGreaterThanOrEqual(2);
+  expect(await readEntry(page, "settings.json")).toBe(settingsBefore);
+  expect(
+    await page.evaluate(() => localStorage.getItem("meowquiz:journal:local:session")),
+  ).toContain('"score":200');
+
+  await page.evaluate(() => localStorage.removeItem("mq:fail-replay"));
+  await page.getByTestId("load-retry").click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await expect(page.locator(".scoreboard")).toContainText("200");
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("meowquiz:journal:local:session")))
+    .toBeNull();
+  await expect.poll(() => savedText(page)).toContain('"score":200');
+  await page.goto("/");
+  await expect(page.getByRole("group", { name: "Команды" }).locator("output")).toHaveText("4");
+});
+
 test("quiz, session, snapshot, settings and drafts survive a browser context restart", async () => {
   test.setTimeout(120_000);
   const dir = mkdtempSync(join(tempBase(), "mq-durable-profile-"));

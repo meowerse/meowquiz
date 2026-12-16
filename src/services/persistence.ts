@@ -197,6 +197,9 @@ export const stamped = (json: string, stamp: number): string =>
  */
 const journalKey = (scope: string): string => `meowquiz:journal:${encodeURIComponent(scope)}`;
 const sessionJournalKey = (scope: string): string => `${journalKey(scope)}:session`;
+/** Pre-hashed builds keyed journals directly by the raw account subject (or `local`). */
+const legacyJournalKey = (scope: string): string => `meowquiz:journal:${scope}`;
+const legacySessionJournalKey = (scope: string): string => `${legacyJournalKey(scope)}:session`;
 
 /** Journals start with `"stamp"`: compare it without parsing a large quiz/session payload. */
 function journalStamp(text: string | null): number {
@@ -257,11 +260,42 @@ function sessionJournal(scope: string): Journal<GameSession | null> {
   };
 }
 
-/** A restore replaces settings and session: journal entries from before it must never replay. */
-export function dropJournal(scope: string): void {
+/** Moves a raw-subject journal to the hashed account scope, keeping the newer entry. */
+export function migrateLegacyJournal(scope: string, legacyScope: string): void {
+  if (
+    !scope ||
+    !legacyScope ||
+    scope === "local" ||
+    legacyScope === "local" ||
+    scope === legacyScope
+  )
+    return;
+  try {
+    for (const [target, source] of [
+      [journalKey(scope), legacyJournalKey(legacyScope)],
+      [sessionJournalKey(scope), legacySessionJournalKey(legacyScope)],
+    ] as const) {
+      const legacy = localStorage.getItem(source);
+      if (legacy === null) continue;
+      if (journalStamp(legacy) > journalStamp(localStorage.getItem(target))) {
+        localStorage.setItem(target, legacy);
+      }
+      localStorage.removeItem(source);
+    }
+  } catch {
+    // blocked
+  }
+}
+
+/** A restore removes settings and session: journal entries from before it must never replay. */
+export function dropJournal(scope: string, legacyScope?: string): void {
   try {
     localStorage.removeItem(journalKey(scope));
     localStorage.removeItem(sessionJournalKey(scope));
+    if (legacyScope && scope !== "local" && legacyScope !== "local" && legacyScope !== scope) {
+      localStorage.removeItem(legacyJournalKey(legacyScope));
+      localStorage.removeItem(legacySessionJournalKey(legacyScope));
+    }
   } catch {
     // blocked
   }
@@ -322,9 +356,10 @@ async function storedSessionHealthy(
     if (typeof quizId !== "string" || typeof revision !== "string" || !isQuizRevision(revision)) {
       return false;
     }
-    return (await readSnapshotOnly(storage, quizId, revision)) !== null;
+    const quiz = await readSnapshotOnly(storage, quizId, revision);
+    return quiz !== null && GameSession.fromCheckpoint(checkpoint, quiz) !== null;
   }
-  return (await GameSession.fromState(raw)) !== null;
+  return GameSession.fromState(raw) !== null;
 }
 
 async function replaySessionJournal(
@@ -342,17 +377,19 @@ async function replaySessionJournal(
     if (held.stamp === storedStamp && storedText !== null && !held.deleted) {
       if (!(await storedSessionHealthy(storage, storedText))) {
         const session = GameSession.fromState(held.state);
-        const raw = parseJson(storedText);
-        const checkpoint = isRecord(raw) && isRecord(raw.checkpoint) ? raw.checkpoint : null;
+        const identity = storedSessionIdentity(parseJson(storedText));
         if (
           session &&
-          checkpoint?.sessionId === session.sessionId &&
-          checkpoint.quizId === session.quiz.id
+          identity?.sessionId === session.sessionId &&
+          identity.quizId === session.quiz.id
         ) {
-          await saveSession(storage, session, held.stamp);
+          if (held.generation !== undefined) generations.set(session, held.generation);
+          if (session.isFinished()) finishedGenerations.add(session);
+          // Repair must overwrite an equal-stamp unhealthy file, so advance past the stored stamp.
+          await saveSession(storage, session, Math.max(held.stamp, storedStamp) + 1);
           const repaired = await storage.readText(DATA_LAYOUT.session);
           if (!(await storedSessionHealthy(storage, repaired))) {
-            throw new Error("session journal repair did not restore the snapshot");
+            throw new Error("session journal repair did not restore the session");
           }
           clearJournal(key, held.stamp);
           return repaired;
@@ -390,7 +427,12 @@ async function replaySessionJournal(
   return await storage.readText(DATA_LAYOUT.session);
 }
 
-export async function loadWorkspace(storage: StorageAdapter, scope?: string): Promise<Workspace> {
+export async function loadWorkspace(
+  storage: StorageAdapter,
+  scope?: string,
+  legacyScope?: string,
+): Promise<Workspace> {
+  if (scope && legacyScope) migrateLegacyJournal(scope, legacyScope);
   let settingsText = await storage.readText(DATA_LAYOUT.settings);
   const held = scope ? readJournal(scope) : null;
   if (scope && held) {

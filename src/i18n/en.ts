@@ -381,6 +381,7 @@ export const en: Record<MsgKey, string> = {
   "nav.leaveController.leave": "Leave the controller",
   "nav.unknownQuiz": "That quiz does not exist. Showing the list.",
   "op.actionFailed": "The action failed",
+  "op.loadFailed": "Could not load saved data: {reason}. Stored data was not changed.",
   "op.saveFailed": "Not saved to disk: {reason}. The changes will be written on the next attempt.",
   "op.changedElsewhere": "Settings were changed in another window. Showing the saved values.",
   "op.openElsewhere": "Already open in another tab",
