@@ -220,14 +220,14 @@ describe("portable backup", () => {
     const theme = quiz.themes[0];
     if (!theme) throw new Error("нет темы");
     theme.questions[0] = { type: "text", text: "[[img:pic.webp]]", answer: "Да" };
-    await storage.writeBytesAtomic("media/Игра/pic.webp", new Uint8Array([1]));
+    await storage.writeBytesAtomic(`media/${first.id}/pic.webp`, new Uint8Array([1]));
     await saveSession(storage, GameSession.create(quiz, ["A", "B"]));
-    await library.save(createBlankQuiz("Игра"), "Игра");
+    await library.save(createBlankQuiz("Игра"), first.id);
     const archive = await exportBackup(storage);
     const target = new MemoryStorage();
     await restoreBackup(target, archive.bytes);
-    expect(await target.readBytes("media/Игра/pic.webp")).toEqual(new Uint8Array([1]));
-    expect((await loadWorkspace(target)).session?.quiz.id).toBe("Игра");
+    expect(await target.readBytes(`media/${first.id}/pic.webp`)).toEqual(new Uint8Array([1]));
+    expect((await loadWorkspace(target)).session?.quiz.id).toBe(first.id);
   });
 });
 

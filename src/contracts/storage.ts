@@ -55,6 +55,8 @@ export const DATA_LAYOUT = {
   session: "session.json",
   /** Content-addressed immutable quiz snapshots for compact session checkpoints. */
   sessionQuiz: "session-quiz",
+  /** Legacy title/slug/uid to immutable local quiz id redirects. */
+  quizAliases: "quiz-aliases.json",
   /** Per-account cloud caches (`accounts/<k>/...`); never part of backup, legacy import or stats. */
   accounts: "accounts",
 } as const;

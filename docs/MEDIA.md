@@ -65,8 +65,8 @@ Behavior:
 ## Lifecycle Operations
 
 - **Prune (`Saves.prune_media(quiz_id, keep)`)**: deletes files in `media/<quiz_id>/` not listed in `keep` (typically `RichText.refs_from_quiz(quiz)`), invalidates evicted cache entries, removes the directory if empty, and returns `data = removed_count`.
-- **Rename (`Saves.save_quiz(quiz, previous_id)`)**: when `target_id != previous_id` (including case-only renames on Windows), moves `media/<previous_id>` to `media/<target_id>` (merging files if the target folder already exists) inside a rollback transaction. If the JSON write fails, the media move/merge is rolled back automatically.
-- **Duplicate (`Saves.duplicate_quiz(id)`)**: deep-clones the quiz with a unique Russian suffix (`"<title> (копия)"`, `"<title> (копия 2)"`, …), copies `media/<id>` to `media/<new_id>`, writes JSON atomically (deleting copied media if JSON write fails), emits `quizzes_changed`, and returns `data = new_id`.
+- **Rename (`Saves.save_quiz(quiz, previous_id)`)**: the quiz keeps its immutable id on edits; a legacy title-derived previous id migrates to a fresh random id, moving `media/<previous_id>` to `media/<target_id>` inside a rollback transaction. If the JSON write fails, media changes roll back automatically.
+- **Duplicate (`Saves.duplicate_quiz(id)`)**: deep-clones the quiz with a unique Russian suffix (`"<title> (копия)"`, `"<title> (копия 2)"`, …) under a new random local id, copies `media/<id>` to `media/<new_id>`, writes JSON atomically (deleting copied media if JSON write fails), emits `quizzes_changed`, and returns `data = new_id`.
 - **Delete (`Saves.delete_quiz(id)`)**: deletes the quiz JSON and recursively removes `media/<id>`, invalidating cache entries.
 - **Backgrounds**: `Saves.backgrounds_dir()`, `Saves.background_path(filename)`, `Saves.import_background(source_path)`, `Saves.load_background_texture(filename)`, `Saves.delete_background(filename)`.
 
@@ -76,8 +76,9 @@ Behavior:
 `session-quiz/<revision>.json` snapshot and loads images by quiz id from `media/<quiz_id>/`. So:
 
 - Saving a quiz never prunes an image the saved game of that quiz still uses.
-- Renaming a quiz moves the media folder and rewrites the saved checkpoint's `quizId` to the new
-  id (before the old folder is removed); a stale in-memory save follows the renamed `quizId`.
+- Renaming/editing a quiz keeps its immutable id, media folder and saved-game reference; a legacy
+  id migration moves media and rewrites the saved checkpoint's `quizId` to the new id (before the
+  old folder is removed), so a stale in-memory save follows the migrated `quizId`.
 - Deleting a quiz keeps only the images its saved game uses (the game stays playable); other
   quizzes' media is removed as before. Saved snapshots are retained after game deletion (no GC).
 - Backups contain `media/`, `session.json` and `session-quiz/` snapshots together, so a
@@ -127,7 +128,7 @@ Security and integrity checks run **before** any file is written to disk:
 2. **Manifest & schema validation**: requires `format == "justgame.quiz"`, exact integer `format_version == 1`, exact integer `schema == 2` (in both `manifest.json` and `quiz.json`), and JSON sizes `<= 4 MiB`.
 3. **Quiz structure validation**: parses `QuizSet.from_variant()` and requires `validate_structure().is_empty()` (unfinished drafts are allowed).
 4. **Media completeness & decode verification**: verifies every file listed in `manifest.media` and every ref in `RichText.refs_from_quiz(quiz)` exists in the archive, has size `1 B .. 16 MiB`, passes magic-byte validation, and decodes cleanly into a `1..8192` px `Image`.
-5. **ID collision remapping**: if `make_id(quiz.title)` already exists (JSON or media directory), remaps to `<id>-2`, `<id>-3`, etc. (preserving the 80-char ID cap).
+5. **New local ID**: MeowQuiz imports/duplicates always mint a fresh random immutable local id (`q` + 32 hex), preserving title/content; a legacy title-derived id is migrated with `quiz-aliases.json` and its media moved. Cloud UIDs (`q_...`) stay untouched.
 6. **Staged extraction & rollback**: extracts validated media into a temporary directory under `media/`, renames it to `media/<target_id>`, then writes `quizzes/<target_id>.json` atomically. If the JSON write fails, the staged `media/<target_id>` directory is deleted automatically.
 7. Emits `quizzes_changed` and returns `data = {"id": target_id, "title": quiz.title, "media_count": N}`.
 

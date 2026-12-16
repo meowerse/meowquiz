@@ -1,4 +1,5 @@
-import { expect, test } from "./fixtures";
+import { strToU8, zipSync } from "fflate";
+import { expect, openSettings, test } from "./fixtures";
 
 // The spec deletes settings.json itself to model an install that only has the legacy file.
 test.use({ manualVerdict: false });
@@ -68,12 +69,206 @@ test("flat Godot saves in the data root are imported on startup", async ({ page 
   });
   expect(keys).toContain("_legacy_backup/legacy-quiz.json");
   expect(keys).not.toContain("legacy-quiz.json");
-  expect(keys).toContain("quizzes/legacy-quiz.json");
+  expect(keys).not.toContain("quizzes/legacy-quiz.json");
+  const migratedId = await page.evaluate(async () => {
+    const open = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("meowquiz", 1);
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
+    });
+    const db = await open;
+    const text = await new Promise<string | null>((resolve, reject) => {
+      const tx = db.transaction("files", "readonly");
+      const request = tx.objectStore("files").get("quiz-aliases.json");
+      request.addEventListener("success", () => {
+        const result = request.result as { text?: string } | undefined;
+        resolve(result?.text ?? null);
+      });
+      request.addEventListener("error", () => reject(request.error));
+    });
+    db.close();
+    const parsed = JSON.parse(text ?? "{}") as { aliases?: Record<string, string> };
+    return parsed.aliases?.["legacy-quiz"] ?? "";
+  });
+  expect(migratedId).toMatch(/^q[0-9a-f]{32}$/);
+  expect(keys).toContain(`quizzes/${migratedId}.json`);
 
   // The migrated quiz is playable and keeps its choice question.
-  await select.selectOption("legacy-quiz");
+  await select.selectOption(migratedId);
   await page.getByTestId("start-game").click();
   await expect(page.getByTestId("team-name-0")).toBeVisible();
+
+  // The legacy bookmark ref still resolves to the migrated quiz.
+  const legacyRef = await page.evaluate(() => {
+    let hash = 0x811c9dc5;
+    const id = "legacy-quiz";
+    for (let i = 0; i < id.length; i += 1) {
+      hash ^= id.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(36);
+  });
+  await page.goto(`/editor/${legacyRef}`);
+  await expect(page.getByTestId("editor-title")).toHaveValue("legacy-quiz");
+  expect(new URL(page.url()).pathname).toBe(`/editor/${migratedId}`);
+});
+
+const schema2Quiz = (title: string, question: string) =>
+  JSON.stringify({
+    schema: 2,
+    title,
+    version: "1.0.0",
+    themes: [{ name: "Тема", questions: [{ type: "text", text: question, answer: "Ответ" }] }],
+  });
+
+async function putIndexedTexts(
+  page: import("@playwright/test").Page,
+  entries: Array<{ key: string; text: string }>,
+): Promise<void> {
+  await page.evaluate(async (items) => {
+    const open = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("meowquiz", 1);
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = open.transaction("files", "readwrite");
+      for (const item of items) {
+        tx.objectStore("files").put({ kind: "text", text: item.text }, item.key);
+      }
+      tx.addEventListener("complete", () => resolve());
+      tx.addEventListener("error", () => reject(tx.error));
+    });
+    open.close();
+  }, entries);
+}
+
+test("a slow-save legacy migration drops the old draft slot even after flushed typing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByTestId("start-game")).toBeEnabled();
+  const oldId = "legacy-slow-save";
+  await putIndexedTexts(page, [
+    { key: `quizzes/${oldId}.json`, text: schema2Quiz("Старый медленный", "Вопрос") },
+  ]);
+  await page.evaluate((id) => {
+    const state = history.state as { idx?: number } | null;
+    const idx = (state?.idx ?? 0) + 1;
+    history.pushState({ mq: 1, idx, layers: 0 }, "", `/editor/${encodeURIComponent(id)}`);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, oldId);
+  const title = page.getByTestId("editor-title");
+  await expect(title).toHaveValue("Старый медленный");
+
+  await page.evaluate((oldKey) => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (this: IDBObjectStore, key: IDBValidKey) {
+      const request = remove.call(this, key);
+      if (this.name === "files" && key === oldKey) {
+        IDBObjectStore.prototype.delete = remove;
+        const tx = this.transaction;
+        tx.addEventListener(
+          "complete",
+          (event) => {
+            event.stopImmediatePropagation();
+            Object.assign(window, {
+              releaseSlowQuizSave: () => tx.dispatchEvent(new Event("complete")),
+            });
+          },
+          { once: true },
+        );
+      }
+      return request;
+    };
+  }, `quizzes/${oldId}.json`);
+
+  await page.getByTestId("editor-save").click();
+  await page.waitForFunction(() => "releaseSlowQuizSave" in window);
+  await title.fill("Новое после сброса");
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  const oldKey = `meowquiz:editor-draft:local:${encodeURIComponent(oldId)}`;
+  expect(
+    await page.evaluate((key) => {
+      const raw = localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as { quiz: { title: string } }).quiz.title : null;
+    }, oldKey),
+  ).toBe("Новое после сброса");
+  await page.evaluate(() =>
+    (window as unknown as { releaseSlowQuizSave: () => void }).releaseSlowQuizSave(),
+  );
+  await expect(page.getByText("Набор сохранён", { exact: true })).toBeVisible();
+  const drafts = await page.evaluate((key) => {
+    const keys = Object.keys(localStorage).filter((name) =>
+      name.startsWith("meowquiz:editor-draft:"),
+    );
+    return {
+      oldPresent: localStorage.getItem(key) !== null,
+      titles: keys.map(
+        (name) =>
+          (JSON.parse(localStorage.getItem(name) ?? "{}") as { quiz: { title: string } }).quiz
+            .title,
+      ),
+    };
+  }, oldKey);
+  expect(drafts.oldPresent).toBe(false);
+  expect(drafts.titles).toEqual(["Новое после сброса"]);
+});
+
+test("conflicting legacy files show an accessible warning at startup", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("start-game")).toBeEnabled();
+  const existingId = `q${"a".repeat(32)}`;
+  await putIndexedTexts(page, [
+    { key: `quizzes/${existingId}.json`, text: schema2Quiz("Новая игра", "Новый вопрос") },
+    {
+      key: "quiz-aliases.json",
+      text: JSON.stringify({ v: 1, aliases: { Игра: existingId } }),
+    },
+    { key: "quizzes/Игра.json", text: schema2Quiz("Старая игра", "Старый вопрос") },
+  ]);
+  await page.reload();
+  const notice = page
+    .getByRole("status")
+    .filter({ hasText: "Конфликтующие старые наборы сохранены в резервной копии" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("(файлов: 1)");
+});
+
+test("conflicting legacy files after a backup restore show a warning notice", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("start-game")).toBeEnabled();
+  const existingId = `q${"a".repeat(32)}`;
+  await putIndexedTexts(page, [
+    { key: `quizzes/${existingId}.json`, text: schema2Quiz("Новая игра", "Новый вопрос") },
+    {
+      key: "quiz-aliases.json",
+      text: JSON.stringify({ v: 1, aliases: { Игра: existingId } }),
+    },
+  ]);
+  const path = "quizzes/Игра.json";
+  const archive = zipSync({
+    "backup.json": strToU8(
+      JSON.stringify({
+        format: "meowquiz.backup",
+        format_version: 1,
+        created_at: new Date().toISOString(),
+        files: [path],
+      }),
+    ),
+    [path]: strToU8(schema2Quiz("Старая игра", "Старый вопрос")),
+  });
+  await openSettings(page, "data");
+  await page.getByTestId("restore-input").setInputFiles({
+    name: "conflict.mquiz",
+    mimeType: "application/zip",
+    buffer: Buffer.from(archive),
+  });
+  const notice = page
+    .getByRole("status")
+    .filter({ hasText: "Данные восстановлены. Конфликтующие старые наборы" });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("(файлов: 1)");
 });
 
 test("the editor imports a single old JSON file", async ({ page }) => {

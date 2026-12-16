@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { isSyncMessage, SYNC_PROTOCOL_VERSION } from "../contracts/sync";
+import { isQuizId } from "../core/ids";
 import { createDemoQuiz, validateQuiz } from "../core/quiz";
 import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, normalizeSettings, serializeSettings } from "../core/settings";
@@ -165,11 +166,13 @@ describe("demo set", () => {
     const storage = new MemoryStorage();
     setLanguagePref("en");
     const first = await new QuizLibrary(storage).ensureDemo();
-    expect(first.map((q) => q.id)).toEqual(["Demo quiz"]);
+    expect(first).toHaveLength(1);
+    expect(isQuizId(first[0]?.id ?? "")).toBe(true);
 
     setLanguagePref("ru");
     const second = await new QuizLibrary(storage).ensureDemo();
-    expect(second.map((q) => q.id)).toEqual(["Demo quiz"]);
+    expect(second).toHaveLength(1);
+    expect(second[0]?.id).toBe(first[0]?.id);
   });
 });
 

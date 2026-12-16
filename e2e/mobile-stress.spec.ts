@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expectTouchClean, test, type Page } from "./fixtures";
 
 const WORD = "Сверхдлинноеслово".repeat(6);
+const STRESS_ID = "q00000000000000000000000000000001";
 const LONG = `Очень длинный вопрос ${WORD} про всё на свете, ${"который не помещается в одну строку ".repeat(6)}?`;
 const STRESS = {
   schema: 2,
@@ -34,22 +35,25 @@ async function seed(page: Page): Promise<void> {
   await page.goto("/");
   // The app creates the stores on first load; seeding before the library renders races its upgrade.
   await page.getByTestId("quiz-select").waitFor();
-  await page.evaluate(async (quiz) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("meowquiz");
-      request.addEventListener("success", () => resolve(request.result));
-      request.addEventListener("error", () => reject(request.error));
-    });
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction("files", "readwrite");
-      tx.objectStore("files").put(
-        { kind: "text", text: JSON.stringify(quiz) },
-        "quizzes/stress.json",
-      );
-      tx.addEventListener("complete", () => resolve());
-      tx.addEventListener("error", () => reject(tx.error));
-    });
-  }, STRESS);
+  await page.evaluate(
+    async ({ quiz, id }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("meowquiz");
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", () => reject(request.error));
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").put(
+          { kind: "text", text: JSON.stringify(quiz) },
+          `quizzes/${id}.json`,
+        );
+        tx.addEventListener("complete", () => resolve());
+        tx.addEventListener("error", () => reject(tx.error));
+      });
+    },
+    { quiz: STRESS, id: STRESS_ID },
+  );
   await page.reload();
 }
 
@@ -68,7 +72,7 @@ for (const size of SIZES) {
   }) => {
     await page.setViewportSize(size);
     await seed(page);
-    await page.getByTestId("quiz-select").selectOption("stress");
+    await page.getByTestId("quiz-select").selectOption(STRESS_ID);
     for (let extra = 0; extra < 3; extra += 1) {
       await page.getByRole("button", { name: "Увеличить: Команды" }).click();
     }

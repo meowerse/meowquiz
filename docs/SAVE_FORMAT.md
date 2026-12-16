@@ -36,11 +36,13 @@ By default, `SaveStore` uses a portable `data/` directory so quizzes, images, ba
 │       └── <sha256_24>.webp        # Quiz inline images (or .png fallback)
 ├── backgrounds/
 │   └── <sha256_24>.webp            # User background images (or .png fallback)
+├── quiz-aliases.json               # MeowQuiz: old quiz id -> immutable local id redirects (keys are old ids)
 └── _legacy_backup/                 # Archived flat legacy data/*.json after migration
 ```
 
 - Encoding: UTF-8 without BOM, compact JSON (`JSON.stringify(data)` — no indentation, `sort_keys = true`, no trailing newline).
-- Quiz IDs are sanitized by `SaveStore.make_id(title)` (which delegates to `_safe_id()`): strips whitespace, optional `.json` suffix, forbidden Windows/POSIX path characters (`< > : " / \ | ? * \n \r \t`), `..`, trailing dots/spaces, and caps length at 80 characters (falling back to `"набор"` if empty).
+- **MeowQuiz immutable local quiz IDs**: newly created, imported, duplicated or migrated MeowQuiz quizzes use a 128-bit random URL-safe local id (`q` + 32 lowercase hex, `src/core/ids.ts`), stored as the immutable file name `quizzes/<id>.json` and media folder. The schema-2 JSON payload is unchanged (no `id` key is written, keeping the frozen Godot hash pins). Renaming, editing or changing UI language never changes the id; two quizzes with the same title get distinct ids and keep the same title. The old Godot title sanitizer (`SaveStore.make_id` / `safeId`) is retained only to read legacy names.
+- Cloud library UIDs remain the separate protocol id (`q_<32 hex>`); private sync, public-library contracts and `.mquiz` backups keep using them unchanged. `.mquiz` backups carry local quiz file names, media and `quiz-aliases.json`.
 
 ## Current Schema (Schema 2 — Unchanged)
 
@@ -86,7 +88,7 @@ Schema version remains `2`. Formatted below for readability; stored on disk as a
 - **Undo record**: `session.json` may also carry `lastUndo` (`themeIndex`, `questionIndex`, `teamId`, `awarded`) so undo survives a reload. It is restored only when the question is still answered and the referenced team still exists (including archived teams); sessions without it load with undo off. Older files that stored positional `teamIndex` are mapped to the deterministic team id on load; new saves always write `teamId`. `schema` stays `1`.
 - **Team identity and mid-game management**: every `teams[]` entry carries an immutable `id` (unique string; old sessions without ids load with deterministic `team-1`…`team-N` by position, and saving/reloading keeps those ids stable), its palette slot `colorIndex` (0–11, persisted so recolouring survives reload) and optional `archived: true`. `currentTeamId` names the team whose turn it is (older files with only `currentTeamIndex` map it to the matching id). Answers record attribution in `answerHistory` (`{themeIndex, questionIndex, teamId, awarded}`), so archiving a team preserves its past answers and undo works across roster changes. Archived teams remain in `teams[]` (total still 2–12, at least one active) so they can be restored; active play, `SessionView`, projector views and standings include only active teams. Adding appends a zero-score team until 12 total; renaming requires a unique non-empty name; reordering swaps active neighbours while `currentTeamId` stays the current turn; a team with no participation history (no score, answer history or undo reference) can be removed and a team with history can be archived instead. Connected rooms send the same operations as `GameCommand`s keyed by `teamId`; legacy seed bodies with `currentTeamIndex` remain accepted while new seeds may carry `teamIds`, `colorIndexes`, `archived`, `currentTeamId` and `answerHistory`. An undo whose team was archived still restores its score and history; because an archived team cannot be on turn, the next active team in order takes the turn. Backups carry `session.json` verbatim, so ids, colours, active/archived state, order and history round-trip. Restart drops archived teams while keeping active ids, names and colours (adding default teams only if fewer than two active remain). Connected room clients and the room Worker deploy in lockstep: the public/privileged view shapes changed from `currentTeamIndex` to team ids/`currentTeamId`, so team management is not negotiated through a feature flag.
 - **Structure constraints** (`QuizSet.validate_structure()`): non-empty `title`, `1..10` themes (`QuizSet.MIN_THEMES..MAX_THEMES`), and `1..10` questions per theme (`QuizTheme.MIN_QUESTIONS..MAX_QUESTIONS`; ragged counts across themes are allowed). Unfinished drafts that satisfy structure validation can be saved and edited; `Saves.list_playable_quizzes()` restricts the main menu to quizzes passing full content validation (`QuizSet.is_playable()`). New blank quizzes and the built-in demo default to 5×5.
-- The quiz `id` is derived from the filename (`<id>.json`) and is not duplicated inside the JSON payload.
+- The quiz `id` is the immutable local file name (`<id>.json`) and is not duplicated inside the JSON payload. Legacy title/slug ids are migrated to random local ids on startup; `quiz-aliases.json` maps each old quiz id (keys are old ids, not hashes) to the new id. Old FNV bookmark refs are matched by hashing alias keys at lookup, and old ids keep resolving in `QuizLibrary.load`, the editor route, settings `lastQuizId`, saved-session `quizId` and editor draft keys. Alias additions are serialized and merged with exact-text CAS once the file exists; creating the file for the first time uses `writeTextAtomic` plus readback, which is not a CAS, so two concurrent first writers can lose one alias (shortcut: replace with atomic create-if-absent once every storage adapter supports it).
 
 ### Settings File (`<storage_root>/settings.json`)
 
@@ -195,8 +197,8 @@ We intentionally use **compact UTF-8 JSON** (`JSON.stringify(data)`) instead of 
 
 ### Rename, Duplicate & Delete with Media
 
-- **Title rename (including case-only on Windows)**: `save_quiz(quiz, previous_id)` moves/merges `media/<previous_id>` into `media/<target_id>` inside a rollback transaction. If the JSON write fails, both the JSON case-rename and the media move/merge are rolled back atomically.
-- **Duplicate**: `duplicate_quiz(id)` deep-clones the quiz with a unique `"<title> (копия)"` / `"<title> (копия N)"` title, copies `media/<id>`, writes JSON atomically (removing copied media on JSON write failure), emits `quizzes_changed`, and returns `data = new_id`.
+- **Title rename (including case-only on Windows)**: `save_quiz(quiz, previous_id)` keeps the immutable id for ordinary edits; a legacy title-derived previous id migrates to a fresh random id with its media folder and records an alias. Media moves/merges inside a rollback transaction; if the JSON write fails, both JSON and media changes roll back atomically.
+- **Duplicate**: `duplicate_quiz(id)` deep-clones the quiz with a unique `"<title> (копия)"` / `"<title> (копия N)"` title under a NEW random local id, copies `media/<id>`, writes JSON atomically (removing copied media on JSON write failure), emits `quizzes_changed`, and returns `data = new_id`.
 - **Delete**: `delete_quiz(id)` removes both `quizzes/<id>.json` and `media/<id>/` recursively and invalidates both quiz and texture caches.
 
 ### Web/desktop save queue (`src/services/save-queue.ts`)
@@ -362,12 +364,12 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   checkpoint. Backup size limits are unchanged (`MAX_BACKUP` 512 MB), so
   retained snapshots count against that cap.
 
-The 32-bit FNV-1a URL quiz reference is unchanged; replacing it with a
-persistent random id is deferred to the public-library batch.
+Editor `/editor/<ref>` routes use the immutable local id itself for random local ids and cloud `q_` uids. Legacy title-derived ids keep the old 32-bit FNV-1a base36 ref even when URL-safe; after migration `quiz-aliases.json` (whose keys are old quiz ids, not hashes) resolves both the old id and its old hash ref to the new id by hashing alias keys, preserving old bookmarks/deep links. `resolveStoredQuizId` still returns an alias target id when the target quiz file was deleted, but orphan recovery draft scans run only in cloud spaces, so an old link finds an orphan recovery draft there; in local spaces the missing quiz does not load and its old link does not scan orphan drafts (deleted quiz itself never loads). Schema-2 parsing/serialization and content hashes are untouched; an existing bookmark cannot distinguish two legacy quizzes with the same old id, but old local filenames were unique on disk.
 
 Editor recovery drafts are local only: `meowquiz:editor-draft:<scope>:<quiz uid/ref>` in
 localStorage contains the quiz, base revision snapshot, timestamp and media id. A blank quiz
-uses the `new` slot. Writes debounce for 900 ms and flush on blur, page hide and before leaving.
+uses the `new` slot. When a legacy quiz id migrates, draft keys plus their `quiz.id` and `mediaId`
+are rekeyed to the new id. Writes debounce for 900 ms and flush on blur, page hide and before leaving.
 Reopening offers recovery/discard without changing the stored quiz. A successful explicit save
 clears only its exact captured content; typing during a save remains recoverable. Drafts are
 excluded from backup/export and cloud sync. Esc, backdrop and Back dismiss the recovery prompt

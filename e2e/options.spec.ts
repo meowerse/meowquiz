@@ -6,6 +6,7 @@ import { MANUAL_SETTINGS } from "./manual-settings";
 // One theme, one question per option count. correct = 1 everywhere so the marker is checkable.
 const COUNTS = [2, 3, 5, 6, 4] as const;
 const NAMES = ["Alpha option text", "Bravo option text", "Charlie", "Delta", "Echo", "Foxtrot"];
+const OPTIONS_ID = "q00000000000000000000000000000001";
 const QUIZ = {
   schema: 2,
   title: "Options matrix",
@@ -27,7 +28,7 @@ const QUIZ = {
 async function seed(page: Page, presenterScale: number, themeMode: "dark" | "light") {
   await page.goto("/");
   await page.evaluate(
-    async ({ quiz, settings }) => {
+    async ({ quiz, settings, id }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open("meowquiz");
         request.addEventListener("success", () => resolve(request.result));
@@ -36,7 +37,7 @@ async function seed(page: Page, presenterScale: number, themeMode: "dark" | "lig
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction("files", "readwrite");
         const store = tx.objectStore("files");
-        store.put({ kind: "text", text: JSON.stringify(quiz) }, "quizzes/options-matrix.json");
+        store.put({ kind: "text", text: JSON.stringify(quiz) }, `quizzes/${id}.json`);
         store.put({ kind: "text", text: settings }, "settings.json");
         tx.addEventListener("complete", () => resolve());
         tx.addEventListener("error", () => reject(tx.error));
@@ -48,12 +49,13 @@ async function seed(page: Page, presenterScale: number, themeMode: "dark" | "lig
         ...JSON.parse(MANUAL_SETTINGS),
         presenterScale,
         themeMode,
-        lastQuizId: "options-matrix",
+        lastQuizId: OPTIONS_ID,
       }),
+      id: OPTIONS_ID,
     },
   );
   await page.reload();
-  await page.getByTestId("quiz-select").selectOption("options-matrix");
+  await page.getByTestId("quiz-select").selectOption(OPTIONS_ID);
   await page.getByTestId("start-game").click();
   await page.getByTestId("start-quiz").click();
   await expect(page.getByTestId("board-grid")).toBeVisible();

@@ -455,7 +455,7 @@ export function Notice({
   inline = false,
 }: {
   message: string;
-  tone?: "info" | "success" | "danger";
+  tone?: "info" | "success" | "warning" | "danger";
   onDismiss?: () => void;
   action?: { label: string; onClick: () => void };
   /** Inline notices flow with content; toasts float above the current screen. */

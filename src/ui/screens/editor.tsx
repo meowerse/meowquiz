@@ -9,7 +9,7 @@ import {
   type DragEvent,
 } from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
-import { makeId, newSessionId } from "../../core/ids";
+import { newSessionId } from "../../core/ids";
 import {
   cloneQuiz,
   createBlankQuiz,
@@ -27,6 +27,7 @@ import {
   MAX_ARCHIVE,
 } from "../../services/bundles";
 import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
+import { resolveQuizAliasTarget, resolveStoredQuizId } from "../../services/quiz-aliases";
 import { importImage, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { editorDrafts, type EditorDraft } from "../../services/editor-drafts";
@@ -59,7 +60,7 @@ import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
 import { nav } from "../navigation-react";
-import { quizRef } from "../routes";
+import { quizRef, quizRefMatches } from "../routes";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("op.actionFailed");
@@ -368,17 +369,24 @@ export function Editor({
     void refresh().then(async (list) => {
       if (!active) return;
       if (startRef.current !== null) {
-        const wanted = list.find((item) => quizRef(item.id) === startRef.current);
+        const ref = startRef.current;
+        const resolved = await resolveStoredQuizId(storage, ref);
+        const wanted =
+          (resolved ? list.find((item) => item.id === resolved) : undefined) ??
+          list.find((item) => quizRef(item.id) === ref);
         if (wanted) await openRef.current(wanted.id);
         else unknownRef.current();
       }
       // The menu usually opens a saved quiz. Drafts without a list entry still need a way in.
       if (!active || dirtyRef.current) return;
       try {
+        const aliasTarget = await resolveQuizAliasTarget(storage, startRef.current ?? "");
         const missing = cloudSpace
           ? draftStore.ids().filter((id) => id && !list.some((item) => item.id === id))
           : [];
-        const target = missing.find((id) => quizRef(id) === startRef.current);
+        const target =
+          (aliasTarget ? missing.find((id) => id === aliasTarget) : undefined) ??
+          missing.find((id) => startRef.current !== null && quizRefMatches(id, startRef.current));
         // New has its own button. Give a deleted quiz priority if both drafts exist.
         for (const id of [...(target ? [target] : []), ...missing, ""]) {
           const held = draftStore.read(id);
@@ -393,7 +401,7 @@ export function Editor({
     return () => {
       active = false;
     };
-  }, [refresh, draftStore, cloudSpace]);
+  }, [refresh, draftStore, cloudSpace, storage]);
 
   const updateDraft = (next: Quiz, field?: string): void => {
     if (!draft || paused || changing.current) return;
@@ -572,9 +580,11 @@ export function Editor({
         saved = await library.save(draft, previousId, previousId ? "" : mediaId);
       }
       saveFailed.current = false;
-      // The durable quiz write succeeded. Remove only the captured content's recovery copy.
+      // The durable quiz write succeeded. Remove only the captured content's recovery copy,
+      // including a legacy-migration draft rekeyed to the new id by library.save.
       try {
         draftStore.clear(capturedId, draft);
+        if (saved.id !== capturedId) draftStore.clear(saved.id, draft);
       } catch {
         // storage blocked: the durable save still stands
       }
@@ -603,7 +613,8 @@ export function Editor({
               mediaId: saved.id,
             });
             journal.current = { id: saved.id, quiz: latest };
-            if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
+            // Old key may hold typing flushed during a slow save; latest is now in saved.id.
+            if (capturedId !== saved.id) draftStore.remove(capturedId);
           } catch {
             // The durable save already succeeded, but the newer typing has no local copy.
             draftStored = false;
@@ -940,7 +951,7 @@ export function Editor({
       if (imagesBlocked) throw new Error(t("online.textOnly"));
       const imported = await importImage(
         storage,
-        mediaId || previousId || makeId(draft.title),
+        mediaId || previousId || `draft-${newSessionId()}`,
         file,
         imageSize,
       );

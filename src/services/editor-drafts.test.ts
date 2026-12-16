@@ -38,6 +38,16 @@ test("finishing an earlier save cannot clear subsequent typing; discard clears t
   expect(drafts.read("uid")).toBeNull();
 });
 
+test("remove drops a superseded slot after its latest content moved elsewhere", () => {
+  const drafts = editorDrafts("test");
+  const latest = { ...createBlankQuiz("Flushed"), title: "Flushed typing" };
+  drafts.put("old-id", { quiz: latest, revision: "base", savedAt: 20, mediaId: "old-id" });
+  drafts.put("new-id", { quiz: latest, revision: "base", savedAt: 20, mediaId: "new-id" });
+  drafts.remove("old-id");
+  expect(drafts.read("old-id")).toBeNull();
+  expect(drafts.read("new-id")?.quiz.title).toBe("Flushed typing");
+});
+
 test("legacy blank drafts and a local quiz named new use independent slots", () => {
   const drafts = editorDrafts("local");
   const older = { quiz: createBlankQuiz("Blank"), revision: "", mediaId: "draft-old", savedAt: 1 };
