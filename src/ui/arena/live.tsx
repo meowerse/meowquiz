@@ -53,7 +53,7 @@ function Rename({
         {busy ? t("arenaUi.renaming") : t("arenaUi.rename")}
       </button>
       {invalid && (
-        <p id={errorId} role="alert">
+        <p id={errorId} className="field-error">
           {t("arenaUi.badName")}
         </p>
       )}

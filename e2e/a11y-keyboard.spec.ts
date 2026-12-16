@@ -144,8 +144,10 @@ test("finishing the game early moves focus to the results screen and edits annou
   const scores = page.getByRole("dialog", { name: "Счёт" });
   const firstScore = scores.locator(".score-edit-value").first();
   await expect(firstScore).toHaveAttribute("aria-live", "polite");
+  await expect(firstScore).toHaveAttribute("aria-atomic", "true");
+  await expect(firstScore.locator(".visually-hidden")).toContainText("Альфа");
   await scores.getByRole("button", { name: "Плюс 100: Альфа" }).click();
-  await expect(firstScore).toHaveText("100");
+  await expect(firstScore).toContainText("100");
   await scores.getByRole("button", { name: "Завершить игру" }).click();
   await page.getByRole("button", { name: "Завершить", exact: true }).click();
   await expect(page.getByTestId("results")).toBeVisible();
@@ -156,11 +158,75 @@ test("editor save feedback uses an always-present live region", async ({ page })
   await openMenu(page);
   await page.getByTestId("open-editor").click();
   await expect(page.getByTestId("editor-title")).toBeVisible();
-  const live = page.locator(".editor-feedback [role=status]");
-  await expect(live).toHaveCount(1);
+  const live = page.locator(".editor-feedback [role=status]").first();
+  await expect(page.locator(".editor-feedback [role=status]")).toHaveCount(2);
   await expect(live).toHaveText("");
   await page.getByTestId("editor-title").fill("Live region test");
   await page.getByTestId("editor-save").click();
   await expect(live).toBeVisible();
   await expect(live).toContainText("Набор сохранён");
+});
+
+test("editor option removal uses an always-present live region", async ({ page }) => {
+  await openMenu(page);
+  await page.getByTestId("open-editor").click();
+  await page.getByTestId("editor-new").click();
+  await page.getByRole("button", { name: "Выбор" }).first().click();
+  await page.getByTestId("editor-option-0-0").fill("option A");
+  const statuses = page.locator(".editor-feedback [role=status]");
+  await expect(statuses).toHaveCount(2);
+  await expect(statuses.nth(1)).toHaveText("");
+  await page.getByRole("button", { name: "Удалить вариант A" }).click();
+  await expect(statuses.nth(1)).toContainText("Вариант A удалён");
+  await page.getByRole("button", { name: "Вернуть" }).click();
+  await expect(statuses).toHaveCount(2);
+  await expect(statuses.nth(1)).toHaveText("");
+});
+
+test("team dialog and host rail announce score with team name", async ({ page }) => {
+  await startGame(page, { tile: "tile-0-1" });
+  await page.getByRole("button", { name: "К полю" }).click();
+  await page.getByRole("button", { name: "Команды" }).click();
+  const teams = page.getByRole("dialog", { name: "Команды" });
+  const row = teams.locator('[data-testid="team-row"][data-team-name="Альфа"]');
+  const teamScore = row.locator(".team-manage-score");
+  await expect(teamScore).toHaveAttribute("aria-live", "polite");
+  await expect(teamScore).toHaveAttribute("aria-atomic", "true");
+  await expect(teamScore.locator(".visually-hidden")).toContainText("Альфа");
+  await row.getByRole("button", { name: "Плюс 100: Альфа" }).click();
+  await expect(teamScore).toContainText("100");
+  await teams.getByTestId("team-dialog-done").click();
+
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await viewer.waitForLoadState();
+  const rail = page.getByTestId("host-rail");
+  await expect(rail).toBeVisible();
+  const hostRow = rail.locator(".host-team").filter({ hasText: "Альфа" });
+  const hostScore = hostRow.locator(".host-team-score");
+  await expect(hostScore).toHaveAttribute("aria-live", "polite");
+  await expect(hostScore).toHaveAttribute("aria-atomic", "true");
+  await expect(hostScore.locator(".visually-hidden")).toContainText("Альфа");
+  await expect(hostScore).toContainText("100");
+  await hostRow.getByRole("button", { name: "Добавить 100: Альфа" }).click();
+  await expect(hostScore).toContainText("200");
+});
+
+test("results focus waits for a delayed dialog close and focus restoration", async ({ page }) => {
+  await page.addInitScript(() => {
+    const nativeClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.close = function (...args) {
+      setTimeout(() => nativeClose.apply(this, args as []), 250);
+    };
+  });
+  await startGame(page, { tile: "tile-0-1" });
+  await page.getByRole("button", { name: "К полю" }).click();
+  await page.getByRole("button", { name: "Изменить счёт" }).click();
+  const scores = page.getByRole("dialog", { name: "Счёт" });
+  await scores.getByRole("button", { name: "Завершить игру" }).click();
+  await page.getByRole("button", { name: "Завершить", exact: true }).click();
+  await expect(page.getByTestId("results")).toBeVisible();
+  await expect(page.locator("main.results-screen")).toBeFocused();
 });

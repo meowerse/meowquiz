@@ -125,26 +125,31 @@ export function useStagedView<V extends Staged>(incoming: V | null): V | null {
  */
 export function useStageFocus(selector = "main.app"): void {
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let retried = false;
-    const focus = (): void => {
-      const current = document.activeElement;
-      if (current && current !== document.body) {
-        // A modal closing in the same commit may still hold focus, then drop it to body.
-        if (current.closest("dialog") && !retried) {
-          retried = true;
-          timer = setTimeout(focus, 50);
-        }
-        return;
-      }
+    let raf: number | undefined;
+    let retries = 0;
+    const focusMain = (): boolean => {
       const main = document.querySelector<HTMLElement>(selector);
-      if (!main) return;
+      if (!main) return false;
       main.tabIndex = -1;
       main.focus({ preventScroll: true });
+      return true;
     };
-    focus();
+    const tick = (): void => {
+      raf = undefined;
+      const current = document.activeElement;
+      const inDialog = Boolean(current?.closest("dialog"));
+      const dialogOpen = Boolean(document.querySelector("dialog[open]"));
+      if (current && current !== document.body && !inDialog) {
+        // A user control (or the already-focused main) wins unless a closing dialog may drop focus.
+        if (!dialogOpen) return;
+      } else if (!inDialog) {
+        if (!focusMain()) return;
+      }
+      if ((inDialog || dialogOpen) && retries++ < 180) raf = requestAnimationFrame(tick);
+    };
+    tick();
     return () => {
-      if (timer !== undefined) clearTimeout(timer);
+      if (raf !== undefined) cancelAnimationFrame(raf);
     };
   }, [selector]);
 }

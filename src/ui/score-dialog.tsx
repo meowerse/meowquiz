@@ -62,7 +62,10 @@ export function ScoreDialog({
                     onChange();
                   }}
                 />
-                <span className="score-edit-value tabular" aria-live="polite">
+                <span className="score-edit-value tabular" aria-live="polite" aria-atomic="true">
+                  <span className="visually-hidden">
+                    {t("score.teamLabel", { name: team.name })}{" "}
+                  </span>
                   {team.score}
                 </span>
                 <IconButton

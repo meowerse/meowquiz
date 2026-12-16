@@ -63,7 +63,7 @@
 .arena :where(p, small) {
   color: var(--muted);
 }
-.arena [role="alert"] {
+.arena :is([role="alert"], .field-error) {
   padding: var(--space-md);
   color: var(--danger);
   background: var(--surface);
@@ -275,7 +275,7 @@
   }
   body:has(.arena)::before,
   body:has(.arena)::after,
-  .arena :is(header, nav, .ar-tools, button, [role="alert"]),
+  .arena :is(header, nav, .ar-tools, button, [role="alert"], .field-error),
   .arena [data-individual="true"] .ar-report {
     display: none;
   }

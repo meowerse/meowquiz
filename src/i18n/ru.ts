@@ -401,6 +401,7 @@ export const ru = {
   "score.title": "Счёт",
   "score.minus100": "Минус 100: {name}",
   "score.plus100": "Плюс 100: {name}",
+  "score.teamLabel": "Команда {name}:",
   // --- ui
   "ui.finishGame": "Завершить игру",
   "ui.done": "Готово",

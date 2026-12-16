@@ -211,7 +211,10 @@ export function Board({
                 <span className="host-team-name">{team.name}</span>
               </button>
               {/* Outside the button: its label must hold all the button's visible text (WCAG 2.5.3). */}
-              <span className="host-team-score tabular" aria-live="polite">
+              <span className="host-team-score tabular" aria-live="polite" aria-atomic="true">
+                <span className="visually-hidden">
+                  {t("score.teamLabel", { name: team.name })}{" "}
+                </span>
                 {team.score}
               </span>
               {onAdjustScore && !dense ? (

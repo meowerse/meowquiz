@@ -1171,15 +1171,21 @@ export function Editor({
           {...(notice ? { onDismiss: () => setNotice(null) } : {})}
         />
 
-        {removed ? (
-          <Notice
-            inline
-            message={t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })}
-            tone="info"
-            action={{ label: t("editor.restore"), onClick: restoreOption }}
-            onDismiss={() => setRemoved(null)}
-          />
-        ) : null}
+        <Notice
+          inline
+          message={
+            removed
+              ? t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })
+              : ""
+          }
+          tone="info"
+          {...(removed
+            ? {
+                action: { label: t("editor.restore"), onClick: restoreOption },
+                onDismiss: () => setRemoved(null),
+              }
+            : {})}
+        />
       </div>
       <div className="editor-grid" inert={Boolean(paused)}>
         <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
