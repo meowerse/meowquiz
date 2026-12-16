@@ -78,8 +78,9 @@ async function parseSnapshot(raw: unknown, quizId: string, revision: string): Pr
     return null;
   }
   const quiz = parseQuiz(raw.quiz, quizId);
+  if (quiz.id !== quizId) return null;
   if (validateStructure(quiz).length > 0) return null;
-  if ((await contentHash(raw.quiz)) !== revision) return null;
+  if ((await contentHash(serializeQuiz(quiz))) !== revision) return null;
   return quiz;
 }
 
@@ -126,9 +127,10 @@ async function readSnapshotQuiz(
     const id = makeId(quizId);
     if (!id) return null;
     const raw = parseJson(await storage.readText(`${DATA_LAYOUT.quizzes}/${id}.json`));
-    if (raw !== null && (await contentHash(raw)) === revision) {
+    if (raw !== null) {
       const quiz = parseQuiz(raw, quizId);
-      if (validateStructure(quiz).length === 0) return quiz;
+      if (quiz.id !== quizId || validateStructure(quiz).length > 0) return null;
+      if ((await contentHash(serializeQuiz(quiz))) === revision) return quiz;
     }
   } catch {
     // unreadable library quiz cannot resurrect this save

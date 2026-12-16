@@ -489,6 +489,46 @@ test("a tampered snapshot with matching revision is rejected and falls back to t
   expect((await loadWorkspace(storage)).session).toBeNull();
 });
 
+test("snapshot verification hashes the parsed quiz (empty title tamper is rejected)", async () => {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const saved = await library.save(createBlankQuiz("q"));
+  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  await saveSession(storage, session, 100);
+  const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+    checkpoint: { quizRevision: string };
+  };
+  const revision = raw.checkpoint.quizRevision;
+  const snapshot = JSON.parse((await storage.readText(sessionQuizPath(revision))) ?? "{}") as {
+    schema: number;
+    revision: string;
+    quiz: { title: string };
+  };
+  snapshot.quiz.title = "";
+  await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(snapshot));
+  const loaded = (await loadWorkspace(storage)).session;
+  expect(loaded?.quiz.title).toBe("q");
+});
+
+test("a snapshot with an injected quiz id is repaired before the checkpoint", async () => {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const saved = await library.save(createBlankQuiz("Игра"));
+  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  const revision = await contentHash(serializeQuiz(saved.quiz));
+  const snapshot = JSON.parse(
+    JSON.stringify({ schema: 1, revision, quiz: serializeQuiz(saved.quiz) }),
+  ) as { schema: number; revision: string; quiz: { id: string } };
+  snapshot.quiz.id = "wrong-id";
+  await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(snapshot));
+  expect(await saveSession(storage, session, 100)).toBe(true);
+  const repaired = JSON.parse((await storage.readText(sessionQuizPath(revision))) ?? "{}") as {
+    quiz: { id?: string };
+  };
+  expect(repaired.quiz.id).toBeUndefined();
+  expect((await loadWorkspace(storage)).session?.quiz.id).toBe(saved.id);
+});
+
 test("an existing corrupt snapshot is repaired before the checkpoint and survives library loss", async () => {
   const storage = new MemoryStorage();
   const library = new QuizLibrary(storage);
