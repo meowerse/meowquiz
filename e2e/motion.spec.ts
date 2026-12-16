@@ -10,7 +10,7 @@ import {
   test,
 } from "./fixtures";
 
-const SHOTS = "/var/tmp/mq-shots";
+const SHOTS = process.env["MQ_SHOTS_DIR"] ?? "/var/tmp/mq-shots";
 
 // This spec exercises the real default (auto-return on, 5 s on a fresh install).
 test.use({ manualVerdict: false });
