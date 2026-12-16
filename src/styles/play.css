@@ -377,6 +377,26 @@ button.option-card.is-picked .option-key {
 }
 
 @media (max-width: 740px) {
+  .board-screen .host-rail[data-dense] {
+    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+    gap: 2px 4px;
+    padding: 4px 6px;
+  }
+
+  .board-screen .host-rail[data-dense] .host-team {
+    padding: 2px;
+  }
+
+  .board-screen .host-rail[data-dense] .host-team-pick {
+    gap: 4px;
+    padding: 2px 4px;
+  }
+
+  .board-screen .scoreboard[data-dense] {
+    grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+    gap: 2px 4px;
+  }
+
   .board-grid .board-tile {
     border-radius: var(--inner-radius);
   }
@@ -429,5 +449,65 @@ button.option-card.is-picked .option-key {
 
   .board-grid .board-tile.is-answered {
     border-style: dashed;
+  }
+}
+
+/* 12 teams on a phone with a connected projector: compact the turn rail and toolbar
+   instead of letting the dense grid push the board into page scroll. */
+@media (max-width: 640px) {
+  .viewer .board-grid {
+    gap: 4px;
+  }
+
+  .viewer .board-tile {
+    min-width: 0;
+    padding: 4px;
+    overflow: hidden;
+  }
+
+  .viewer .board-value {
+    min-width: 0;
+    font-size: clamp(14px, 5vw, 30px);
+  }
+
+  .board-screen .toolbar-title-group {
+    flex: 1 1 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+  }
+
+  .board-screen:has(.host-rail) {
+    gap: 6px;
+  }
+
+  .board-screen .host-rail[data-dense] {
+    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+    gap: 2px 3px;
+    padding: 4px;
+  }
+
+  .board-screen .host-rail[data-dense] .host-rail-label {
+    display: none;
+  }
+
+  .board-screen .host-rail[data-dense] .host-team {
+    gap: 1px;
+    padding: 1px;
+  }
+
+  .board-screen .host-rail[data-dense] .host-team-pick {
+    gap: 4px;
+    padding: 2px 4px;
+  }
+
+  .board-screen .host-rail[data-dense] .host-team-name {
+    font-size: 12px;
+  }
+
+  .board-screen .host-rail[data-dense] .host-team-score {
+    margin-inline-end: 2px;
+    font-size: 12px;
   }
 }

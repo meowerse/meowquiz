@@ -133,11 +133,11 @@ export const DENSE_TEAMS = 6;
 
 export function Scoreboard({
   teams,
-  currentIndex,
+  currentTeamId,
   compact = false,
 }: {
   teams: Team[];
-  currentIndex?: number;
+  currentTeamId?: string | null;
   compact?: boolean;
 }) {
   return (
@@ -146,10 +146,10 @@ export function Scoreboard({
       aria-label={t("ui.teamScores")}
       data-dense={teams.length > DENSE_TEAMS ? "true" : undefined}
     >
-      {teams.map((team, index) => (
+      {teams.map((team) => (
         <li
-          key={`${team.name}-${index}`}
-          className={`scoreboard-item ${index === currentIndex ? "is-active" : ""}`.trim()}
+          key={team.id}
+          className={`scoreboard-item ${team.id === currentTeamId ? "is-active" : ""}`.trim()}
         >
           <TeamDot colorIndex={team.colorIndex} />
           <span className="scoreboard-name">{team.name}</span>

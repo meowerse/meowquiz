@@ -14,10 +14,14 @@ export interface VerdictInfo {
 }
 
 export interface Team {
+  /** Immutable stable identity minted at creation; state, views and commands reference it. */
+  id: string;
   name: string;
   score: number;
   /** Index into the design team palette; never a raw colour. */
   colorIndex: number;
+  /** Hidden from active play, projector and live standings; history stays in the session. */
+  archived?: boolean | undefined;
 }
 
 /** Audience-safe question: text and options only. */
@@ -45,7 +49,7 @@ interface SessionViewBase {
   quiz: AudienceQuiz | null;
   quizId: string;
   teams: Team[];
-  currentTeamIndex: number;
+  currentTeamId: string | null;
   /** Documented key grammar: `themeIndex:questionIndex`. */
   answered: string[];
   open: { themeIndex: number; questionIndex: number } | null;
@@ -119,7 +123,7 @@ export function idleView(
     quiz: null,
     quizId: "",
     teams: [],
-    currentTeamIndex: 0,
+    currentTeamId: null,
     answered: [],
     open: null,
     pickedOption: null,

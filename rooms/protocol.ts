@@ -110,10 +110,29 @@ export const gameCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("reset_timer") }),
   z.strictObject({
     type: z.literal("adjust_score"),
-    team: int.min(0),
+    teamId: z.string().min(1).max(64),
     delta: int.min(-10000).max(10000),
   }),
-  z.strictObject({ type: z.literal("set_turn"), team: int.min(0) }),
+  z.strictObject({ type: z.literal("set_turn"), teamId: z.string().min(1).max(64) }),
+  z.strictObject({ type: z.literal("add_team"), name: z.string().max(80).optional() }),
+  z.strictObject({
+    type: z.literal("rename_team"),
+    teamId: z.string().min(1).max(64),
+    name: z.string().max(80),
+  }),
+  z.strictObject({
+    type: z.literal("set_team_color"),
+    teamId: z.string().min(1).max(64),
+    colorIndex: int.min(0).max(QUIZ_LIMITS.maxTeams - 1),
+  }),
+  z.strictObject({
+    type: z.literal("move_team"),
+    teamId: z.string().min(1).max(64),
+    direction: z.enum(["up", "down"]),
+  }),
+  z.strictObject({ type: z.literal("remove_team"), teamId: z.string().min(1).max(64) }),
+  z.strictObject({ type: z.literal("archive_team"), teamId: z.string().min(1).max(64) }),
+  z.strictObject({ type: z.literal("restore_team"), teamId: z.string().min(1).max(64) }),
   z.strictObject({ type: z.literal("finish_early") }),
   z.strictObject({ type: z.literal("restart") }),
   z.strictObject({ type: z.literal("set_appearance"), appearance: appearanceSchema }),
@@ -146,7 +165,25 @@ export type AdminAction = z.infer<typeof adminSchema>;
 // Public (viewer-safe) shapes. Every object is strict: an `answer`/`notes`/`correctIndex`/`priv`
 // key anywhere makes the frame fail validation, which is the runtime fail-closed gate.
 
-const team = z.strictObject({ name: z.string(), score: z.number().finite(), colorIndex: int });
+const team = z.strictObject({
+  id: z.string().min(1).max(64),
+  name: z.string(),
+  score: z.number().finite(),
+  colorIndex: int.min(0).max(QUIZ_LIMITS.maxTeams - 1),
+});
+const stateTeam = z.strictObject({
+  id: z.string().min(1).max(64),
+  name: z.string(),
+  score: z.number().finite(),
+  colorIndex: int.min(0).max(QUIZ_LIMITS.maxTeams - 1),
+  archived: z.boolean().optional(),
+});
+const answerRecord = z.strictObject({
+  themeIndex: int.min(0),
+  questionIndex: int.min(0),
+  teamId: z.string().min(1).max(64),
+  awarded: z.number().finite().min(0),
+});
 const verdict = z.strictObject({
   correct: z.boolean(),
   awarded: z.number().finite(),
@@ -176,7 +213,7 @@ const publicBase = {
   stage: z.enum(["idle", "board", "question", "verdict", "results"]),
   quizId: z.string(),
   teams: z.array(team),
-  currentTeamIndex: int,
+  currentTeamId: z.string().nullable(),
   answered: z.array(z.string()),
   open: z.strictObject({ themeIndex: int, questionIndex: int }).nullable(),
   pickedOption: int.nullable(),
@@ -249,9 +286,9 @@ export const sessionStateSchema = z.strictObject({
   schema: z.literal(1),
   sessionId: z.string(),
   quizId: z.string(),
-  teams: z.array(team),
+  teams: z.array(stateTeam),
   answered: z.array(z.string()),
-  currentTeamIndex: int,
+  currentTeamId: z.string(),
   open: z.strictObject({ themeIndex: int, questionIndex: int }).nullable(),
   reveal: z.boolean(),
   pickedOption: int.nullable(),
@@ -260,8 +297,14 @@ export const sessionStateSchema = z.strictObject({
   timerRemainingMs: z.number().optional(),
   timerStartsAt: z.number().nullable().optional(),
   lastUndo: z
-    .strictObject({ themeIndex: int, questionIndex: int, teamIndex: int, awarded: z.number() })
+    .strictObject({
+      themeIndex: int,
+      questionIndex: int,
+      teamId: z.string().min(1).max(64),
+      awarded: z.number(),
+    })
     .optional(),
+  answerHistory: z.array(answerRecord).optional(),
   updatedAt: z.number(),
 });
 
@@ -295,7 +338,7 @@ export type Priv = z.infer<typeof privSchema>;
  * Capabilities a server announces in every snapshot. A client only uses a command that needs one
  * when it is listed, so an old server (strict schemas) is never sent a key it would refuse.
  */
-export const FEATURES = ["verdict_return"] as const;
+export const FEATURES = ["verdict_return", "team_management"] as const;
 
 const common = {
   features: z.array(z.string()),
@@ -373,7 +416,19 @@ export const seedSchema = z.strictObject({
     .array(z.number().finite().min(-1_000_000_000).max(1_000_000_000))
     .max(QUIZ_LIMITS.maxTeams),
   answered: z.array(z.string().max(16)).max(500),
-  currentTeamIndex: int.min(0).max(QUIZ_LIMITS.maxTeams - 1),
+  /** Legacy positional turn; new clients send `currentTeamId` alongside stable team ids. */
+  currentTeamIndex: int
+    .min(0)
+    .max(QUIZ_LIMITS.maxTeams - 1)
+    .optional(),
+  currentTeamId: z.string().min(1).max(64).optional(),
+  teamIds: z.array(z.string().min(1).max(64)).max(QUIZ_LIMITS.maxTeams).optional(),
+  colorIndexes: z
+    .array(int.min(0).max(QUIZ_LIMITS.maxTeams - 1))
+    .max(QUIZ_LIMITS.maxTeams)
+    .optional(),
+  archived: z.array(z.boolean()).max(QUIZ_LIMITS.maxTeams).optional(),
+  answerHistory: z.array(answerRecord).max(500).optional(),
   open: z.strictObject({ themeIndex: int.min(0), questionIndex: int.min(0) }).nullable(),
   reveal: z.boolean(),
   pickedOption: int.min(0).nullable(),

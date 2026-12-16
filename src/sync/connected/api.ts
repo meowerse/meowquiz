@@ -73,7 +73,19 @@ export interface DeviceCreds {
 export interface RoomSeed {
   scores: number[];
   answered: string[];
-  currentTeamIndex: number;
+  /** Stable id of the team whose turn it is. */
+  currentTeamId?: string;
+  /** Legacy positional turn, kept only for older callers/tests. */
+  currentTeamIndex?: number;
+  teamIds?: string[];
+  colorIndexes?: number[];
+  archived?: boolean[];
+  answerHistory?: {
+    themeIndex: number;
+    questionIndex: number;
+    teamId: string;
+    awarded: number;
+  }[];
   open: { themeIndex: number; questionIndex: number } | null;
   reveal: boolean;
   pickedOption: number | null;

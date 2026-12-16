@@ -50,15 +50,15 @@ export function ScoreDialog({
             {t("score.title")}
           </h2>
           <ul className="score-edit-list">
-            {session.teams.map((team, index) => (
-              <li key={`${team.name}-${index}`} className="score-edit-row">
+            {session.activeTeams.map((team) => (
+              <li key={team.id} className="score-edit-row">
                 <TeamDot colorIndex={team.colorIndex} />
                 <span className="score-edit-name">{team.name}</span>
                 <IconButton
                   name="minus"
                   label={t("score.minus100", { name: team.name })}
                   onClick={() => {
-                    session.adjustTeamScore(index, -100);
+                    session.adjustTeamScore(team.id, -100);
                     onChange();
                   }}
                 />
@@ -67,7 +67,7 @@ export function ScoreDialog({
                   name="plus"
                   label={t("score.plus100", { name: team.name })}
                   onClick={() => {
-                    session.adjustTeamScore(index, 100);
+                    session.adjustTeamScore(team.id, 100);
                     onChange();
                   }}
                 />

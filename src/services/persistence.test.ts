@@ -116,3 +116,73 @@ test("equal stamps keep the first writer and notify the losing queue", async () 
   expect((await loadWorkspace(storage)).session?.teams[0]?.name).toBe("A");
   expect(superseded).toBe(1);
 });
+
+test("team ids, colors, archived state and history survive session save and backup reload", async () => {
+  const { exportBackup, restoreBackup } = await import("./backup");
+  const storage = new MemoryStorage();
+  const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+  session.setTeamColor("team-2", 7);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  expect(session.renameTeam("team-2", "Бета")).toBe(true);
+  expect(session.moveTeam("team-2", "up")).toBe(true);
+  expect(session.adjustTeamScore("team-3", 200)).toBe(true);
+  expect(session.archiveTeam("team-1")).toBe(true);
+  expect(session.archiveTeam("team-3")).toBe(true);
+  await saveSession(storage, session, 1000);
+  const loaded = (await loadWorkspace(storage)).session;
+  expect(loaded?.teams.map((team) => [team.id, team.name, team.colorIndex, team.archived])).toEqual(
+    [
+      ["team-2", "Бета", 7, undefined],
+      ["team-1", "A", 0, true],
+      ["team-3", "C", 2, true],
+    ],
+  );
+  expect(loaded?.currentTeamId).toBe("team-2");
+  expect(loaded?.team("team-1")?.score).toBe(100);
+  expect(loaded?.team("team-3")?.score).toBe(200);
+  expect(loaded?.answerHistory).toEqual([
+    { themeIndex: 0, questionIndex: 0, teamId: "team-1", awarded: 100 },
+  ]);
+  expect(loaded?.activeTeams.map((team) => team.id)).toEqual(["team-2"]);
+
+  const archive = (await exportBackup(storage)).bytes;
+  const restoredStorage = new MemoryStorage();
+  await restoreBackup(restoredStorage, archive);
+  const restored = (await loadWorkspace(restoredStorage)).session;
+  expect(restored?.teams).toEqual(loaded?.teams);
+  expect(restored?.currentTeamId).toBe("team-2");
+  expect(restored?.answerHistory).toEqual(loaded?.answerHistory);
+  expect(restored?.archivedTeams.map((team) => team.id)).toEqual(["team-1", "team-3"]);
+  expect(restored?.isFinished()).toBe(false);
+});
+
+test("an old session without team ids loads deterministically and saves stable ids", async () => {
+  const storage = new MemoryStorage();
+  const fresh = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+  fresh.openQuestion(0, 0);
+  fresh.resolve(true);
+  const legacy = JSON.parse(JSON.stringify(fresh.toState(0))) as Record<string, unknown>;
+  for (const team of legacy["teams"] as Record<string, unknown>[]) delete team["id"];
+  delete legacy["currentTeamId"];
+  delete legacy["answerHistory"];
+  (legacy["lastUndo"] as Record<string, unknown>) = {
+    themeIndex: 0,
+    questionIndex: 0,
+    teamIndex: 0,
+    awarded: 100,
+  };
+  legacy["currentTeamIndex"] = 1;
+  await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(legacy));
+  const loaded = (await loadWorkspace(storage)).session;
+  expect(loaded?.teams.map((team) => team.id)).toEqual(["team-1", "team-2", "team-3"]);
+  expect(loaded?.currentTeamId).toBe("team-2");
+  expect(loaded?.canUndo()).toBe(true);
+  expect(loaded?.toState(0).lastUndo?.teamId).toBe("team-1");
+  if (!loaded) throw new Error("missing legacy session");
+  await saveSession(storage, loaded, 2000);
+  const reloaded = (await loadWorkspace(storage)).session;
+  expect(reloaded?.teams.map((team) => team.id)).toEqual(["team-1", "team-2", "team-3"]);
+  expect(reloaded?.currentTeamId).toBe("team-2");
+  expect(reloaded?.canUndo()).toBe(true);
+});

@@ -2869,6 +2869,115 @@ input[type="range"] {
   font-weight: 700;
 }
 
+/* ---------------------------------------------------------------- team dialog */
+
+.team-dialog {
+  width: min(640px, calc(100% - 32px));
+}
+
+.team-manage-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.team-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-manage-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.team-manage-row.is-current {
+  border-color: var(--control);
+  box-shadow: inset 3px 0 var(--control);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.team-manage-row.is-archived {
+  background: var(--sunken);
+}
+
+.team-manage-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.team-manage-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.team-manage-score {
+  min-width: 3ch;
+  font-weight: 700;
+  text-align: right;
+}
+
+.team-manage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.team-color-select {
+  flex: 0 1 128px;
+  width: auto;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 8px 10px;
+}
+
+.team-manage-edit {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.team-manage-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.team-manage-error {
+  flex-basis: 100%;
+}
+
+.team-archived {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.team-archived-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
 /* ---------------------------------------------------------------- rich text */
 
 .inline-image {

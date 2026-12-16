@@ -129,7 +129,7 @@ const select = (rev: number, epoch = 1) => ({
   id: crypto.randomUUID(),
   rev,
   epoch,
-  c: { type: "adjust_score", team: 0, delta: 1 },
+  c: { type: "adjust_score", teamId: "team-1", delta: 1 },
 });
 
 function rig() {
