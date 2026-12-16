@@ -189,36 +189,62 @@ export const stamped = (json: string, stamp: number): string =>
   stamp > 0 ? JSON.stringify({ ...(parseJson(json) as object), savedAt: stamp }) : json;
 
 /**
- * Synchronous copy of the newest unsaved settings. A reload can kill an in-flight IndexedDB
- * transaction; localStorage survives it. Keyed by data scope so an account's pending value never
- * replays into another root. Small payload only: the session checkpoint is queued, not journaled.
+ * Synchronous copy of the newest unsaved settings and session. A reload can kill an in-flight
+ * IndexedDB transaction; localStorage survives it. Keyed by data scope so an account's pending
+ * value never replays into another root. A newer journal entry never gets overwritten by an
+ * older tab's delayed write; the session journal keeps the full state because its snapshot write
+ * is asynchronous, and replay writes snapshot then checkpoint through the normal save path.
  */
 const journalKey = (scope: string): string => `meowquiz:journal:${scope}`;
+const sessionJournalKey = (scope: string): string => `${journalKey(scope)}:session`;
+
+function writeJournal(key: string, stamp: number, value: unknown): void {
+  const held = parseJson(localStorage.getItem(key)) as { stamp?: unknown } | null;
+  if (typeof held?.stamp === "number" && held.stamp >= stamp) return;
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function clearJournal(key: string, stamp: number): void {
+  try {
+    const held = parseJson(localStorage.getItem(key)) as { stamp?: unknown } | null;
+    if (typeof held?.stamp !== "number" || held.stamp <= stamp) localStorage.removeItem(key);
+  } catch {
+    // storage blocked: nothing was journaled either
+  }
+}
 
 export function settingsJournal(scope: string): Journal<Settings> {
+  const key = journalKey(scope);
   return {
-    put: (stamp, value) =>
-      localStorage.setItem(
-        journalKey(scope),
-        JSON.stringify({ stamp, text: serializeSettings(value) }),
-      ),
-    clear: (stamp) => {
-      try {
-        const held = parseJson(localStorage.getItem(journalKey(scope))) as {
-          stamp?: number;
-        } | null;
-        if ((held?.stamp ?? 0) <= stamp) localStorage.removeItem(journalKey(scope));
-      } catch {
-        // storage blocked: nothing was journaled either
-      }
-    },
+    put: (stamp, value) => writeJournal(key, stamp, { stamp, text: serializeSettings(value) }),
+    clear: (stamp) => clearJournal(key, stamp),
   };
 }
 
-/** A restore replaces settings.json: a journal entry from before it must never replay over it. */
+function sessionJournal(scope: string): Journal<GameSession | null> {
+  const key = sessionJournalKey(scope);
+  return {
+    put: (stamp, value) =>
+      writeJournal(
+        key,
+        stamp,
+        value === null
+          ? { stamp, deleted: true }
+          : {
+              stamp,
+              generation: advanceGeneration(value, stamp),
+              state: value.toState(),
+            },
+      ),
+    clear: (stamp) => clearJournal(key, stamp),
+  };
+}
+
+/** A restore replaces settings and session: journal entries from before it must never replay. */
 export function dropJournal(scope: string): void {
   try {
     localStorage.removeItem(journalKey(scope));
+    localStorage.removeItem(sessionJournalKey(scope));
   } catch {
     // blocked
   }
@@ -238,6 +264,70 @@ function readJournal(scope: string): { stamp: number; text: string } | null {
   }
 }
 
+function readSessionJournal(scope: string): {
+  stamp: number;
+  deleted: boolean;
+  generation?: number;
+  state: unknown;
+} | null {
+  try {
+    const held = parseJson(localStorage.getItem(sessionJournalKey(scope))) as {
+      stamp?: unknown;
+      deleted?: unknown;
+      generation?: unknown;
+      state?: unknown;
+    } | null;
+    if (typeof held?.stamp !== "number" || !Number.isFinite(held.stamp)) return null;
+    return {
+      stamp: held.stamp,
+      deleted: held.deleted === true,
+      ...(typeof held.generation === "number" ? { generation: held.generation } : {}),
+      state: held.state,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function replaySessionJournal(
+  storage: StorageAdapter,
+  scope: string,
+  storedText: string | null,
+): Promise<string | null> {
+  const held = readSessionJournal(scope);
+  if (!held) return storedText;
+  const key = sessionJournalKey(scope);
+  if (held.stamp <= stampOf(storedText)) {
+    clearJournal(key, held.stamp);
+    return storedText;
+  }
+  if (held.deleted) {
+    if (storedText !== null) {
+      try {
+        await clearSession(storage, held.stamp);
+      } catch {
+        return storedText; // keep the journal for the next load
+      }
+    }
+    clearJournal(key, held.stamp);
+    return storedText === null ? null : await storage.readText(DATA_LAYOUT.session);
+  }
+  const session = GameSession.fromState(held.state);
+  if (!session) {
+    clearJournal(key, held.stamp);
+    return storedText;
+  }
+  if (held.generation !== undefined) generations.set(session, held.generation);
+  if (session.isFinished()) finishedGenerations.add(session);
+  try {
+    await saveSession(storage, session, held.stamp);
+  } catch {
+    return storedText; // keep the journal for the next load
+  }
+  clearJournal(key, held.stamp);
+  return await storage.readText(DATA_LAYOUT.session);
+}
+
 export async function loadWorkspace(storage: StorageAdapter, scope?: string): Promise<Workspace> {
   let settingsText = await storage.readText(DATA_LAYOUT.settings);
   const held = scope ? readJournal(scope) : null;
@@ -248,7 +338,8 @@ export async function loadWorkspace(storage: StorageAdapter, scope?: string): Pr
     settingsJournal(scope).clear(held.stamp);
   }
   const settings = normalizeSettings(parseJson(settingsText) ?? DEFAULT_SETTINGS);
-  const sessionText = await storage.readText(DATA_LAYOUT.session);
+  let sessionText = await storage.readText(DATA_LAYOUT.session);
+  if (scope) sessionText = await replaySessionJournal(storage, scope, sessionText);
   const raw = parseJson(sessionText) as { deleted?: boolean; sessionGeneration?: number } | null;
   const session = await sessionFromText(storage, sessionText);
   if (session) generations.set(session, raw?.sessionGeneration ?? stampOf(sessionText));
@@ -277,12 +368,7 @@ function storedSessionIdentity(raw: unknown): { sessionId: string; quizId: strin
 }
 
 /** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */
-function serializeSession(
-  session: GameSession,
-  stamp: number,
-  quizRevision: string,
-  quizId = session.quiz.id,
-): string {
+function advanceGeneration(session: GameSession, stamp: number): number {
   let generation = generations.get(session) ?? stamp;
   // Finishing is irreversible for other copies, but this tab may still undo its final answer.
   if (session.isFinished() && !finishedGenerations.has(session)) {
@@ -290,6 +376,16 @@ function serializeSession(
     finishedGenerations.add(session);
   }
   generations.set(session, generation);
+  return generation;
+}
+
+function serializeSession(
+  session: GameSession,
+  stamp: number,
+  quizRevision: string,
+  quizId = session.quiz.id,
+): string {
+  const generation = advanceGeneration(session, stamp);
   return JSON.stringify({
     schema: 1,
     checkpoint: { ...session.toCheckpoint(quizRevision), quizId },
@@ -361,10 +457,12 @@ export function settingsQueue(
 export function sessionQueue(
   storage: StorageAdapter,
   hooks: QueueHooks = {},
+  scope?: string,
 ): SaveQueue<GameSession | null> {
   return createSaveQueue<GameSession | null>({
     write: (value, stamp) =>
       value ? saveSession(storage, value, stamp) : clearSession(storage, stamp),
+    ...(scope ? { journal: sessionJournal(scope) } : {}),
     ...hooks,
   });
 }

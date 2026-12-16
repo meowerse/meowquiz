@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { DATA_LAYOUT } from "../contracts/storage";
+import { createDemoQuiz } from "../core/quiz";
+import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, normalizeSettings } from "../core/settings";
 import { MemoryStorage } from "./memory";
-import { loadWorkspace, settingsQueue, stampOf } from "./persistence";
+import { loadWorkspace, sessionQueue, settingsQueue, stampOf } from "./persistence";
 import { createSaveQueue } from "./save-queue";
 
 /** A write the test releases by hand, so ordering and overlap are observable. */
@@ -197,5 +199,89 @@ describe("settings journal", () => {
     const workspace = await loadWorkspace(storage, "local");
     expect(workspace.settings.teamCount).toBe(DEFAULT_SETTINGS.teamCount);
     store.clear();
+  });
+
+  test("a journaled session is replayed with its snapshot and score, then dropped", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const failing = Object.create(storage) as MemoryStorage;
+    failing.writeTextAtomic = async () => {
+      throw new Error("page died before snapshot");
+    };
+    failing.writeTextIfNewer = async () => {
+      throw new Error("page died before checkpoint");
+    };
+    const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    game.openQuestion(0, 1);
+    game.resolve(true);
+    const queue = sessionQueue(failing, {}, "local");
+    queue.save(game);
+    expect(await queue.flush()).toBe(false);
+    expect(store.size).toBe(1);
+    expect(await storage.readText(DATA_LAYOUT.session)).toBeNull();
+    expect(await storage.list(DATA_LAYOUT.sessionQuiz)).toEqual([]);
+
+    const workspace = await loadWorkspace(storage, "local");
+    expect(workspace.session?.teams[0]?.score).toBe(game.teams[0]?.score);
+    expect(workspace.session?.answeredCount).toBe(1);
+    expect(await storage.list(DATA_LAYOUT.sessionQuiz)).toHaveLength(1);
+    expect(await storage.readText(DATA_LAYOUT.session)).toContain('"checkpoint"');
+    expect(store.size).toBe(0);
+  });
+
+  test("a journaled session delete is replayed as a tombstone", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const queue = sessionQueue(storage, {}, "local");
+    queue.save(GameSession.create(createDemoQuiz(), ["A", "B"]));
+    expect(await queue.flush()).toBe(true);
+    expect(store.size).toBe(0);
+
+    const failing = Object.create(storage) as MemoryStorage;
+    failing.writeTextIfNewer = async () => {
+      throw new Error("page died before tombstone");
+    };
+    const deleting = sessionQueue(failing, {}, "local");
+    deleting.seed(stampOf(await storage.readText(DATA_LAYOUT.session)));
+    deleting.save(null);
+    expect(await deleting.flush()).toBe(false);
+    expect(store.size).toBe(1);
+
+    expect((await loadWorkspace(storage, "local")).session).toBeNull();
+    expect(JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "null")).toMatchObject({
+      deleted: true,
+    });
+    expect(store.size).toBe(0);
+  });
+
+  test("an older tab's journal write never replaces a newer pending entry", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const failing = Object.create(storage) as MemoryStorage;
+    failing.writeTextIfNewer = async () => {
+      throw new Error("disk busy");
+    };
+    const realNow = Date.now;
+    let tick = 1100;
+    Date.now = () => tick;
+    try {
+      const newer = sessionQueue(failing, {}, "local");
+      const older = sessionQueue(failing, {}, "local");
+      const newerGame = GameSession.create(createDemoQuiz(), ["Newer", "B"]);
+      const olderGame = GameSession.create(createDemoQuiz(), ["Older", "B"]);
+      newer.save(newerGame);
+      await newer.flush();
+      tick = 1050;
+      older.save(olderGame);
+      await older.flush();
+    } finally {
+      Date.now = realNow;
+    }
+    const held = JSON.parse(store.get("meowquiz:journal:local:session") ?? "{}") as {
+      stamp: number;
+    };
+    expect(held.stamp).toBe(1100);
+    const workspace = await loadWorkspace(storage, "local");
+    expect(workspace.session?.teams[0]?.name).toBe("Newer");
   });
 });

@@ -213,7 +213,7 @@ function HostApp({
         ...hooks,
         onSuperseded: () => reloadSettingsRef.current(),
       }),
-      session: sessionQueue(storage, hooks),
+      session: sessionQueue(storage, hooks, scope),
     };
   });
   const flushSaves = useCallback(

@@ -36,7 +36,8 @@ export class BrowserStorage implements StorageAdapter {
   private db: Promise<IDBDatabase> | null = null;
 
   private open(): Promise<IDBDatabase> {
-    this.db ??= new Promise((resolve, reject) => {
+    if (this.db) return this.db;
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const source = indexedDB.open(DB_NAME, DB_VERSION);
       source.addEventListener("upgradeneeded", () => {
         if (!source.result.objectStoreNames.contains(STORE)) source.result.createObjectStore(STORE);
@@ -46,7 +47,12 @@ export class BrowserStorage implements StorageAdapter {
         reject(source.error ?? new Error(t("err.idbOpenFailed"))),
       );
     });
-    return this.db;
+    this.db = opening;
+    // A failed open must not poison retries: the next save may succeed once storage recovers.
+    void opening.catch(() => {
+      if (this.db === opening) this.db = null;
+    });
+    return opening;
   }
 
   private async run<T>(
