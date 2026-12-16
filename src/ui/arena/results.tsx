@@ -285,11 +285,9 @@ export function Dashboard({
         <p>
           {t("arenaUi.exportNotice")} {t("arenaUi.savedNotice")}
         </p>
-        {notice && (
-          <strong role="status" aria-live="polite">
-            {notice}
-          </strong>
-        )}
+        <strong role="status" aria-live="polite" aria-atomic="true">
+          {notice}
+        </strong>
       </div>
       <nav className="ar-row">
         {(["summary", "participants", "questions"] as const).map((k) => (

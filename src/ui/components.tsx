@@ -461,27 +461,38 @@ export function Notice({
   /** Inline notices flow with content; toasts float above the current screen. */
   inline?: boolean;
 }) {
+  const empty = message === "";
   return (
     <div
-      className={`notice ${inline ? "notice-inline" : "notice-toast"} notice-${tone}`}
+      className={
+        empty
+          ? "visually-hidden"
+          : `notice ${inline ? "notice-inline" : "notice-toast"} notice-${tone}`
+      }
       role="status"
+      aria-live="polite"
+      aria-atomic="true"
     >
-      <span>{message}</span>
-      {action ? (
-        <button type="button" className="button button-ghost" onClick={action.onClick}>
-          {action.label}
-        </button>
-      ) : null}
-      {onDismiss ? (
-        <button
-          type="button"
-          className="notice-close"
-          onClick={onDismiss}
-          aria-label={t("ui.hide")}
-        >
-          <Icon name="x" size={16} />
-        </button>
-      ) : null}
+      {empty ? null : (
+        <>
+          <span>{message}</span>
+          {action ? (
+            <button type="button" className="button button-ghost" onClick={action.onClick}>
+              {action.label}
+            </button>
+          ) : null}
+          {onDismiss ? (
+            <button
+              type="button"
+              className="notice-close"
+              onClick={onDismiss}
+              aria-label={t("ui.hide")}
+            >
+              <Icon name="x" size={16} />
+            </button>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

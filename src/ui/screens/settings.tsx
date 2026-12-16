@@ -1,6 +1,7 @@
 import "../../styles/picker.css";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ChangeEvent,
@@ -103,19 +104,29 @@ function Switch({
   hint?: string;
   testId?: string;
 }) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const hintId = `${id}-hint`;
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
-      aria-label={label}
+      aria-labelledby={labelId}
+      {...(hint ? { "aria-describedby": hintId } : {})}
       className={`switch-row ${checked ? "is-on" : ""}`.trim()}
       onClick={() => onChange(!checked)}
       data-testid={testId}
     >
       <span className="switch-copy">
-        <span className="switch-label">{label}</span>
-        {hint ? <span className="field-hint">{hint}</span> : null}
+        <span className="switch-label" id={labelId}>
+          {label}
+        </span>
+        {hint ? (
+          <span className="field-hint" id={hintId}>
+            {hint}
+          </span>
+        ) : null}
       </span>
       <span className="switch-track" aria-hidden="true">
         <span className="switch-thumb" />

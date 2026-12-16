@@ -211,7 +211,9 @@ export function Board({
                 <span className="host-team-name">{team.name}</span>
               </button>
               {/* Outside the button: its label must hold all the button's visible text (WCAG 2.5.3). */}
-              <span className="host-team-score tabular">{team.score}</span>
+              <span className="host-team-score tabular" aria-live="polite">
+                {team.score}
+              </span>
               {onAdjustScore && !dense ? (
                 <span className="host-team-tools">
                   <button

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ArenaState, ArenaClientFrame } from "../../contracts/arena-transport";
 import type { HostCommand, ArenaView } from "../../contracts/arena";
 import { validateNickname } from "../../core/nickname";
@@ -22,7 +22,9 @@ function Rename({
   busy?: boolean;
 }) {
   const [nick, set] = useState("");
+  const errorId = useId();
   const result = validateNickname(nick);
+  const invalid = Boolean(nick) && "reason" in result;
   return (
     <form
       className="ar-row"
@@ -38,6 +40,8 @@ function Rename({
           autoComplete="off"
           maxLength={20}
           value={nick}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? errorId : undefined}
           onChange={(e) => set(e.target.value)}
         />
       </label>
@@ -48,7 +52,11 @@ function Rename({
       >
         {busy ? t("arenaUi.renaming") : t("arenaUi.rename")}
       </button>
-      {nick && "reason" in result && <p>{t("arenaUi.badName")}</p>}
+      {invalid && (
+        <p id={errorId} role="alert">
+          {t("arenaUi.badName")}
+        </p>
+      )}
       {player && <p>{t("arenaUi.privacy")}</p>}
     </form>
   );
@@ -261,7 +269,7 @@ function Countdown({
   const remaining = Math.max(0, (read ? question.startsAt : question.deadline) - now - offset);
   const ratio = Math.min(1, remaining / Math.max(1, question.deadline - question.startsAt));
   return (
-    <strong className="ar-clock" role="timer">
+    <strong className="ar-clock" role="timer" aria-live="off">
       {!read && (
         <svg viewBox="0 0 40 40" aria-hidden="true">
           <circle cx="20" cy="20" r="17" pathLength="100" strokeDasharray={ratio * 100 + " 100"} />

@@ -20,6 +20,7 @@ import { MemoryStorage } from "../../services/memory";
 import { downloadBytes } from "../../services/shell";
 import { parseQuiz } from "../../core/quiz";
 import { Button, ConfirmDialog } from "../components";
+import { useStageFocus } from "../motion";
 import { Action, Load, SignInContext } from "./public-request";
 import { Moderation } from "./public-mod";
 import "../../styles/public-library.css";
@@ -34,6 +35,7 @@ interface Props {
   onSignIn: (pid?: string, fresh?: boolean) => void;
 }
 export default function PublicLibrary(props: Props) {
+  useStageFocus("main.pub");
   const source = props.signedIn ? props.publishSource : undefined;
   const [view, go] = useState<"discover" | "mine" | "publish" | "mod" | "preview">(
     source ? "publish" : props.initialPid ? "preview" : "discover",
@@ -77,7 +79,7 @@ export default function PublicLibrary(props: Props) {
   );
   return (
     <SignInContext value={signIn}>
-      <section className="pub" data-testid="public-library">
+      <main className="pub" data-testid="public-library" tabIndex={-1}>
         <header className="pub-row">
           <h1>{t("pub.title")}</h1>
           <Button onClick={props.onClose}>{t("ui.close")}</Button>
@@ -191,7 +193,7 @@ export default function PublicLibrary(props: Props) {
           </Load>
         )}
         <footer>{t("pub.contact")}</footer>
-      </section>
+      </main>
     </SignInContext>
   );
 }

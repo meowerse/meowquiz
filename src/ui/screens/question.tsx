@@ -91,6 +91,8 @@ function TimerControl({
       <span
         className={`timer-chip tabular ${remaining <= 0 ? "is-finished" : ""}`.trim()}
         data-testid="operator-timer"
+        role="timer"
+        aria-live="off"
       >
         <Icon name="timer" size={16} />
         {clockLabel(remaining)}
