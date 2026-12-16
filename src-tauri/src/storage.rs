@@ -991,10 +991,7 @@ fn remove_text_if_equal_in(root: &Path, path: &str, expected: &str) -> Result<bo
 }
 
 #[tauri::command]
-pub async fn remove_text_if_equal(
-    path: String,
-    expected: String,
-) -> Result<bool, String> {
+pub async fn remove_text_if_equal(path: String, expected: String) -> Result<bool, String> {
     run_blocking(move || {
         let (root, _, _) = data_root();
         remove_text_if_equal_in(root, &path, &expected)
