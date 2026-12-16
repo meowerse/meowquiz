@@ -278,6 +278,16 @@ function HostApp({
     }
   }, [library]);
 
+  // A rename in the editor or another tab retargets the stored checkpoint; refresh the menu copy.
+  const refreshSavedSession = useCallback(async (): Promise<void> => {
+    try {
+      const workspace = await loadWorkspace(storage, scope);
+      if (!sessionRef.current) setSavedSession(workspace.session);
+    } catch {
+      // Keep the current copy; the next save still follows the stored rename target.
+    }
+  }, [storage, scope]);
+
   // Summaries and validation messages are built as text at list time.
   const listedLanguage = useRef(language);
   useEffect(() => {
@@ -903,6 +913,7 @@ function HostApp({
               // a deep-linked quiz closes to the library list; the list itself closes home
               nav.back(route.name === "editor" ? { name: "library" } : HOME);
               void refreshQuizzes();
+              void refreshSavedSession();
             }}
           />
         </Suspense>
@@ -1075,10 +1086,26 @@ function HostApp({
             }
             onResume={() => {
               if (!savedSession) return;
-              setSession(savedSession);
-              setSavedSession(null);
-              nav.push({ name: "play" });
-              bump();
+              const stale = savedSession;
+              void loadWorkspace(storage, scope).then(
+                (workspace) => {
+                  const current = workspace.session;
+                  if (!current) {
+                    setSavedSession(null);
+                    return;
+                  }
+                  setSession(current);
+                  setSavedSession(null);
+                  nav.push({ name: "play" });
+                  bump();
+                },
+                () => {
+                  setSession(stale);
+                  setSavedSession(null);
+                  nav.push({ name: "play" });
+                  bump();
+                },
+              );
             }}
             // Finish: results screen, scores kept (saved again by the session effect).
             onFinish={() => {

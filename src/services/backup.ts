@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
+import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
 import { t } from "../i18n";
 
@@ -70,8 +71,10 @@ function safeName(name: string): boolean {
 function isAllowedPath(path: string): boolean {
   if (ROOT_FILES.has(path)) return true;
   const [root, ...rest] = path.split("/");
-  if (root === DATA_LAYOUT.sessionQuiz)
-    return rest.length === 1 && rest[0] !== undefined && safeName(rest[0]);
+  if (root === DATA_LAYOUT.sessionQuiz) {
+    const name = rest.length === 1 ? rest[0] : undefined;
+    return name !== undefined && name.endsWith(".json") && isQuizRevision(name.slice(0, -5));
+  }
   if (
     root !== DATA_LAYOUT.quizzes &&
     root !== DATA_LAYOUT.media &&

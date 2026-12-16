@@ -48,9 +48,9 @@ export interface SessionCheckpoint {
   updatedAt: number;
 }
 
-const QUIZ_REVISION = /^[A-Za-z0-9_-]{1,128}$/;
+const QUIZ_REVISION = /^[a-f0-9]{64}$/;
 
-/** Safe content-address token used in a checkpoint and as its snapshot file name. */
+/** Lowercase SHA-256 content-address token used in a checkpoint and as its snapshot file name. */
 export function isQuizRevision(value: unknown): value is string {
   return typeof value === "string" && QUIZ_REVISION.test(value);
 }

@@ -67,13 +67,44 @@ interface QuizSnapshot {
   quiz: ReturnType<typeof serializeQuiz>;
 }
 
+async function parseSnapshot(raw: unknown, quizId: string, revision: string): Promise<Quiz | null> {
+  if (
+    !isRecord(raw) ||
+    raw.schema !== 1 ||
+    raw.revision !== revision ||
+    !isRecord(raw.quiz) ||
+    !isQuizRevision(revision)
+  ) {
+    return null;
+  }
+  const quiz = parseQuiz(raw.quiz, quizId);
+  if (validateStructure(quiz).length > 0) return null;
+  if ((await contentHash(raw.quiz)) !== revision) return null;
+  return quiz;
+}
+
+/** Reads and fully verifies the immutable snapshot, without library fallback. */
+async function readSnapshotOnly(
+  storage: StorageAdapter,
+  quizId: string,
+  revision: string,
+): Promise<Quiz | null> {
+  if (!isQuizRevision(revision)) return null;
+  try {
+    const raw = parseJson(await storage.readText(sessionQuizPath(revision)));
+    return await parseSnapshot(raw, quizId, revision);
+  } catch {
+    return null;
+  }
+}
+
 async function ensureQuizSnapshot(
   storage: StorageAdapter,
   session: GameSession,
   revision: string,
 ): Promise<void> {
-  const names = await storage.list(DATA_LAYOUT.sessionQuiz);
-  if (names.includes(`${revision}.json`)) return;
+  // Check the expected path directly: corrupted or tampered snapshots are repaired atomically.
+  if (await readSnapshotOnly(storage, session.quiz.id, revision)) return;
   const snapshot: QuizSnapshot = {
     schema: 1,
     revision,
@@ -89,20 +120,8 @@ async function readSnapshotQuiz(
   revision: string,
 ): Promise<Quiz | null> {
   if (!isQuizRevision(revision)) return null;
-  try {
-    const raw = parseJson(await storage.readText(sessionQuizPath(revision)));
-    if (
-      isRecord(raw) &&
-      (raw.schema === undefined || raw.schema === 1) &&
-      raw.revision === revision &&
-      isRecord(raw.quiz)
-    ) {
-      const quiz = parseQuiz(raw.quiz, quizId);
-      if (validateStructure(quiz).length === 0) return quiz;
-    }
-  } catch {
-    // fall through to the library copy
-  }
+  const snapshot = await readSnapshotOnly(storage, quizId, revision);
+  if (snapshot) return snapshot;
   try {
     const id = makeId(quizId);
     if (!id) return null;
@@ -122,7 +141,7 @@ async function sessionFromText(
   text: string | null,
 ): Promise<GameSession | null> {
   const raw = parseJson(text);
-  if (!isRecord(raw) || raw.deleted === true) return null;
+  if (!isRecord(raw) || raw.deleted === true || raw.schema !== 1) return null;
   if ("checkpoint" in raw) {
     const checkpoint = raw.checkpoint;
     if (!isRecord(checkpoint) || checkpoint.version !== 1) return null;
@@ -243,8 +262,22 @@ export async function saveSettings(
   await storage.writeTextAtomic(DATA_LAYOUT.settings, stamped(serializeSettings(settings), stamp));
 }
 
+/** Identity of a stored session envelope (checkpoint or legacy), ignoring tombstones. */
+function storedSessionIdentity(raw: unknown): { sessionId: string; quizId: string } | null {
+  if (!isRecord(raw) || raw.deleted === true || raw.schema !== 1) return null;
+  const source = "checkpoint" in raw && isRecord(raw.checkpoint) ? raw.checkpoint : raw;
+  const sessionId = source.sessionId;
+  const quizId = source.quizId;
+  return typeof sessionId === "string" && typeof quizId === "string" ? { sessionId, quizId } : null;
+}
+
 /** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */
-function serializeSession(session: GameSession, stamp: number, quizRevision: string): string {
+function serializeSession(
+  session: GameSession,
+  stamp: number,
+  quizRevision: string,
+  quizId = session.quiz.id,
+): string {
   let generation = generations.get(session) ?? stamp;
   // Finishing is irreversible for other copies, but this tab may still undo its final answer.
   if (session.isFinished() && !finishedGenerations.has(session)) {
@@ -254,7 +287,7 @@ function serializeSession(session: GameSession, stamp: number, quizRevision: str
   generations.set(session, generation);
   return JSON.stringify({
     schema: 1,
-    checkpoint: session.toCheckpoint(quizRevision),
+    checkpoint: { ...session.toCheckpoint(quizRevision), quizId },
     sessionGeneration: generation,
     savedAt: stamp,
   });
@@ -268,15 +301,27 @@ export async function saveSession(
   const revision = await quizRevisionOf(session);
   // The snapshot commits before the checkpoint that references it.
   await ensureQuizSnapshot(storage, session, revision);
-  const text = serializeSession(session, stamp, revision);
+  // A library rename retargeted the stored quizId: a stale copy follows it instead of reverting.
+  const stored = parseJson(await storage.readText(DATA_LAYOUT.session));
+  const identity = storedSessionIdentity(stored);
+  const quizId =
+    identity?.sessionId === session.sessionId && identity.quizId !== session.quiz.id
+      ? identity.quizId
+      : session.quiz.id;
+  const text = serializeSession(session, stamp, revision, quizId);
   const generation = generations.get(session) ?? stamp;
-  return writeIfNewer(storage, DATA_LAYOUT.session, text, stamp, (stored) => {
-    const raw = parseJson(stored) as {
+  return writeIfNewer(storage, DATA_LAYOUT.session, text, stamp, (current) => {
+    const raw = parseJson(current) as {
       deleted?: boolean;
       sessionGeneration?: number;
     } | null;
-    const floor = raw?.deleted ? stampOf(stored) : (raw?.sessionGeneration ?? 0);
-    return floor > generation ? Infinity : stampOf(stored);
+    const floor = raw?.deleted ? stampOf(current) : (raw?.sessionGeneration ?? 0);
+    if (floor > generation) return Infinity;
+    const currentIdentity = storedSessionIdentity(parseJson(current));
+    if (currentIdentity?.sessionId === session.sessionId && currentIdentity.quizId !== quizId) {
+      return Infinity;
+    }
+    return stampOf(current);
   });
 }
 

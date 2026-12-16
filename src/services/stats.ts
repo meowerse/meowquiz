@@ -5,23 +5,26 @@ export interface StorageStats {
   quizzes: StorageMeasure;
   media: StorageMeasure;
   backgrounds: StorageMeasure;
+  snapshots: StorageMeasure;
   totalFiles: number;
   totalBytes: number;
 }
 
 /** File counts and sizes for the settings data panel; parallel and read-only. */
 export async function loadStorageStats(storage: StorageAdapter): Promise<StorageStats> {
-  const [quizzes, media, backgrounds] = await Promise.all([
+  const [quizzes, media, backgrounds, snapshots] = await Promise.all([
     storage.measure(DATA_LAYOUT.quizzes),
     storage.measure(DATA_LAYOUT.media),
     storage.measure(DATA_LAYOUT.backgrounds),
+    storage.measure(DATA_LAYOUT.sessionQuiz),
   ]);
   return {
     quizzes,
     media,
     backgrounds,
-    totalFiles: quizzes.files + media.files + backgrounds.files,
-    totalBytes: quizzes.bytes + media.bytes + backgrounds.bytes,
+    snapshots,
+    totalFiles: quizzes.files + media.files + backgrounds.files + snapshots.files,
+    totalBytes: quizzes.bytes + media.bytes + backgrounds.bytes + snapshots.bytes,
   };
 }
 

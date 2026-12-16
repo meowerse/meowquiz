@@ -367,9 +367,16 @@ describe("persistence round trip", () => {
 
     expect(GameSession.fromCheckpoint({ ...checkpoint, version: 2 }, quiz)).toBeNull();
     expect(GameSession.fromCheckpoint({ ...checkpoint, quizRevision: "../x" }, quiz)).toBeNull();
+    expect(
+      GameSession.fromCheckpoint({ ...checkpoint, quizRevision: "A".repeat(64) }, quiz),
+    ).toBeNull();
+    expect(
+      GameSession.fromCheckpoint({ ...checkpoint, quizRevision: "a".repeat(63) }, quiz),
+    ).toBeNull();
     expect(GameSession.fromCheckpoint({ ...checkpoint, deleted: true }, quiz)).toBeNull();
     expect(GameSession.fromCheckpoint(checkpoint, { ...quiz, id: "other" })).toBeNull();
     expect(() => session.toCheckpoint("bad/rev")).toThrow();
+    expect(() => session.toCheckpoint("A".repeat(64))).toThrow();
   });
 });
 

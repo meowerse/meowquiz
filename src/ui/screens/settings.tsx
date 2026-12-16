@@ -1000,6 +1000,12 @@ export function SettingsDialog({
                         </dd>
                       </div>
                       <div>
+                        <dt>{t("settings.snapshots")}</dt>
+                        <dd>
+                          {stats.snapshots.files} · {formatBytes(stats.snapshots.bytes)}
+                        </dd>
+                      </div>
+                      <div>
                         <dt>{t("settings.total")}</dt>
                         <dd>
                           {tn("plural.files", stats.totalFiles)} · {formatBytes(stats.totalBytes)}

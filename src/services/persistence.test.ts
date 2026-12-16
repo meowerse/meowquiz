@@ -457,3 +457,158 @@ test("checkpoint backup round-trips its snapshot after the library quiz is delet
   expect(restored?.teams[0]?.score).toBe(100);
   expect(restored?.answeredCount).toBe(1);
 });
+
+test("a tampered snapshot with matching revision is rejected and falls back to the exact library quiz", async () => {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const saved = await library.save(createBlankQuiz("Оригинал"));
+  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  await saveSession(storage, session, 100);
+  const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+    checkpoint: { quizRevision: string };
+  };
+  const revision = raw.checkpoint.quizRevision;
+  const tampered = createBlankQuiz("Подмена");
+  const tamperedTheme = tampered.themes[0];
+  if (tamperedTheme) {
+    tamperedTheme.questions[0] = { type: "text", text: "Другой вопрос", answer: "Другой" };
+  }
+  await storage.writeTextAtomic(
+    sessionQuizPath(revision),
+    JSON.stringify({ schema: 1, revision, quiz: serializeQuiz(tampered) }),
+  );
+
+  const fallback = (await loadWorkspace(storage)).session;
+  expect(fallback?.quiz.title).toBe("Оригинал");
+  const question = fallback?.quiz.themes[0]?.questions[0];
+  expect(question?.type === "text" ? question.text : "").not.toBe("Другой вопрос");
+
+  await library.remove(saved.id);
+  expect((await loadWorkspace(storage)).session).toBeNull();
+});
+
+test("an existing corrupt snapshot is repaired before the checkpoint and survives library loss", async () => {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const saved = await library.save(createBlankQuiz("Игра"));
+  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  const revision = await contentHash(serializeQuiz(saved.quiz));
+  await storage.writeTextAtomic(
+    sessionQuizPath(revision),
+    JSON.stringify({ schema: 1, revision, quiz: { title: "broken" } }),
+  );
+
+  expect(await saveSession(storage, session, 100)).toBe(true);
+  const snapshotText = await storage.readText(sessionQuizPath(revision));
+  const snapshot = JSON.parse(snapshotText ?? "{}") as {
+    schema?: number;
+    revision?: string;
+    quiz?: unknown;
+  };
+  expect(snapshot.schema).toBe(1);
+  expect(snapshot.revision).toBe(revision);
+  expect(await contentHash(snapshot.quiz)).toBe(revision);
+
+  await storage.remove(`${DATA_LAYOUT.quizzes}/${saved.id}.json`);
+  session.openQuestion(0, 1);
+  session.resolve(true);
+  expect(await saveSession(storage, session, 200)).toBe(true);
+  const loaded = (await loadWorkspace(storage)).session;
+  expect(loaded?.answeredCount).toBe(2);
+  expect(loaded?.quiz.title).toBe("Игра");
+});
+
+test("a stale copy follows a library rename instead of reverting quizId and keeps media", async () => {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const quiz = createBlankQuiz("Старый");
+  const quizTheme = quiz.themes[0];
+  if (quizTheme) {
+    quizTheme.questions[0] = { type: "text", text: "[[img:pic.webp]]", answer: "Да" };
+  }
+  const saved = await library.save(quiz);
+  await storage.writeBytesAtomic(`media/${saved.id}/pic.webp`, new Uint8Array([1, 2, 3]));
+  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  await saveSession(storage, session, 1000);
+  const stale = (await loadWorkspace(storage)).session;
+  if (!stale) throw new Error("missing saved game");
+
+  const renamed = await library.save({ ...saved.quiz, title: "Новый" }, saved.id);
+  expect(await storage.readBytes(`media/${renamed.id}/pic.webp`)).toEqual(
+    new Uint8Array([1, 2, 3]),
+  );
+  expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toBeNull();
+
+  stale.openQuestion(0, 1);
+  stale.resolve(true);
+  expect(await saveSession(storage, stale, Date.now() + 10_000)).toBe(true);
+  const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+    checkpoint: { quizId: string };
+  };
+  expect(raw.checkpoint.quizId).toBe(renamed.id);
+  const reloaded = (await loadWorkspace(storage)).session;
+  expect(reloaded?.quiz.id).toBe(renamed.id);
+  expect(reloaded?.answeredCount).toBe(2);
+  expect(reloaded?.teams[0]?.score).toBe(100);
+  expect(await storage.readBytes(`media/${renamed.id}/pic.webp`)).toEqual(
+    new Uint8Array([1, 2, 3]),
+  );
+  expect(await storage.readBytes(`media/${saved.id}/pic.webp`)).toBeNull();
+});
+
+test("checkpoint envelopes and snapshots require schema 1", async () => {
+  const storage = new MemoryStorage();
+  const library = new QuizLibrary(storage);
+  const saved = await library.save(createBlankQuiz("Игра"));
+  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  await saveSession(storage, session, 1000);
+  const validText = await storage.readText(DATA_LAYOUT.session);
+  if (validText === null) throw new Error("missing session");
+  const valid = JSON.parse(validText) as Record<string, unknown>;
+  const revision = (valid["checkpoint"] as { quizRevision: string }).quizRevision;
+  for (const schema of [undefined, 2]) {
+    const raw: Record<string, unknown> = { ...valid };
+    delete raw["schema"];
+    if (schema !== undefined) raw["schema"] = schema;
+    await storage.writeTextAtomic(DATA_LAYOUT.session, JSON.stringify(raw));
+    expect((await loadWorkspace(storage)).session).toBeNull();
+  }
+  await storage.writeTextAtomic(DATA_LAYOUT.session, validText);
+  await storage.remove(`${DATA_LAYOUT.quizzes}/${saved.id}.json`);
+  const snapshot = JSON.parse(
+    (await storage.readText(sessionQuizPath(revision))) ?? "{}",
+  ) as Record<string, unknown>;
+  for (const schema of [undefined, 2]) {
+    const raw: Record<string, unknown> = { ...snapshot };
+    delete raw["schema"];
+    if (schema !== undefined) raw["schema"] = schema;
+    await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(raw));
+    expect((await loadWorkspace(storage)).session).toBeNull();
+  }
+});
+
+test("repeated saves validate the expected snapshot path without listing the directory", async () => {
+  const storage = new MemoryStorage();
+  let lists = 0;
+  const counted = Object.create(storage) as MemoryStorage;
+  counted.list = async (path) => {
+    lists += 1;
+    return storage.list(path);
+  };
+  const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+  expect(await saveSession(counted, session, 1000)).toBe(true);
+  expect(lists).toBe(0);
+  session.openQuestion(0, 0);
+  session.resolve(true);
+  expect(await saveSession(counted, session, 2000)).toBe(true);
+  expect(lists).toBe(0);
+  expect((await loadWorkspace(counted)).session?.answeredCount).toBe(1);
+});
