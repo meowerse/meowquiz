@@ -13,7 +13,7 @@ holds an HttpOnly `__Host-mq_sid` cookie. Deploy and rollback: `docs/LIBRARY-DEP
 | `ROOM_AUTH`       | `bff`. `synthetic` exists only for `dev`/`test` (the test harness passes it with `--var`)                    |
 | `ALLOWED_ORIGINS` | `https://quiz.alxnko.dev` (exact; a WebSocket upgrade and every cookie non-GET need it)                      |
 | `ROOMS_PAUSED`    | `0`; `1` makes room creation answer 503 (running rooms continue)                                             |
-| `ARENA_ENABLED`   | `1`; `0` makes Arena creation answer 503 (running Arena rooms continue)                                     |
+| `ARENA_ENABLED`   | `1`; `0` makes Arena creation answer 503 (running Arena rooms continue)                                      |
 | service `SESSION` | `meowquiz-library`: RPC `resolve`, `check`, and the room media trio `pinMedia`/`unpinMedia`/`readMedia` only |
 
 `bff` mode without `SESSION` or `ALLOWED_ORIGINS` answers 503 on every route (fail closed).

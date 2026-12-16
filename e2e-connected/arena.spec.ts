@@ -1,6 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { signedInAs } from "./helpers";
 
+const ARENA_ORIGIN = `http://127.0.0.1:${process.env["MQ_ARENA_PORT"] ?? "4182"}`;
+
 function observe(page: Page) {
   const messages: string[] = [];
   page.on("websocket", (ws) =>
@@ -21,18 +23,18 @@ test("fresh guest browser opens player and viewer Arena links without a preview 
     await page.route("**/api/rooms/arena/viewer", (route) =>
       route.fulfill({ status: 400, json: { error: "CODE_INVALID" } }),
     );
-    await page.goto("http://127.0.0.1:4182/arena?code=ABCDEFGH");
+    await page.goto(`${ARENA_ORIGIN}/arena?code=ABCDEFGH`);
     await expect(page.getByTestId("arena-screen")).toBeVisible();
     await expect(page.getByTestId("arena-join-code")).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem("mq_preview"))).toBeNull();
 
-    await page.goto("http://127.0.0.1:4182/arena?viewer=BCDEFGHJ");
+    await page.goto(`${ARENA_ORIGIN}/arena?viewer=BCDEFGHJ`);
     await expect(page.getByTestId("arena-screen")).toBeVisible();
     await expect(page.getByTestId("arena-join-code")).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem("mq_preview"))).toBeNull();
 
     // Host entry stays preview-gated in the same non-synthetic build.
-    await page.goto("http://127.0.0.1:4182/arena?host=1");
+    await page.goto(`${ARENA_ORIGIN}/arena?host=1`);
     await expect.poll(() => new URL(page.url()).pathname).toBe("/");
     await expect(page.getByTestId("arena-screen")).toHaveCount(0);
   } finally {
