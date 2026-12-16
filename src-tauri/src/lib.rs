@@ -8,6 +8,7 @@ pub fn run() {
             storage::get_storage_info,
             storage::read_bytes,
             storage::write_bytes_atomic,
+            storage::write_text_if_newer,
             storage::remove_entry,
             storage::rename_entry,
             storage::list_dir,

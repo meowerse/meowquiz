@@ -250,8 +250,14 @@ stamp and writes the candidate in one IndexedDB readwrite transaction; equal sta
 first committed value. The queue coalesces intermediate values, serializes writes, retains a
 failed candidate for retry, and reports superseded candidates. Scoped cloud adapters forward
 this capability into their own data root. MemoryStorage performs the comparison synchronously.
-Tauri uses atomic file replacement but its TypeScript comparison is not a cross-process lock;
-multiple desktop processes must not share a portable root until a Rust-side lock is added.
+Tauri runs the same comparison and write inside Rust under an exclusive OS file lock on
+`.meowquiz.lock` in the active data root (`flock` on Unix, `LockFileEx` on Windows via
+`std::fs::File::lock`). The OS releases the lock if the process crashes and the lock file is
+never removed; it is reserved from safe paths and hidden from root listings. The command reads
+the current file, evaluates the supplied guard (savedAt, session generation/identity, or exact
+text), and writes temp + fsync + rename only when newer. Equal stamps keep the first committed
+value and a superseded writer returns `false`; IO and lock failures reject the promise. Multiple
+desktop processes can share one portable root safely.
 
 Deleting a game writes `{ "savedAt": <stamp>, "deleted": true }` to `session.json` instead of
 removing it. This is the deletion form of the stamped session envelope; it is not a schema-1

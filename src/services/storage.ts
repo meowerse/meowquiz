@@ -3,6 +3,7 @@ import {
   type StorageAdapter,
   type StorageInfo,
   type StorageMeasure,
+  type WriteGuard,
 } from "../contracts/storage";
 import { getTauriInvoke } from "./shell";
 import { BrowserStorage } from "./browser-storage";
@@ -35,13 +36,16 @@ export class TauriStorage implements StorageAdapter {
     path: string,
     contents: string,
     stamp: number,
-    readStamp: (text: string | null) => number,
+    _readStamp: (text: string | null) => number,
+    guard: WriteGuard = { kind: "saved_at" },
   ): Promise<boolean> {
-    // Desktop atomic rename prevents torn files, but this comparison is NOT cross-process CAS.
-    // Multiple desktop processes need a Rust-side lock before sharing a portable data root.
-    if (readStamp(await this.readText(path)) >= stamp) return false;
-    await this.writeTextAtomic(path, contents);
-    return true;
+    // The Rust command compares and writes under one OS file lock shared across processes.
+    return this.invoke<boolean>("write_text_if_newer", {
+      path: assertSafePath(path),
+      contents,
+      stamp,
+      guard,
+    });
   }
 
   async readBytes(path: string): Promise<Uint8Array | null> {

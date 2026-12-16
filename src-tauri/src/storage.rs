@@ -1,4 +1,6 @@
-use std::fs;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,7 +16,28 @@ static VIEWER_OPENING: AtomicBool = AtomicBool::new(false);
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-use serde::Serialize;
+/// Cross-process lock file inside the active data root. The OS releases the
+/// lock when the handle closes or the process crashes; the file is never
+/// removed, so two processes cannot lock different inodes.
+const WRITE_LOCK_FILE: &str = ".meowquiz.lock";
+
+/// Mirrors the TypeScript `readStamp` callbacks so native comparison can run
+/// inside the locked critical section without calling back into JavaScript.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WriteGuard {
+    SavedAt,
+    Session {
+        generation: f64,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(rename = "quizId")]
+        quiz_id: String,
+    },
+    Exact {
+        expected: String,
+    },
+}
 
 #[derive(Serialize)]
 pub struct StorageInfo {
@@ -408,6 +431,9 @@ fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.trim().is_empty() {
         return Err("пустой путь".to_string());
     }
+    if relative.eq_ignore_ascii_case(WRITE_LOCK_FILE) {
+        return Err(format!("недопустимый путь: {relative}"));
+    }
     let candidate = Path::new(relative);
     let mut saw_normal = false;
     for component in candidate.components() {
@@ -502,21 +528,12 @@ pub fn read_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
 
 /// Write to `<name>.<pid>.<seq>.tmp`, fsync, then swap into place. The previous
 /// file is copied to a per-write `.bak` first so a failed swap never destroys
-/// the only copy. Every error path removes the temp file.
-#[tauri::command]
-pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
-    let (root, _, _) = data_root();
-    let target = safe_join(root, &path)?;
+/// the only copy. Every error path removes the temp file. Callers hold both
+/// the process mutex and the cross-process root lock.
+fn write_bytes_locked(target: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-
-    // One writer at a time; concurrent restores and debounced settings saves are
-    // both normal and must not observe each other's half-written temp file.
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|_| "ошибка блокировки записи".to_string())?;
-
     let file_name = target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
@@ -530,7 +547,7 @@ pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
 
     let write_result = (|| -> Result<(), String> {
         let mut file = fs::File::create(&tmp).map_err(|error| error.to_string())?;
-        file.write_all(&bytes).map_err(|error| error.to_string())?;
+        file.write_all(bytes).map_err(|error| error.to_string())?;
         file.sync_all().map_err(|error| error.to_string())
     })();
     if let Err(error) = write_result {
@@ -541,34 +558,194 @@ pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
     if target.exists() {
         let backup = target.with_file_name(format!("{file_name}.{stamp}.bak"));
         let _ = fs::remove_file(&backup);
-        if let Err(error) = fs::copy(&target, &backup) {
+        if let Err(error) = fs::copy(target, &backup) {
             let _ = fs::remove_file(&tmp);
             return Err(error.to_string());
         }
-        match fs::rename(&tmp, &target) {
+        match fs::rename(&tmp, target) {
             Ok(_) => {
                 let _ = fs::remove_file(&backup);
                 Ok(())
             }
             Err(error) => {
-                let _ = fs::copy(&backup, &target);
+                let _ = fs::copy(&backup, target);
                 let _ = fs::remove_file(&backup);
                 let _ = fs::remove_file(&tmp);
                 Err(error.to_string())
             }
         }
     } else {
-        fs::rename(&tmp, &target).map_err(|error| {
+        fs::rename(&tmp, target).map_err(|error| {
             let _ = fs::remove_file(&tmp);
             error.to_string()
         })
     }
 }
 
+fn lock_root(root: &Path) -> Result<File, String> {
+    fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(root.join(WRITE_LOCK_FILE))
+        .map_err(|error| error.to_string())?;
+    file.lock().map_err(|error| error.to_string())?;
+    Ok(file)
+}
+
+#[tauri::command]
+pub fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    let (root, _, _) = data_root();
+    let target = safe_join(root, &path)?;
+    // One writer at a time across threads and processes; concurrent restores
+    // and debounced settings saves must not observe each other's temp file.
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+    let _root_lock = lock_root(root)?;
+    write_bytes_locked(&target, &bytes)
+}
+
+fn parse_json_text(text: Option<&str>) -> Option<Value> {
+    text.and_then(|raw| serde_json::from_str(raw).ok())
+}
+
+fn finite_number(value: Option<&Value>) -> Option<f64> {
+    match value {
+        Some(Value::Number(number)) => number.as_f64().filter(|value| value.is_finite()),
+        _ => None,
+    }
+}
+
+fn stamp_of_text(text: Option<&str>) -> f64 {
+    parse_json_text(text)
+        .as_ref()
+        .and_then(Value::as_object)
+        .and_then(|object| finite_number(object.get("savedAt")))
+        .unwrap_or(0.0)
+}
+
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(Value::Number(number)) => number.as_f64().map(|value| value != 0.0).unwrap_or(true),
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(Value::Array(_)) | Some(Value::Object(_)) => true,
+    }
+}
+
+fn stored_session_identity(raw: Option<&Value>) -> Option<(String, String)> {
+    let object = raw?.as_object()?;
+    if object.get("deleted") == Some(&Value::Bool(true)) {
+        return None;
+    }
+    if finite_number(object.get("schema")) != Some(1.0) {
+        return None;
+    }
+    let source = match object.get("checkpoint") {
+        Some(Value::Object(checkpoint)) => checkpoint,
+        _ => object,
+    };
+    let session_id = match source.get("sessionId") {
+        Some(Value::String(value)) => value.clone(),
+        _ => return None,
+    };
+    let quiz_id = match source.get("quizId") {
+        Some(Value::String(value)) => value.clone(),
+        _ => return None,
+    };
+    Some((session_id, quiz_id))
+}
+
+fn guard_allows(guard: &WriteGuard, current: Option<&str>, stamp: f64) -> bool {
+    let read = match guard {
+        WriteGuard::Exact { expected } => {
+            if current == Some(expected.as_str()) {
+                0.0
+            } else {
+                f64::INFINITY
+            }
+        }
+        WriteGuard::Session {
+            generation,
+            session_id,
+            quiz_id,
+        } => {
+            let parsed = parse_json_text(current);
+            let deleted = parsed
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|object| object.get("deleted"));
+            let floor = if js_truthy(deleted) {
+                stamp_of_text(current)
+            } else {
+                parsed
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .and_then(|object| finite_number(object.get("sessionGeneration")))
+                    .unwrap_or(0.0)
+            };
+            if floor > *generation {
+                return false;
+            }
+            if let Some((current_session, current_quiz)) = stored_session_identity(parsed.as_ref())
+            {
+                if current_session == *session_id && current_quiz != *quiz_id {
+                    return false;
+                }
+            }
+            stamp_of_text(current)
+        }
+        WriteGuard::SavedAt => stamp_of_text(current),
+    };
+    !(read >= stamp)
+}
+
+fn write_text_if_newer_in(
+    root: &Path,
+    relative: &str,
+    contents: &str,
+    stamp: f64,
+    guard: &WriteGuard,
+) -> Result<bool, String> {
+    let target = safe_join(root, relative)?;
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+    let _root_lock = lock_root(root)?;
+    let current = match fs::read(&target) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    if !guard_allows(guard, current.as_deref(), stamp) {
+        return Ok(false);
+    }
+    write_bytes_locked(&target, contents.as_bytes())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn write_text_if_newer(
+    path: String,
+    contents: String,
+    stamp: f64,
+    guard: WriteGuard,
+) -> Result<bool, String> {
+    let (root, _, _) = data_root();
+    write_text_if_newer_in(root, &path, &contents, stamp, &guard)
+}
+
 #[tauri::command]
 pub fn remove_entry(path: String) -> Result<(), String> {
     let (root, _, _) = data_root();
     let target = safe_join(root, &path)?;
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+    let _root_lock = lock_root(root)?;
     if target.is_dir() {
         fs::remove_dir_all(&target).map_err(|error| error.to_string())
     } else if target.exists() {
@@ -586,6 +763,10 @@ pub fn rename_entry(from: String, to: String) -> Result<(), String> {
     if source == target {
         return Ok(());
     }
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| "ошибка блокировки записи".to_string())?;
+    let _root_lock = lock_root(root)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -624,7 +805,11 @@ fn read_names(target: &Path) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for entry in fs::read_dir(target).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
-        names.push(entry.file_name().to_string_lossy().to_string());
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == WRITE_LOCK_FILE {
+            continue;
+        }
+        names.push(name);
     }
     names.sort();
     Ok(names)
@@ -928,6 +1113,283 @@ mod tests {
         assert!(safe_join(root, "quizzes/demo.json").is_ok());
         assert!(safe_join(root, "").is_err());
         assert!(safe_join(root, "quizzes/../demo.json").is_err());
+        assert!(safe_join(root, super::WRITE_LOCK_FILE).is_err());
+    }
+
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("meowquiz-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn conditional_write_orders_stamps_and_keeps_equal_first() {
+        let root = temp_root("cas-stamps");
+        let path = "settings.json";
+        let guard = super::WriteGuard::SavedAt;
+        assert!(super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":10,"value":"first"}"#,
+            10.0,
+            &guard
+        )
+        .unwrap());
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":10,"value":"equal-loses"}"#,
+            10.0,
+            &guard
+        )
+        .unwrap());
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":9,"value":"older-loses"}"#,
+            9.0,
+            &guard
+        )
+        .unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join(path)).unwrap(),
+            r#"{"savedAt":10,"value":"first"}"#
+        );
+        assert!(super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":11,"value":"newer"}"#,
+            11.0,
+            &guard
+        )
+        .unwrap());
+        assert_eq!(
+            fs::read_to_string(root.join(path)).unwrap(),
+            r#"{"savedAt":11,"value":"newer"}"#
+        );
+        assert!(!super::write_text_if_newer_in(&root, path, "{}", 0.0, &guard).unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conditional_write_session_guard_protects_tombstones_and_renames() {
+        let root = temp_root("cas-session");
+        let path = "session.json";
+        fs::write(root.join(path), r#"{"savedAt":200,"deleted":true}"#).unwrap();
+        let stale_against_tombstone = super::WriteGuard::Session {
+            generation: 100.0,
+            session_id: "s1".to_string(),
+            quiz_id: "q1".to_string(),
+        };
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":300,"sessionGeneration":100}"#,
+            300.0,
+            &stale_against_tombstone
+        )
+        .unwrap());
+
+        let current = r#"{"schema":1,"checkpoint":{"sessionId":"s1","quizId":"old"},"sessionGeneration":80,"savedAt":100}"#;
+        fs::write(root.join(path), current).unwrap();
+        let stale_generation = super::WriteGuard::Session {
+            generation: 50.0,
+            session_id: "s1".to_string(),
+            quiz_id: "old".to_string(),
+        };
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":400,"sessionGeneration":50}"#,
+            400.0,
+            &stale_generation
+        )
+        .unwrap());
+        let renamed_identity = super::WriteGuard::Session {
+            generation: 80.0,
+            session_id: "s1".to_string(),
+            quiz_id: "new".to_string(),
+        };
+        assert!(!super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":500,"sessionGeneration":80}"#,
+            500.0,
+            &renamed_identity
+        )
+        .unwrap());
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), current);
+
+        let matching = super::WriteGuard::Session {
+            generation: 80.0,
+            session_id: "s1".to_string(),
+            quiz_id: "old".to_string(),
+        };
+        assert!(super::write_text_if_newer_in(
+            &root,
+            path,
+            r#"{"savedAt":600,"sessionGeneration":80}"#,
+            600.0,
+            &matching
+        )
+        .unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conditional_write_exact_guard_requires_unchanged_text() {
+        let root = temp_root("cas-exact");
+        let path = "session.json";
+        fs::write(root.join(path), b"before").unwrap();
+        let guard = super::WriteGuard::Exact {
+            expected: "before".to_string(),
+        };
+        assert!(super::write_text_if_newer_in(&root, path, "after", 5.0, &guard).unwrap());
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), "after");
+        assert!(!super::write_text_if_newer_in(&root, path, "again", 6.0, &guard).unwrap());
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        assert!(!super::write_text_if_newer_in(&root, path, "created", 7.0, &guard).unwrap());
+        assert!(!root.join(path).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn conditional_write_reports_io_errors() {
+        let root = temp_root("cas-errors");
+        let not_a_root = root.join("root-is-a-file");
+        fs::write(&not_a_root, b"x").unwrap();
+        let error = super::write_text_if_newer_in(
+            &not_a_root,
+            "settings.json",
+            "{}",
+            5.0,
+            &super::WriteGuard::SavedAt,
+        );
+        assert!(error.is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn equal_stamps_keep_first_concurrent_writer() {
+        let root = temp_root("cas-equal");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let winners = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut threads = Vec::new();
+        for index in 0..8 {
+            let root = root.clone();
+            let barrier = barrier.clone();
+            let winners = winners.clone();
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                let contents = format!(r#"{{"savedAt":50,"writer":{index}}}"#);
+                let wrote = super::write_text_if_newer_in(
+                    &root,
+                    "settings.json",
+                    &contents,
+                    50.0,
+                    &super::WriteGuard::SavedAt,
+                )
+                .unwrap();
+                if wrote {
+                    winners.lock().unwrap().push(index);
+                }
+            }));
+        }
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let winners = winners.lock().unwrap();
+        assert_eq!(winners.len(), 1);
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(value["writer"].as_u64(), Some(winners[0] as u64));
+        assert_eq!(value["savedAt"].as_f64(), Some(50.0));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn concurrent_writers_never_leave_a_torn_file() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Barrier};
+
+        let root = temp_root("cas-concurrent");
+        assert!(super::write_text_if_newer_in(
+            &root,
+            "settings.json",
+            r#"{"savedAt":1,"seed":true}"#,
+            1.0,
+            &super::WriteGuard::SavedAt
+        )
+        .unwrap());
+        let barrier = Arc::new(Barrier::new(9));
+        let done = Arc::new(AtomicBool::new(false));
+        let reader_root = root.clone();
+        let reader_done = done.clone();
+        let reader = std::thread::spawn(move || {
+            let mut reads = 0_u32;
+            while !reader_done.load(Ordering::Relaxed) || reads < 20 {
+                let bytes = fs::read(reader_root.join("settings.json")).unwrap();
+                let value: serde_json::Value =
+                    serde_json::from_slice(&bytes).expect("torn settings JSON");
+                assert!(value.get("savedAt").and_then(|v| v.as_f64()).is_some());
+                reads += 1;
+            }
+        });
+        let mut threads = Vec::new();
+        for writer in 0..8_u64 {
+            let root = root.clone();
+            let barrier = barrier.clone();
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                for step in 0..6_u64 {
+                    let stamp = ((writer + 1) * 100) as f64 + step as f64;
+                    let contents =
+                        format!(r#"{{"savedAt":{stamp},"writer":{writer},"step":{step}}}"#);
+                    let _ = super::write_text_if_newer_in(
+                        &root,
+                        "settings.json",
+                        &contents,
+                        stamp,
+                        &super::WriteGuard::SavedAt,
+                    )
+                    .unwrap();
+                }
+            }));
+        }
+        barrier.wait();
+        let mut max_stamp = 0_u64;
+        for (writer, thread) in threads.into_iter().enumerate() {
+            thread.join().unwrap();
+            for step in 0..6_u64 {
+                max_stamp = max_stamp.max(((writer as u64 + 1) * 100) + step);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(value["savedAt"].as_u64(), Some(max_stamp));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn root_file_lock_is_exclusive_and_releases_on_drop() {
+        let root = temp_root("cas-lock");
+        let held = super::lock_root(&root).unwrap();
+        let path = root.join(super::WRITE_LOCK_FILE);
+        let other = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&path)
+            .unwrap();
+        assert!(other.try_lock().is_err());
+        drop(held);
+        other.try_lock().unwrap();
+        other.unlock().unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

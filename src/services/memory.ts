@@ -3,6 +3,7 @@ import {
   type StorageAdapter,
   type StorageInfo,
   type StorageMeasure,
+  type WriteGuard,
 } from "../contracts/storage";
 
 /** In-memory adapter: fast, deterministic, used by unit tests and as a last resort. */
@@ -27,6 +28,7 @@ export class MemoryStorage implements StorageAdapter {
     contents: string,
     stamp: number,
     readStamp: (text: string | null) => number,
+    _guard?: WriteGuard,
   ): Promise<boolean> {
     const safe = assertSafePath(path);
     const bytes = this.files.get(safe);

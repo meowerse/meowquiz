@@ -101,6 +101,11 @@ Settings shows whether the browser has marked the data as protected from clearin
 Safari clears site data (including IndexedDB) after 7 days without a visit unless the
 site is installed to the Home Screen or Dock: keep a backup copy.
 
+On desktop, settings and session compare-and-write runs natively in Rust under an exclusive OS
+lock (`.meowquiz.lock` in the active data root: `flock` on Unix, `LockFileEx` on Windows). The
+OS releases the lock on exit or crash, so several desktop processes can share one portable root;
+equal stamps keep the first committed file and a superseded write returns `false`.
+
 ## After the first production deploy
 
 Check on the live site that `caches.keys()` lists a `meowquiz-*` cache holding every
