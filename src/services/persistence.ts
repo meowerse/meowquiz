@@ -202,36 +202,113 @@ export const stamped = (json: string, stamp: number): string =>
   stamp > 0 ? JSON.stringify({ ...(parseJson(json) as object), savedAt: stamp }) : json;
 
 /**
- * Synchronous copy of the newest unsaved settings. A reload can kill an in-flight IndexedDB
- * transaction; localStorage survives it. Keyed by data scope so an account's pending value never
- * replays into another root. Small payload only: the session checkpoint is queued, not journaled.
+ * Synchronous copy of the newest unsaved settings and session. A reload can kill an in-flight
+ * IndexedDB transaction; localStorage survives it. Keyed by data scope so an account's pending
+ * value never replays into another root. A newer journal entry never gets overwritten by an
+ * older tab's delayed write; the session journal keeps the full state because its snapshot write
+ * is asynchronous, and replay writes snapshot then checkpoint through the normal save path.
  */
-const journalKey = (scope: string): string => `meowquiz:journal:${scope}`;
+const journalKey = (scope: string): string => `meowquiz:journal:${encodeURIComponent(scope)}`;
+const sessionJournalKey = (scope: string): string => `${journalKey(scope)}:session`;
+/** Pre-hashed builds keyed journals directly by the raw account subject (or `local`). */
+const legacyJournalKey = (scope: string): string => `meowquiz:journal:${scope}`;
+const legacySessionJournalKey = (scope: string): string => `${legacyJournalKey(scope)}:session`;
+
+/** Journals start with `"stamp"`: compare it without parsing a large quiz/session payload. */
+function journalStamp(text: string | null): number {
+  if (text === null) return 0;
+  const match = /^\s*\{\s*"stamp"\s*:\s*(-?\d+(?:\.\d+)?)(?:\s*[,}])/.exec(text.slice(0, 96));
+  if (match) {
+    const stamp = Number(match[1]);
+    if (Number.isFinite(stamp)) return stamp;
+  }
+  const held = parseJson(text) as { stamp?: unknown } | null;
+  return typeof held?.stamp === "number" && Number.isFinite(held.stamp) ? held.stamp : 0;
+}
+
+function writeJournal(key: string, stamp: number, value: unknown): void {
+  let held = 0;
+  try {
+    held = journalStamp(localStorage.getItem(key));
+  } catch {
+    // storage blocked: setItem below reports the same failure
+  }
+  if (held >= stamp) return;
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+function clearJournal(key: string, stamp: number): void {
+  try {
+    const held = journalStamp(localStorage.getItem(key));
+    if (held <= stamp) localStorage.removeItem(key);
+  } catch {
+    // storage blocked: nothing was journaled either
+  }
+}
 
 export function settingsJournal(scope: string): Journal<Settings> {
+  const key = journalKey(scope);
   return {
-    put: (stamp, value) =>
-      localStorage.setItem(
-        journalKey(scope),
-        JSON.stringify({ stamp, text: serializeSettings(value) }),
-      ),
-    clear: (stamp) => {
-      try {
-        const held = parseJson(localStorage.getItem(journalKey(scope))) as {
-          stamp?: number;
-        } | null;
-        if ((held?.stamp ?? 0) <= stamp) localStorage.removeItem(journalKey(scope));
-      } catch {
-        // storage blocked: nothing was journaled either
-      }
-    },
+    put: (stamp, value) => writeJournal(key, stamp, { stamp, text: serializeSettings(value) }),
+    clear: (stamp) => clearJournal(key, stamp),
   };
 }
 
-/** A restore replaces settings.json: a journal entry from before it must never replay over it. */
-export function dropJournal(scope: string): void {
+function sessionJournal(scope: string): Journal<GameSession | null> {
+  const key = sessionJournalKey(scope);
+  return {
+    put: (stamp, value) =>
+      writeJournal(
+        key,
+        stamp,
+        value === null
+          ? { stamp, deleted: true }
+          : {
+              stamp,
+              generation: advanceGeneration(value, stamp),
+              state: value.toState(),
+            },
+      ),
+    clear: (stamp) => clearJournal(key, stamp),
+  };
+}
+
+/** Moves a raw-subject journal to the hashed account scope, keeping the newer entry. */
+export function migrateLegacyJournal(scope: string, legacyScope: string): void {
+  if (
+    !scope ||
+    !legacyScope ||
+    scope === "local" ||
+    legacyScope === "local" ||
+    scope === legacyScope
+  )
+    return;
+  try {
+    for (const [target, source] of [
+      [journalKey(scope), legacyJournalKey(legacyScope)],
+      [sessionJournalKey(scope), legacySessionJournalKey(legacyScope)],
+    ] as const) {
+      const legacy = localStorage.getItem(source);
+      if (legacy === null) continue;
+      if (journalStamp(legacy) > journalStamp(localStorage.getItem(target))) {
+        localStorage.setItem(target, legacy);
+      }
+      localStorage.removeItem(source);
+    }
+  } catch {
+    // blocked
+  }
+}
+
+/** A restore removes settings and session: journal entries from before it must never replay. */
+export function dropJournal(scope: string, legacyScope?: string): void {
   try {
     localStorage.removeItem(journalKey(scope));
+    localStorage.removeItem(sessionJournalKey(scope));
+    if (legacyScope && scope !== "local" && legacyScope !== "local" && legacyScope !== scope) {
+      localStorage.removeItem(legacyJournalKey(legacyScope));
+      localStorage.removeItem(legacySessionJournalKey(legacyScope));
+    }
   } catch {
     // blocked
   }
@@ -251,7 +328,124 @@ function readJournal(scope: string): { stamp: number; text: string } | null {
   }
 }
 
-export async function loadWorkspace(storage: StorageAdapter, scope?: string): Promise<Workspace> {
+function readSessionJournal(scope: string): {
+  stamp: number;
+  deleted: boolean;
+  generation?: number;
+  state: unknown;
+} | null {
+  try {
+    const held = parseJson(localStorage.getItem(sessionJournalKey(scope))) as {
+      stamp?: unknown;
+      deleted?: unknown;
+      generation?: unknown;
+      state?: unknown;
+    } | null;
+    if (typeof held?.stamp !== "number" || !Number.isFinite(held.stamp)) return null;
+    return {
+      stamp: held.stamp,
+      deleted: held.deleted === true,
+      ...(typeof held.generation === "number" ? { generation: held.generation } : {}),
+      state: held.state,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function storedSessionHealthy(
+  storage: StorageAdapter,
+  text: string | null,
+): Promise<boolean> {
+  if (text === null) return false;
+  const raw = parseJson(text);
+  if (!isRecord(raw) || raw.schema !== 1) return false;
+  if (raw.deleted === true) return true;
+  if ("checkpoint" in raw) {
+    const checkpoint = raw.checkpoint;
+    if (!isRecord(checkpoint) || checkpoint.version !== 1) return false;
+    const quizId = checkpoint.quizId;
+    const revision = checkpoint.quizRevision;
+    if (typeof quizId !== "string" || typeof revision !== "string" || !isQuizRevision(revision)) {
+      return false;
+    }
+    const quiz = await readSnapshotOnly(storage, quizId, revision);
+    return quiz !== null && GameSession.fromCheckpoint(checkpoint, quiz) !== null;
+  }
+  return GameSession.fromState(raw) !== null;
+}
+
+async function replaySessionJournal(
+  storage: StorageAdapter,
+  scope: string,
+  storedText: string | null,
+): Promise<string | null> {
+  const held = readSessionJournal(scope);
+  if (!held) return storedText;
+  const key = sessionJournalKey(scope);
+  const storedStamp = stampOf(storedText);
+  if (held.stamp <= storedStamp) {
+    // An equal-stamp checkpoint whose snapshot was lost/corrupted still needs its journal to
+    // repair the snapshot; keep the journal until the stored checkpoint is healthy.
+    if (held.stamp === storedStamp && storedText !== null && !held.deleted) {
+      if (!(await storedSessionHealthy(storage, storedText))) {
+        const session = GameSession.fromState(held.state);
+        const identity = storedSessionIdentity(parseJson(storedText));
+        if (
+          session &&
+          identity?.sessionId === session.sessionId &&
+          identity.quizId === session.quiz.id
+        ) {
+          if (held.generation !== undefined) generations.set(session, held.generation);
+          if (session.isFinished()) finishedGenerations.add(session);
+          // Repair must overwrite an equal-stamp unhealthy file, so advance past the stored stamp.
+          await saveSession(storage, session, Math.max(held.stamp, storedStamp) + 1);
+          const repaired = await storage.readText(DATA_LAYOUT.session);
+          if (!(await storedSessionHealthy(storage, repaired))) {
+            throw new Error("session journal repair did not restore the session");
+          }
+          clearJournal(key, held.stamp);
+          return repaired;
+        }
+      }
+    }
+    clearJournal(key, held.stamp);
+    return storedText;
+  }
+  if (held.deleted) {
+    if (storedText !== null) {
+      // Replay is a plain compare-and-set: unlike clearSession(), never bump past a newer
+      // concurrent save that committed after this journaled deletion was produced.
+      const tombstone = JSON.stringify({ savedAt: held.stamp, deleted: true });
+      const wrote = await writeIfNewer(storage, DATA_LAYOUT.session, tombstone, held.stamp);
+      if (!wrote) {
+        clearJournal(key, held.stamp);
+        return await storage.readText(DATA_LAYOUT.session);
+      }
+    }
+    clearJournal(key, held.stamp);
+    return await storage.readText(DATA_LAYOUT.session);
+  }
+  const session = GameSession.fromState(held.state);
+  if (!session) {
+    clearJournal(key, held.stamp);
+    return storedText;
+  }
+  if (held.generation !== undefined) generations.set(session, held.generation);
+  if (session.isFinished()) finishedGenerations.add(session);
+  // Propagate replay write failures: the UI must not load stale disk state and autosave over
+  // the newer journal. The journal stays for the next load.
+  await saveSession(storage, session, held.stamp);
+  clearJournal(key, held.stamp);
+  return await storage.readText(DATA_LAYOUT.session);
+}
+
+export async function loadWorkspace(
+  storage: StorageAdapter,
+  scope?: string,
+  legacyScope?: string,
+): Promise<Workspace> {
+  if (scope && legacyScope) migrateLegacyJournal(scope, legacyScope);
   let settingsText = await storage.readText(DATA_LAYOUT.settings);
   const held = scope ? readJournal(scope) : null;
   if (scope && held) {
@@ -261,7 +455,8 @@ export async function loadWorkspace(storage: StorageAdapter, scope?: string): Pr
     settingsJournal(scope).clear(held.stamp);
   }
   const settings = normalizeSettings(parseJson(settingsText) ?? DEFAULT_SETTINGS);
-  const sessionText = await storage.readText(DATA_LAYOUT.session);
+  let sessionText = await storage.readText(DATA_LAYOUT.session);
+  if (scope) sessionText = await replaySessionJournal(storage, scope, sessionText);
   const raw = parseJson(sessionText) as { deleted?: boolean; sessionGeneration?: number } | null;
   const session = await sessionFromText(storage, sessionText);
   if (session) generations.set(session, raw?.sessionGeneration ?? stampOf(sessionText));
@@ -290,12 +485,7 @@ function storedSessionIdentity(raw: unknown): { sessionId: string; quizId: strin
 }
 
 /** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */
-function serializeSession(
-  session: GameSession,
-  stamp: number,
-  quizRevision: string,
-  quizId = session.quiz.id,
-): string {
+function advanceGeneration(session: GameSession, stamp: number): number {
   let generation = generations.get(session) ?? stamp;
   // Finishing is irreversible for other copies, but this tab may still undo its final answer.
   if (session.isFinished() && !finishedGenerations.has(session)) {
@@ -303,6 +493,16 @@ function serializeSession(
     finishedGenerations.add(session);
   }
   generations.set(session, generation);
+  return generation;
+}
+
+function serializeSession(
+  session: GameSession,
+  stamp: number,
+  quizRevision: string,
+  quizId = session.quiz.id,
+): string {
+  const generation = advanceGeneration(session, stamp);
   return JSON.stringify({
     schema: 1,
     checkpoint: { ...session.toCheckpoint(quizRevision, stamp), quizId },
@@ -383,10 +583,12 @@ export function settingsQueue(
 export function sessionQueue(
   storage: StorageAdapter,
   hooks: QueueHooks = {},
+  scope?: string,
 ): SaveQueue<GameSession | null> {
   return createSaveQueue<GameSession | null>({
     write: (value, stamp) =>
       value ? saveSession(storage, value, stamp) : clearSession(storage, stamp),
+    ...(scope ? { journal: sessionJournal(scope) } : {}),
     ...hooks,
   });
 }

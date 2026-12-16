@@ -5,7 +5,7 @@ import type { VerdictInfo } from "../contracts/session";
 import { GameSession } from "../core/session";
 import { DEFAULT_SETTINGS, resolveThemeMode, type Settings } from "../core/settings";
 import { QuizLibrary, type QuizSummary } from "../services/library";
-import { dropJournal, loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
+import { loadWorkspace, sessionQueue, settingsQueue } from "../services/persistence";
 import { collectSessionSnapshots } from "../services/snapshot-gc";
 import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
@@ -31,7 +31,7 @@ import { HostLink } from "../sync/host";
 import { completeSignIn, isSignInReturn, type SignInReturn } from "../sync/connected/session";
 import { useHostLock } from "../sync/lock";
 import { holdVerdict, newVerdict } from "../core/verdict-timer";
-import { ConfirmDialog, Notice } from "./components";
+import { Button, ConfirmDialog, Notice } from "./components";
 import { stageElement, tileElement, transition, verdictElement } from "./motion";
 import { BrandMark } from "./icons";
 import { Board } from "./screens/board";
@@ -164,6 +164,8 @@ function HostApp({
   // Cloud space: stable uid file names, and a save schedules a sync push (spec 2.8).
   const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [quizzes, setQuizzes] = useState<QuizSummary[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [selectedId, setSelectedId] = useState(initialQuiz ?? "");
@@ -194,7 +196,8 @@ function HostApp({
   const [presenterPref, setPresenterPref] = useState(readPresenter);
   const [, setThemeTick] = useState(0);
   // Ordered, coalescing, stamped saves (services/save-queue.ts); a failure is shown, never hidden.
-  const scope = cloud?.sub ?? "local";
+  // The hashed account key is localStorage-safe and never collides with the device scope or sub.
+  const scope = cloud?.key ?? "local";
   const reloadSettingsRef = useRef<() => void>(() => undefined);
   const [queues] = useState(() => {
     const failure = { message: "" };
@@ -214,7 +217,7 @@ function HostApp({
         ...hooks,
         onSuperseded: () => reloadSettingsRef.current(),
       }),
-      session: sessionQueue(storage, hooks),
+      session: sessionQueue(storage, hooks, scope),
     };
   });
   const flushSaves = useCallback(
@@ -300,12 +303,12 @@ function HostApp({
   // A rename in the editor or another tab retargets the stored checkpoint; refresh the menu copy.
   const refreshSavedSession = useCallback(async (): Promise<void> => {
     try {
-      const workspace = await loadWorkspace(storage, scope);
+      const workspace = await loadWorkspace(storage, scope, cloud?.sub);
       if (!sessionRef.current) setSavedSession(workspace.session);
-    } catch {
-      // Keep the current copy; the next save still follows the stored rename target.
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
     }
-  }, [storage, scope]);
+  }, [storage, scope, cloud?.sub]);
 
   // Summaries and validation messages are built as text at list time.
   const listedLanguage = useRef(language);
@@ -323,6 +326,8 @@ function HostApp({
 
   useEffect(() => {
     let active = true;
+    setReady(false);
+    setLoadError(null);
     void (async () => {
       try {
         // One-time Godot import runs before the demo seed, so a migrated quiz
@@ -330,7 +335,7 @@ function HostApp({
         const godot = await importGodotUserData();
         const migration = await migrateLegacyData(storage);
         // Settings first: the saved language decides which demo set is seeded.
-        const workspace = await loadWorkspace(storage, scope);
+        const workspace = await loadWorkspace(storage, scope, cloud?.sub);
         if (!active) return;
         queues.settings.seed(workspace.stamps.settings);
         queues.session.seed(workspace.stamps.session);
@@ -343,6 +348,7 @@ function HostApp({
         const moved = __MQ_CONNECTED__
           ? await import("../sync/connected/promotion").then((m) => m.readPromotion(storage))
           : null;
+        if (!active) return;
         setPromotion(moved);
         // Reload (or Back from /remote) on /play: restore the saved game, or go home if none.
         const restored = moved ? null : workspace.session;
@@ -382,18 +388,18 @@ function HostApp({
           const fromSettings = list.find((item) => item.id === workspace.settings.lastQuizId);
           return fromSettings?.id ?? list[0]?.id ?? "";
         });
+        setReady(true);
         // References (workspace, library) are loaded before maintenance may collect snapshots.
         maintainSnapshots();
       } catch (error) {
-        if (active) setNotice({ message: messageOf(error), tone: "danger" });
-      } finally {
-        if (active) setReady(true);
+        // Never fall through with DEFAULT_SETTINGS: that would let later saves overwrite disk.
+        if (active) setLoadError(messageOf(error));
       }
     })();
     return () => {
       active = false;
     };
-  }, [library, storage, maintainSnapshots]);
+  }, [library, storage, scope, cloud?.sub, loadAttempt, maintainSnapshots]);
 
   useEffect(() => {
     if (!ready) return;
@@ -431,8 +437,8 @@ function HostApp({
   ]);
 
   useEffect(() => {
-    if (session) queues.session.save(session);
-  }, [session, version, queues]);
+    if (ready && session) queues.session.save(session);
+  }, [ready, session, version, queues]);
 
   useEffect(() => {
     applyAppearance(
@@ -636,6 +642,7 @@ function HostApp({
   }, [returnAt, dismissVerdict]);
 
   const updateSettings = (next: Settings): void => {
+    if (!ready) return;
     if (next.language !== settingsRef.current.language) setLanguagePref(next.language);
     setSettings(next);
     queues.settings.save(next);
@@ -665,10 +672,12 @@ function HostApp({
 
   /** Re-reads everything after a backup restore (or a manual data change). */
   const reloadWorkspace = async (): Promise<void> => {
-    dropJournal(scope);
     // A restored backup may contain legacy quiz files/aliases: migrate before listing.
     const migration = await migrateLegacyData(storage);
-    const [workspace, list] = await Promise.all([loadWorkspace(storage, scope), library.list()]);
+    const [workspace, list] = await Promise.all([
+      loadWorkspace(storage, scope, cloud?.sub),
+      library.list(),
+    ]);
     queues.settings.seed(workspace.stamps.settings);
     queues.session.seed(workspace.stamps.session);
     setLanguagePref(workspace.settings.language);
@@ -693,25 +702,34 @@ function HostApp({
 
   // Another tab wrote newer settings: show what is on disk, never a value that is not.
   reloadSettingsRef.current = () => {
-    void loadWorkspace(storage, scope).then((workspace) => {
-      queues.settings.seed(workspace.stamps.settings);
-      setLanguagePref(workspace.settings.language);
-      setSettings(workspace.settings);
-      setNotice({ message: t("op.changedElsewhere"), tone: "info" });
-    });
+    void loadWorkspace(storage, scope, cloud?.sub).then(
+      (workspace) => {
+        queues.settings.seed(workspace.stamps.settings);
+        setLanguagePref(workspace.settings.language);
+        setSettings(workspace.settings);
+        setNotice({ message: t("op.changedElsewhere"), tone: "info" });
+      },
+      (error: unknown) => {
+        setNotice({ message: messageOf(error), tone: "danger" });
+      },
+    );
   };
 
   /** The promotion record changed: a record hides the local game; none brings the save back. */
   const refreshPromotion = async (): Promise<void> => {
-    const { readPromotion } = await import("../sync/connected/promotion");
-    const [moved, workspace] = await Promise.all([
-      readPromotion(storage),
-      loadWorkspace(storage, scope),
-    ]);
-    setPromotion(moved);
-    if (moved) setSession(null);
-    // The ref, not the render closure: a game started meanwhile must not be shadowed by the old save.
-    setSavedSession(moved || sessionRef.current ? null : workspace.session);
+    try {
+      const { readPromotion } = await import("../sync/connected/promotion");
+      const [moved, workspace] = await Promise.all([
+        readPromotion(storage),
+        loadWorkspace(storage, scope, cloud?.sub),
+      ]);
+      setPromotion(moved);
+      if (moved) setSession(null);
+      // The ref, not the render closure: a game started meanwhile must not be shadowed by the old save.
+      setSavedSession(moved || sessionRef.current ? null : workspace.session);
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    }
   };
 
   /** A new game over a promotion: blocked while pending; a transferred one is forked after a confirm. */
@@ -896,6 +914,20 @@ function HostApp({
       <main className="app app-loading">
         <BrandMark size={34} />
         <span className="brand-name">MeowQuiz</span>
+        {loadError ? (
+          <>
+            <p role="alert" data-testid="load-error">
+              {t("op.loadFailed", { reason: loadError })}
+            </p>
+            <Button
+              variant="primary"
+              data-testid="load-retry"
+              onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+            >
+              {t("pub.retry")}
+            </Button>
+          </>
+        ) : null}
       </main>
     );
   }
@@ -1123,8 +1155,7 @@ function HostApp({
             }
             onResume={() => {
               if (!savedSession) return;
-              const stale = savedSession;
-              void loadWorkspace(storage, scope).then(
+              void loadWorkspace(storage, scope, cloud?.sub).then(
                 (workspace) => {
                   const current = workspace.session;
                   if (!current) {
@@ -1136,11 +1167,9 @@ function HostApp({
                   nav.push({ name: "play" });
                   bump();
                 },
-                () => {
-                  setSession(stale);
-                  setSavedSession(null);
-                  nav.push({ name: "play" });
-                  bump();
+                (error: unknown) => {
+                  // Never open stale disk state over a newer journal that failed to replay.
+                  setNotice({ message: messageOf(error), tone: "danger" });
                 },
               );
             }}

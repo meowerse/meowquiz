@@ -17,6 +17,7 @@ import {
   viewDevice,
 } from "../../services/library-spaces";
 import { accountKey, accountRoot, scoped } from "../../services/scoped-storage";
+import { migrateLegacyJournal } from "../../services/persistence";
 import { t } from "../../i18n";
 import { nav } from "../navigation-react";
 import type { Source } from "../../services/public-api";
@@ -111,6 +112,7 @@ export default function LibraryShell({
         if (sub) next = { sub, k: dev.active, signedIn: false };
       }
       if (!alive) return;
+      if (next) migrateLegacyJournal(next.k, next.sub);
       setDevice(dev);
       setIdentity(next);
       setBooted(true);

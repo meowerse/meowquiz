@@ -441,7 +441,7 @@ export function SettingsDialog({
       await afterRestore(
         await (
           await import("../../services/backup")
-        ).restoreBackup(storage, bytes, cloud?.sub ?? "local"),
+        ).restoreBackup(storage, bytes, cloud?.key ?? "local"),
       );
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
@@ -465,7 +465,7 @@ export function SettingsDialog({
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       await onBeforeRestore();
-      await afterRestore(await backup.restoreBackup(storage, bytes, cloud?.sub ?? "local"));
+      await afterRestore(await backup.restoreBackup(storage, bytes, cloud?.key ?? "local"));
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
     } finally {

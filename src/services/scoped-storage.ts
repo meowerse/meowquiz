@@ -56,3 +56,15 @@ export async function accountKey(sub: string): Promise<string> {
 }
 
 export const accountRoot = (k: string): string => `${DATA_LAYOUT.accounts}/${k}`;
+
+/** The cached raw account subject from a scoped account's sync state, if present. */
+export async function spaceAccountSub(space: StorageAdapter): Promise<string | null> {
+  try {
+    const raw = JSON.parse((await space.readText("sync.json")) ?? "null") as {
+      sub?: unknown;
+    } | null;
+    return typeof raw?.sub === "string" ? raw.sub : null;
+  } catch {
+    return null;
+  }
+}

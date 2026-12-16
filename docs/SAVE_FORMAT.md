@@ -209,10 +209,15 @@ write stays pending and is reported (never shown as saved) and retried by the ne
 Each write stamps the file with `savedAt` (`max(now, storedStamp + 1, lastStamp + 1)`, assigned when
 the value is produced); a write older than the stamp on disk (another tab saved later) is dropped and
 the app reloads what is on disk. `savedAt` is ignored by readers and carried by backups. A
-synchronous `localStorage` journal (`meowquiz:journal:<scope>`, settings only, scoped per data root)
-survives a reload that kills an in-flight IndexedDB transaction and is replayed on the next load if
-newer; a restore drops it. The queues are flushed on `visibilitychange`/`pagehide`, when Settings
-closes, and before a restore.
+synchronous `localStorage` journal (`meowquiz:journal:<encoded-scope>` for settings and
+`meowquiz:journal:<encoded-scope>:session` for the session; the scope is the hashed account key or
+`local` for the device, URI-encoded in the key) survives a reload that kills an in-flight IndexedDB
+transaction and is replayed on the next load if newer; session replay writes the snapshot before
+its checkpoint through the normal save path, propagates write failures without dropping the
+journal, and verifies/repairs an equal-stamp snapshot before clearing. A newer journal stamp is
+never overwritten by an older tab's delayed write; account removal clears only that account's
+journals, and a successful restore drops both journals only when it replaced settings or session.
+The queues are flushed on `visibilitychange`/`pagehide`, when Settings closes, and before a restore.
 
 ### Settings Write Debouncing (Godot, historical)
 
@@ -404,7 +409,10 @@ checkpoint envelope (`schema: 1` kept additively at the root):
   tombstone `{ "savedAt", "deleted": true }` stay at the root envelope, so the
   save queue, cross-tab CAS, superseded/stale write rejection, generation floor,
   finished-game generation advance and restart's fresh `sessionId` behave as
-  before. A thrown snapshot write or checkpoint write fails the save: it never
+  before. A synchronous scoped `localStorage` journal keeps the newest queued session state
+  (generation included) so a reload/close that kills the in-flight IndexedDB transaction replays
+  snapshot + checkpoint on the next load; see `docs/DURABILITY.md` for real-browser measurements
+  and failure-mode tests. A thrown snapshot write or checkpoint write fails the save: it never
   acknowledges success, and the queue keeps the value pending and reports the error
   for retry. A failed post-commit snapshot repair is retryable: the retry recognizes the
   identical committed checkpoint text and repairs the snapshot before acknowledging

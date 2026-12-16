@@ -12,8 +12,9 @@ import { postLogout } from "./library-api";
 import { exportBackup, type BackupResult } from "./backup";
 import { newUid, type SyncEngine, type Unsynced } from "./library-sync";
 import { MemoryStorage } from "./memory";
-import { accountRoot, scoped } from "./scoped-storage";
+import { accountRoot, scoped, spaceAccountSub } from "./scoped-storage";
 import { clearEditorDrafts, editorDrafts } from "./editor-drafts";
+import { dropJournal } from "./persistence";
 
 /**
  * Device-level policy for the two spaces (spec 2.7-2.9): *This device* is the root storage and is
@@ -65,8 +66,10 @@ export const lockSpace = (root: StorageAdapter, k: string): Promise<DeviceState>
 
 /** Really removes the cache (saved game and unsaved editor drafts included) from this device. */
 export async function removeSpace(root: StorageAdapter, k: string): Promise<DeviceState> {
+  const legacySub = await spaceAccountSub(scoped(root, accountRoot(k)));
   await root.remove(accountRoot(k));
   clearEditorDrafts(k);
+  dropJournal(k, legacySub ?? undefined);
   return update(root, (s) => ({
     ...s,
     active: s.active === k ? null : s.active,
