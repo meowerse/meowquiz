@@ -148,6 +148,19 @@ export class ArenaRound {
     return [...this.pending];
   }
 
+  /** Current question key for the live pending map, or null before the first question. */
+  pendingKey(): string | null {
+    return this.index >= 0 ? required(this.questions[this.index]).qKey : null;
+  }
+
+  pendingCount() {
+    return this.pending.size;
+  }
+
+  pendingFor(pid: string): readonly [number, number] | undefined {
+    return this.pending.get(pid);
+  }
+
   restore(
     state: ReturnType<ArenaRound["checkpoint"]>,
     pending: ReturnType<ArenaRound["submissions"]>,
