@@ -158,6 +158,15 @@ export async function publicSweep(
 /** Most ledger entries and review moves one run touches (the rest is picked up next hour). */
 const REPLAY_ENTRIES = 5;
 const REVIEW_MOVES = 5;
+/** Rows one hourly housekeeping DELETE may remove per table; the rest waits for the next hour. */
+export const CLEANUP_CHUNK = 1000;
+/** Bounded indexed housekeeping statements (each uses the matching 0005 index; one batch per run). */
+export const CLEANUP_SQL = {
+  usage: `DELETE FROM pub_usage WHERE rowid IN (SELECT rowid FROM pub_usage WHERE day < ? LIMIT ${CLEANUP_CHUNK})`,
+  reports: `DELETE FROM pub_reports WHERE rowid IN (SELECT rowid FROM pub_reports WHERE status <> 'open' AND closed_at IS NOT NULL AND closed_at < ? LIMIT ${CLEANUP_CHUNK})`,
+  fpDeny: `DELETE FROM pub_fp_deny WHERE rowid IN (SELECT rowid FROM pub_fp_deny WHERE kind = 'takedown' AND at < ? LIMIT ${CLEANUP_CHUNK})`,
+  modLog: `DELETE FROM pub_mod_log WHERE rowid IN (SELECT rowid FROM pub_mod_log WHERE at < ? LIMIT ${CLEANUP_CHUNK})`,
+} as const;
 
 /**
  * Hourly cron entry under the Worker's shared subrequest budget (`take(n)` = spend n calls, `false` = out).
@@ -190,21 +199,13 @@ export async function publicCron(
     await pruneLedger(blob, t);
   }
   if (!take(1)) return;
-  // One batch = one subrequest.
+  // One batch = one subrequest; each DELETE is capped at CLEANUP_CHUNK rows (indexed rowid seek).
   await lib.d.d1.batch([
-    stmt(lib.d.d1, "DELETE FROM pub_usage WHERE day < ?", dayOf(t) - 1),
-    stmt(
-      lib.d.d1,
-      "DELETE FROM pub_reports WHERE status <> 'open' AND closed_at IS NOT NULL AND closed_at < ?",
-      t - 90 * 86_400_000,
-    ),
+    stmt(lib.d.d1, CLEANUP_SQL.usage, dayOf(t) - 1),
+    stmt(lib.d.d1, CLEANUP_SQL.reports, t - 90 * 86_400_000),
     // Takedown fingerprints are hash-only; they age out. Moderator denylist entries ('deny') stay.
-    stmt(
-      lib.d.d1,
-      "DELETE FROM pub_fp_deny WHERE kind = 'takedown' AND at < ?",
-      t - 730 * 86_400_000,
-    ),
-    stmt(lib.d.d1, "DELETE FROM pub_mod_log WHERE at < ?", t - 365 * 86_400_000),
+    stmt(lib.d.d1, CLEANUP_SQL.fpDeny, t - 730 * 86_400_000),
+    stmt(lib.d.d1, CLEANUP_SQL.modLog, t - 365 * 86_400_000),
   ]);
   if (!blob) return;
   // Last: it is only a restore aid and the next hour reads the same window again.
