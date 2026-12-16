@@ -3,6 +3,7 @@ import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
 import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
+import { spaceAccountSub } from "./scoped-storage";
 import { t } from "../i18n";
 
 /** Thrown by our own size guards inside the unzip filter; passed through, not re-wrapped. */
@@ -268,9 +269,8 @@ export async function restoreBackup(
     if (!files[name]) throw new Error(t("err.archiveMissingFile", { name }));
   }
 
-  // A deliberate restore supersedes this scope's pending pre-restore journal.
-  const { dropJournal } = await import("./persistence");
-  if (manifest.files.includes(DATA_LAYOUT.settings)) dropJournal(scope);
+  const restoresSettings = manifest.files.includes(DATA_LAYOUT.settings);
+  const restoresSession = manifest.files.includes(DATA_LAYOUT.session);
   let quizzes = 0;
   for (const name of manifest.files) {
     const bytes = files[name];
@@ -284,12 +284,17 @@ export async function restoreBackup(
     // Merge restored redirects into the current map; never drop local aliases.
     await recordQuizAliases(storage, parseQuizAliases(strFromU8(aliasBytes)));
   }
-  if (manifest.files.includes(DATA_LAYOUT.session)) await dropTransferredRecord(storage);
+  if (restoresSession) await dropTransferredRecord(storage);
   clearMediaCache(storage);
+  // Only a successful restore that replaced settings/session supersedes this scope's journals.
+  if (restoresSettings || restoresSession) {
+    const { dropJournal } = await import("./persistence");
+    dropJournal(scope, (await spaceAccountSub(storage)) ?? undefined);
+  }
   return {
     files: manifest.files.length,
     quizzes,
-    settings: manifest.files.includes(DATA_LAYOUT.settings),
-    session: manifest.files.includes(DATA_LAYOUT.session),
+    settings: restoresSettings,
+    session: restoresSession,
   };
 }

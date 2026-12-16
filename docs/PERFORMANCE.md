@@ -47,3 +47,6 @@ Run it yourself:
 ```bash
 bun run bench
 ```
+
+Real browser IndexedDB vs MemoryStorage timing (median/p95, environment and limits) is in
+[`DURABILITY.md`](DURABILITY.md); reproduce it with `bun tools/bench-storage.ts --samples=50 --batch=25`.

@@ -39,7 +39,7 @@ export async function settled(page: Page): Promise<void> {
  * one is seeded before the page boots (only when none exists, so a spec's own saves survive a
  * reload). `e2e/motion.spec.ts` sets `manualVerdict: false` to test the real default.
  */
-const SEED_MANUAL_VERDICT = `(() => {
+export const SEED_MANUAL_VERDICT = `(() => {
   const open = indexedDB.open("meowquiz", 1);
   open.onupgradeneeded = () => {
     if (!open.result.objectStoreNames.contains("files")) open.result.createObjectStore("files");
