@@ -15,6 +15,7 @@ import {
   stampOf,
 } from "./persistence";
 import { createSaveQueue } from "./save-queue";
+import { collectSessionSnapshots } from "./snapshot-gc";
 
 /** A write the test releases by hand, so ordering and overlap are observable. */
 function gate() {
@@ -408,6 +409,117 @@ describe("settings journal", () => {
     expect(repaired.checkpoint.teams).toHaveLength(2);
     expect(repaired.savedAt).toBeGreaterThan(300);
     expect(store.has("meowquiz:journal:equal-corrupt:session")).toBe(false);
+  });
+
+  test("a committed equal-stamp repair keeps the journal retryable when its snapshot repair fails", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    game.openQuestion(0, 0);
+    game.resolve(true);
+    expect(await saveSession(storage, game, 300)).toBe(true);
+    const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+      checkpoint: { quizRevision: string };
+    };
+    const snapshotPath = sessionQuizPath(raw.checkpoint.quizRevision);
+    await equalStampJournal(storage, game, "repair-retry-journal");
+    await storage.remove(snapshotPath);
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const writeAtomic = storage.writeTextAtomic.bind(storage);
+    const writeIfNewer = storage.writeTextIfNewer.bind(storage);
+    let failRepair = false;
+    let firstSessionWrite = true;
+    gated.writeTextAtomic = async (path, text) => {
+      if (failRepair && path === snapshotPath) throw new Error("repair disk full");
+      return writeAtomic(path, text);
+    };
+    gated.writeTextIfNewer = async (path, text, stamp, readStamp, guard) => {
+      if (path === DATA_LAYOUT.session && firstSessionWrite) {
+        firstSessionWrite = false;
+        await storage.remove(snapshotPath);
+        const wrote = await writeIfNewer(path, text, stamp, readStamp, guard);
+        failRepair = true;
+        return wrote;
+      }
+      return writeIfNewer(path, text, stamp, readStamp, guard);
+    };
+
+    await expect(loadWorkspace(gated, "repair-retry-journal")).rejects.toThrow("repair disk full");
+    const committedText = await storage.readText(DATA_LAYOUT.session);
+    expect(stampOf(committedText)).toBe(301);
+    expect(await storage.readText(snapshotPath)).toBeNull();
+    const key = "meowquiz:journal:repair-retry-journal:session";
+    expect(store.has(key)).toBe(true);
+
+    const failingRetry = Object.create(storage) as MemoryStorage;
+    failingRetry.writeTextAtomic = async (path, text) => {
+      if (path === snapshotPath) throw new Error("repair still full");
+      return writeAtomic(path, text);
+    };
+    await expect(loadWorkspace(failingRetry, "repair-retry-journal")).rejects.toThrow(
+      "repair still full",
+    );
+    expect(store.has(key)).toBe(true);
+    expect(stampOf(await storage.readText(DATA_LAYOUT.session))).toBe(301);
+
+    const workspace = await loadWorkspace(storage, "repair-retry-journal");
+    expect(workspace.session?.sessionId).toBe(game.sessionId);
+    expect(workspace.session?.teams[0]?.score).toBe(100);
+    expect(workspace.session?.answeredCount).toBe(1);
+    expect(await storage.readText(DATA_LAYOUT.session)).toBe(committedText);
+    expect(await storage.readText(snapshotPath)).toBeTruthy();
+    expect(store.has(key)).toBe(false);
+  });
+
+  test("a pending session journal recovers its snapshot and score after expired GC deletes the orphan", async () => {
+    store.clear();
+    const storage = new MemoryStorage();
+    const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    game.openQuestion(0, 0);
+    game.resolve(true);
+    expect(await saveSession(storage, game, 100)).toBe(true);
+    const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
+      checkpoint: { quizRevision: string };
+    };
+    const revision = raw.checkpoint.quizRevision;
+    const snapshotPath = sessionQuizPath(revision);
+    await storage.remove(DATA_LAYOUT.session);
+    expect(await storage.readText(DATA_LAYOUT.session)).toBeNull();
+
+    const journaling = Object.create(storage) as MemoryStorage;
+    journaling.writeTextIfNewer = async () => {
+      throw new Error("journal only");
+    };
+    const realNow = Date.now;
+    Date.now = () => 300;
+    try {
+      const queue = sessionQueue(journaling, {}, "gc-journal");
+      queue.save(game);
+      expect(await queue.flush()).toBe(false);
+    } finally {
+      Date.now = realNow;
+    }
+    const key = "meowquiz:journal:gc-journal:session";
+    expect(store.has(key)).toBe(true);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+
+    const collected = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+    expect(collected.deleted).toEqual([revision]);
+    expect(await storage.readText(snapshotPath)).toBeNull();
+    expect(await storage.list(DATA_LAYOUT.sessionQuizQuarantine)).toEqual([]);
+
+    const workspace = await loadWorkspace(storage, "gc-journal");
+    expect(workspace.session?.sessionId).toBe(game.sessionId);
+    expect(workspace.session?.teams[0]?.score).toBe(100);
+    expect(workspace.session?.answeredCount).toBe(1);
+    expect(await storage.readText(snapshotPath)).toBeTruthy();
+    expect(await storage.readText(DATA_LAYOUT.session)).toContain(revision);
+    expect(store.has(key)).toBe(false);
+    expect((await loadWorkspace(storage)).session?.teams[0]?.score).toBe(100);
   });
 
   test("an equal-stamp legacy session with corrupt fields is repaired from the journal", async () => {

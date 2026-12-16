@@ -9,7 +9,13 @@ import { exportBackup, restoreBackup } from "./backup";
 import { migrateLegacyData } from "./legacy";
 import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
-import { clearSession, loadWorkspace, saveSession, sessionQuizPath } from "./persistence";
+import {
+  clearSession,
+  loadWorkspace,
+  saveSession,
+  sessionQuizPath,
+  sessionQuizQuarantinePath,
+} from "./persistence";
 import {
   collectSessionSnapshots,
   DEFAULT_SNAPSHOT_GRACE_MS,
@@ -400,9 +406,15 @@ describe("snapshot garbage collection", () => {
       DATA_LAYOUT.snapshotGc,
       JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
     );
+    const sourceSnapshot = await source.readText(sessionQuizPath(revision));
+    expect(sourceSnapshot).toBeTruthy();
+    await source.writeTextAtomic(sessionQuizQuarantinePath(revision), sourceSnapshot ?? "");
 
     const archive = await exportBackup(source);
     expect(Object.keys(unzipSync(archive.bytes))).not.toContain(DATA_LAYOUT.snapshotGc);
+    expect(Object.keys(unzipSync(archive.bytes))).not.toContain(
+      sessionQuizQuarantinePath(revision),
+    );
 
     const target = new MemoryStorage();
     await target.writeTextAtomic(
@@ -968,6 +980,100 @@ describe("snapshot garbage collection", () => {
     expect(collected.deleted).toEqual([]);
     expect(collected.kept).toContain(revision);
     expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
+  });
+
+  test("a restore write failure after removal keeps a quarantine copy for the next maintenance run", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("quarantine-fail", "Quarantine fail");
+    const revision = await revisionOf(quiz);
+    const session = await savedSession(storage, quiz, 100, true);
+    const sessionText = await storage.readText(DATA_LAYOUT.session);
+    if (sessionText === null) throw new Error("missing session");
+    await clearSession(storage, 200);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+    const path = sessionQuizPath(revision);
+    const quarantinePath = sessionQuizQuarantinePath(revision);
+
+    const gated = Object.create(storage) as MemoryStorage;
+    const removeEqual = storage.removeTextIfEqual.bind(storage);
+    const writeIfAbsent = storage.writeTextIfAbsent.bind(storage);
+    gated.removeTextIfEqual = async (target, expected) => {
+      const removed = await removeEqual(target, expected);
+      if (removed && target === path) {
+        // A concurrent checkpoint commits while the snapshot is being removed.
+        await storage.writeTextAtomic(DATA_LAYOUT.session, sessionText);
+      }
+      return removed;
+    };
+    gated.writeTextIfAbsent = async (target, contents) => {
+      if (target === path) throw new Error("restore disk full");
+      return writeIfAbsent(target, contents);
+    };
+
+    await expect(collectSessionSnapshots(gated, { now: 1_000, graceMs: 100 })).rejects.toThrow(
+      "restore disk full",
+    );
+    expect(await storage.readText(path)).toBeNull();
+    expect(await isSnapshotTextFor(await storage.readText(quarantinePath), revision)).toBe(true);
+
+    const recovered = await collectSessionSnapshots(storage, { now: 1_000, graceMs: 100 });
+    expect(recovered.kept).toContain(revision);
+    expect(recovered.deleted).toEqual([]);
+    expect(await isSnapshotTextFor(await storage.readText(path), revision)).toBe(true);
+    expect(await storage.readText(quarantinePath)).toBeNull();
+    const loaded = await loadWorkspace(storage);
+    expect(loaded.session?.sessionId).toBe(session.sessionId);
+    expect(loaded.session?.answeredCount).toBe(1);
+  });
+
+  test("a crash after snapshot removal is recovered from quarantine on the next maintenance run", async () => {
+    const storage = new MemoryStorage();
+    const quiz = quizWith("quarantine-crash", "Quarantine crash");
+    const revision = await revisionOf(quiz);
+    const session = await savedSession(storage, quiz, 100, true);
+    const sessionText = await storage.readText(DATA_LAYOUT.session);
+    if (sessionText === null) throw new Error("missing session");
+    await clearSession(storage, 200);
+    await storage.writeTextAtomic(
+      DATA_LAYOUT.snapshotGc,
+      JSON.stringify({ v: 1, candidates: { [revision]: 0 } }),
+    );
+    const path = sessionQuizPath(revision);
+    const quarantinePath = sessionQuizQuarantinePath(revision);
+
+    const crashing = Object.create(storage) as MemoryStorage;
+    const removeEqual = storage.removeTextIfEqual.bind(storage);
+    crashing.removeTextIfEqual = async (target, expected) => {
+      const removed = await removeEqual(target, expected);
+      if (removed && target === path) {
+        // Simulate a crash after removal and a concurrent checkpoint write: no post-check runs.
+        await storage.writeTextAtomic(DATA_LAYOUT.session, sessionText);
+        throw new Error("process killed");
+      }
+      return removed;
+    };
+    await expect(collectSessionSnapshots(crashing, { now: 1_000, graceMs: 100 })).rejects.toThrow(
+      "process killed",
+    );
+    expect(await storage.readText(path)).toBeNull();
+    expect(await isSnapshotTextFor(await storage.readText(quarantinePath), revision)).toBe(true);
+    // The checkpoint can still load the verified quarantine copy before maintenance restores it.
+    expect((await loadWorkspace(storage)).session?.sessionId).toBe(session.sessionId);
+
+    const restarted = new MemoryStorage();
+    for (const [name, bytes] of storage.files) restarted.files.set(name, bytes.slice());
+    const recovered = await collectSessionSnapshots(restarted, { now: 1_100, graceMs: 100 });
+    expect(recovered.kept).toContain(revision);
+    expect(recovered.deleted).toEqual([]);
+    expect(await isSnapshotTextFor(await restarted.readText(path), revision)).toBe(true);
+    expect(await restarted.readText(quarantinePath)).toBeNull();
+    const loaded = await loadWorkspace(restarted);
+    expect(loaded.session?.sessionId).toBe(session.sessionId);
+    expect(loaded.session?.answeredCount).toBe(1);
+    expect(loaded.session?.teams[0]?.score).toBe(100);
   });
 
   test("scans the library at most once per phase for a multi-snapshot stale batch", async () => {

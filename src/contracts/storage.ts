@@ -61,6 +61,8 @@ export const DATA_LAYOUT = {
   sessionQuiz: "session-quiz",
   /** Unreferenced-since ledger for snapshot garbage collection; never part of backups. */
   snapshotGc: "session-quiz-gc.json",
+  /** Durable pre-delete snapshot copies for GC recovery; excluded from backups, legacy and listings. */
+  sessionQuizQuarantine: "session-quiz-quarantine",
   /** Legacy title/slug/uid to immutable local quiz id redirects. */
   quizAliases: "quiz-aliases.json",
   /** Per-account cloud caches (`accounts/<k>/...`); never part of backup, legacy import or stats. */

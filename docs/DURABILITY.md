@@ -34,11 +34,22 @@ persistence/editor/resume/multi-host specs and unit tests.
   opening `/play` restores the board with score 200.
 - **Snapshot repair and retention**: corrupting the `session-quiz/<revision>.json` entry causes the
   next save to reject it and atomically rewrite a valid snapshot (`schema: 1`, matching revision and
-  quiz); reload then resumes the revealed question. This branch base has no snapshot garbage
-  collection: deleting a game leaves its snapshot (unit test), and backups count it. Any future
-  snapshot GC (PR #74) must keep snapshots referenced by checkpoints and pending journals, because
-  equal-stamp journal replay relies on repairing a missing/corrupt snapshot before clearing the
-  journal.
+  quiz); reload then resumes the revealed question. Snapshot GC is active: bounded maintenance runs
+  at startup, after session writes and on page changes keep snapshots referenced by `session.json`
+  checkpoints, the quiz library, active leases or fresh grace, and only collect unreferenced
+  snapshots after a 7-day grace (ledger `session-quiz-gc.json`, excluded from backups). Before
+  deleting validated snapshot bytes, GC durably copies them to
+  `session-quiz-quarantine/<revision>.json` (excluded from backups, legacy import, storage stats and
+  normal `session-quiz/` listings; revision names are validated 64 lowercase hex). A failed
+  post-removal reference check restores referenced copies immediately; a crash or restore write
+  failure leaves the quarantine copy, which loads may read when the primary snapshot is missing and
+  the next maintenance run restores it to `session-quiz/` before removing the quarantine file.
+  Referenced quarantine entries are restored, and unreferenced ones are purged only after a
+  successful reference scan. Pending session journals keep the saved game recoverable even if GC
+  has already collected an expired orphan snapshot: replay writes the snapshot then checkpoint from
+  the journal, and equal-stamp or lower-stamp journal paths clear the journal only after the stored
+  checkpoint and snapshot verify healthy. A newer committed checkpoint gets only its snapshot
+  repaired from the journal bytes, without overwriting the newer checkpoint.
 - **Storage failures and retry**:
   - `QuotaExceededError` on `session.json` during scoring shows the localized "not saved to disk"
     notice, leaves the previous valid checkpoint untouched, and commits after the next save once
@@ -125,6 +136,8 @@ Interpretation and honesty:
 | Journal replay write fails                 | Load reports the failure instead of showing stale disk state; journal kept | Existing disk files unchanged; next load/retry can replay                                   |
 | Journal write itself fails (quota/blocked) | Primary save still runs; no journal safety copy                            | Normal save path unchanged; reload during in-flight write can lose the newest value         |
 | Snapshot missing/corrupt                   | Next save/equal-stamp replay rewrites it atomically; resume verifies hash  | Valid snapshot restored; tampered snapshot rejected, exact-hash library copy may substitute |
+| Snapshot GC removal interrupted/fails      | Next maintenance restores referenced quarantine copy; load may read it     | Validated copy kept in `session-quiz-quarantine/` until restored or safely purged           |
+| Equal-stamp repair fails after commit      | Journal kept; next load retries snapshot repair without overwriting file   | Newer checkpoint kept; snapshot restored from journal bytes                                 |
 | Process killed after commit                | App relaunches from disk                                                   | Committed checkpoint/settings/snapshots/editor drafts present                               |
 | Process killed before commit               | Latest click may not be on disk; save journal may still replay if written  | Previous committed state; no partial transaction                                            |
 
@@ -143,8 +156,12 @@ Interpretation and honesty:
 - No WebKit/Firefox run in this environment; `e2e-webkit.sh` remains the separate cross-engine
   check. Browser quota simulation uses patched IndexedDB methods, not a truly full disk.
 - IDB durability uses browser default (not strict fsync) and no power-loss test exists.
-- Snapshot GC is absent on this branch base; retained snapshots grow with distinct quiz revisions
-  and count against backup size limits. Future GC (PR #74) must not delete snapshots referenced by
-  live checkpoints or pending local journals, or equal-stamp journal repair must keep the journal.
+- Snapshot GC is active with a 7-day recovery grace and bounded maintenance runs (startup, page
+  changes and after session saves). Referenced snapshots still grow with distinct live quiz
+  revisions and count against backup size limits; unreferenced ones are collected only after grace.
+  Quarantine copies are temporary crash-recovery files excluded from backups and normal listings;
+  if a restore target remains unwritable they stay until a later maintenance run can restore them,
+  and are purged only after an unreferenced reference scan. Recovery is covered by adapter-level
+  tests; no real filesystem crash or power-loss test has been run for it.
 - A radical reload in the narrow window before React's save effect writes the journal can still lose
   that click; the deterministic test covers the realistic in-flight write window.

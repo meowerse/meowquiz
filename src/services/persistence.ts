@@ -46,6 +46,12 @@ export function sessionQuizPath(revision: string): string {
   return `${DATA_LAYOUT.sessionQuiz}/${revision}.json`;
 }
 
+/** Quarantine path for a validated snapshot copy held before GC deletion. */
+export function sessionQuizQuarantinePath(revision: string): string {
+  if (!isQuizRevision(revision)) throw new Error("invalid quiz revision");
+  return `${DATA_LAYOUT.sessionQuizQuarantine}/${revision}.json`;
+}
+
 const revisions = new WeakMap<GameSession, Promise<string>>();
 
 /** SHA-256 of the canonical quiz content, computed once per GameSession. */
@@ -127,14 +133,30 @@ async function ensureQuizSnapshot(
   return text;
 }
 
-/** Snapshot first; if it is gone or corrupt, only a library copy with the exact hash can substitute. */
+async function readQuarantinedSnapshotOnly(
+  storage: StorageAdapter,
+  quizId: string,
+  revision: string,
+): Promise<Quiz | null> {
+  if (!isQuizRevision(revision)) return null;
+  try {
+    const raw = parseJson(await storage.readText(sessionQuizQuarantinePath(revision)));
+    return await parseSnapshot(raw, quizId, revision);
+  } catch {
+    return null;
+  }
+}
+
+/** Snapshot first; GC quarantine next; then only an exact-hash library copy may substitute. */
 async function readSnapshotQuiz(
   storage: StorageAdapter,
   quizId: string,
   revision: string,
 ): Promise<Quiz | null> {
   if (!isQuizRevision(revision)) return null;
-  const snapshot = await readSnapshotOnly(storage, quizId, revision);
+  const snapshot =
+    (await readSnapshotOnly(storage, quizId, revision)) ??
+    (await readQuarantinedSnapshotOnly(storage, quizId, revision));
   if (snapshot) return snapshot;
   try {
     const id = makeId(quizId);
@@ -385,28 +407,41 @@ async function replaySessionJournal(
   const key = sessionJournalKey(scope);
   const storedStamp = stampOf(storedText);
   if (held.stamp <= storedStamp) {
-    // An equal-stamp checkpoint whose snapshot was lost/corrupted still needs its journal to
-    // repair the snapshot; keep the journal until the stored checkpoint is healthy.
-    if (held.stamp === storedStamp && storedText !== null && !held.deleted) {
-      if (!(await storedSessionHealthy(storage, storedText))) {
-        const session = GameSession.fromState(held.state);
-        const identity = storedSessionIdentity(parseJson(storedText));
-        if (
-          session &&
-          identity?.sessionId === session.sessionId &&
-          identity.quizId === session.quiz.id
-        ) {
-          if (held.generation !== undefined) generations.set(session, held.generation);
-          if (session.isFinished()) finishedGenerations.add(session);
+    // A checkpoint whose snapshot was lost/corrupted still needs its journal to repair health;
+    // keep the journal until the stored checkpoint is verified healthy.
+    if (
+      storedText !== null &&
+      !held.deleted &&
+      !(await storedSessionHealthy(storage, storedText))
+    ) {
+      const session = GameSession.fromState(held.state);
+      const storedRaw = parseJson(storedText);
+      const identity = storedSessionIdentity(storedRaw);
+      if (
+        session &&
+        identity?.sessionId === session.sessionId &&
+        identity.quizId === session.quiz.id
+      ) {
+        if (held.generation !== undefined) generations.set(session, held.generation);
+        if (session.isFinished()) finishedGenerations.add(session);
+        if (held.stamp === storedStamp) {
           // Repair must overwrite an equal-stamp unhealthy file, so advance past the stored stamp.
           await saveSession(storage, session, Math.max(held.stamp, storedStamp) + 1);
-          const repaired = await storage.readText(DATA_LAYOUT.session);
-          if (!(await storedSessionHealthy(storage, repaired))) {
+        } else {
+          const revision = await quizRevisionOf(session);
+          if (storedCheckpointRevision(storedRaw) !== revision) {
             throw new Error("session journal repair did not restore the session");
           }
-          clearJournal(key, held.stamp);
-          return repaired;
+          // A newer checkpoint may be a committed equal-stamp repair whose post-commit snapshot
+          // write failed. Restore only its snapshot from the journal, never its checkpoint.
+          await ensureQuizSnapshot(storage, session, revision);
         }
+        const repaired = await storage.readText(DATA_LAYOUT.session);
+        if (!(await storedSessionHealthy(storage, repaired))) {
+          throw new Error("session journal repair did not restore the session");
+        }
+        clearJournal(key, held.stamp);
+        return repaired;
       }
     }
     clearJournal(key, held.stamp);
@@ -482,6 +517,15 @@ function storedSessionIdentity(raw: unknown): { sessionId: string; quizId: strin
   const sessionId = source.sessionId;
   const quizId = source.quizId;
   return typeof sessionId === "string" && typeof quizId === "string" ? { sessionId, quizId } : null;
+}
+
+function storedCheckpointRevision(raw: unknown): string | null {
+  if (!isRecord(raw) || raw.deleted === true || raw.schema !== 1) return null;
+  const checkpoint = raw.checkpoint;
+  if (!isRecord(checkpoint) || checkpoint.version !== 1) return null;
+  return typeof checkpoint.quizRevision === "string" && isQuizRevision(checkpoint.quizRevision)
+    ? checkpoint.quizRevision
+    : null;
 }
 
 /** Session generation prevents a stale tab's *later* edits from reviving a deleted/replaced game. */

@@ -2,7 +2,7 @@ import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { contentHash } from "../core/content-hash";
 import { parseQuiz, serializeQuiz, validateStructure } from "../core/quiz";
 import { isQuizRevision } from "../core/session";
-import { sessionQuizPath } from "./persistence";
+import { sessionQuizPath, sessionQuizQuarantinePath } from "./persistence";
 
 /** Unreferenced snapshots stay recoverable for a week before collection. */
 export const DEFAULT_SNAPSHOT_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -259,6 +259,66 @@ async function restoreVerifiedSnapshot(
   throw new Error("snapshot restore contention");
 }
 
+async function quarantineVerifiedSnapshot(
+  storage: StorageAdapter,
+  revision: string,
+  verified: string,
+): Promise<string> {
+  const path = sessionQuizQuarantinePath(revision);
+  const existing = await storage.readText(path);
+  if (existing !== null && (await isSnapshotTextFor(existing, revision))) return existing;
+  await storage.writeTextAtomic(path, verified);
+  return verified;
+}
+
+async function recoverQuarantinedSnapshots(
+  storage: StorageAdapter,
+  keep: ReadonlySet<string>,
+  now: number,
+  graceMs: number,
+): Promise<void> {
+  const names = await storage.list(DATA_LAYOUT.sessionQuizQuarantine);
+  const entries: { revision: string; path: string; verified: string }[] = [];
+  for (const name of names) {
+    const revision = name.endsWith(".json") ? name.slice(0, -5) : "";
+    if (!isQuizRevision(revision)) continue;
+    const path = sessionQuizQuarantinePath(revision);
+    const text = await storage.readText(path);
+    if (text === null) continue;
+    const verified = await verifiedSnapshotFromText(text, revision);
+    if (verified === null) {
+      // Invalid quarantine bytes are not a recovery copy; drop only the exact corrupt text.
+      await storage.removeTextIfEqual(path, text);
+      continue;
+    }
+    entries.push({ revision, path, verified });
+  }
+  if (entries.length === 0) return;
+  let refs: Set<string> | null = null;
+  try {
+    refs = (await collectReferences(storage, keep)).refs;
+  } catch {
+    // Unreadable references: restore every valid copy rather than risk losing saved data.
+    refs = null;
+  }
+  for (const entry of entries) {
+    const restore =
+      refs === null ||
+      refs.has(entry.revision) ||
+      (await hasFreshLedgerGrace(storage, entry.revision, now, graceMs));
+    if (restore) {
+      await restoreVerifiedSnapshot(
+        storage,
+        sessionQuizPath(entry.revision),
+        entry.revision,
+        entry.verified,
+      );
+    }
+    // Referenced copies are restored first; unreferenced entries are safe to purge.
+    await storage.removeTextIfEqual(entry.path, entry.verified);
+  }
+}
+
 async function updateLedger<T>(
   storage: StorageAdapter,
   apply: (state: GcState) => T,
@@ -337,6 +397,7 @@ async function runGc(
     if (isQuizRevision(revision)) keep.add(revision);
   }
 
+  await recoverQuarantinedSnapshots(storage, keep, now, graceMs);
   const names = await storage.list(DATA_LAYOUT.sessionQuiz);
   const revisions: string[] = [];
   let ignored = 0;
@@ -419,18 +480,31 @@ async function runGc(
   result.kept.push(...classified.result.kept);
   result.pending.push(...classified.result.pending);
 
-  const removedSnapshots = new Map<string, { path: string; verified: string | null }>();
+  const removedSnapshots = new Map<
+    string,
+    { path: string; verified: string | null; quarantined: string | null }
+  >();
   for (const revision of classified.result.stale) {
     const path = sessionQuizPath(revision);
     const savedText = await storage.readText(path);
     if (savedText === null) continue;
     const verified = await verifiedSnapshotFromText(savedText, revision);
+    // Quarantine validated bytes before removal: crash or restore write failure must not lose
+    // a snapshot that a concurrent save, library or journal still needs.
+    const quarantined =
+      verified === null ? null : await quarantineVerifiedSnapshot(storage, revision, verified);
     // Remove only the exact stale bytes we inspected: a concurrent repair or restore wins.
     if (!(await storage.removeTextIfEqual(path, savedText))) {
+      if (quarantined !== null) {
+        const current = await storage.readText(path);
+        if (current !== null && (await isSnapshotTextFor(current, revision))) {
+          await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), quarantined);
+        }
+      }
       result.kept.push(revision);
       continue;
     }
-    removedSnapshots.set(revision, { path, verified });
+    removedSnapshots.set(revision, { path, verified, quarantined });
   }
 
   if (removedSnapshots.size > 0) {
@@ -456,12 +530,18 @@ async function runGc(
       if (restored !== null) {
         await restoreVerifiedSnapshot(storage, removed.path, revision, restored);
         result.kept.push(revision);
+        if (removed.quarantined !== null) {
+          await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), removed.quarantined);
+        }
         continue;
       }
       // Never resurrect corrupt/tampered bytes; keep a concurrent valid repair if present.
       const current = await storage.readText(removed.path);
       if (current !== null && (await isSnapshotTextFor(current, revision))) {
         result.kept.push(revision);
+        if (removed.quarantined !== null) {
+          await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), removed.quarantined);
+        }
       } else {
         result.deleted.push(revision);
       }
@@ -475,6 +555,12 @@ async function runGc(
         if (!state.candidates.has(revision)) state.cleared.delete(revision);
       }
     });
+    for (const revision of result.deleted) {
+      const removed = removedSnapshots.get(revision);
+      if (removed?.quarantined) {
+        await storage.removeTextIfEqual(sessionQuizQuarantinePath(revision), removed.quarantined);
+      }
+    }
   }
   return result;
 }
