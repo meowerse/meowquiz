@@ -45,6 +45,7 @@ class FakeCtx {
   readonly db = new Database(":memory:");
   readonly sockets: FakeSocket[] = [];
   alarm: number | null = null;
+  autoResponse: { request: string; response: string } | null = null;
   readonly id = { toString: () => "room-1" };
   readonly storage = {
     sql: bunSql(this.db),
@@ -68,7 +69,9 @@ class FakeCtx {
     );
     return run;
   }
-  setWebSocketAutoResponse(): void {}
+  setWebSocketAutoResponse(pair: { request: string; response: string }): void {
+    this.autoResponse = { request: pair.request, response: pair.response };
+  }
   getWebSockets(tag?: string): FakeSocket[] {
     return this.sockets.filter((s) => s.closed === null && (!tag || s.tags.includes(tag)));
   }
@@ -84,7 +87,12 @@ Object.assign(globalThis, {
     1 = new FakeSocket();
   },
   WebSocketRequestResponsePair: class {
-    request = "";
+    request: string;
+    response: string;
+    constructor(request: string, response: string) {
+      this.request = request;
+      this.response = response;
+    }
   },
 });
 
@@ -929,6 +937,25 @@ describe("Arena authority across hibernation", () => {
     expect(late.snapshot().answers.q000?.[latePid]?.[1]).toBe(7000);
   });
 
+  test("auto-response handles raw hb without waking, and hb or a wrong pong nonce grants no RTT credit", async () => {
+    const r = await arenaRig();
+    expect(r.ctx.autoResponse).toEqual({ request: "hb", response: "hb" });
+    const pid = (r.ctx.db.query("SELECT pid FROM players").get() as { pid: string }).pid;
+    await r.command("arena_start", 0);
+    const ping = r.player.sent
+      .map((s) => JSON.parse(s) as { t?: string; nonce?: string })
+      .find((f) => f.t === "ping");
+    if (!ping?.nonce) throw new Error("missing ping nonce");
+    setSystemTime(new Date(T0 + 500));
+    await r.room.webSocketMessage(r.player, "hb");
+    await r.send(r.player, { t: "pong", nonce: "wrong" });
+    setSystemTime(new Date(T0 + 1000));
+    await r.send(r.player, { t: "answer", id: "spoof", q: "q000", r: 0 });
+    await r.command("arena_end", 1);
+    // Raw liveness hb and a wrong nonce never set rtt: no time credit is added.
+    expect(r.snapshot().answers.q000?.[pid]?.[1]).toBe(1000);
+  });
+
   test("failed join write throws, leaves no seat, and retries consistently", async () => {
     const r = await arenaRig();
     const key = "f".repeat(22);
@@ -953,20 +980,65 @@ describe("Arena authority across hibernation", () => {
     await r.command("arena_start", 0);
     const pid = (r.ctx.db.query("SELECT pid FROM players").get() as { pid: string }).pid;
     const storedBefore = r.player.sent.filter((s) => JSON.parse(s).stored === true).length;
-    const restore = failSql(r.ctx, /UPDATE q_answers SET pending/);
+    const restore = failSql(r.ctx, /INSERT INTO q_pending/);
     await expect(r.send(r.player, { t: "answer", id: "fail", q: "q000", r: 0 })).rejects.toThrow(
       "storage failed",
     );
     expect(r.player.sent.filter((s) => JSON.parse(s).stored === true)).toHaveLength(storedBefore);
-    expect(r.ctx.db.query("SELECT pending FROM q_answers").get()).toEqual({ pending: "[]" });
+    expect(r.ctx.db.query("SELECT q,pid FROM q_pending").all()).toEqual([]);
     restore();
     await r.send(r.player, { t: "answer", id: "retry", q: "q000", r: 0 });
     expect(JSON.parse(r.player.sent.at(-1) ?? "{}")).toMatchObject({ stored: true });
-    const pending = JSON.parse(
-      (r.ctx.db.query("SELECT pending FROM q_answers").get() as { pending: string }).pending,
-    ) as [string, [number, number]][];
-    expect(pending).toHaveLength(1);
-    expect(pending[0]?.[0]).toBe(pid);
+    const pending = r.ctx.db.query("SELECT q,pid FROM q_pending").all() as {
+      q: string;
+      pid: string;
+    }[];
+    expect(pending).toEqual([{ q: "q000", pid }]);
+    // A replay after the failed write and retry still returns the same stored receipt.
+    await r.send(r.player, { t: "answer", id: "replay", q: "q000", r: 0 });
+    expect(JSON.parse(r.player.sent.at(-1) ?? "{}")).toMatchObject({ stored: true });
+    expect((r.ctx.db.query("SELECT COUNT(*) AS n FROM q_pending").get() as { n: number }).n).toBe(
+      1,
+    );
+  });
+
+  test("pending rows restore after hibernation, replay after reveal is idempotent, and legacy pending JSON migrates once", async () => {
+    const r = await arenaRig();
+    await r.command("arena_start", 0);
+    const pid = (r.ctx.db.query("SELECT pid FROM players").get() as { pid: string }).pid;
+    setSystemTime(new Date(T0 + 1000));
+    await r.send(r.player, { t: "answer", id: "a1", q: "q000", r: 0 });
+    expect(JSON.parse(r.player.sent.at(-1) ?? "{}")).toMatchObject({ stored: true });
+    const pending = r.ctx.db.query("SELECT q,pid,elapsed FROM q_pending").all();
+    expect(pending).toEqual([{ q: "q000", pid, elapsed: 1000 }]);
+
+    // Simulate a room created before compact rows: old pending JSON and no q_pending table.
+    const saved = r.ctx.db.query("SELECT pid,stored,elapsed FROM q_pending").all() as {
+      pid: string;
+      stored: number;
+      elapsed: number;
+    }[];
+    r.ctx.db.exec("DROP TABLE q_pending");
+    r.ctx.db.exec("ALTER TABLE q_answers ADD COLUMN pending TEXT");
+    r.ctx.db
+      .query("UPDATE q_answers SET pending=?")
+      .run(JSON.stringify(saved.map((row) => [row.pid, [row.stored, row.elapsed]])));
+
+    r.wake();
+    const resumed = await r.connect(r.playerToken, {}, true);
+    expect(resumed.frames()[0]).toMatchObject({
+      view: { phase: "open", me: { stored: true, answer: 0 } },
+    });
+    expect(r.ctx.db.query("SELECT pending FROM q_answers").get()).toEqual({ pending: "[]" });
+    expect(r.ctx.db.query("SELECT COUNT(*) AS n FROM q_pending").get()).toEqual({ n: 1 });
+
+    setSystemTime(new Date(T0 + 1500));
+    await r.command("arena_reveal", 1);
+    await r.send(resumed, { t: "answer", id: "a2", q: "q000", r: 1 });
+    expect(JSON.parse(resumed.sent.at(-1) ?? "{}")).toMatchObject({ stored: true });
+    expect(r.ctx.db.query("SELECT COUNT(*) AS n FROM q_pending").get()).toEqual({ n: 1 });
+    await r.command("arena_next", 2);
+    expect(r.ctx.db.query("SELECT COUNT(*) AS n FROM q_pending").get()).toEqual({ n: 0 });
   });
 
   test("failed rename write sends no renamed frame and retry is durable", async () => {
