@@ -1062,7 +1062,7 @@ describe("dynamic team management in a connected room", () => {
 
   test("add, rename, recolor, reorder, score and turn use team ids and broadcast to viewers", () => {
     const h = createHarness();
-    expect(snap(h).features).toContain("team_management");
+    expect(snap(h).features).toEqual(["verdict_return"]);
     expect(teamIds(h)).toEqual(["team-1", "team-2"]);
     expect(view(h.core)["currentTeamId"]).toBe("team-1");
 
@@ -1138,6 +1138,45 @@ describe("dynamic team management in a connected room", () => {
     expect(view(h.core)["stage"]).toBe("board");
     expect(view(h.core)["currentTeamId"]).toBe("team-3");
     expect(state.priv.canUndo).toBe(false);
+  });
+
+  test("removing the last active team is refused and the room stays loadable", () => {
+    const h = createHarness(markedQuiz(), "owner-sub", { teams: ["A", "B", "C"] });
+    expect(drive(h, { type: "adjust_score", teamId: "team-1", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "adjust_score", teamId: "team-2", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-1" }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-2" }).t).toBe("ack");
+    expect(teamIds(h)).toEqual(["team-3"]);
+    const before = view(h.core);
+    expect(drive(h, { type: "remove_team", teamId: "team-3" })).toMatchObject({
+      t: "nack",
+      code: "INVALID_TRANSITION",
+    });
+    expect(view(h.core)).toEqual(before);
+    expect(teamIds(h)).toEqual(["team-3"]);
+    expect(view(h.rebuild())["currentTeamId"]).toBe("team-3");
+    expect(view(h.core)["currentTeamId"]).toBe("team-3");
+  });
+
+  test("crafted rename and recolor commands for archived teams are refused", () => {
+    const h = createHarness();
+    expect(drive(h, { type: "adjust_score", teamId: "team-1", delta: 100 }).t).toBe("ack");
+    expect(drive(h, { type: "archive_team", teamId: "team-1" }).t).toBe("ack");
+    expect(drive(h, { type: "rename_team", teamId: "team-1", name: "Nope" })).toMatchObject({
+      t: "nack",
+      code: "INVALID_TRANSITION",
+    });
+    expect(drive(h, { type: "set_team_color", teamId: "team-1", colorIndex: 9 })).toMatchObject({
+      t: "nack",
+      code: "INVALID_TRANSITION",
+    });
+    const archived = snap(h).priv.session.teams.find((team) => team.id === "team-1");
+    expect(archived).toMatchObject({
+      id: "team-1",
+      name: "Red",
+      colorIndex: 0,
+      archived: true,
+    });
   });
 
   test("unauthorized and inactive devices cannot mutate teams", () => {

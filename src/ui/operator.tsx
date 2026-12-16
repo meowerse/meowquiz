@@ -774,12 +774,7 @@ function HostApp({
 
   const restart = (): void => {
     if (!session) return;
-    setSession(
-      GameSession.create(
-        session.quiz,
-        session.activeTeams.map((team) => team.name),
-      ),
-    );
+    session.restart();
     setVerdict(null);
     bump();
   };

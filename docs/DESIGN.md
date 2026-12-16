@@ -71,7 +71,9 @@ current team keeps the turn, adjusts scores by ±100, removes a team with no par
 and archives a team with history. Archived teams stay in the saved session with their answers,
 scores and history, disappear from active play, the projector and live standings, and are restored
 from the dialog's archive section. The projector follows every change live over the host sync and
-connected room broadcasts.
+connected room broadcasts. Restart drops archived teams and preserves active ids, names and colours.
+Connected room clients and the room Worker deploy in lockstep: the team-aware view shape is not
+backwards-compatible, so there is no negotiated `team_management` capability.
 
 ## 4. Stage hierarchy (projector)
 

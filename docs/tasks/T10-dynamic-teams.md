@@ -27,9 +27,10 @@
 - **Connected rooms:** new commands `add_team`, `rename_team`, `set_team_color`, `move_team`,
   `remove_team`, `archive_team`, `restore_team`; `adjust_score`/`set_turn` keyed by `teamId`;
   public views strip archived teams; privileged `priv.session` keeps active+archived state;
-  feature flag `team_management`; seed carries `teamIds`, `colorIndexes`, `archived`,
-  `currentTeamId`, `answerHistory` while legacy `currentTeamIndex` remains accepted. Viewer and
-  inactive-device auth unchanged and tested.
+  seed carries `teamIds`, `colorIndexes`, `archived`, `currentTeamId`, `answerHistory` while
+  legacy `currentTeamIndex` remains accepted. Team management is not a negotiated capability:
+  the SessionView/session/seed shapes changed incompatibly, so the room Worker and web client
+  deploy in lockstep. Viewer and inactive-device auth unchanged and tested.
 - **Persistence/docs:** `docs/SAVE_FORMAT.md` documents ids, `currentTeamId`, `answerHistory`,
   archive/restore, add/remove rules, connected seed and additive legacy loading; `docs/DESIGN.md`
   documents the Teams dialog and dense-rail hint. Backups round-trip `session.json` verbatim.

@@ -168,12 +168,17 @@ export class GameSession {
     return team ? teamHasHistory(team, this.answerHistory, this.lastUndo) : false;
   }
 
+  /** Starts a fresh game on the same quiz: drops archived teams, keeps active ids/names/colours. */
   restart(): void {
+    this.teams = this.teams.filter((team) => !team.archived);
     for (const team of this.teams) team.score = 0;
+    while (this.teams.length < QUIZ_LIMITS.minTeams) {
+      if (!this.addTeam()) break;
+    }
     this.answered.clear();
     this.answerHistory = [];
     this.lastUndo = null;
-    this.currentTeamId = this.activeTeams[0]?.id ?? this.currentTeamId;
+    this.currentTeamId = this.teams[0]?.id ?? this.currentTeamId;
     this.clearTimer();
     this.clearOpen();
   }
@@ -444,7 +449,7 @@ export class GameSession {
   }
 
   renameTeam(teamId: string, name: string): boolean {
-    const team = this.team(teamId);
+    const team = this.teams.find((candidate) => candidate.id === teamId && !candidate.archived);
     if (!team) return false;
     const cleaned = cleanText(name);
     if (!cleaned) return false;
@@ -461,7 +466,7 @@ export class GameSession {
   }
 
   setTeamColor(teamId: string, colorIndex: number): boolean {
-    const team = this.team(teamId);
+    const team = this.teams.find((candidate) => candidate.id === teamId && !candidate.archived);
     if (!team) return false;
     if (!Number.isInteger(colorIndex) || colorIndex < 0 || colorIndex >= QUIZ_LIMITS.maxTeams) {
       return false;
@@ -488,16 +493,17 @@ export class GameSession {
     return false;
   }
 
-  /** Only a team with no participation history can be removed; keeps at least two teams. */
+  /** Only a team with no participation history can be removed; keeps at least two teams and one active. */
   removeTeam(teamId: string): boolean {
     const index = this.teams.findIndex((team) => team.id === teamId);
     const team = this.teams[index];
     if (!team || team.archived) return false;
     if (this.teams.length <= QUIZ_LIMITS.minTeams) return false;
+    if (this.activeTeams.length <= 1) return false;
     if (this.hasTeamHistory(teamId)) return false;
     this.teams.splice(index, 1);
     if (this.currentTeamId === teamId) {
-      const next = this.activeTeams[0] ?? this.teams[0];
+      const next = this.activeTeams[0];
       if (next) this.currentTeamId = next.id;
     }
     return true;

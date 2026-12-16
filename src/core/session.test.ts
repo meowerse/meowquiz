@@ -419,6 +419,73 @@ describe("dynamic team management", () => {
     expect(session.activeTeams.map((team) => team.id)).toEqual(["team-2", "team-3", "team-1"]);
   });
 
+  test("cannot remove the last active team or edit archived team metadata", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    expect(session.adjustTeamScore("team-1", 100)).toBe(true);
+    expect(session.adjustTeamScore("team-2", 100)).toBe(true);
+    expect(session.renameTeam("team-1", "Old")).toBe(true);
+    expect(session.setTeamColor("team-1", 5)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    expect(session.archiveTeam("team-2")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-3"]);
+    const before = session.toState(0);
+    expect(session.removeTeam("team-3")).toBe(false);
+    expect(session.renameTeam("team-1", "Nope")).toBe(false);
+    expect(session.setTeamColor("team-1", 9)).toBe(false);
+    expect(session.team("team-1")).toMatchObject({
+      name: "Old",
+      colorIndex: 5,
+      archived: true,
+    });
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-3"]);
+    expect(session.currentTeamId).toBe("team-3");
+    expect(session.toState(0).teams).toEqual(before.teams);
+    expect(GameSession.fromState(session.toState(0))).not.toBeNull();
+  });
+
+  test("restart drops archived teams and preserves active ids, names and colours", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    expect(session.renameTeam("team-2", "Beta")).toBe(true);
+    expect(session.setTeamColor("team-2", 7)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    session.restart();
+    expect(
+      session.teams.map(({ id, name, colorIndex, score }) => ({ id, name, colorIndex, score })),
+    ).toEqual([
+      { id: "team-2", name: "Beta", colorIndex: 7, score: 0 },
+      { id: "team-3", name: "C", colorIndex: 2, score: 0 },
+    ]);
+    expect(session.archivedTeams).toEqual([]);
+    expect(session.currentTeamId).toBe("team-2");
+    expect(session.answeredCount).toBe(0);
+    expect(session.answerHistory).toEqual([]);
+    expect(GameSession.fromState(session.toState(0))?.teams.map((team) => team.id)).toEqual([
+      "team-2",
+      "team-3",
+    ]);
+  });
+
+  test("restart with one active keeps it and adds a default team so the save reloads", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
+    expect(session.adjustTeamScore("team-1", 100)).toBe(true);
+    expect(session.archiveTeam("team-1")).toBe(true);
+    expect(session.activeTeams.map((team) => team.id)).toEqual(["team-2"]);
+    session.restart();
+    expect(
+      session.teams.map(({ id, name, colorIndex, score }) => ({ id, name, colorIndex, score })),
+    ).toEqual([
+      { id: "team-2", name: "B", colorIndex: 1, score: 0 },
+      { id: "team-1", name: "Команда 2", colorIndex: 0, score: 0 },
+    ]);
+    expect(session.archivedTeams).toEqual([]);
+    expect(session.currentTeamId).toBe("team-2");
+    const restored = GameSession.fromState(session.toState(0));
+    expect(restored?.activeTeams.map((team) => team.id)).toEqual(["team-2", "team-1"]);
+    expect(restored?.currentTeamId).toBe("team-2");
+  });
+
   test("remove is only for unused teams, archive only for teams with history", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B", "C", "D"]);
     expect(session.removeTeam("team-1")).toBe(true);

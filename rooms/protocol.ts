@@ -337,8 +337,10 @@ export type Priv = z.infer<typeof privSchema>;
 /**
  * Capabilities a server announces in every snapshot. A client only uses a command that needs one
  * when it is listed, so an old server (strict schemas) is never sent a key it would refuse.
+ * Team management is not negotiated: it changed the SessionView/session/seed shapes incompatibly,
+ * so the room Worker and web client deploy in lockstep.
  */
-export const FEATURES = ["verdict_return", "team_management"] as const;
+export const FEATURES = ["verdict_return"] as const;
 
 const common = {
   features: z.array(z.string()),

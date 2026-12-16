@@ -326,6 +326,60 @@ describe("team management commands reference stable ids", () => {
     expect(JSON.stringify(game.session.toState(0))).toBe(before);
   });
 
+  test("archived metadata commands and removing the last active team are refused", () => {
+    const game: RoomGame = {
+      session: GameSession.create(createDemoQuiz(), ["A", "B", "C"], "sess"),
+      verdict: null,
+      appearance: { ...DEFAULT_APPEARANCE },
+    };
+    run(
+      game,
+      { type: "rename_team", teamId: "team-1", name: "Old" },
+      { type: "set_team_color", teamId: "team-1", colorIndex: 5 },
+      { type: "adjust_score", teamId: "team-1", delta: 100 },
+      { type: "adjust_score", teamId: "team-2", delta: 100 },
+      { type: "archive_team", teamId: "team-1" },
+      { type: "archive_team", teamId: "team-2" },
+    );
+    const before = JSON.stringify(game.session.toState(0));
+    const stale: GameCommand[] = [
+      { type: "rename_team", teamId: "team-1", name: "Nope" },
+      { type: "set_team_color", teamId: "team-1", colorIndex: 9 },
+      { type: "remove_team", teamId: "team-3" },
+    ];
+    for (const cmd of stale) expect(applyCommand(game, cmd, 1)).toBe(false);
+    expect(JSON.stringify(game.session.toState(0))).toBe(before);
+    expect(game.session.activeTeams.map((team) => team.id)).toEqual(["team-3"]);
+    expect(game.session.currentTeamId).toBe("team-3");
+  });
+
+  test("restart drops archived teams while preserving active ids, names and colours", () => {
+    const game: RoomGame = {
+      session: GameSession.create(createDemoQuiz(), ["A", "B", "C"], "sess"),
+      verdict: null,
+      appearance: { ...DEFAULT_APPEARANCE },
+    };
+    run(
+      game,
+      { type: "rename_team", teamId: "team-2", name: "Beta" },
+      { type: "set_team_color", teamId: "team-2", colorIndex: 7 },
+      { type: "adjust_score", teamId: "team-1", delta: 100 },
+      { type: "archive_team", teamId: "team-1" },
+    );
+    expect(run(game, { type: "restart" })).toEqual([true]);
+    expect(
+      game.session.teams.map(({ id, name, colorIndex, score }) => ({
+        id,
+        name,
+        colorIndex,
+        score,
+      })),
+    ).toEqual([
+      { id: "team-2", name: "Beta", colorIndex: 7, score: 0 },
+      { id: "team-3", name: "C", colorIndex: 2, score: 0 },
+    ]);
+  });
+
   test("undo across commands restores the scoring team id", () => {
     const game = newGame();
     run(game, { type: "select_question", theme: 0, question: 0 });

@@ -9,6 +9,7 @@ import {
   audienceQuizSchema,
   clientFrameSchema,
   createRoomSchema,
+  FEATURES,
   gameCommandSchema,
   publicViewSchema,
   viewerFrameSchema,
@@ -135,6 +136,11 @@ describe("verdict auto-return on the wire", () => {
 });
 
 describe("dynamic team commands and views", () => {
+  test("only negotiated capabilities are announced (team management deploys in lockstep)", () => {
+    expect([...FEATURES]).toEqual(["verdict_return"]);
+    expect(FEATURES).not.toContain("team_management");
+  });
+
   test("team commands validate ids, names, colors and directions strictly", () => {
     for (const c of [
       { type: "add_team" },
