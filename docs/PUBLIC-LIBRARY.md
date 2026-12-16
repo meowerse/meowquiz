@@ -1,11 +1,13 @@
 # Public quiz library (server side)
 
 Design: `meowverse-design/2026-12-10-public-quiz-library-contracts.md` with Addendum 7 of the roadmap
-decisions (owner overrides win). Everything here is OFF until `PUBLIC_LIBRARY` is set; no UI exists yet.
+decisions (owner overrides win). Production runs the text-only public library (`PUBLIC_LIBRARY=1`, `PUB_KEY_SECRET` set,
+WAF rate limit on `/api/library/public/*`); set `PUBLIC_LIBRARY=0` to pause (needs config deploy) or use the D1
+`pub_breaker` kill switch below. `PUBLIC_MEDIA` stays 0.
 
 ## Flags and secrets (library Worker)
 
-- `PUBLIC_LIBRARY`: `0` (default; every public route is 404) | `allowlist` (session + `PUBLIC_ALLOWLIST`, anonymous 404) | `1`. The production config leaves it unset/off; the owner enables it via env.
+- `PUBLIC_LIBRARY`: `0` (every public route is 404) | `allowlist` (session + `PUBLIC_ALLOWLIST`, anonymous 404) | `1`. Committed production config sets `1` (text-only); pausing requires setting `0` and redeploying or inserting D1 `state pub_breaker` (503 everywhere).
 - `PUB_KEY_SECRET`: HMAC key of the `kh` pseudonyms (anonymous caps, fingerprints/reports, usage). Missing means the whole feature is 404 (fail closed). NON-ROTATABLE (kh rows become unerasable); back it up with `BFF_TOKEN_KEY`. It is not a storage or R2 key: its presence does not contradict `TEXT_ONLY=1`.
 - `PUBLIC_MEDIA`: stays `0`. The image pipeline (`library/public/media.ts`) is built and tested but not wired to publish. `TEXT_ONLY=1` or a missing `BLOB` never enables it: image-bearing publications remain refused (`MEDIA_NOT_ALLOWED`) and no public image route is served or stored.
 

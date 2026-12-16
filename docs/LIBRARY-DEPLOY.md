@@ -37,8 +37,9 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
    mode is only for a deployment that has **never** used object storage. Check the
    database and prior deployments before initial activation. Never use it to recover
    from a bucket outage. Local images continue to work. Connected games and private
-   sync accept text quizzes only. Public publishing stays OFF in `library/wrangler.jsonc`
-   by default; the owner enables the text-only public library via env. Text-only
+   sync accept text quizzes only. The committed production config enables the text-only
+   public library (`PUBLIC_LIBRARY=1`, WAF rate limit on `/api/library/public/*`);
+   pause it with `PUBLIC_LIBRARY=0` + redeploy or the D1 `pub_breaker` kill switch. Text-only
    activation:
 
    - Leave `PUBLIC_MEDIA=0` and do not bind `BLOB`. Set `PUB_KEY_SECRET` on the Worker
@@ -105,6 +106,8 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
      | $WR secret put ERASURE_PEPPER -c library/wrangler.jsonc                      # keys the erasure records, see 2a.5
    printf closed | $WR secret put PREVIEW_MODE -c library/wrangler.jsonc          # closed | allowlist | open
    printf '' | $WR secret put PREVIEW_ALLOWLIST -c library/wrangler.jsonc         # comma-separated subs
+   printf '%s' "$(head -c 32 /dev/urandom | basenc --base64url -w0 | tr -d '=')" \
+     | $WR secret put PUB_KEY_SECRET -c library/wrangler.jsonc                     # NON-ROTATABLE; back up with BFF_TOKEN_KEY
    ```
 
    `PREVIEW_MODE` missing, empty or unknown = closed; `allowlist` with an empty list = nobody. Token-key
@@ -119,7 +122,7 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
 bun run deploy:production      # scripts/deploy-production.sh
 ```
 
-Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the six secret names,
+Order: preflight (HEAD == origin/main, clean tree, `CLOUDFLARE_*`, no placeholder, the seven secret names,
 frozen install, `bun run build:production`) -> library (`d1 migrations apply --remote`, deploy, smoke) -> rooms
 (deploy, smoke `/api/rooms/mine` 401 and `/api/join` 400) -> frontend (deploy, smoke `/`, `/remote`, `/viewer`)
 -> prints the SHA and the three version ids for the wave ledger. Each smoke retries 6 x 5 s; a failure stops
@@ -241,8 +244,14 @@ Routine deployments retain the binding and receiver.
 1. KILL SWITCH, no code deploy: `printf closed | $WR secret put PREVIEW_MODE -c library/wrangler.jsonc`. Run it
    BEFORE and AFTER any library `wrangler rollback` (UNVERIFIED whether a rollback restores that version's
    secret values, so the second `secret put`, which creates a new version on top, is mandatory). Every login,
-   library call and privileged room path is denied at once; viewers of running rooms keep only what they have.
-   `ROOMS_PAUSED=1` (a rooms var, redeployed) also stops room creation.
+   private library call and privileged room path is denied at once; viewers of running rooms keep only what they have.
+   Public anonymous routes (`/api/library/public/*`) bypass `PREVIEW_MODE` while `PUBLIC_LIBRARY=1`: also set
+   `PUBLIC_LIBRARY=0` (config redeploy) or insert D1 `state('pub_breaker','1')` (503 everywhere, see PUBLIC-LIBRARY.md)
+   to stop public serving immediately. For rollback deploys, pass `VITE_MQ_OPEN=0` (the deploy script defaults 1)
+   so the restored build hides sign-in entries again; direct `build:production` does not set `VITE_MQ_OPEN`.
+   `ROOMS_PAUSED=1` and `ARENA_ENABLED=0` (rooms vars, redeployed) also stop room creation; `build:production`
+   hardcodes `VITE_MQ_ARENA=1 VITE_MQ_PUBLIC=1`, so a server-only rollback leaves UI entries visible until the
+   frontend is rebuilt (server gates still fail closed).
 2. Then `wrangler rollback` per Worker in REVERSE order: frontend, rooms, library. D1 changes are additive (but see
    section 4: pre-receiver library code cannot read the HMAC erasure rows); DO
    SQL schema changes are safe because no production room existed before the first deploy.

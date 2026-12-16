@@ -10,7 +10,8 @@
   // Public text library is enabled (PUBLIC_LIBRARY=1) behind the WAF rate-limit rule on
   // quiz.alxnko.dev/api/library/public/*. Text quizzes publish, play, report, moderate, erase and
   // sweep from D1 with no BLOB; PUBLIC_MEDIA stays 0 and image-bearing publications are refused.
-  // PUB_KEY_SECRET is required and fails closed when missing. Set PUBLIC_LIBRARY=0 to pause.
+  // PUB_KEY_SECRET is required and fails closed when missing. Pause by setting PUBLIC_LIBRARY=0 and redeploying,
+  // or by D1 state pub_breaker=1 (503 everywhere; docs/PUBLIC-LIBRARY.md).
   // Secrets (never in this file): OIDC_CLIENT_SECRET, BFF_TOKEN_KEY, ERASURE_PEPPER, TEXT_ONLY_RECEIPT, PREVIEW_MODE (closed |
   // allowlist | open; missing = closed), PREVIEW_ALLOWLIST (comma-separated subs), PUB_KEY_SECRET and
   // PUBLIC_ALLOWLIST (when allowlist mode is enabled).

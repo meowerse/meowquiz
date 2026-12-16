@@ -37,6 +37,7 @@ for name in OIDC_CLIENT_SECRET BFF_TOKEN_KEY ERASURE_PEPPER TEXT_ONLY_RECEIPT PU
   grep -q "\"$name\"" <<<"$SECRETS" || fail "library secret $name is not set (names only are checked)"
 done
 bun install --frozen-lockfile
+# Default 1 shows sign-in publicly; pass VITE_MQ_OPEN=0 for a rollback/preview build.
 VITE_MQ_OPEN="${VITE_MQ_OPEN:-1}" bun run build:production # a red build stops here, before any deploy
 
 # smoke METHOD PATH WANT_STATUS WANT_BODY_FRAGMENT [JSON_BODY]: retried 6 x 5 s (a new version takes seconds to propagate)
