@@ -1,4 +1,4 @@
-import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
+import { DATA_LAYOUT, type StorageAdapter, type WriteGuard } from "../contracts/storage";
 import type { Quiz } from "../contracts/quiz";
 import { contentHash } from "../core/content-hash";
 import { makeId } from "../core/ids";
@@ -175,8 +175,11 @@ export async function writeIfNewer(
   text: string,
   stamp: number,
   readStamp = stampOf,
+  guard: WriteGuard = { kind: "saved_at" },
 ): Promise<boolean> {
-  if (storage.writeTextIfNewer) return storage.writeTextIfNewer(path, text, stamp, readStamp);
+  if (storage.writeTextIfNewer) {
+    return storage.writeTextIfNewer(path, text, stamp, readStamp, guard);
+  }
   if (readStamp(await storage.readText(path)) >= stamp) return false;
   await storage.writeTextAtomic(path, text);
   return true;
@@ -312,19 +315,26 @@ export async function saveSession(
       : session.quiz.id;
   const text = serializeSession(session, stamp, revision, quizId);
   const generation = generations.get(session) ?? stamp;
-  return writeIfNewer(storage, DATA_LAYOUT.session, text, stamp, (current) => {
-    const raw = parseJson(current) as {
-      deleted?: boolean;
-      sessionGeneration?: number;
-    } | null;
-    const floor = raw?.deleted ? stampOf(current) : (raw?.sessionGeneration ?? 0);
-    if (floor > generation) return Infinity;
-    const currentIdentity = storedSessionIdentity(parseJson(current));
-    if (currentIdentity?.sessionId === session.sessionId && currentIdentity.quizId !== quizId) {
-      return Infinity;
-    }
-    return stampOf(current);
-  });
+  return writeIfNewer(
+    storage,
+    DATA_LAYOUT.session,
+    text,
+    stamp,
+    (current) => {
+      const raw = parseJson(current) as {
+        deleted?: boolean;
+        sessionGeneration?: number;
+      } | null;
+      const floor = raw?.deleted ? stampOf(current) : (raw?.sessionGeneration ?? 0);
+      if (floor > generation) return Infinity;
+      const currentIdentity = storedSessionIdentity(parseJson(current));
+      if (currentIdentity?.sessionId === session.sessionId && currentIdentity.quizId !== quizId) {
+        return Infinity;
+      }
+      return stampOf(current);
+    },
+    { kind: "session", generation, sessionId: session.sessionId, quizId },
+  );
 }
 
 interface QueueHooks {
@@ -396,5 +406,6 @@ export async function redirectSavedSessionQuiz(
     JSON.stringify({ ...raw, savedAt: stamp }),
     stamp,
     (current) => (current === text ? 0 : Infinity),
+    { kind: "exact", expected: text },
   );
 }

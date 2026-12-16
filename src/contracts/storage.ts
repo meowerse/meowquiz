@@ -13,12 +13,16 @@ export interface StorageAdapter {
   info(): Promise<StorageInfo>;
   readText(path: string): Promise<string | null>;
   writeTextAtomic(path: string, contents: string): Promise<void>;
-  /** Compare and write in one transaction when supported; equal stamps keep the first value. */
+  /**
+   * Compare and write in one transaction when supported; equal stamps keep the first value.
+   * Native adapters use `guard` to reproduce the `readStamp` callback inside their lock.
+   */
   writeTextIfNewer?(
     path: string,
     contents: string,
     stamp: number,
     readStamp: (text: string | null) => number,
+    guard: WriteGuard,
   ): Promise<boolean>;
   readBytes(path: string): Promise<Uint8Array | null>;
   writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void>;
@@ -31,6 +35,12 @@ export interface StorageAdapter {
   measure(path: string): Promise<StorageMeasure>;
   openFolder(): Promise<void>;
 }
+
+/** Serialisable comparison predicates mirroring the persistence `readStamp` callbacks. */
+export type WriteGuard =
+  | { kind: "saved_at" }
+  | { kind: "exact"; expected: string }
+  | { kind: "session"; generation: number; sessionId: string; quizId: string };
 
 export interface StorageMeasure {
   files: number;

@@ -260,6 +260,8 @@ export const ru = {
   "app.title": "MeowQuiz",
   // --- err
   "err.invalidPath": "недопустимый путь: {path}",
+  "err.writeGuardRequired": "для нативной атомарной записи нужен WriteGuard",
+  "err.writeGuardMismatch": "WriteGuard не соответствует переданному readStamp",
   // --- quiz
   "quiz.fallbackId": "набор",
   // --- val

@@ -258,6 +258,8 @@ export const en: Record<MsgKey, string> = {
   "app.title": "MeowQuiz",
   // --- err
   "err.invalidPath": "invalid path: {path}",
+  "err.writeGuardRequired": "native atomic compare-and-write requires a WriteGuard",
+  "err.writeGuardMismatch": "WriteGuard does not match the supplied readStamp",
   // --- quiz
   "quiz.fallbackId": "quiz",
   // --- val
