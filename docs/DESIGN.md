@@ -55,8 +55,25 @@ Two modes, chosen automatically:
 Above `DENSE_TEAMS` (6) the layout compacts deliberately instead of scrolling: the score strip
 (board footer, question, projector) becomes a wrapping grid with smaller type (the projector ignores
 presenter scale there); the host score rail becomes a grid of turn pickers (+-100 stays in the score
-dialog); the final standings become two columns with a smaller winner block. Team setup and the
-score dialog scroll. Stepper buttons are 44x44.
+dialog and in «Команды»/«Teams»); the final standings become two columns with a smaller winner block.
+Team setup, the score dialog and the team dialog scroll. Stepper buttons are 44x44.
+
+### Team management (mid-game)
+
+Every team has an immutable id (minted at creation; old saves get deterministic ids on load) that
+scores, answer history, the current turn, undo records, results, connected-room commands and saved
+sessions reference instead of array positions. The board and results screens carry a **«Команды» /
+«Teams»** action separate from the score dialog; the phone operator opens the same dialog from the
+room panel. It adds a zero-score team at the end of turn order (max 12 total), renames with unique
+non-empty validation, changes the palette slot (the numbered team badge changes with the colour, so
+colour is never the only cue), reorders active teams with explicit up/down controls while the
+current team keeps the turn, adjusts scores by ±100, removes a team with no participation history,
+and archives a team with history. Archived teams stay in the saved session with their answers,
+scores and history, disappear from active play, the projector and live standings, and are restored
+from the dialog's archive section. The projector follows every change live over the host sync and
+connected room broadcasts. Restart drops archived teams and preserves active ids, names and colours.
+Connected room clients and the room Worker deploy in lockstep: the team-aware view shape is not
+backwards-compatible, so there is no negotiated `team_management` capability.
 
 ## 4. Stage hierarchy (projector)
 
@@ -146,6 +163,7 @@ Switches are real `role="switch"` buttons; theme choice is a segmented control.
 | Shortcuts sheet                                                                   | settings (nested)           | closes only itself                                   | never                                                               | «Закрыть»       |
 | Confirm (`ConfirmDialog`: reset, finish, delete, leave, fork, promotion, recover) | `components.tsx`            | cancels (never confirms)                             | never; closes on every action                                       | «Отмена»        |
 | Scores                                                                            | `score-dialog.tsx`          | closes                                               | never                                                               | «Готово»        |
+| Teams (host + remote operator)                                                    | `team-dialog.tsx`           | closes                                               | never                                                               | «Готово»        |
 | Sheet (devices, remote panel)                                                     | `sheet.tsx`                 | closes                                               | never                                                               | × in the header |
 | Image lightbox                                                                    | `components.tsx`            | closes                                               | never                                                               | ×               |
 | Library panel                                                                     | `library/library-panel.tsx` | closes                                               | sync running or import selection chosen                             | «Закрыть»       |

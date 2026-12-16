@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { QuizWire } from "../../contracts/quiz";
 import type { SessionView } from "../../contracts/session";
 import type { GameCommand } from "../../core/commands";
+import { teamHasHistory } from "../../core/session";
 import { DEFAULT_SETTINGS, type Settings } from "../../core/settings";
 import { autoReturnArg } from "../../core/verdict-timer";
 import { OPTION_LETTERS } from "../../core/text";
@@ -28,6 +29,7 @@ import { createMediaSource } from "../../sync/connected/media";
 import { Sheet } from "../sheet";
 import { nav } from "../navigation-react";
 import { RoomPanel, type RoomAsk } from "./remote-room";
+import { TeamDialog } from "../team-dialog";
 
 const LETTERS = OPTION_LETTERS;
 const WIDE = "(min-width: 900px)";
@@ -214,6 +216,7 @@ function RemoteRoom({
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [ask, setAsk] = useState<RoomAsk | null>(null);
   const [sheet, setSheet] = useState(false);
+  const [teamsOpen, setTeamsOpen] = useState(false);
   const [note, setNote] = useState("");
   const signInAgain = (fresh = false): Promise<void> =>
     login(storage, location.pathname, fresh).then((ok) => {
@@ -336,6 +339,7 @@ function RemoteRoom({
       canUndo={Boolean(snap.priv?.canUndo)}
       isOwner={isOwner}
       isOperator={isOperator}
+      onTeams={() => setTeamsOpen(true)}
       expiresFallback={stored.createdAt + 24 * 3_600_000}
     />
   );
@@ -392,7 +396,7 @@ function RemoteRoom({
               <Scores
                 view={shown}
                 interactive={isOperator && shown.stage === "board" && !off}
-                onTurn={(team) => send({ type: "set_turn", team })}
+                onTurn={(teamId) => send({ type: "set_turn", teamId })}
               />
             ) : null}
             {error ? <Notice inline tone="danger" message={error} /> : null}
@@ -428,6 +432,30 @@ function RemoteRoom({
             {panel}
           </Sheet>
         )}
+
+        <TeamDialog
+          open={teamsOpen && snap.priv !== null}
+          teams={snap.priv?.session.teams ?? []}
+          currentTeamId={snap.priv?.session.currentTeamId ?? null}
+          hasHistory={(teamId) => {
+            const state = snap.priv?.session;
+            if (!state) return false;
+            const team = state.teams.find((candidate) => candidate.id === teamId);
+            return team
+              ? teamHasHistory(team, state.answerHistory ?? [], state.lastUndo ?? null)
+              : false;
+          }}
+          disabled={off || !isOperator}
+          onAdd={(name) => send({ type: "add_team", name })}
+          onRename={(teamId, name) => send({ type: "rename_team", teamId, name })}
+          onColor={(teamId, colorIndex) => send({ type: "set_team_color", teamId, colorIndex })}
+          onMove={(teamId, direction) => send({ type: "move_team", teamId, direction })}
+          onAdjustScore={(teamId, delta) => send({ type: "adjust_score", teamId, delta })}
+          onRemove={(teamId) => send({ type: "remove_team", teamId })}
+          onArchive={(teamId) => send({ type: "archive_team", teamId })}
+          onRestore={(teamId) => send({ type: "restore_team", teamId })}
+          onClose={() => setTeamsOpen(false)}
+        />
 
         <ConfirmDialog
           open={ask !== null}
@@ -482,12 +510,12 @@ function Scores({
 }: {
   view: SessionView;
   interactive: boolean;
-  onTurn: (team: number) => void;
+  onTurn: (teamId: string) => void;
 }) {
   return (
     <ol className="remote-scores" aria-label={t("connect.r.score")} data-testid="remote-scores">
-      {view.teams.map((team, index) => {
-        const current = index === view.currentTeamIndex;
+      {view.teams.map((team) => {
+        const current = team.id === view.currentTeamId;
         const body = (
           <>
             <TeamDot colorIndex={team.colorIndex} />
@@ -500,13 +528,13 @@ function Scores({
           </>
         );
         return (
-          <li key={`${team.name}-${index}`} className={current ? "is-active" : ""}>
+          <li key={team.id} className={current ? "is-active" : ""}>
             {interactive ? (
               <button
                 type="button"
                 className="rs-pick"
                 aria-pressed={current}
-                onClick={() => onTurn(index)}
+                onClick={() => onTurn(team.id)}
               >
                 {body}
               </button>
@@ -566,7 +594,7 @@ function Stage(props: StageProps) {
 }
 
 function BoardStage({ view, quiz, isOperator, off, send }: StageProps) {
-  const team = view.teams[view.currentTeamIndex];
+  const team = view.teams.find((candidate) => candidate.id === view.currentTeamId);
   return (
     <>
       <h2 className="remote-heading" data-stage-focus>
@@ -971,8 +999,8 @@ function ResultsStage({ view, onBoardMenu }: StageProps) {
         {t("connect.r.resultsHint")}
       </h2>
       <ol className="remote-standings">
-        {ranked.map(({ team, index }) => (
-          <li key={index}>
+        {ranked.map(({ team }) => (
+          <li key={team.id}>
             <TeamDot colorIndex={team.colorIndex} />
             <span className="rs-name">{team.name}</span>
             <span className="rs-score tabular">{team.score}</span>

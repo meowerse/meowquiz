@@ -471,7 +471,7 @@ export function Question({
         </section>
       )}
 
-      <Scoreboard teams={session.teams} currentIndex={session.currentTeamIndex} />
+      <Scoreboard teams={session.activeTeams} currentTeamId={session.currentTeamId} />
       <ConfirmDialog
         open={confirmLeave}
         title={t("question.closeTitle")}

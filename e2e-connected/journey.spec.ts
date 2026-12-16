@@ -4,6 +4,7 @@ import {
   createRoom,
   inRoomPanel,
   joinDisplay,
+  leakedAnswer,
   mintViewerCode,
   openConnect,
   openDevices,
@@ -19,6 +20,13 @@ const uniqueSub = (name: string) => `${name}-${crypto.randomUUID()}`;
 // Demo quiz (ru): theme 0 / question 1 is the text question "1453".
 const ANSWER = "1453";
 const TILE = "remote-tile-0-1";
+
+test("wire leak predicate ignores timestamps and catches a real answer string", () => {
+  expect(leakedAnswer(['{"t":"snapshot","serverNow":1797418145388}'], ANSWER)).toEqual([]);
+  expect(leakedAnswer(['{"t":"snapshot","view":{"answer":"1453"}}'], ANSWER)).toEqual([
+    expect.stringContaining("view.answer"),
+  ]);
+});
 
 test("phone operator + TV viewer: pairing needs a display-side confirm, answers appear only after reveal", async ({
   browser,
@@ -71,7 +79,7 @@ test("phone operator + TV viewer: pairing needs a display-side confirm, answers 
   await expect(tv.getByTestId("viewer-question")).toBeVisible();
   await expect(tv.getByTestId("viewer-answer")).toHaveCount(0);
   await expect(phone.getByTestId("remote-answer")).toHaveText(ANSWER);
-  expect(tvNet.frames.join("\n")).not.toContain(ANSWER);
+  expect(leakedAnswer(tvNet.frames, ANSWER)).toEqual([]);
 
   // Reveal, then award: the TV shows the answer and then the verdict.
   await phone.getByTestId("remote-reveal").click();
@@ -105,7 +113,7 @@ test("a second display joins midway and never sees an unrevealed answer", async 
   await joinDisplay(tv2, await mintViewerCode(phone));
   await expect(tv2.getByTestId("viewer-question")).toBeVisible();
   await expect(tv2.getByTestId("viewer-answer")).toHaveCount(0);
-  expect(net2.frames.join("\n")).not.toContain(ANSWER);
+  expect(leakedAnswer(net2.frames, ANSWER)).toEqual([]);
   await inRoomPanel(phone, () => expect(phone.getByTestId("connect-display")).toHaveCount(2));
 
   await phone.getByTestId("remote-reveal").click();
@@ -143,7 +151,7 @@ test("connection loss shows a stale banner, recovers on its own and never leaks 
   await expect(tv.getByTestId("viewer-question")).toBeVisible({ timeout: 40_000 });
   await expect(tv.getByTestId("viewer-stale")).toHaveCount(0);
   await expect(tv.getByTestId("viewer-answer")).toHaveCount(0);
-  expect(net.frames.slice(before).join("\n")).not.toContain(ANSWER);
+  expect(leakedAnswer(net.frames.slice(before), ANSWER)).toEqual([]);
 
   await phoneCtx.close();
   await tvCtx.close();

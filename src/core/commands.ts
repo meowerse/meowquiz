@@ -61,8 +61,15 @@ export type GameCommand =
   | { type: "pause_timer" }
   | { type: "resume_timer" }
   | { type: "reset_timer" }
-  | { type: "adjust_score"; team: number; delta: number }
-  | { type: "set_turn"; team: number }
+  | { type: "adjust_score"; teamId: string; delta: number }
+  | { type: "set_turn"; teamId: string }
+  | { type: "add_team"; name?: string | undefined }
+  | { type: "rename_team"; teamId: string; name: string }
+  | { type: "set_team_color"; teamId: string; colorIndex: number }
+  | { type: "move_team"; teamId: string; direction: "up" | "down" }
+  | { type: "remove_team"; teamId: string }
+  | { type: "archive_team"; teamId: string }
+  | { type: "restore_team"; teamId: string }
   | { type: "finish_early" }
   | { type: "restart" }
   | { type: "set_appearance"; appearance: Appearance };
@@ -170,18 +177,31 @@ export function applyCommand(game: RoomGame, cmd: GameCommand, now: number): boo
       session.resetTimer();
       return true;
     case "adjust_score": {
-      const team = session.teams[cmd.team];
-      if (!team || !Number.isInteger(cmd.team)) return false;
-      if (!Number.isInteger(cmd.delta) || cmd.delta === 0) return false;
+      const team = session.team(cmd.teamId);
+      if (!team || team.archived || !Number.isInteger(cmd.delta) || cmd.delta === 0) return false;
       if (Math.abs(cmd.delta) > SCORE_DELTA_MAX) return false;
       if (Math.abs(team.score + cmd.delta) > SCORE_ABS_MAX) return false;
-      if (!session.adjustTeamScore(cmd.team, cmd.delta)) return false;
+      if (!session.adjustTeamScore(cmd.teamId, cmd.delta)) return false;
       // score-dialog.tsx onChange: any change on a finished game drops the verdict.
       if (session.isFinished()) game.verdict = null;
       return true;
     }
     case "set_turn":
-      return session.setCurrentTeam(cmd.team);
+      return session.setCurrentTeam(cmd.teamId);
+    case "add_team":
+      return session.addTeam(cmd.name) !== null;
+    case "rename_team":
+      return session.renameTeam(cmd.teamId, cmd.name);
+    case "set_team_color":
+      return session.setTeamColor(cmd.teamId, cmd.colorIndex);
+    case "move_team":
+      return session.moveTeam(cmd.teamId, cmd.direction);
+    case "remove_team":
+      return session.removeTeam(cmd.teamId);
+    case "archive_team":
+      return session.archiveTeam(cmd.teamId);
+    case "restore_team":
+      return session.restoreTeam(cmd.teamId);
     case "finish_early":
       if (session.isFinished()) return false;
       session.finishEarly();

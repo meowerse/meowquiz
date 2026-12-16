@@ -62,7 +62,11 @@ export function seedOf(game: GameSession): RoomSeed {
   return {
     scores: game.teams.map((team) => team.score),
     answered: [...game.answered],
-    currentTeamIndex: game.currentTeamIndex,
+    currentTeamId: game.currentTeamId,
+    teamIds: game.teams.map((team) => team.id),
+    colorIndexes: game.teams.map((team) => team.colorIndex),
+    archived: game.teams.map((team) => team.archived === true),
+    answerHistory: game.answerHistory.map((record) => ({ ...record })),
     open: game.open ? { ...game.open } : null,
     reveal: game.reveal,
     pickedOption: game.pickedOption,
