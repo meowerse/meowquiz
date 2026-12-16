@@ -1,18 +1,20 @@
 #!/usr/bin/env bun
 /*
   Host-wide verification admission. Worktree-local gates (Playwright, cargo, builds) can be
-  expensive when several run on one machine; this wraps a command behind a small portable
+  expensive when several run on one machine; this wraps a command behind a small OS advisory
   file-lock semaphore with light/heavy classes and lowers its CPU and IO priority.
 */
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { dlopen, FFIType } from "bun:ffi";
 import {
-  linkSync,
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
   mkdirSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
+  openSync,
   writeFileSync,
 } from "node:fs";
 import { constants as osConstants, tmpdir } from "node:os";
@@ -23,17 +25,14 @@ export type ResourceClass = "light" | "heavy";
 export const DEFAULT_LIGHT_SLOTS = 2;
 export const DEFAULT_HEAVY_SLOTS = 1;
 export const DEFAULT_TIMEOUT_SECONDS = 30 * 60;
-export const DEFAULT_STALE_SECONDS = 12 * 60 * 60;
-const MALFORMED_LOCK_GRACE_MS = 5_000;
 
 const USAGE = `Usage: bun scripts/verify-admission.ts [options] <light|heavy> [--] <command> [args...]
 
-Runs <command> behind a host-wide file-lock semaphore across worktrees, at
-nice 19 / ionice idle when those tools are available.
+Runs <command> behind a host-wide OS advisory file-lock semaphore across worktrees,
+at nice 19 / ionice idle when those tools are available. Linux and macOS only.
 
 Options:
   --timeout <seconds>  Max wait for a slot (default: MQ_ADMISSION_TIMEOUT_SECONDS or 1800)
-  --stale <seconds>    Reclaim locks older than this (default: MQ_ADMISSION_STALE_SECONDS or 43200)
   --dir <path>         Lock directory (default: MQ_ADMISSION_DIR or <tmp>/meowquiz-verify-admission-<uid>)
   -h, --help           Show this help
 
@@ -47,10 +46,7 @@ export interface SlotOptions {
   resourceClass: ResourceClass;
   slots: number;
   timeoutMs: number;
-  staleMs: number;
   commandLabel?: string;
-  now?: () => number;
-  pidAlive?: (pid: number) => boolean;
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
 }
@@ -88,10 +84,47 @@ export type ParsedCli =
       resourceClass: ResourceClass;
       slots: number;
       timeoutMs: number;
-      staleMs: number;
       dir: string;
       command: string[];
     };
+
+const LOCK_EX = 2;
+const LOCK_NB = 4;
+const LOCK_UN = 8;
+
+type Flock = (fd: number, operation: number) => number;
+
+let cachedFlock: Flock | null = null;
+
+function unsupportedPlatformMessage(): string {
+  return `verify-admission: OS advisory file locks are supported only on Linux and macOS (current platform: ${process.platform})`;
+}
+
+function loadFlock(): Flock {
+  if (process.platform !== "linux" && process.platform !== "darwin") {
+    throw new Error(unsupportedPlatformMessage());
+  }
+  if (cachedFlock) return cachedFlock;
+  const candidates =
+    process.platform === "darwin" ? ["libc.dylib", "libSystem.B.dylib"] : ["libc.so.6", "libc.so"];
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const library = dlopen(candidate, {
+        flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+      });
+      cachedFlock = library.symbols["flock"] as Flock;
+      return cachedFlock;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error(
+    `verify-admission: cannot load libc flock(2): ${
+      lastError instanceof Error ? lastError.message : String(lastError)
+    }`,
+  );
+}
 
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
@@ -132,7 +165,6 @@ export function parseArgs(
   const args = [...argv];
   let resourceClass: ResourceClass | undefined;
   let timeoutSeconds = envInteger(env, "MQ_ADMISSION_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS);
-  let staleSeconds = envInteger(env, "MQ_ADMISSION_STALE_SECONDS", DEFAULT_STALE_SECONDS);
   let dir = env["MQ_ADMISSION_DIR"]?.trim() || defaultAdmissionDir(env);
 
   while (args.length > 0) {
@@ -151,12 +183,11 @@ export function parseArgs(
     const equals = arg.indexOf("=");
     const option = equals >= 0 ? arg.slice(0, equals) : arg;
     const inline = equals >= 0 ? arg.slice(equals + 1) : undefined;
-    if (option === "--timeout" || option === "--stale" || option === "--dir") {
+    if (option === "--timeout" || option === "--dir") {
       args.shift();
       const value = inline ?? args.shift();
       if (value === undefined || value === "") throw new Error(`${option} needs a value`);
       if (option === "--timeout") timeoutSeconds = positiveInteger(option, value);
-      else if (option === "--stale") staleSeconds = positiveInteger(option, value);
       else dir = value;
       continue;
     }
@@ -177,170 +208,140 @@ export function parseArgs(
     resourceClass,
     slots,
     timeoutMs: timeoutSeconds * 1000,
-    staleMs: staleSeconds * 1000,
     dir,
     command: args,
   };
 }
 
-export function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return errorCode(error) !== "ESRCH";
+function ensureStateDir(dir: string): void {
+  if (process.platform !== "linux" && process.platform !== "darwin") {
+    throw new Error(unsupportedPlatformMessage());
   }
-}
-
-function parseOwner(raw: string): LockOwner | null {
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (typeof value !== "object" || value === null) return null;
-    const record = value as Record<string, unknown>;
-    const pid = record["pid"];
-    const token = record["token"];
-    const startedAt = record["startedAt"];
-    if (
-      typeof pid !== "number" ||
-      !Number.isInteger(pid) ||
-      typeof token !== "string" ||
-      typeof startedAt !== "number"
-    ) {
-      return null;
-    }
-    return {
-      pid,
-      token,
-      startedAt,
-      ...(typeof record["command"] === "string" ? { command: record["command"] } : {}),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function removeTemp(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch {
-    // Best-effort cleanup of a unique temporary path.
-  }
-}
-
-function tryCreateLock(dir: string, lockPath: string, owner: LockOwner): boolean {
-  const temp = join(dir, `.owner-${process.pid}-${owner.token}.tmp`);
-  writeFileSync(temp, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
-  try {
-    linkSync(temp, lockPath);
-    removeTemp(temp);
-    return true;
-  } catch (error) {
-    removeTemp(temp);
-    if (errorCode(error) === "EEXIST") return false;
-    throw error;
-  }
-}
-
-function releaseLock(lockPath: string, token: string): void {
-  try {
-    const current = parseOwner(readFileSync(lockPath, "utf8"));
-    if (current?.token === token) unlinkSync(lockPath);
-  } catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error;
-  }
-}
-
-function restoreQuarantinedLock(dir: string, lockPath: string, raw: string): void {
-  const temp = join(dir, `.restore-${process.pid}-${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temp, raw, { flag: "wx", mode: 0o600 });
-    try {
-      linkSync(temp, lockPath);
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
-    }
-  } finally {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // Best-effort cleanup: the quarantine path is still removed by the caller.
-    }
-  }
-}
-
-function reclaimStaleSlot(
-  dir: string,
-  lockPath: string,
-  slot: number,
-  staleMs: number,
-  now: () => number,
-  pidAlive: (pid: number) => boolean,
-  log: (message: string) => void,
-): boolean {
   let stat;
   try {
-    stat = statSync(lockPath);
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return false;
-    throw error;
-  }
-  let raw: string;
-  try {
-    raw = readFileSync(lockPath, "utf8");
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return false;
-    throw error;
-  }
-  const owner = parseOwner(raw);
-  const ageMs = Math.max(0, now() - stat.mtimeMs);
-  let reason: string | null = null;
-  if (!owner) {
-    if (ageMs > Math.min(MALFORMED_LOCK_GRACE_MS, staleMs)) reason = "unreadable lock metadata";
-    else return false;
-  } else if (!pidAlive(owner.pid)) {
-    reason = `owner pid ${owner.pid} is gone`;
-  } else if (ageMs > staleMs) {
-    reason = `lock age ${Math.round(ageMs / 1000)}s exceeds ${Math.round(staleMs / 1000)}s`;
-  }
-  if (!reason) return false;
-
-  // Move the candidate aside, then verify it still matches what was inspected. Content is
-  // immutable for live locks, so a mismatch means a fresh owner won the slot in between.
-  const quarantine = join(dir, `.stale-${process.pid}-${randomUUID()}.lock`);
-  try {
-    renameSync(lockPath, quarantine);
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return false;
-    throw error;
-  }
-  let moved = "";
-  try {
-    moved = readFileSync(quarantine, "utf8");
+    stat = lstatSync(dir);
   } catch (error) {
     if (errorCode(error) !== "ENOENT") throw error;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    stat = lstatSync(dir);
   }
-  if (moved !== raw) {
-    restoreQuarantinedLock(dir, lockPath, moved);
+  if (stat.isSymbolicLink()) {
+    throw new Error(`verify-admission: lock directory must not be a symlink: ${dir}`);
   }
-  try {
-    unlinkSync(quarantine);
-  } catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error;
+  if (!stat.isDirectory()) {
+    throw new Error(`verify-admission: lock directory is not a directory: ${dir}`);
   }
-  if (moved !== raw) return false;
-  log(`verify-admission: reclaimed stale ${slot} lock (${reason})`);
-  return true;
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  if (uid !== undefined && stat.uid !== uid) {
+    throw new Error(
+      `verify-admission: lock directory is owned by uid ${stat.uid}, expected uid ${uid}: ${dir}`,
+    );
+  }
+  if ((stat.mode & 0o077) !== 0) {
+    throw new Error(
+      `verify-admission: lock directory is group/world accessible (mode ${(
+        stat.mode & 0o777
+      ).toString(8)}): ${dir}`,
+    );
+  }
 }
 
-function createLease(lease: Omit<SlotLease, "release">): SlotLease {
+function openLockFile(path: string, create: boolean): number | null {
+  let existing;
+  try {
+    existing = lstatSync(path);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+  if (existing) {
+    if (existing.isSymbolicLink()) {
+      throw new Error(`verify-admission: lock path must not be a symlink: ${path}`);
+    }
+    if (!existing.isFile()) {
+      throw new Error(`verify-admission: lock path is not a regular file: ${path}`);
+    }
+  }
+  // Bun openSync sets FD_CLOEXEC on POSIX, so the spawned command cannot inherit the lock fd.
+  const flags =
+    fsConstants.O_RDWR |
+    fsConstants.O_NOFOLLOW |
+    fsConstants.O_NONBLOCK |
+    (create ? fsConstants.O_CREAT : 0);
+  let fd: number;
+  try {
+    fd = openSync(path, flags, 0o600);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT" && !create) return null;
+    throw error;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) {
+      throw new Error(`verify-admission: lock path is not a regular file: ${path}`);
+    }
+  } catch (error) {
+    try {
+      closeSync(fd);
+    } catch {
+      // Best-effort close of a rejected descriptor.
+    }
+    throw error;
+  }
+  return fd;
+}
+
+function writeOwnerMetadata(fd: number, owner: LockOwner): void {
+  try {
+    ftruncateSync(fd, 0);
+    writeFileSync(fd, JSON.stringify(owner));
+  } catch {
+    // Diagnostic metadata only; the kernel lock is authoritative.
+  }
+}
+
+function tryLockSlot(lockPath: string, owner: LockOwner): { fd: number; token: string } | null {
+  const flock = loadFlock();
+  const fd = openLockFile(lockPath, true);
+  if (fd === null) return null;
+  if (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
+    try {
+      closeSync(fd);
+    } catch {
+      // Best-effort close when another process owns the slot.
+    }
+    return null;
+  }
+  try {
+    writeOwnerMetadata(fd, owner);
+  } catch (error) {
+    try {
+      flock(fd, LOCK_UN);
+      closeSync(fd);
+    } catch {
+      // Best-effort release on metadata failure.
+    }
+    throw error;
+  }
+  return { fd, token: owner.token };
+}
+
+function createLease(lease: Omit<SlotLease, "release">, fd: number, flock: Flock): SlotLease {
   let released = false;
   return {
     ...lease,
     release: () => {
       if (released) return;
       released = true;
-      releaseLock(lease.path, lease.token);
+      try {
+        flock(fd, LOCK_UN);
+      } catch {
+        // Best-effort unlock; closing the descriptor also releases the lock.
+      }
+      try {
+        closeSync(fd);
+      } catch {
+        // Best-effort close must not mask the command exit code.
+      }
     },
   };
 }
@@ -351,47 +352,43 @@ export async function acquireSlot(options: SlotOptions): Promise<SlotLease> {
     resourceClass,
     slots,
     timeoutMs,
-    staleMs,
     commandLabel,
-    now = Date.now,
-    pidAlive = isPidAlive,
     sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     log = (message: string) => process.stderr.write(`${message}\n`),
   } = options;
   if (!Number.isInteger(slots) || slots < 1) throw new Error("slots must be a positive integer");
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new Error("timeout must be >= 0");
-  if (!Number.isFinite(staleMs) || staleMs <= 0) throw new Error("stale timeout must be > 0");
 
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  ensureStateDir(dir);
+  const flock = loadFlock();
   const token = randomUUID();
   const owner: LockOwner = {
     pid: process.pid,
     token,
-    startedAt: now(),
+    startedAt: Date.now(),
     ...(commandLabel ? { command: commandLabel.slice(0, 200) } : {}),
   };
-  const deadline = now() + timeoutMs;
+  const deadline = Date.now() + timeoutMs;
   let warned = false;
 
   for (;;) {
     for (let slot = 0; slot < slots; slot++) {
       const lockPath = join(dir, `${resourceClass}-${slot}.lock`);
-      if (tryCreateLock(dir, lockPath, owner)) {
-        return createLease({ resourceClass, slot, path: lockPath, token });
-      }
-      if (
-        reclaimStaleSlot(dir, lockPath, slot, staleMs, now, pidAlive, log) &&
-        tryCreateLock(dir, lockPath, owner)
-      ) {
-        return createLease({ resourceClass, slot, path: lockPath, token });
+      const locked = tryLockSlot(lockPath, owner);
+      if (locked) {
+        return createLease(
+          { resourceClass, slot, path: lockPath, token: locked.token },
+          locked.fd,
+          flock,
+        );
       }
     }
-    if (now() >= deadline) throw new AdmissionTimeoutError(resourceClass, timeoutMs);
+    if (Date.now() >= deadline) throw new AdmissionTimeoutError(resourceClass, timeoutMs);
     if (!warned) {
       log(`verify-admission: waiting for ${resourceClass} slot (max ${slots})`);
       warned = true;
     }
-    await sleep(Math.min(100, Math.max(10, deadline - now())));
+    await sleep(Math.min(100, Math.max(10, deadline - Date.now())));
   }
 }
 
@@ -449,7 +446,6 @@ export async function main(
       resourceClass: parsed.resourceClass,
       slots: parsed.slots,
       timeoutMs: parsed.timeoutMs,
-      staleMs: parsed.staleMs,
       commandLabel: parsed.command.join(" "),
     });
     const result = await runCommand(parsed.command, env);

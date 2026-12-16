@@ -19,7 +19,8 @@ The `changes` job classifies pull-request paths from the GitHub API:
 Linux jobs run `web-build` (check, token diff, build, production build), `web-test` (unit,
 rooms leak walk, rooms real-socket suite), the 6-way `web-e2e` shard matrix, library and
 connected Playwright journeys, and the Rust test job. `web-cross` (macOS) runs check, unit
-tests and build; `rust-cross` runs Linux/macOS fmt and tests. The aggregate `web` job still
+tests and build; `rust-cross` runs Linux/macOS fmt and tests, and the Windows `rust` job runs
+fmt and tests on `windows-latest`. The aggregate `web` job still
 fails unless every required web gate succeeded (skipped gates are allowed only when the
 `changes` job skipped them).
 
@@ -42,32 +43,37 @@ Resource classes are advisory local policy:
   full gates and other long or CPU/IO-heavy commands.
 
 Environment overrides: `MQ_ADMISSION_LIGHT_SLOTS`, `MQ_ADMISSION_HEAVY_SLOTS`,
-`MQ_ADMISSION_TIMEOUT_SECONDS` (default 1800), `MQ_ADMISSION_STALE_SECONDS` (default 43200)
-and `MQ_ADMISSION_DIR` (default `<tmp>/meowquiz-verify-admission-<uid>`). Options
-`--timeout`, `--stale` and `--dir` override the same settings for one invocation.
+`MQ_ADMISSION_TIMEOUT_SECONDS` (default 1800) and `MQ_ADMISSION_DIR` (default
+`<tmp>/meowquiz-verify-admission-<uid>`). Options `--timeout` and `--dir` override the same
+settings for one invocation.
 
 How it works and tradeoffs:
 
-- Each class uses one lock file per slot (`light-0.lock`, `heavy-0.lock`, ...) in a per-user
-  directory shared by worktrees on the host. Locks are created atomically by writing owner
-  metadata to a temporary file and hard-linking it into place, so readers never see a
-  partially written lock. The owner JSON records PID, token, start time and a truncated
-  command label.
+- Each class uses one persistent lock file per slot (`light-0.lock`, `heavy-0.lock`, ...) in
+  a per-user directory shared by worktrees on the host. Admission uses an OS advisory file
+  lock, `flock(2)` (`LOCK_EX | LOCK_NB`) loaded from libc through `bun:ffi`; there is no
+  rename, stale-reclaim or unlink of live locks. The kernel releases the lock when the owning
+  process exits or dies, so PID reuse and stale-age heuristics are not needed. Owner JSON
+  (PID, token, start time and a truncated command label) is written after locking solely for
+  diagnostics.
 - Waiters poll with a bounded `--timeout`; expiry exits 75 with a message instead of waiting
   forever. A command's exit code is propagated; a missing command returns 127 and usage
-  errors return 2. SIGINT/SIGTERM/SIGHUP are forwarded to the child and the lock is released
-  on exit.
-- Stale locks are reclaimed when the recorded PID is not alive or the lock is older than the
-  stale timeout (malformed metadata is reclaimed after `min(5s, stale)`). Reclaim renames the
-  candidate aside, verifies its content still matches what was inspected, and restores a
-  fresh winner if it changed; release only unlinks a lock carrying the caller's token.
-  A live PID with reused metadata remains blocked until the stale age, and a wrapper killed
-  without releasing its child can leave the child running although the lock is reclaimed;
-  this is local convenience, not a security or isolation boundary.
-- On non-Windows hosts the command runs as `nice -n 19 ionice -c 3 <command>` when those
-  binaries exist (or whichever exists). This lowers CPU and IO priority; it does not reduce
-  the work or replace the slot limit. macOS has `nice` but no `ionice`; Windows spawns
-  directly.
+  errors return 2. SIGINT/SIGTERM/SIGHUP are forwarded to the child, the lock is held until
+  the child exits, and release unlocks and closes the descriptor without unlinking the file.
+  Cleanup errors are swallowed so they cannot mask the command exit code.
+- On Linux/macOS the state directory is created with mode `0700`; existing directories are
+  rejected unless they are real directories (not symlinks), owned by the current user and not
+  group/world accessible. Lock files are opened with `O_NOFOLLOW | O_NONBLOCK` and rejected
+  if they are symlinks, FIFOs, directories or other non-regular files; symlink and owner/mode
+  failures fail closed with a clear error. Windows is not supported: the utility exits with an
+  error explaining that OS advisory file locks are Linux/macOS-only.
+- `flock` is advisory and only coordinates cooperating wrappers on a local filesystem whose
+  kernel implements it; network filesystems may not honor it. If the wrapper is `SIGKILL`ed
+  while its child keeps running, the kernel releases the lock even though the child survives.
+  This is local convenience, not a security or isolation boundary.
+- On Linux/macOS the command runs as `nice -n 19 ionice -c 3 <command>` when those binaries
+  exist (or whichever exists). This lowers CPU and IO priority; it does not reduce the work or
+  replace the slot limit. macOS has `nice` but no `ionice`.
 - Do not nest the same class wrapper (the inner wrapper would wait for a slot held by its
   parent). The utility is for local worktree coordination; hosted GitHub runners are isolated
   per job and run commands directly, so CI admission is not needed.
@@ -127,8 +133,10 @@ key...`), recording the run IDs with any CI change. The workflow cache choices r
   no failing step logs, then use GitHub's **Re-run failed jobs** on that workflow run. Do not
   push an empty commit to retry and do not change code to work around runner availability.
 - A superseded pull-request run cancelled by the `ci-${{ github.ref }}` concurrency group is
-  expected; only the latest run on the PR needs to pass. Pushes to `main` and manual
-  `workflow_dispatch` runs are not cancelled by newer runs.
+  expected; only the latest run on the PR needs to pass. Pushes to `main` are not cancelled
+  by newer runs. Manual `workflow_dispatch` runs on `main` are also not cancelled, but manual
+  runs on branches share the branch concurrency group and can be cancelled by newer branch
+  runs.
 - If the same infrastructure cancellation repeats after a rerun (for example a persistent
   macOS runner shortage), record the run URL and error in the PR or issue, wait for runner
   availability, and retry the failed job later. No third-party auto-retry action is added:
