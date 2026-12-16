@@ -4,8 +4,10 @@
 #   bun run build && bun run e2e:webkit            # webkit project
 #   bun run build && bun run e2e:webkit -- --project=firefox
 # The dist server runs on the host (bun); the container reaches it over the host network.
+# MQ_E2E_PORT overrides the host port (default 4173) so worktrees can run concurrently.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+PORT="${MQ_E2E_PORT:-4173}"
 RUNTIME="${CONTAINER_RUNTIME:-$(command -v docker || command -v podman || true)}"
 [ -n "$RUNTIME" ] || { echo "ERROR: no docker or podman found; run the same command on a machine that has one (or in CI)." >&2; exit 2; }
 mkdir -p test-results
@@ -18,14 +20,14 @@ NODE_MODULES="${RESOLVED%%/node_modules/*}/node_modules"
 ARGS=("$@")
 [ "${#ARGS[@]}" -gt 0 ] || ARGS=(--project=webkit)
 
-bun tools/serve-dist.ts &
+PORT="$PORT" bun tools/serve-dist.ts &
 SERVER=$!
 trap 'kill "$SERVER" 2>/dev/null || true' EXIT
-for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1 && break; sleep 0.2; done
+for _ in $(seq 1 50); do curl -fsS "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break; sleep 0.2; done
 
 # Runs as the invoking user so nothing in the checkout ends up root-owned.
 "$RUNTIME" run --rm --network host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -e PW_EXTERNAL_SERVER=1 -e CI=1 \
+  -e PW_EXTERNAL_SERVER=1 -e CI=1 -e "MQ_E2E_PORT=$PORT" \
   -v "$PWD":/work -v "$NODE_MODULES":/work/node_modules:ro \
   -w /work "$IMAGE" \
   node node_modules/@playwright/test/cli.js test -c playwright.cross.config.ts "${ARGS[@]}"
