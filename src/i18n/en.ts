@@ -387,7 +387,10 @@ export const en: Record<MsgKey, string> = {
   "op.openElsewhereHint": "Close this tab or the other one: only one tab can run the game.",
   "op.legacyImported": "Imported from the old version: {totalImported}",
   "op.legacySettings": "Old settings updated",
+  "op.legacyConflicts": "Conflicting old quizzes were archived as backups (files: {count})",
   "op.dataRestored": "Data restored",
+  "op.restoreConflicts":
+    "Data restored. Conflicting old quizzes were archived as backups (files: {count})",
   "op.finishQuizFirst": "Finish the quiz in the editor before starting",
   // --- score
   "score.title": "Score",

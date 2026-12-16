@@ -613,7 +613,8 @@ export function Editor({
               mediaId: saved.id,
             });
             journal.current = { id: saved.id, quiz: latest };
-            if (capturedId !== saved.id) draftStore.clear(capturedId, draft);
+            // Old key may hold typing flushed during a slow save; latest is now in saved.id.
+            if (capturedId !== saved.id) draftStore.remove(capturedId);
           } catch {
             // The durable save already succeeded, but the newer typing has no local copy.
             draftStored = false;

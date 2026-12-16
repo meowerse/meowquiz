@@ -146,5 +146,10 @@ export function editorDrafts(scope: string) {
       if (held && serializeQuizText(held.quiz) === serializeQuizText(quiz))
         localStorage.removeItem(key(id));
     },
+    /** Drop a superseded slot once its latest content was copied to another id. */
+    remove(id: string): void {
+      if (!id || id === "new") migrateBlank();
+      localStorage.removeItem(key(id));
+    },
   };
 }

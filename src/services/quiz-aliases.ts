@@ -94,7 +94,9 @@ export function recordQuizAliases(
         if (wrote) return aliases;
         continue;
       }
-      // Some platforms reject exact CAS creation of a missing file; verify and retry the merge.
+      // shortcut: some platforms reject exact CAS creation of a missing alias file, so the
+      // fallback writeTextAtomic + readback is not a CAS: two concurrent first writers can lose
+      // one alias. Upgrade when atomic create-if-absent works on every storage adapter.
       await storage.writeTextAtomic(DATA_LAYOUT.quizAliases, nextText);
       if ((await storage.readText(DATA_LAYOUT.quizAliases)) === nextText) return aliases;
     }

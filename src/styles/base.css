@@ -2820,6 +2820,10 @@ input[type="range"] {
   border-left-color: var(--success);
 }
 
+.notice-warning {
+  border-left-color: var(--warning);
+}
+
 .notice-danger {
   border-left-color: var(--danger);
 }

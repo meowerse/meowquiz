@@ -390,7 +390,10 @@ export const ru = {
   "op.openElsewhereHint": "Закройте эту вкладку или другую: игру ведёт только одна.",
   "op.legacyImported": "Импортировано из старой версии: {totalImported}",
   "op.legacySettings": "Старые настройки обновлены",
+  "op.legacyConflicts": "Конфликтующие старые наборы сохранены в резервной копии (файлов: {count})",
   "op.dataRestored": "Данные восстановлены",
+  "op.restoreConflicts":
+    "Данные восстановлены. Конфликтующие старые наборы сохранены в резервной копии (файлов: {count})",
   "op.finishQuizFirst": "Завершите набор в редакторе перед запуском",
   // --- score
   "score.title": "Счёт",

@@ -99,7 +99,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("op.actionFailed");
 }
 
-type NoticeState = { message: string; tone: "info" | "success" | "danger" } | null;
+type NoticeState = {
+  message: string;
+  tone: "info" | "success" | "warning" | "danger";
+} | null;
 
 /** Only the tab holding the host lock may host, publish or persist. */
 export function OperatorApp({
@@ -345,7 +348,12 @@ function HostApp({
           }
         } else setSavedSession(restored);
         const totalImported = migration.imported.length + (godot?.quizzes ?? 0);
-        if (totalImported > 0) {
+        if (migration.conflicts.length > 0) {
+          setNotice({
+            message: t("op.legacyConflicts", { count: migration.conflicts.length }),
+            tone: "warning",
+          });
+        } else if (totalImported > 0) {
           setNotice({
             message: t("op.legacyImported", { totalImported }),
             tone: "success",
@@ -641,7 +649,7 @@ function HostApp({
   const reloadWorkspace = async (): Promise<void> => {
     dropJournal(scope);
     // A restored backup may contain legacy quiz files/aliases: migrate before listing.
-    await migrateLegacyData(storage);
+    const migration = await migrateLegacyData(storage);
     const [workspace, list] = await Promise.all([loadWorkspace(storage, scope), library.list()]);
     queues.settings.seed(workspace.stamps.settings);
     queues.session.seed(workspace.stamps.session);
@@ -654,7 +662,14 @@ function HostApp({
     );
     // Do not bump here: a live session must not immediately overwrite the
     // restored session.json before the host restarts.
-    setNotice({ message: t("op.dataRestored"), tone: "success" });
+    setNotice(
+      migration.conflicts.length > 0
+        ? {
+            message: t("op.restoreConflicts", { count: migration.conflicts.length }),
+            tone: "warning",
+          }
+        : { message: t("op.dataRestored"), tone: "success" },
+    );
   };
 
   // Another tab wrote newer settings: show what is on disk, never a value that is not.
