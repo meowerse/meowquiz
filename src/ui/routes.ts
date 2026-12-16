@@ -1,4 +1,4 @@
-import { legacyQuizRef, URL_SAFE_QUIZ_REF } from "../core/ids";
+import { isCloudQuizId, isQuizId, legacyQuizRef, URL_SAFE_QUIZ_REF } from "../core/ids";
 
 /**
  * The app's route table: the one place that knows which paths exist. The router, the service
@@ -61,7 +61,12 @@ export function pathOf(route: Route): string {
   return row.pattern.replace(":ref", encodeURIComponent(route.ref ?? ""));
 }
 
-/** Stable route ref: the immutable quiz id itself when URL-safe, legacy FNV hash otherwise. */
+/** Stable route ref: immutable ids/cloud uids directly, legacy title-derived ids as FNV hashes. */
 export function quizRef(id: string): string {
-  return URL_SAFE_QUIZ_REF.test(id) ? id : legacyQuizRef(id);
+  return isQuizId(id) || isCloudQuizId(id) ? id : legacyQuizRef(id);
+}
+
+/** Matches a draft/quiz id against either its current ref or a pre-immutable legacy hash link. */
+export function quizRefMatches(id: string, ref: string): boolean {
+  return quizRef(id) === ref || legacyQuizRef(id) === ref;
 }

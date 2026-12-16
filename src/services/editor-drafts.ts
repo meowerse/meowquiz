@@ -1,5 +1,5 @@
 import type { Quiz } from "../contracts/quiz";
-import { cloneQuiz } from "../core/quiz";
+import { cloneQuiz, serializeQuizText } from "../core/quiz";
 
 export interface EditorDraft {
   revision: string;
@@ -143,7 +143,7 @@ export function editorDrafts(scope: string) {
     /** A save may only clear the exact content it captured, never subsequent typing. */
     clear(id: string, quiz: Quiz): void {
       const held = this.read(id);
-      if (held && JSON.stringify(held.quiz) === JSON.stringify(quiz))
+      if (held && serializeQuizText(held.quiz) === serializeQuizText(quiz))
         localStorage.removeItem(key(id));
     },
   };

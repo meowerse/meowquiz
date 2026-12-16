@@ -29,6 +29,8 @@ export interface LegacyReport {
   archived: string[];
   skipped: string[];
   mediaCopied: string[];
+  /** Legacy files that differed from an existing alias target and were archived instead of applied. */
+  conflicts: string[];
   /** Old title/slug/uid id -> immutable local id created by this migration run. */
   renamed: Record<string, string>;
 }
@@ -51,13 +53,53 @@ function parseJson(text: string | null): unknown {
   }
 }
 
-async function archive(storage: StorageAdapter, name: string, report: LegacyReport): Promise<void> {
+async function archive(
+  storage: StorageAdapter,
+  name: string,
+  report: LegacyReport,
+  source = name,
+): Promise<void> {
   let target = `${LEGACY_BACKUP_DIR}/${name}`;
   if ((await storage.readBytes(target)) !== null) {
     target = `${LEGACY_BACKUP_DIR}/${name}.${Date.now()}.bak`;
   }
-  await storage.rename(name, target);
+  await storage.rename(source, target);
   report.archived.push(target);
+}
+
+function sameQuizContent(left: Quiz, right: Quiz, id: string): boolean {
+  const normalize = (quiz: Quiz): Quiz => {
+    const copy = { ...cloneQuiz(quiz), id };
+    if (!copy.title.trim()) copy.title = id;
+    return copy;
+  };
+  return serializeQuizText(normalize(left)) === serializeQuizText(normalize(right));
+}
+
+/** A media source still belongs to another live legacy file, so migration must not delete it. */
+async function ownedByLiveQuiz(
+  storage: StorageAdapter,
+  source: string,
+  currentPath: string,
+): Promise<boolean> {
+  if (!source) return false;
+  const canonical = `${DATA_LAYOUT.quizzes}/${source}.json`;
+  if (canonical !== currentPath && (await storage.readText(canonical)) !== null) return true;
+  const flat = `${source}.json`;
+  return flat !== currentPath && (await storage.readText(flat)) !== null;
+}
+
+async function cleanupMediaSources(
+  storage: StorageAdapter,
+  sources: string[],
+  keepId: string,
+  currentPath: string,
+): Promise<void> {
+  for (const source of new Set(sources)) {
+    if (!source || source === keepId) continue;
+    if (await ownedByLiveQuiz(storage, source, currentPath)) continue;
+    await storage.remove(`${DATA_LAYOUT.media}/${source}`);
+  }
 }
 
 async function copyMediaTree(storage: StorageAdapter, from: string, to: string): Promise<void> {
@@ -92,10 +134,12 @@ async function copyLegacyMedia(
   storage: StorageAdapter,
   sources: string[],
   targetId: string,
+  currentPath = "",
 ): Promise<string[]> {
   const copied: string[] = [];
   for (const source of [...new Set(sources)].filter(Boolean)) {
     if (source === targetId) continue;
+    if (currentPath && (await ownedByLiveQuiz(storage, source, currentPath))) continue;
     if ((await storage.list(`${DATA_LAYOUT.media}/${source}`)).length === 0) continue;
     await copyMediaTree(
       storage,
@@ -139,6 +183,7 @@ export async function migrateLegacyData(
     archived: [],
     skipped: [],
     mediaCopied: [],
+    conflicts: [],
     renamed: {},
   };
 
@@ -206,12 +251,6 @@ export async function migrateLegacyData(
         report.skipped.push(name);
         continue;
       }
-      const already = await resolveQuizAliasTarget(storage, sourceId);
-      if (already && (await storage.readText(`${DATA_LAYOUT.quizzes}/${already}.json`)) !== null) {
-        await archive(storage, name, report);
-        report.skipped.push(name);
-        continue;
-      }
       const raw = parseJson(await storage.readText(name));
       if (raw === null) {
         report.skipped.push(name);
@@ -225,14 +264,58 @@ export async function migrateLegacyData(
         continue;
       }
 
-      const targetId = await freshId(storage, used, mint);
+      const already = await resolveQuizAliasTarget(storage, originalId);
+      let targetId = "";
+      let reused = false;
+      if (already) {
+        const existingPath = `${DATA_LAYOUT.quizzes}/${already}.json`;
+        const existingText = await storage.readText(existingPath);
+        if (existingText !== null) {
+          const existingRaw = parseJson(existingText);
+          const existingQuiz =
+            existingRaw === null
+              ? null
+              : { ...cloneQuiz(parseQuiz(existingRaw, already)), id: already };
+          if (
+            existingQuiz &&
+            validateStructure(existingQuiz).length === 0 &&
+            sameQuizContent(quiz, existingQuiz, already)
+          ) {
+            // Crash residue from a prior migration: finish media cleanup and archive the source.
+            const copied = await copyLegacyMedia(storage, [originalId, sourceId], already, name);
+            await archive(storage, name, report);
+            await cleanupMediaSources(storage, copied, already, name);
+          } else {
+            // A real restored/conflicting legacy file: keep it in the backup, never delete it.
+            await archive(storage, name, report);
+            report.conflicts.push(name);
+          }
+          report.skipped.push(name);
+          continue;
+        }
+        if (isQuizId(already) && !used.has(already)) {
+          targetId = already;
+          reused = true;
+        }
+      }
+      if (!targetId) targetId = await freshId(storage, used, mint);
+      used.add(targetId);
+      const existingSourceAlias =
+        sourceId !== originalId ? await resolveQuizAliasTarget(storage, sourceId) : null;
+      const recordSourceAlias =
+        sourceId !== originalId &&
+        !(await ownedByLiveQuiz(storage, sourceId, name)) &&
+        (existingSourceAlias === null || existingSourceAlias === targetId);
+      const flatAliases: Record<string, string> = { [originalId]: targetId };
+      if (recordSourceAlias) flatAliases[sourceId] = targetId;
+      await recordQuizAliases(storage, flatAliases);
       // Copy media before writing the JSON: a failed copy must leave no target,
       // so the next boot retries instead of locking in a broken quiz.
       let copiedSources: string[] = [];
       try {
-        copiedSources = await copyLegacyMedia(storage, [originalId, sourceId], targetId);
+        copiedSources = await copyLegacyMedia(storage, [originalId, sourceId], targetId, name);
       } catch (error) {
-        await storage.remove(`${DATA_LAYOUT.media}/${targetId}`);
+        if (!reused) await storage.remove(`${DATA_LAYOUT.media}/${targetId}`);
         throw error;
       }
       try {
@@ -241,17 +324,13 @@ export async function migrateLegacyData(
           serializeQuizText({ ...cloneQuiz(parsed), id: targetId }),
         );
       } catch (error) {
-        await storage.remove(`${DATA_LAYOUT.media}/${targetId}`);
+        if (!reused) await storage.remove(`${DATA_LAYOUT.media}/${targetId}`);
         throw error;
       }
-      await recordQuizAliases(storage, {
-        [sourceId]: targetId,
-        ...(originalId !== sourceId ? { [originalId]: targetId } : {}),
-      });
-      report.renamed[sourceId] = targetId;
-      if (originalId !== sourceId) report.renamed[originalId] = targetId;
+      report.renamed[originalId] = targetId;
+      if (recordSourceAlias) report.renamed[sourceId] = targetId;
       await archive(storage, name, report);
-      for (const source of copiedSources) await storage.remove(`${DATA_LAYOUT.media}/${source}`);
+      await cleanupMediaSources(storage, copiedSources, targetId, name);
       report.imported.push(targetId);
       if (copiedSources.length > 0) report.mediaCopied.push(targetId);
     } catch {
@@ -282,21 +361,57 @@ export async function migrateLegacyData(
           const quiz = { ...cloneQuiz(parsed), id: rawId };
           if (validateStructure(quiz).length > 0) continue;
           const existing = await resolveQuizAliasTarget(storage, rawId);
-          if (
-            existing &&
-            existing !== rawId &&
-            (await storage.readText(`${DATA_LAYOUT.quizzes}/${existing}.json`)) !== null
-          ) {
-            // A prior migration crashed before deleting the legacy file; keep the target.
-            await storage.remove(path);
-            continue;
+          let newId = "";
+          let reused = false;
+          if (existing && existing !== rawId) {
+            const existingPath = `${DATA_LAYOUT.quizzes}/${existing}.json`;
+            const existingText = await storage.readText(existingPath);
+            if (existingText !== null) {
+              const existingRaw = parseJson(existingText);
+              const existingQuiz =
+                existingRaw === null
+                  ? null
+                  : { ...cloneQuiz(parseQuiz(existingRaw, existing)), id: existing };
+              if (
+                existingQuiz &&
+                validateStructure(existingQuiz).length === 0 &&
+                sameQuizContent(quiz, existingQuiz, existing)
+              ) {
+                // Crash residue from a prior migration: keep the target, finish media cleanup.
+                const copiedSources = await copyLegacyMedia(
+                  storage,
+                  [rawId, targetId],
+                  existing,
+                  path,
+                );
+                await storage.remove(path);
+                await cleanupMediaSources(storage, copiedSources, existing, path);
+              } else {
+                // A real restored/conflicting legacy file: keep it in the backup, never delete it.
+                await archive(storage, name, report, path);
+                report.skipped.push(name);
+                report.conflicts.push(name);
+              }
+              continue;
+            }
+            if (isQuizId(existing) && !used.has(existing)) {
+              newId = existing;
+              reused = true;
+            }
           }
-          const newId = await freshId(storage, used, mint);
+          if (!newId) newId = await freshId(storage, used, mint);
+          used.add(newId);
+          // Record the alias before writing the target: a crash retries under the same id.
+          const canonicalAliases: Record<string, string> = { [rawId]: newId };
+          const recordTargetAlias =
+            targetId !== rawId && !(await ownedByLiveQuiz(storage, targetId, path));
+          if (recordTargetAlias) canonicalAliases[targetId] = newId;
+          await recordQuizAliases(storage, canonicalAliases);
           let copiedSources: string[] = [];
           try {
-            copiedSources = await copyLegacyMedia(storage, [rawId, targetId], newId);
+            copiedSources = await copyLegacyMedia(storage, [rawId, targetId], newId, path);
           } catch (error) {
-            await storage.remove(`${DATA_LAYOUT.media}/${newId}`);
+            if (!reused) await storage.remove(`${DATA_LAYOUT.media}/${newId}`);
             throw error;
           }
           try {
@@ -305,19 +420,14 @@ export async function migrateLegacyData(
               serializeQuizText({ ...cloneQuiz(parsed), id: newId }),
             );
           } catch (error) {
-            await storage.remove(`${DATA_LAYOUT.media}/${newId}`);
+            if (!reused) await storage.remove(`${DATA_LAYOUT.media}/${newId}`);
             throw error;
           }
-          await recordQuizAliases(storage, {
-            [rawId]: newId,
-            ...(targetId !== rawId ? { [targetId]: newId } : {}),
-          });
           report.renamed[rawId] = newId;
-          if (targetId !== rawId) report.renamed[targetId] = newId;
+          if (recordTargetAlias) report.renamed[targetId] = newId;
           report.rewritten.push(rawId);
           if (copiedSources.length > 0) report.mediaCopied.push(newId);
-          for (const source of copiedSources)
-            await storage.remove(`${DATA_LAYOUT.media}/${source}`);
+          await cleanupMediaSources(storage, copiedSources, newId, path);
           await storage.remove(path);
           continue;
         }
@@ -357,7 +467,12 @@ export async function migrateLegacyData(
             changed = true;
           }
         }
-        if (changed) await storage.writeTextAtomic(DATA_LAYOUT.settings, JSON.stringify(raw));
+        if (changed) {
+          await storage.writeTextAtomic(
+            DATA_LAYOUT.settings,
+            stamped(serializeSettings(normalizeSettings(raw)), stampOf(text)),
+          );
+        }
       }
     } catch {
       // A broken settings file must never block quiz migration.

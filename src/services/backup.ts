@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
+import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
 import { t } from "../i18n";
 
 /** Thrown by our own size guards inside the unzip filter; passed through, not re-wrapped. */
@@ -274,8 +275,14 @@ export async function restoreBackup(
   for (const name of manifest.files) {
     const bytes = files[name];
     if (!bytes) throw new Error(t("err.archiveMissingFile", { name }));
+    if (name === DATA_LAYOUT.quizAliases) continue;
     await storage.writeBytesAtomic(name, bytes);
     if (name.startsWith(`${DATA_LAYOUT.quizzes}/`) && name.endsWith(".json")) quizzes += 1;
+  }
+  const aliasBytes = files[DATA_LAYOUT.quizAliases];
+  if (manifest.files.includes(DATA_LAYOUT.quizAliases) && aliasBytes) {
+    // Merge restored redirects into the current map; never drop local aliases.
+    await recordQuizAliases(storage, parseQuizAliases(strFromU8(aliasBytes)));
   }
   if (manifest.files.includes(DATA_LAYOUT.session)) await dropTransferredRecord(storage);
   clearMediaCache(storage);

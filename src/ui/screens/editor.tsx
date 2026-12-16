@@ -60,7 +60,7 @@ import { useServices } from "../services-context";
 import type { EditorHandle } from "../../services/library-sync";
 import { t } from "../../i18n";
 import { nav } from "../navigation-react";
-import { quizRef } from "../routes";
+import { quizRef, quizRefMatches } from "../routes";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : t("op.actionFailed");
@@ -386,7 +386,7 @@ export function Editor({
           : [];
         const target =
           (aliasTarget ? missing.find((id) => id === aliasTarget) : undefined) ??
-          missing.find((id) => quizRef(id) === startRef.current);
+          missing.find((id) => startRef.current !== null && quizRefMatches(id, startRef.current));
         // New has its own button. Give a deleted quiz priority if both drafts exist.
         for (const id of [...(target ? [target] : []), ...missing, ""]) {
           const held = draftStore.read(id);
@@ -580,9 +580,11 @@ export function Editor({
         saved = await library.save(draft, previousId, previousId ? "" : mediaId);
       }
       saveFailed.current = false;
-      // The durable quiz write succeeded. Remove only the captured content's recovery copy.
+      // The durable quiz write succeeded. Remove only the captured content's recovery copy,
+      // including a legacy-migration draft rekeyed to the new id by library.save.
       try {
         draftStore.clear(capturedId, draft);
+        if (saved.id !== capturedId) draftStore.clear(saved.id, draft);
       } catch {
         // storage blocked: the durable save still stands
       }
@@ -611,7 +613,7 @@ export function Editor({
               mediaId: saved.id,
             });
             journal.current = { id: saved.id, quiz: latest };
-            if (capturedId !== saved.id) draftStore.clear(capturedId, latest);
+            if (capturedId !== saved.id) draftStore.clear(capturedId, draft);
           } catch {
             // The durable save already succeeded, but the newer typing has no local copy.
             draftStored = false;

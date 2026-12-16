@@ -15,9 +15,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function readQuizAliases(storage: StorageAdapter): Promise<Record<string, string>> {
+export function parseQuizAliases(text: string | null): Record<string, string> {
   try {
-    const raw = JSON.parse((await storage.readText(DATA_LAYOUT.quizAliases)) ?? "null") as unknown;
+    const raw = JSON.parse(text ?? "null") as unknown;
     if (!isRecord(raw) || raw.v !== 1 || !isRecord(raw.aliases)) return {};
     const out: Record<string, string> = {};
     for (const [from, to] of Object.entries(raw.aliases)) {
@@ -29,36 +29,77 @@ export async function readQuizAliases(storage: StorageAdapter): Promise<Record<s
   }
 }
 
+export async function readQuizAliases(storage: StorageAdapter): Promise<Record<string, string>> {
+  return parseQuizAliases(await storage.readText(DATA_LAYOUT.quizAliases));
+}
+
 function sortedAliases(aliases: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(aliases).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 }
 
+function serializeQuizAliases(aliases: Record<string, string>): string {
+  return JSON.stringify({ v: 1, aliases: sortedAliases(aliases) } satisfies QuizAliases);
+}
+
 export async function writeQuizAliases(
   storage: StorageAdapter,
   aliases: Record<string, string>,
 ): Promise<void> {
-  const sorted = sortedAliases(aliases);
-  const text = JSON.stringify({ v: 1, aliases: sorted } satisfies QuizAliases);
+  const text = serializeQuizAliases(aliases);
   if ((await storage.readText(DATA_LAYOUT.quizAliases)) === text) return;
   await storage.writeTextAtomic(DATA_LAYOUT.quizAliases, text);
 }
 
-export async function recordQuizAliases(
+const aliasWrites = new WeakMap<StorageAdapter, Promise<unknown>>();
+
+function serializeWrite<T>(storage: StorageAdapter, task: () => Promise<T>): Promise<T> {
+  const previous = aliasWrites.get(storage) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  aliasWrites.set(storage, next);
+  void next.catch(() => undefined);
+  return next;
+}
+
+/**
+ * Adds redirects without losing concurrent additions: writes are serialized per adapter and
+ * use exact-text CAS with a re-merge retry when another window/process wrote first.
+ */
+export function recordQuizAliases(
   storage: StorageAdapter,
   additions: Record<string, string>,
-  current?: Record<string, string>,
 ): Promise<Record<string, string>> {
-  const aliases = current ?? (await readQuizAliases(storage));
-  let changed = false;
-  for (const [from, to] of Object.entries(additions)) {
-    if (!from || !to || aliases[from] === to) continue;
-    aliases[from] = to;
-    changed = true;
-  }
-  if (changed) await writeQuizAliases(storage, aliases);
-  return aliases;
+  return serializeWrite(storage, async () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const text = await storage.readText(DATA_LAYOUT.quizAliases);
+      const aliases = parseQuizAliases(text);
+      let changed = false;
+      for (const [from, to] of Object.entries(additions)) {
+        if (!from || !to || aliases[from] === to) continue;
+        aliases[from] = to;
+        changed = true;
+      }
+      if (!changed) return aliases;
+      const nextText = serializeQuizAliases(aliases);
+      if (nextText === text) return aliases;
+      if (storage.writeTextIfNewer && text !== null) {
+        const wrote = await storage.writeTextIfNewer(
+          DATA_LAYOUT.quizAliases,
+          nextText,
+          1,
+          (current) => (current === text ? 0 : Number.POSITIVE_INFINITY),
+          { kind: "exact", expected: text },
+        );
+        if (wrote) return aliases;
+        continue;
+      }
+      // Some platforms reject exact CAS creation of a missing file; verify and retry the merge.
+      await storage.writeTextAtomic(DATA_LAYOUT.quizAliases, nextText);
+      if ((await storage.readText(DATA_LAYOUT.quizAliases)) === nextText) return aliases;
+    }
+    throw new Error(t("op.actionFailed"));
+  });
 }
 
 /**

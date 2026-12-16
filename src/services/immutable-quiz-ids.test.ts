@@ -11,8 +11,8 @@ import { migrateLegacyData } from "./legacy";
 import { QuizLibrary } from "./library";
 import { MemoryStorage } from "./memory";
 import { loadWorkspace, saveSession } from "./persistence";
-import { resolveStoredQuizId } from "./quiz-aliases";
-import { parsePath, pathOf, quizRef } from "../ui/routes";
+import { readQuizAliases, recordQuizAliases, resolveStoredQuizId } from "./quiz-aliases";
+import { parsePath, pathOf, quizRef, quizRefMatches } from "../ui/routes";
 
 const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
 const PNG = new Uint8Array([
@@ -207,6 +207,132 @@ describe("legacy ids, bookmarks, sessions and drafts", () => {
     expect((await new QuizLibrary(restored).load(oldId))?.themes[0]?.questions[0]).toMatchObject({
       text: "Старый вопрос [[img:pic.webp|m]]",
     });
+  });
+
+  test("restoring a conflicting legacy quiz archives it instead of deleting it", async () => {
+    const source = new MemoryStorage();
+    const oldQuiz = quizWith("Игра", "Старая версия");
+    await source.writeTextAtomic("quizzes/Игра.json", serializeQuizText(oldQuiz));
+    await source.writeBytesAtomic("media/Игра/old.webp", bytes(1, 2));
+    const archive = await exportBackup(source);
+    const target = new MemoryStorage();
+    const existing = await new QuizLibrary(target).save(quizWith("Игра", "Новая версия"));
+    await recordQuizAliases(target, { Игра: existing.id });
+
+    await restoreBackup(target, archive.bytes);
+    const report = await migrateLegacyData(target);
+    expect(report.conflicts).toContain("Игра.json");
+    expect(report.archived).toContain("_legacy_backup/Игра.json");
+    expect(await target.readText("quizzes/Игра.json")).toBeNull();
+    expect(await target.readText("_legacy_backup/Игра.json")).not.toBeNull();
+    expect(await target.readBytes("media/Игра/old.webp")).toEqual(bytes(1, 2));
+    expect((await new QuizLibrary(target).list()).map((quiz) => quiz.id)).toEqual([existing.id]);
+    const kept = await new QuizLibrary(target).load(existing.id);
+    expect(kept?.themes[0]?.questions[0]).toMatchObject({ text: "Новая версия" });
+  });
+
+  test("backup restore merges alias maps instead of dropping local entries", async () => {
+    const backupOld = "backup-old";
+    const localOld = "local-old";
+    const source = new MemoryStorage();
+    await recordQuizAliases(source, { [backupOld]: `q${"b".repeat(32)}` });
+    const archive = await exportBackup(source);
+    const target = new MemoryStorage();
+    await recordQuizAliases(target, { [localOld]: `q${"a".repeat(32)}` });
+    await restoreBackup(target, archive.bytes);
+    expect(await readQuizAliases(target)).toEqual({
+      [backupOld]: `q${"b".repeat(32)}`,
+      [localOld]: `q${"a".repeat(32)}`,
+    });
+  });
+
+  test("concurrent alias additions are merged instead of overwriting each other", async () => {
+    const storage = new MemoryStorage();
+    const first = `q${"1".repeat(32)}`;
+    const second = `q${"2".repeat(32)}`;
+    await Promise.all([
+      recordQuizAliases(storage, { "old-a": first }),
+      recordQuizAliases(storage, { "old-b": second }),
+    ]);
+    expect(await readQuizAliases(storage)).toEqual({ "old-a": first, "old-b": second });
+  });
+
+  test("legacy save migration rekeys drafts and clearing leaves no stale recovery", async () => {
+    installLocalStorage();
+    const storage = new MemoryStorage();
+    const oldId = "legacy-draft";
+    const legacy = quizWith("Черновик", "Текст");
+    await storage.writeTextAtomic(`quizzes/${oldId}.json`, serializeQuizText(legacy));
+    const store = editorDrafts("local");
+    const draft = { ...legacy, id: oldId };
+    store.put(oldId, { quiz: draft, revision: "r", savedAt: 1, mediaId: oldId });
+    const newId = `q${"d".repeat(32)}`;
+    const saved = await new QuizLibrary(storage, { mintId: () => newId }).save(
+      { ...draft, title: "Черновик" },
+      oldId,
+    );
+    expect(saved.id).toBe(newId);
+    expect(store.read(oldId)).toBeNull();
+    expect(store.read(newId)?.quiz.id).toBe(newId);
+    // Clearing the captured content under both ids must remove the rekeyed draft.
+    store.clear(oldId, draft);
+    store.clear(newId, draft);
+    expect(store.read(newId)).toBeNull();
+  });
+
+  test("legacy settings alias rewrite keeps the savedAt stamp", async () => {
+    const storage = new MemoryStorage();
+    const oldId = "Старый";
+    await storage.writeTextAtomic(`quizzes/${oldId}.json`, serializeQuizText(quizWith("Старый")));
+    await storage.writeTextAtomic(
+      "settings.json",
+      JSON.stringify({ ...DEFAULT_SETTINGS, lastQuizId: oldId, savedAt: 12345 }),
+    );
+    const report = await migrateLegacyData(storage);
+    const stored = JSON.parse((await storage.readText("settings.json")) ?? "{}") as {
+      savedAt?: number;
+      lastQuizId?: string;
+    };
+    expect(stored.savedAt).toBe(12345);
+    expect(stored.lastQuizId).toBe(report.renamed[oldId] ?? "");
+  });
+
+  test("colliding sanitized legacy ids keep each quiz's media and aliases", async () => {
+    const storage = new MemoryStorage();
+    await storage.writeTextAtomic("quizzes/CON.json", serializeQuizText(quizWith("Con", "Con Q")));
+    await storage.writeBytesAtomic("media/CON/own.webp", bytes(1));
+    await storage.writeTextAtomic(
+      "quizzes/_CON.json",
+      serializeQuizText(quizWith("Under", "Under Q")),
+    );
+    await storage.writeBytesAtomic("media/_CON/other.webp", bytes(2));
+    const report = await migrateLegacyData(storage, {
+      mintId: (() => {
+        let n = 0;
+        return () => `q${(++n).toString(16).padStart(32, "0")}`;
+      })(),
+    });
+    const conId = report.renamed["CON"] ?? "";
+    const underId = report.renamed["_CON"] ?? "";
+    expect(isQuizId(conId)).toBe(true);
+    expect(isQuizId(underId)).toBe(true);
+    expect(conId).not.toBe(underId);
+    expect(await storage.readBytes(`media/${conId}/own.webp`)).toEqual(bytes(1));
+    expect(await storage.readBytes(`media/${conId}/other.webp`)).toBeNull();
+    expect(await storage.readBytes(`media/${underId}/other.webp`)).toEqual(bytes(2));
+    expect(await storage.readBytes(`media/${underId}/own.webp`)).toBeNull();
+    expect(await storage.readText("quizzes/CON.json")).toBeNull();
+    expect(await storage.readText("quizzes/_CON.json")).toBeNull();
+  });
+
+  test("legacy URL-safe title ids are hashed and old hash refs match orphan draft ids", () => {
+    expect(quizRef("legacy-quiz")).toBe(legacyQuizRef("legacy-quiz"));
+    expect(quizRef("legacy-quiz")).not.toBe("legacy-quiz");
+    const cloud = `q_${"c".repeat(32)}`;
+    expect(quizRef(cloud)).toBe(cloud);
+    expect(quizRefMatches(cloud, legacyQuizRef(cloud))).toBe(true);
+    expect(quizRefMatches(cloud, cloud)).toBe(true);
+    expect(quizRefMatches(cloud, legacyQuizRef("other"))).toBe(false);
   });
 
   test("migration leaves existing cloud uids untouched and never breaks their protocol", async () => {

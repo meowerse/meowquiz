@@ -119,14 +119,24 @@ export class QuizLibrary {
       .toSorted((a, b) => a.title.localeCompare(b.title, "ru"));
   }
 
+  /** Reads the direct file or its legacy alias target once; returns the resolved id and text. */
+  private async readResolved(requested: string): Promise<{ id: string; text: string } | null> {
+    const id = makeId(requested);
+    if (!id) return null;
+    const direct = await this.storage.readText(quizPath(id));
+    if (direct !== null) return { id, text: direct };
+    const target = await resolveQuizAliasTarget(this.storage, id);
+    const targetId = target ? makeId(target) : "";
+    if (!targetId) return null;
+    const text = await this.storage.readText(quizPath(targetId));
+    return text === null ? null : { id: targetId, text };
+  }
+
   /** Direct lookup plus legacy alias (old slug/session/draft key -> immutable id). */
   private async resolveStoredId(requested: string): Promise<string> {
     const id = makeId(requested);
     if (!id) return id;
-    if ((await this.storage.readText(quizPath(id))) !== null) return id;
-    const target = await resolveQuizAliasTarget(this.storage, id);
-    if (target && (await this.storage.readText(quizPath(target))) !== null) return target;
-    return id;
+    return (await this.readResolved(id))?.id ?? id;
   }
 
   private acceptsStableId(id: string): boolean {
@@ -146,31 +156,29 @@ export class QuizLibrary {
   }
 
   async loadLossless(id: string): Promise<Quiz | null> {
-    const resolved = await this.resolveStoredId(id);
-    if (makeId(resolved) !== resolved) return null;
-    const text = await this.storage.readText(quizPath(resolved));
-    if (text === null) return null;
+    if (!id || makeId(id) !== id) return null;
+    const found = await this.readResolved(id);
+    if (!found) return null;
     try {
-      const raw: unknown = JSON.parse(text);
-      return losslessQuiz(raw) ? parseQuiz(raw, resolved) : null;
+      const raw: unknown = JSON.parse(found.text);
+      return losslessQuiz(raw) ? parseQuiz(raw, found.id) : null;
     } catch {
       return null;
     }
   }
 
   async load(id: string): Promise<Quiz | null> {
-    const resolved = await this.resolveStoredId(id);
-    const text = await this.storage.readText(quizPath(resolved));
-    if (text === null) return null;
+    const found = await this.readResolved(id);
+    if (!found) return null;
     try {
-      return parseQuiz(JSON.parse(text), makeId(resolved));
+      return parseQuiz(JSON.parse(found.text), found.id);
     } catch {
       return null;
     }
   }
 
   async exists(id: string): Promise<boolean> {
-    return (await this.storage.readText(quizPath(await this.resolveStoredId(id)))) !== null;
+    return (await this.readResolved(id)) !== null;
   }
 
   /** Check before staging attachments as well as at the final write boundary. */
@@ -201,9 +209,22 @@ export class QuizLibrary {
     if (!baseTitle) throw new Error(t("err.titleRequired"));
     const previous = previousId ? await this.resolveStoredId(previousId) : "";
     const migratingLegacy = previous !== "" && !this.acceptsStableId(previous);
-    const id = previous !== "" && !migratingLegacy ? previous : await this.mintId();
+    let id: string;
+    if (previous !== "" && !migratingLegacy) id = previous;
+    else if (migratingLegacy) {
+      const existing = await resolveQuizAliasTarget(this.storage, previous);
+      // Reuse the alias target of an interrupted alias-first migration; never leave a second copy.
+      id =
+        existing && isQuizId(existing) && (await this.storage.readText(quizPath(existing))) === null
+          ? existing
+          : await this.mintId();
+    } else id = await this.mintId();
 
     const saved: Quiz = { ...cloneQuiz(quiz), id, title: baseTitle };
+
+    // Record the legacy alias before writing the new file: a crash retries under the same id
+    // instead of leaving an orphan quiz file.
+    if (previous && previous !== id) await recordQuizAliases(this.storage, { [previous]: id });
 
     // Stage media first so a failed copy never leaves a quiz JSON pointing at
     // missing images; the old quiz stays intact until the new JSON is written.
@@ -230,10 +251,7 @@ export class QuizLibrary {
     }
 
     // Old slug/hash ids (and later bookmarks/draft keys) keep resolving to the new immutable id.
-    if (previous && previous !== id) {
-      await recordQuizAliases(this.storage, { [previous]: id });
-      migrateEditorDraftIds({ [previous]: id });
-    }
+    if (previous && previous !== id) migrateEditorDraftIds({ [previous]: id });
 
     const held = await readHeldSession(this.storage);
     try {

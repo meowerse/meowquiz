@@ -640,6 +640,8 @@ function HostApp({
   /** Re-reads everything after a backup restore (or a manual data change). */
   const reloadWorkspace = async (): Promise<void> => {
     dropJournal(scope);
+    // A restored backup may contain legacy quiz files/aliases: migrate before listing.
+    await migrateLegacyData(storage);
     const [workspace, list] = await Promise.all([loadWorkspace(storage, scope), library.list()]);
     queues.settings.seed(workspace.stamps.settings);
     queues.session.seed(workspace.stamps.session);

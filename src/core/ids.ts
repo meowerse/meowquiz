@@ -43,7 +43,7 @@ function reservedName(id: string): boolean {
 export const QUIZ_ID = /^q[0-9a-f]{32}$/;
 /** Cloud library UIDs keep their existing `q_<32 hex>` protocol and are never local quiz IDs. */
 export const CLOUD_QUIZ_ID = /^q_[0-9a-f]{32}$/;
-/** Route refs are the immutable ID itself when URL-safe; legacy ids fall back to a base36 hash. */
+/** Route refs are the immutable ID/cloud uid directly; legacy title-derived ids use a base36 hash. */
 export const URL_SAFE_QUIZ_REF = /^[0-9A-Za-z_-]+$/;
 
 export function isQuizId(id: string): boolean {

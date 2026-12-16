@@ -66,6 +66,7 @@ test("a quiz exports and re-imports as .justquiz", async ({ page }, testInfo) =>
   await page.goto("/");
   await page.getByTestId("open-editor").click();
   await expect(page.getByTestId("editor-title")).toBeVisible();
+  const originalRef = new URL(page.url()).pathname;
 
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Экспортировать .justquiz" }).click();
@@ -76,8 +77,13 @@ test("a quiz exports and re-imports as .justquiz", async ({ page }, testInfo) =>
 
   await page.getByTestId("bundle-input").setInputFiles(saved);
   await expect(page.getByText("Импортирован «Демо-набор»")).toBeVisible();
-  await expect(page.getByTestId("editor-list")).toContainText("Демо-набор");
   await expect(page.getByTestId("editor-title")).toHaveValue("Демо-набор");
+  const importedRef = new URL(page.url()).pathname;
+  expect(importedRef).toMatch(/^\/editor\/q[0-9a-f]{32}$/);
+  expect(importedRef).not.toBe(originalRef);
+  const items = page.getByTestId("editor-list").getByRole("button");
+  await expect(items).toHaveCount(2);
+  await expect(items.filter({ hasText: "Демо-набор" })).toHaveCount(2);
 });
 
 test("team setup advances with Enter and submits on the last row", async ({ page }) => {
