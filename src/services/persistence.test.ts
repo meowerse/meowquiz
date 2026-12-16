@@ -98,6 +98,30 @@ test("undoing the final answer is saved in the same tab", async () => {
   expect(loaded?.answeredCount).toBe(session.totalQuestions - 1);
 });
 
+test("a restarted game gets a new identity and rejects a stale finished copy", async () => {
+  const storage = new MemoryStorage();
+  const game = GameSession.create(createDemoQuiz(), ["A", "B"]);
+  for (let theme = 0; theme < game.quiz.themes.length; theme += 1) {
+    for (
+      let question = 0;
+      question < (game.quiz.themes[theme]?.questions.length ?? 0);
+      question += 1
+    ) {
+      game.openQuestion(theme, question);
+      game.resolve(false);
+    }
+  }
+  expect(await saveSession(storage, game, 100)).toBe(true);
+  const stale = (await loadWorkspace(storage)).session;
+  if (!stale) throw new Error("missing saved results");
+  const restarted = game.restarted();
+  expect(restarted.sessionId).not.toBe(game.sessionId);
+  expect(await saveSession(storage, restarted, 300)).toBe(true);
+  expect(await saveSession(storage, stale, 400)).toBe(false);
+  expect((await loadWorkspace(storage)).session?.sessionId).toBe(restarted.sessionId);
+  expect((await loadWorkspace(storage)).session?.answeredCount).toBe(0);
+});
+
 test("equal stamps keep the first writer and notify the losing queue", async () => {
   const storage = new MemoryStorage();
   let superseded = 0;

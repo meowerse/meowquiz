@@ -183,6 +183,29 @@ export class GameSession {
     this.clearOpen();
   }
 
+  /** Fresh-game copy: new session identity, active teams reset and archived teams dropped. */
+  restarted(): GameSession {
+    const teams: Team[] = this.activeTeams.map(({ id, name, colorIndex }) => ({
+      id,
+      name,
+      score: 0,
+      colorIndex,
+    }));
+    while (teams.length < QUIZ_LIMITS.minTeams) {
+      const finalName = uniqueName(
+        t("team.default", { index: teams.length + 1 }),
+        new Set(teams.map((team) => team.name.toLowerCase())),
+      );
+      teams.push({
+        id: nextTeamId(teams),
+        name: finalName,
+        score: 0,
+        colorIndex: nextColorIndex(teams),
+      });
+    }
+    return new GameSession(this.quiz, teams, newSessionId(), [], teams[0]?.id ?? "team-1");
+  }
+
   /** Host ends the game early: every remaining cell is marked played. */
   finishEarly(): void {
     this.quiz.themes.forEach((theme, themeIndex) => {

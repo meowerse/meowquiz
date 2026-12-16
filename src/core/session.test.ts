@@ -467,6 +467,26 @@ describe("dynamic team management", () => {
     ]);
   });
 
+  test("restarted returns a fresh session identity without mutating the finished game", () => {
+    const session = GameSession.create(createDemoQuiz(), ["A", "B", "C"]);
+    session.openQuestion(0, 0);
+    session.resolve(true);
+    session.archiveTeam("team-1");
+    const before = session.toState(0);
+    const next = session.restarted();
+    expect(next).not.toBe(session);
+    expect(next.sessionId).not.toBe(session.sessionId);
+    expect(session.toState(0)).toEqual(before);
+    expect(next.archivedTeams).toEqual([]);
+    expect(next.currentTeamId).toBe("team-2");
+    expect(next.answeredCount).toBe(0);
+    expect(next.teams.map(({ id, name, score }) => ({ id, name, score }))).toEqual([
+      { id: "team-2", name: "B", score: 0 },
+      { id: "team-3", name: "C", score: 0 },
+    ]);
+    expect(GameSession.fromState(next.toState(0))?.sessionId).toBe(next.sessionId);
+  });
+
   test("restart with one active keeps it and adds a default team so the save reloads", () => {
     const session = GameSession.create(createDemoQuiz(), ["A", "B"]);
     expect(session.adjustTeamScore("team-1", 100)).toBe(true);

@@ -774,7 +774,7 @@ function HostApp({
 
   const restart = (): void => {
     if (!session) return;
-    session.restart();
+    setSession(session.restarted());
     setVerdict(null);
     bump();
   };
