@@ -137,6 +137,7 @@ async function verifiedSnapshotFromText(text: string, revision: string): Promise
       raw.schema !== 1 ||
       raw.revision !== revision ||
       !isRecord(raw.quiz) ||
+      "id" in raw.quiz ||
       !isQuizRevision(revision)
     ) {
       return null;

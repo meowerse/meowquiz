@@ -199,15 +199,8 @@ async function dropTransferredRecord(storage: StorageAdapter): Promise<void> {
   }
 }
 
-/**
- * Validates the whole archive before writing anything, then restores it as a
- * merge: existing quizzes with the same id are replaced, everything else stays.
- * Nothing is deleted, so a partial backup can never wipe the current library.
- */
-/**
- * Restores one snapshot without racing a concurrent GC removal/repair: an already valid
- * same-revision snapshot is kept, and writes are create-if-absent or exact-CAS retried.
- */
+/** Restores one snapshot without racing a concurrent GC removal/repair: an already valid
+ * same-revision snapshot is kept, and writes are create-if-absent or exact-CAS retried. */
 async function restoreSnapshotLooking(
   storage: StorageAdapter,
   path: string,
@@ -255,6 +248,11 @@ function restoredCheckpointRevision(text: string): string | null {
   }
 }
 
+/**
+ * Validates the whole archive before writing anything, then restores it as a
+ * merge: existing quizzes with the same id are replaced, everything else stays.
+ * Nothing is deleted, so a partial backup can never wipe the current library.
+ */
 /** Legacy ids continue to resolve in the restored tree as well. */
 export async function restoreBackup(
   storage: StorageAdapter,
