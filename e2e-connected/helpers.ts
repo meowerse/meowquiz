@@ -11,6 +11,8 @@ export interface Net {
   block: (on: boolean) => void;
   /** Drops every currently open room socket. */
   drop: () => void;
+  /** Rewrites each server -> page frame string; pass null to stop rewriting. */
+  rewrite: (fn: ((frame: string) => string) | null) => void;
 }
 
 export async function watchSockets(page: Page): Promise<Net> {
@@ -18,6 +20,7 @@ export async function watchSockets(page: Page): Promise<Net> {
   const open: { close: (o: { code: number }) => void }[] = [];
   let blocked = false;
   let count = 0;
+  let rewrite: ((frame: string) => string) | null = null;
   await page.routeWebSocket(/\/api\/rooms\/.+\/ws/, (ws) => {
     count += 1;
     if (blocked) {
@@ -28,8 +31,10 @@ export async function watchSockets(page: Page): Promise<Net> {
     open.push(ws);
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) => {
-      if (typeof message === "string") frames.push(message);
-      ws.send(message);
+      if (typeof message === "string") {
+        frames.push(message);
+        ws.send(rewrite ? rewrite(message) : message);
+      } else ws.send(message);
     });
     ws.onClose(() => server.close());
     server.onClose((code) => void ws.close({ code: code ?? 1000 }));
@@ -42,6 +47,9 @@ export async function watchSockets(page: Page): Promise<Net> {
     },
     drop: () => {
       for (const ws of open.splice(0)) void ws.close({ code: 1001 });
+    },
+    rewrite: (fn) => {
+      rewrite = fn;
     },
   };
 }

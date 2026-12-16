@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
+import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "../e2e/fixtures";
 import { arenaDefaults } from "../src/core/arena";
 import { buildSnapshot } from "../src/core/results";
 import { signedInAs, watchSockets } from "./helpers";
@@ -72,7 +73,13 @@ const fixture = buildSnapshot({
   adjustments: [],
 });
 
+// The connected harness mounts the rooms Worker only; the library BFF's session probe would 404.
+async function stubSession(page: Page) {
+  await page.route("**/api/auth/session", (route) => route.fulfill({ json: {} }));
+}
+
 async function openImported(page: Page) {
+  await stubSession(page);
   await page.goto("/");
   await page.getByTestId("arena-host").click();
   await expect(page).toHaveURL(/\/arena\?host=1$/);
@@ -118,7 +125,12 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
   page,
 }) => {
   await page.addInitScript(() => {
-    const state = { copies: [] as string[], printed: 0 };
+    const state = {
+      copies: [] as string[],
+      selection: [] as { start: number; end: number; length: number }[],
+      clipboard: [] as string[],
+      printed: 0,
+    };
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: () => Promise.reject(new Error("denied")) },
@@ -128,7 +140,13 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
       value: (command: string) => {
         if (command !== "copy") return false;
         const active = document.activeElement;
-        state.copies.push(active instanceof HTMLTextAreaElement ? active.value : "");
+        if (!(active instanceof HTMLTextAreaElement)) return false;
+        state.copies.push(active.value);
+        state.selection.push({
+          start: active.selectionStart,
+          end: active.selectionEnd,
+          length: active.value.length,
+        });
         return true;
       },
     });
@@ -180,6 +198,16 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
   expect(copy).toContain("Nickname\t#\tQuestion\tAnswer");
   expect(copy).toContain("'=Alice\t1\tFirst question\tA. =Yes");
   expect(copy).not.toMatch(/(^|\t)=Alice\t/);
+  const fallbackSelection = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          arenaResultsTest: { selection: { start: number; end: number; length: number }[] };
+        }
+      ).arenaResultsTest.selection.at(-1) ?? null,
+  );
+  expect(fallbackSelection).toEqual({ start: 0, end: copy.length, length: copy.length });
+  await expect(page.getByTestId("arena-copy")).toBeFocused();
 
   await page.getByTestId("arena-table").selectOption("questions");
   await page.getByTestId("arena-copy").click();
@@ -192,7 +220,61 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
   expect(questionCopy).toContain("#\tQuestion\tAccuracy\tUnanswered");
   expect(questionCopy).toContain("Second question");
 
+  const copyCount = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { arenaResultsTest: { copies: string[] } }).arenaResultsTest.copies
+          .length,
+    );
   await page.getByTestId("arena-table").selectOption("participants");
+  await page.getByTestId("arena-copy").click();
+  await expect.poll(copyCount).toBe(3);
+  const participantsCopy = await page.evaluate(
+    () =>
+      (window as unknown as { arenaResultsTest: { copies: string[] } }).arenaResultsTest.copies.at(
+        -1,
+      ) ?? "",
+  );
+  const participantsText = [
+    "Rank\tNickname\tPoints\tCorrect\tIncorrect\tUnanswered\tAccuracy\tAvg. time (s)",
+    "1\t'=Alice\t1500\t1\t0\t1\t50%\t1.2",
+    "2\tBob\t1000\t1\t1\t0\t50%\t2",
+    "3\tCara\t500\t0\t0\t1\t0%\t—",
+  ].join("\r\n");
+  expect(participantsCopy).toBe(participantsText.replaceAll("\r\n", "\n"));
+
+  await page.evaluate(() => {
+    const state = (window as unknown as { arenaResultsTest: { clipboard: string[] } })
+      .arenaResultsTest;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: (text: string) => {
+          state.clipboard.push(text);
+          return Promise.resolve();
+        },
+      },
+    });
+  });
+  await page.getByTestId("arena-copy").click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { arenaResultsTest: { clipboard: string[] } }).arenaResultsTest
+            .clipboard.length,
+      ),
+    )
+    .toBe(1);
+  expect(
+    await page.evaluate(() => {
+      const state = (window as unknown as { arenaResultsTest: { clipboard: string[] } })
+        .arenaResultsTest;
+      return { clipboard: state.clipboard, copies: state.copies.length };
+    }),
+  ).toEqual({ clipboard: [participantsText], copies: 3 });
+  await expect(page.getByTestId("arena-copy")).toBeFocused();
+
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     page.getByTestId("arena-csv").click(),
@@ -237,6 +319,7 @@ test("results recover after socket reconnect, reload and local history reopen", 
   await signedInAs(page.context(), "arena-results-recovery");
   const phone = await browser.newPage({ viewport: { width: 360, height: 740 }, locale: "en-US" });
   try {
+    await stubSession(page);
     await page.goto("/");
     await page.getByTestId("arena-host").click();
     await page.getByTestId("arena-sign-in").click();
@@ -263,13 +346,32 @@ test("results recover after socket reconnect, reload and local history reopen", 
     const readyFrames = () =>
       net.frames.filter((frame) => frame.includes('"t":"results_ready"')).length;
     await expect.poll(readyFrames).toBe(1);
+    const reconnect = async () => {
+      const before = net.opened();
+      net.block(true);
+      net.drop();
+      await expect.poll(() => net.opened()).toBeGreaterThan(before);
+      net.block(false);
+    };
 
-    const opened = net.opened();
-    net.block(true);
-    net.drop();
-    await expect.poll(() => net.opened()).toBeGreaterThan(opened);
-    net.block(false);
+    await reconnect();
     await expect.poll(readyFrames).toBe(2);
+    await expect(page.getByTestId("arena-results")).toContainText("SilverFox");
+
+    // A tampered reissued chunk must reach the client's digest check, proving reconnect
+    // re-consumes the snapshot rather than leaving the old rendered state untouched.
+    net.rewrite((frame) => {
+      if (!frame.includes('"t":"results_chunk"')) return frame;
+      const parsed = JSON.parse(frame) as { data: string };
+      return JSON.stringify({ ...parsed, data: "!" + parsed.data.slice(1) });
+    });
+    await reconnect();
+    await expect.poll(readyFrames).toBe(3);
+    await expect(page.getByRole("alert")).toContainText(/verify the results/i);
+    net.rewrite(null);
+    await reconnect();
+    await expect.poll(readyFrames).toBe(4);
+    await expect(page.getByRole("alert")).toBeHidden();
     await expect(page.getByTestId("arena-results")).toContainText("SilverFox");
 
     page.once("dialog", (dialog) => dialog.accept());
