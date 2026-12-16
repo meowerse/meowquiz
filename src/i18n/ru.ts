@@ -221,6 +221,7 @@ export const ru = {
   "arenaUi.exportNotice":
     "Вы отвечаете за экспортированные файлы. Локальные результаты хранятся до удаления.",
   "arenaUi.copy": "Скопировать таблицу",
+  "arenaUi.table": "Таблица",
   "arenaUi.csv": "Скачать CSV",
   "arenaUi.separator": "Разделитель",
   "arenaUi.print": "Печать / PDF",
