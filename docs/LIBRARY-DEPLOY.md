@@ -5,7 +5,7 @@ Specs: `meowverse-design/2026-12-10-quiz-production-consolidation-design.md` (wi
 `scripts/deploy-production.sh`. The migration number `0001_init` is PROVISIONAL (renumber at integration).
 
 Never put a secret on a command line, in a file in the repo, or in a log. Wrangler is pinned
-(`WR="bunx wrangler@4.171.1"`). `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` come from the environment.
+(`WR="bunx wrangler@4.172.1"`). `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` come from the environment.
 
 ## 0. Topology (one origin, three Workers)
 
@@ -61,7 +61,7 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
    `library/wrangler.jsonc`. The production database already exists.
 
    ```sh
-   WR="bunx wrangler@4.171.1"
+   WR="bunx wrangler@4.172.1"
    $WR d1 create meowquiz-library --jurisdiction=eu
    ```
 

@@ -8,5 +8,5 @@ git fetch -q origin
 [ -z "$(git status --porcelain)" ] || { echo "ERROR: working tree not clean" >&2; exit 1; }
 bun install --frozen-lockfile
 bun run build
-bunx wrangler@4.171.1 deploy
+bunx wrangler@4.172.1 deploy
 echo "deployed $(git rev-parse --short HEAD)"

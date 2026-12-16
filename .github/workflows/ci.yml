@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,6 +15,9 @@ concurrency:
 
 jobs:
   changes:
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -100,8 +102,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
@@ -122,8 +126,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
@@ -168,8 +174,10 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
@@ -178,7 +186,7 @@ jobs:
         run: echo "version=$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium headless shell
         id: pw-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-shell-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
@@ -195,8 +203,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
@@ -205,7 +215,7 @@ jobs:
         run: echo "version=$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium headless shell
         id: pw-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-shell-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
@@ -223,8 +233,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
@@ -233,7 +245,7 @@ jobs:
         run: echo "version=$(bun -e 'console.log(require("./package.json").devDependencies["@playwright/test"])')" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright Chromium headless shell
         id: pw-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-shell-${{ runner.os }}-${{ steps.pw-ver.outputs.version }}
@@ -272,15 +284,20 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run check
       - name: Run macOS-relevant unit tests
+        shell: bash
         run: |
-          bun test src ./tools/ $(find rooms -name '*.test.ts' ! -name 'leak.test.ts' ! -name 'e2e.test.ts' | sort)
+          fast_rooms=()
+          while IFS= read -r f; do fast_rooms+=("$f"); done < <(find rooms -name '*.test.ts' ! -name 'leak.test.ts' ! -name 'e2e.test.ts' | sort)
+          bun test src ./tools/ "${fast_rooms[@]}"
       - run: bun run build
 
   rust-cross:
@@ -296,8 +313,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt
       - name: Compute Linux apt cache key
@@ -309,7 +328,7 @@ jobs:
       - name: Cache Linux webview packages
         if: runner.os == 'Linux'
         id: apt-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/apt-webkit
           key: apt-webkit2gtk-${{ steps.apt-key.outputs.key }}
@@ -317,8 +336,9 @@ jobs:
         if: runner.os == 'Linux'
         env:
           DEBIAN_FRONTEND: noninteractive
+          APT_CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
         run: |
-          if [ "${{ steps.apt-cache.outputs.cache-hit }}" = "true" ] && ls "$HOME/apt-webkit"/*.deb >/dev/null 2>&1; then
+          if [ "$APT_CACHE_HIT" = "true" ] && ls "$HOME/apt-webkit"/*.deb >/dev/null 2>&1; then
             if sudo apt-get install -y --no-install-recommends "$HOME/apt-webkit"/*.deb; then
               exit 0
             fi
@@ -342,7 +362,7 @@ jobs:
             libwebkit2gtk-4.1-dev
           sudo rm -rf "$HOME/apt-webkit/partial" "$HOME/apt-webkit/lock"
           sudo chmod -R a+rX "$HOME/apt-webkit"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
           shared-key: nodebug
@@ -358,11 +378,13 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
           shared-key: nodebug

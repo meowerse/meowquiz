@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ORIGIN="https://quiz.alxnko.dev"
-WR="bunx wrangler@4.171.1"
+WR="bunx wrangler@4.172.1"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
 
