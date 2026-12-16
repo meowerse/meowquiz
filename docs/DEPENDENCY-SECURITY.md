@@ -75,6 +75,7 @@ Probes used `npm view <package> version` and release timestamps on 2026-12-16:
 - Fixed `actionlint` `SC2046` in `web-cross` by collecting test files into a bash array and quoting the expansion. `actionlint` and `zizmor` are clean.
 - Fixed the `zizmor` template-expansion warning by passing the apt cache result through `APT_CACHE_HIT` instead of interpolating `${{ steps.apt-cache.outputs.cache-hit }}` directly into the shell script.
 - Fixed the `zizmor` `artipacked` finding with `persist-credentials: false` on every checkout.
+- Local worktree admission, cache/artifact measurements and hosted-runner failure policy are documented in [CI operations](CI.md); workflow pins and permissions above are unchanged.
 
 ## Residual risks and review schedule
 

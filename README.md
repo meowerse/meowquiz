@@ -95,6 +95,8 @@ bun run e2e:webkit  # WebKit smoke in the official Playwright container (docker/
 
 Parallel worktrees can override local e2e ports: `MQ_E2E_PORT` (offline, default 4173; offline-update server uses +18),
 `MQ_LIBRARY_PORT` (default 4181), `MQ_CONNECTED_PORT` (default 4180) and `MQ_ARENA_PORT` (default 4182).
+For host-wide admission of heavy local verification across worktrees, use
+`bun scripts/verify-admission.ts light|heavy -- <command>`; see [docs/CI.md](docs/CI.md).
 
 Desktop:
 
@@ -111,6 +113,8 @@ bunx @tauri-apps/cli@2 build   # requires the Tauri CLI
   rules.
 - [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) — schema 2 (frozen Godot contract).
 - [docs/MEDIA.md](docs/MEDIA.md) — images, bundles and security rules.
+- [docs/CI.md](docs/CI.md) — local verification admission, cache/artifact measurements and
+  hosted-runner failure policy.
 
 `assets/fonts/GolosText-Variable.woff2` (a Cyrillic + Latin subset of Golos Text) is licensed under the SIL OFL 1.1.
 
