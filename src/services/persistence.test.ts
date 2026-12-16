@@ -492,8 +492,10 @@ test("a tampered snapshot with matching revision is rejected and falls back to t
 test("snapshot verification hashes the parsed quiz (empty title tamper is rejected)", async () => {
   const storage = new MemoryStorage();
   const library = new QuizLibrary(storage);
-  const saved = await library.save(createBlankQuiz("q"));
-  const session = GameSession.create(saved.quiz, ["A", "B"]);
+  await library.save(createBlankQuiz("q"));
+  const saved = await library.save(createBlankQuiz("q")); // duplicate id differs from title
+  expect(saved.id).not.toBe("q");
+  const session = GameSession.create({ ...saved.quiz, title: "q" }, ["A", "B"]);
   await saveSession(storage, session, 100);
   const raw = JSON.parse((await storage.readText(DATA_LAYOUT.session)) ?? "{}") as {
     checkpoint: { quizRevision: string };
@@ -506,8 +508,8 @@ test("snapshot verification hashes the parsed quiz (empty title tamper is reject
   };
   snapshot.quiz.title = "";
   await storage.writeTextAtomic(sessionQuizPath(revision), JSON.stringify(snapshot));
-  const loaded = (await loadWorkspace(storage)).session;
-  expect(loaded?.quiz.title).toBe("q");
+  // The tampered snapshot must not load; the library quiz has a different title/hash, so there is no fallback.
+  expect((await loadWorkspace(storage)).session).toBeNull();
 });
 
 test("a snapshot with an injected quiz id is repaired before the checkpoint", async () => {
