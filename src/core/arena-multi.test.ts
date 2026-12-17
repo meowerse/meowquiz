@@ -117,6 +117,10 @@ describe("Arena multiple-correct rounds", () => {
     const forged = structuredClone(snapshot);
     if (forged.answers.q000?.p2) forged.answers.q000.p2[3] = true;
     expect(resultsSchema.safeParse(forged).success).toBe(false);
+    const duplicateExpected = structuredClone(snapshot);
+    const expectedQuestion = duplicateExpected.quiz.questions[0];
+    if (expectedQuestion?.type === "multi") expectedQuestion.correctIndexes = [0, 0];
+    expect(resultsSchema.safeParse(duplicateExpected).success).toBe(false);
 
     const summary = summarize(snapshot);
     expect(summary.questions[0]).toMatchObject({

@@ -9,6 +9,7 @@ export function sameSet(left: readonly number[], right: readonly number[]): bool
   if (left.length !== right.length) return false;
   const values = new Set(left);
   if (values.size !== left.length) return false;
+  if (new Set(right).size !== right.length) return false;
   return right.every((value) => values.has(value));
 }
 

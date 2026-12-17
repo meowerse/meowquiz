@@ -135,7 +135,7 @@ Shown when a projector is connected (`viewerConnected`):
 - Right card «Только для ведущего» always contains the correct answer. Its state
   pill reads «Не видно зрителям» or «Открыто зрителям».
 - Choice options carry a host-only «верный» tag; a multiple-correct question marks every correct option and lets the host toggle the team's selected set before revealing, with a «набор совпал/не совпал» exact-set hint after reveal.
-- Editor type toggle offers Text / Choice / Multiple answers; a multi question presents checkboxes labelled for each correct option, add/remove/reorder/shuffle/TF controls, live validation errors and the shared en/ru copy. New multi questions bump the quiz to schema 3. The same schema-3 document opens in Arena and connected rooms; Arena players toggle choices and submit the set, connected remote operators toggle via `toggle_option` and reveal through the existing answer gate. Godot export warns that multi questions are not playable there.
+- Editor type toggle offers Text / Choice / Multiple answers; a multi question presents checkboxes labelled for each correct option, add/remove/reorder/shuffle/TF controls, live validation errors and the shared en/ru copy. New multi questions bump the quiz to schema 3. The same schema-3 document opens in Arena and connected rooms; Arena players toggle choices and submit the set, connected remote operators toggle via `toggle_option` and reveal through the existing answer gate. Godot export warns that schema-3 quizzes, including multi questions, are not playable there.
 - Options (2-6): always a 2-column grid on the projector and the operator screen; an odd last card spans both columns (`.options-grid > :last-child:nth-child(odd)`), the narrow breakpoint and the cockpit stay one column. Text wraps and is never clamped. Phone remote: one full-width list. Labels are Latin A-F in both languages (`OPTION_LETTERS`), keys 1-6.
 - Controls live in the host card: «Показать ответ», «Верно +N», «Неверно».
 - The host card shows optional per-question notes («Заметка»), written in the
@@ -148,7 +148,7 @@ Shown when a projector is connected (`viewerConnected`):
 - The board adds a host rail: click a team to give it the turn, `±100` to fix a
   score without opening a dialog.
 
-Keyboard: `Space` reveal, `1/2` verdict, `1–4` pick an option, `Esc` back,
+Keyboard: `Space` reveal, `1/2` verdict, `1–6` pick or toggle an option, `Esc` back,
 `F10` open/close projector, `F11` host fullscreen, `Ctrl+S` save in the editor.
 
 ## 6. Settings

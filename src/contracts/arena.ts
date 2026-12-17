@@ -166,7 +166,11 @@ const answer = z.tuple([answerValue, time, z.int().nonnegative(), z.boolean()]);
 function sameSet(left: readonly number[], right: readonly number[]): boolean {
   if (left.length !== right.length) return false;
   const seen = new Set(left);
-  return seen.size === left.length && right.every((item) => seen.has(item));
+  return (
+    seen.size === left.length &&
+    new Set(right).size === right.length &&
+    right.every((item) => seen.has(item))
+  );
 }
 export const resultsSchema = z
   .strictObject({

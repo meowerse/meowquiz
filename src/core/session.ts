@@ -279,7 +279,8 @@ export class GameSession {
     if (!question || !this.reveal) return null;
     if (question.type === "choice")
       return this.pickedOption === null ? null : grade(question, this.pickedOption);
-    if (question.type === "multi") return grade(question, this.pickedOptions);
+    if (question.type === "multi")
+      return this.pickedOptions.length === 0 ? null : grade(question, this.pickedOptions);
     return null;
   }
 
@@ -409,7 +410,7 @@ export class GameSession {
   /** Multi-correct: record the team's complete set and reveal the verdict. */
   pickOptions(indexes: readonly number[]): boolean {
     const question = this.currentQuestion;
-    if (!question || question.type !== "multi" || this.reveal) return false;
+    if (!question || question.type !== "multi" || this.reveal || indexes.length === 0) return false;
     const seen = new Set<number>();
     for (const index of indexes) {
       if (
@@ -876,19 +877,22 @@ export class GameSession {
         if (question?.type === "multi" && Array.isArray(state.pickedOptions)) {
           const seen = new Set<number>();
           const picked: number[] = [];
+          let valid = true;
           for (const item of state.pickedOptions) {
             if (
-              typeof item === "number" &&
-              Number.isInteger(item) &&
-              item >= 0 &&
-              item < question.options.length &&
-              !seen.has(item)
+              typeof item !== "number" ||
+              !Number.isInteger(item) ||
+              item < 0 ||
+              item >= question.options.length ||
+              seen.has(item)
             ) {
-              seen.add(item);
-              picked.push(item);
+              valid = false;
+              break;
             }
+            seen.add(item);
+            picked.push(item);
           }
-          session.pickedOptions = picked.toSorted((a, b) => a - b);
+          if (valid) session.pickedOptions = picked.toSorted((a, b) => a - b);
         }
         const duration = Math.min(
           Math.max(Math.round(Number(state.timerDuration ?? 0)) || 0, 0),

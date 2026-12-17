@@ -68,6 +68,27 @@ describe("multiple-correct across library, .justquiz, legacy and backup", () => 
     });
   });
 
+  test("godotCannotPlay warns for any schema-3 quiz and for unsupported questions", () => {
+    const schema3Text = parseQuiz(
+      {
+        schema: 3,
+        title: "Text only",
+        version: "1",
+        themes: [{ name: "T", questions: [{ type: "text", text: "Q", answer: "A" }] }],
+      },
+      "text3",
+    );
+    expect(godotCannotPlay(schema3Text)).toBe(true);
+    const unsupported: Quiz = {
+      schema: 2,
+      id: "unsupported",
+      title: "Unsupported",
+      version: "1",
+      themes: [{ name: "T", questions: [{ type: "unsupported", raw: { type: "poll" } }] }],
+    };
+    expect(godotCannotPlay(unsupported)).toBe(true);
+  });
+
   test("legacy JSON import keeps a schema-3 multi quiz intact", () => {
     const wire = {
       schema: 3,

@@ -79,11 +79,15 @@ function parseManifest(bytes: Uint8Array): Manifest {
   return raw as unknown as Manifest;
 }
 
-/** The Godot build plays only text and exactly-4-option questions; it loads anything else as invalid. */
+/** The Godot build reads only schema 2 and plays text and exactly-4-option questions; it loads anything else as invalid. */
 export function godotCannotPlay(quiz: Quiz): boolean {
+  if (quiz.schema > 2) return true;
   return quiz.themes.some((theme) =>
     theme.questions.some(
-      (q) => q.type === "multi" || (q.type === "choice" && q.options.length !== 4),
+      (q) =>
+        q.type === "multi" ||
+        q.type === "unsupported" ||
+        (q.type === "choice" && q.options.length !== 4),
     ),
   );
 }

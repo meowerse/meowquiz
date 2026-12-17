@@ -181,6 +181,8 @@ describe("exact-set grading and Board session", () => {
     }
     expect(sameSet([0, 2], [2, 0])).toBe(true);
     expect(sameSet([0, 0], [0])).toBe(false);
+    expect(sameSet([0, 1], [0, 0])).toBe(false);
+    expect(grade({ ...question, correctIndexes: [0, 0] }, [0, 1])).toBe(false);
     expect(grade({ type: "choice", text: "q", options: ["a", "b"], correctIndex: 1 }, 1)).toBe(
       true,
     );
@@ -223,6 +225,39 @@ describe("exact-set grading and Board session", () => {
     wrong.openQuestion(0, 0);
     wrong.pickOptions([0]);
     expect(wrong.pickedCorrect).toBe(false);
+  });
+
+  test("empty multi sets are rejected and an unselected reveal has no verdict", () => {
+    const session = GameSession.create(multiQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    expect(session.pickOptions([])).toBe(false);
+    expect(session.reveal).toBe(false);
+    expect(session.pickedOptions).toEqual([]);
+    session.revealAnswer();
+    expect(session.pickedCorrect).toBeNull();
+  });
+
+  test("checkpoint restore rejects the whole pickedOptions set on an invalid or duplicate entry", () => {
+    const session = GameSession.create(multiQuiz(), ["A", "B"]);
+    session.openQuestion(0, 0);
+    session.toggleOption(0);
+    session.revealAnswer();
+    const state = session.toState();
+    expect(GameSession.fromState({ ...state, pickedOptions: [2, 0] })?.pickedOptions).toEqual([
+      0, 2,
+    ]);
+    for (const bad of [
+      [0, 0],
+      [0, 3],
+      [-1, 0],
+      [0, 0.5],
+      [0, "1"],
+      [0, null],
+    ]) {
+      const restored = GameSession.fromState({ ...state, pickedOptions: bad });
+      expect(restored?.pickedOptions, JSON.stringify(bad)).toEqual([]);
+      expect(restored?.pickedCorrect, JSON.stringify(bad)).toBeNull();
+    }
   });
 
   test("session view sends pickedOptions while open and reveals correctOptions only after reveal", () => {

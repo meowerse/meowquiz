@@ -272,36 +272,41 @@ export type PublicView = SessionView extends infer V
 // ---------------------------------------------------------------------------------------------
 // Privileged payloads.
 
-const questionWire = z.union([
-  z.strictObject({
-    type: z.literal("text"),
-    text: z.string(),
-    answer: z.string(),
-    notes: z.string().optional(),
-  }),
-  z.strictObject({
-    type: z.literal("choice"),
-    text: z.string(),
-    options: z.array(z.string()),
-    correct: int,
-    notes: z.string().optional(),
-  }),
-  z.strictObject({
-    type: z.literal("multi"),
-    text: z.string(),
-    options: z.array(z.string()),
-    correct: z.array(int),
-    notes: z.string().optional(),
-  }),
-]);
+const textWire = {
+  type: z.literal("text"),
+  text: z.string(),
+  answer: z.string(),
+  notes: z.string().optional(),
+};
+const choiceWire = {
+  type: z.literal("choice"),
+  text: z.string(),
+  options: z.array(z.string()),
+  correct: int,
+  notes: z.string().optional(),
+};
+const multiWire = {
+  type: z.literal("multi"),
+  text: z.string(),
+  options: z.array(z.string()),
+  correct: z.array(int),
+  notes: z.string().optional(),
+};
 
-export const quizWireSchema = z.strictObject({
-  schema: z.union([z.literal(2), z.literal(3)]),
-  title: z.string(),
-  version: z.string(),
-  requires: z.array(z.string()).optional(),
-  themes: z.array(z.strictObject({ name: z.string(), questions: z.array(questionWire) })),
-});
+/** Schema 2 is frozen and strict; schema 3 carries unknown keys verbatim. */
+function quizWireSchemaFor(schema: 2 | 3) {
+  const make = schema === 2 ? z.strictObject : z.looseObject;
+  const question = z.union([make(textWire), make(choiceWire), make(multiWire)]);
+  return make({
+    schema: z.literal(schema),
+    title: z.string(),
+    version: z.string(),
+    requires: z.array(z.string()).optional(),
+    themes: z.array(make({ name: z.string(), questions: z.array(question) })),
+  });
+}
+
+export const quizWireSchema = z.union([quizWireSchemaFor(2), quizWireSchemaFor(3)]);
 
 export const sessionStateSchema = z.strictObject({
   schema: z.literal(1),

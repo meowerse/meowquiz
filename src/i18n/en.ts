@@ -444,7 +444,8 @@ export const en: Record<MsgKey, string> = {
   "editor.duplicateTitle": "Duplicate the saved version?",
   "editor.duplicateBody": "Unsaved changes to the current quiz will be lost.",
   "editor.exportedFile": "Quiz saved: {filename}",
-  "editor.exportGodot": "Godot can play only text and single-answer 4-option questions.",
+  "editor.exportGodot":
+    "Godot can play only schema-2 quizzes with text and single-answer 4-option questions.",
   "editor.importedReadOnly":
     'Imported "{title}", but it was made with a newer version of MeowQuiz: it is kept unchanged and is read-only here. Update MeowQuiz to edit or play it.',
   "editor.exported": "Quiz exported to .justquiz",

@@ -22,24 +22,29 @@ production build (`bun run build:production`) ships `/remote` and the library UI
 
 One column, one primary action per stage in a sticky bottom bar:
 
-| Stage            | Main area                                       | Primary action (bar)                                |
-| ---------------- | ----------------------------------------------- | --------------------------------------------------- |
-| not the operator | read-only game                                  | Take control                                        |
-| board            | team strip (tap a team to pass the turn), tiles | none: tap a tile                                    |
-| question, choice | text, options, private answer card, timer       | Reveal answer, or Lock in B once an option is armed |
-| question, text   | text, private answer card, timer                | Reveal answer                                       |
-| revealed         | picked option marked, correct option marked     | Correct +N / Wrong (icon + word, not colour only)   |
-| verdict          | result, countdown when auto-return is on        | Continue (+ Stay here while the countdown runs)     |
-| results          | standings                                       | none                                                |
+| Stage            | Main area                                         | Primary action (bar)                                |
+| ---------------- | ------------------------------------------------- | --------------------------------------------------- |
+| not the operator | read-only game                                    | Take control                                        |
+| board            | team strip (tap a team to pass the turn), tiles   | none: tap a tile                                    |
+| question, choice | text, options, private answer card, timer         | Reveal answer, or Lock in B once an option is armed |
+| question, multi  | text, option toggles, private answer card, timer  | Reveal answer                                       |
+| question, text   | text, private answer card, timer                  | Reveal answer                                       |
+| revealed         | picked option(s) marked, correct option(s) marked | Correct +N / Wrong (icon + word, not colour only)   |
+| verdict          | result, countdown when auto-return is on          | Continue (+ Stay here while the countdown runs)     |
+| results          | standings                                         | none                                                |
 
-Option selection mirrors the local operator: `pick_option` records the team's choice **and**
-reveals in one command (`GameSession.pickOption`), allowed only before the reveal, once. A
-phone tap arms an option, the bar confirms it (a stray touch must not reveal the answer to the
-room). Keys as on the laptop: digit arms, Enter/Space confirms, 1/2 judge, Escape closes the question.
+Option selection mirrors the local operator. For single choice, `pick_option` records the team's
+choice **and** reveals in one command (`GameSession.pickOption`), allowed only before the reveal,
+once. A phone tap arms an option, the bar confirms it (a stray touch must not reveal the answer to
+the room). For multiple correct, taps or digit keys 1-6 send `toggle_option` to change the team's
+`pickedOptions` set without revealing; the reveal answer gate then publishes the set. Keys as on
+the laptop: digits 1-6 arm or toggle an option, Enter/Space confirms or reveals, 1/2 judge after
+the reveal, Escape closes the question.
 
-The picked and the correct option are marked only after the reveal. `pickedOption` and
-`correctOption` were already in the viewer-safe projections, so no protocol change was needed;
-`rooms/leak.test.ts` still walks `pick_option`.
+The picked and the correct option or set are marked only after the reveal. Viewer-safe
+projections carry `pickedOption`/`correctOption` for single choice and
+`pickedOptions`/`correctOptions` for multiple correct, with the correct set added only after the
+reveal; `rooms/leak.test.ts` and `rooms/multi.test.ts` walk both commands.
 
 Secondary actions (Undo, Finish game, displays, operators, code, End session, Forget) live in
 `RoomPanel`: the right rail on a desktop (>= 900 px), the **Room** sheet on a phone. It is mounted

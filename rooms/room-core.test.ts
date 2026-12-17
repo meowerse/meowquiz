@@ -878,6 +878,45 @@ describe("limits (scenario 23)", () => {
   });
 });
 
+describe("schema 3 pass-through fields", () => {
+  test("create accepts and preserves quiz, theme and question extras; schema 2 stays strict", () => {
+    const quiz = {
+      schema: 3,
+      title: "Extras",
+      version: "1",
+      meta: { source: "future" },
+      themes: [
+        {
+          name: "T",
+          hint: "theme-hint",
+          questions: [
+            {
+              type: "multi",
+              text: "Pick",
+              options: ["A", "B", "C", "D"],
+              correct: [0, 2],
+              extra: { tag: "question-extra" },
+            },
+          ],
+        },
+      ],
+    };
+    const h = createHarness(quiz);
+    const stored = h.db.query("SELECT quiz_json FROM room").get() as { quiz_json: string };
+    expect(JSON.parse(stored.quiz_json)).toEqual(quiz);
+    expect(
+      create({
+        quiz: {
+          schema: 2,
+          title: "Strict",
+          version: "1",
+          themes: [{ name: "T", questions: [{ type: "text", text: "Q", answer: "A", hint: "x" }] }],
+        },
+      }),
+    ).toEqual({ ok: false, code: "QUIZ_INVALID" });
+  });
+});
+
 describe("command log", () => {
   test("only accepted commands are logged; pruning keeps the newest 256 and everything inside the replay window", () => {
     const h = createHarness();
