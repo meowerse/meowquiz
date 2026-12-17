@@ -25,6 +25,8 @@
     { "pattern": "quiz.alxnko.dev/api/auth/*", "zone_name": "alxnko.dev" },
     { "pattern": "quiz.alxnko.dev/api/library/*", "zone_name": "alxnko.dev" },
   ],
+  // Privacy: disabled. Do not enable without `invocation_logs: false`, `redact_query_string: true`
+  // and no destinations (see docs/LIBRARY-DEPLOY.md, Observability and privacy).
   "observability": { "enabled": false },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {

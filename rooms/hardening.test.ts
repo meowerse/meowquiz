@@ -85,6 +85,8 @@ const read = (name: string): Record<string, unknown> =>
   Bun.JSONC.parse(readFileSync(join(root, name), "utf8")) as Record<string, unknown>;
 const vars = (c: Record<string, unknown>): Record<string, unknown> =>
   (c["vars"] as Record<string, unknown> | undefined) ?? {};
+const obs = (c: Record<string, unknown>): Record<string, unknown> =>
+  c["observability"] as Record<string, unknown>;
 
 describe("configuration files", () => {
   test("production rooms worker: three non-overlapping routes, bff auth, library binding, never synthetic", () => {
@@ -108,6 +110,30 @@ describe("configuration files", () => {
       "quiz.alxnko.dev/api/auth/*",
       "quiz.alxnko.dev/api/library/*",
     ]);
+  });
+
+  test("observability keeps invocation logs off, redacts queries, and allows no destinations", () => {
+    const rooms = obs(read("rooms/wrangler.jsonc"));
+    expect(rooms).toEqual({
+      enabled: true,
+      redact_query_string: true,
+      logs: { enabled: true, invocation_logs: false },
+    });
+    for (const file of ["library/wrangler.jsonc", "wrangler.jsonc"]) {
+      expect(obs(read(file))).toEqual({ enabled: false });
+    }
+    for (const file of ["rooms/wrangler.jsonc", "library/wrangler.jsonc", "wrangler.jsonc"]) {
+      const config = read(file);
+      for (const sink of [
+        "logpush",
+        "tail_consumers",
+        "streaming_tail_consumers",
+        "otlp",
+        "logfwdr",
+      ]) {
+        expect(sink in config).toBe(false);
+      }
+    }
   });
 
   test("no committed config enables synthetic identities", () => {
