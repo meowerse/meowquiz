@@ -1,6 +1,6 @@
 # Arena capacity and release checks
 
-The provisional ceilings are 50 players per room and 40 games per day across the installation. Production activation is committed with `ARENA_ENABLED=1` (server auth/allowlist gates remain); hosted load/billing measurements below are still outstanding and should be verified post-activation. This release uses text-only questions. No R2 bucket or billing change is required for Arena.
+The provisional ceilings are 50 players per room and 40 games per day across the installation. Capacity measurements below use the default Competition preset; Assessment uses the same grading path and snapshot shape with a flat 1000-point correct answer and the preset stored in `settings.preset`. Production activation is committed with `ARENA_ENABLED=1` (server auth/allowlist gates remain); hosted load/billing measurements below are still outstanding and should be verified post-activation. This release uses text-only questions. No R2 bucket or billing change is required for Arena.
 
 ## Local evidence
 

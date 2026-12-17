@@ -16,7 +16,16 @@ E1 supplies the pure rules and wire types. Board, connected rooms and distributi
 
 A player joining after opening becomes eligible on the next question. The snapshot stores inclusive firstQ and exclusive leftQ for a kick. Kicked participants retain earlier results and rank in host statistics but disappear from public lists. Ties use competition ranks. Rankings include adjustments, accuracy excludes them.
 
-Schedule `tick` at startsAt and deadline + 501 ms. The submission interval includes startsAt and the full 500 ms grace. Explicit reveal closes immediately. Only the first valid answer per player and key counts. Replays of that answer in the current question return the same `{stored:true}` even after reveal. Stale keys never score. No correctness check runs on receipt. The server caps client-influenced RTT at 50 ms measured (at most 25 ms time credit) and ignores pongs delayed more than 5 s. Competition awards 1000 to 500 for correct answers, Assessment a flat 1000.
+Schedule `tick` at startsAt and deadline + 501 ms. The submission interval includes startsAt and the full 500 ms grace. Explicit reveal closes immediately. Only the first valid answer per player and key counts. Replays of that answer in the current question return the same `{stored:true}` even after reveal. Stale keys never score. No correctness check runs on receipt. The server caps client-influenced RTT at 50 ms measured (at most 25 ms time credit) and ignores pongs delayed more than 5 s.
+
+### Scoring presets
+
+One authoritative server-side grading path handles both presets at reveal:
+
+- `competition` is the default. Correct answers earn the existing speed-adjusted 1000–500 points when `speed` is enabled, or a flat 1000 when the host disables the speed bonus.
+- `assessment` awards a flat 1000 points for each correct answer. Compensated response time is still recorded and summarized as informational data, but it is not scored. `settings.speed` must be false for assessment.
+
+`settingsSchema` validates the preset enum and the assessment/speed invariant. A room or results snapshot created before presets existed has no `preset` field; parsing defaults it to `competition`. The preset is fixed when the room is created and cannot be changed by any host command after the game starts. The server checkpoint, results snapshot (`settings.preset`), host summary and public `ArenaView.preset` all carry the value; the viewer/projector and phones show it during play and at results, and CSV/TSV plus JSON exports include it. The additive `ArenaView.preset` field stays under `ARENA_PROTOCOL = "meowquiz.room.v2"`; older peers that omit it are read as `competition` and older settings objects without `preset` remain valid.
 
 Accepted answers are durable compact rows keyed by question and participant (`q_pending(q,pid,seq,stored,elapsed)`), so an accepted answer is one idempotent insert instead of rewriting the pending collection JSON. Replay, reconnect restore after hibernation, first-answer-wins and later reveal/scoring read the same rows in acceptance order. A later question drops rows for the previous key in the same transaction that commits its opening; finishing deletes every live answer row before results are available. Rooms created before compact rows migrate their pending JSON once on load.
 
@@ -35,7 +44,7 @@ Shared order uses Fisher–Yates with HMAC-SHA256 over the question key. Individ
 
 ## Results and export
 
-On completion, host end, idle or hard expiry, or owner close, call `snapshot` with a fresh 128-bit lowercase hex ID and creation time. The first successful build is retained. The quiz excerpt includes only reached questions. Answer tuples contain stored index, compensated elapsed milliseconds, points and correctness. The host summary returns ratios or null, response seconds rounded to tenths, and null for unavailable statistics.
+On completion, host end, idle or hard expiry, or owner close, call `snapshot` with a fresh 128-bit lowercase hex ID and creation time. The first successful build is retained. The quiz excerpt includes only reached questions. Answer tuples contain stored index, compensated elapsed milliseconds, points and correctness. The host summary returns ratios or null, response seconds rounded to tenths, and null for unavailable statistics. The snapshot keeps `settings.preset`; legacy snapshots without it parse as `competition`.
 
 E2 must atomically persist the snapshot and delete live data and player credentials before final disconnect. Deliver only to owner and operator via results_ready and results_chunk (frames at most 64 KiB). Verify SHA-256 and durably save or explicitly export before results_ack. Match both ID and digest. Repeat matching acknowledgements retain the first claim time. Return RESULTS_MISMATCH on mismatch and results_gone after deletion. Delete 10 minutes after claim or explicit close, otherwise 24 hours after end bounded by 48 hours after room creation. Owner discard and account erasure delete immediately.
 

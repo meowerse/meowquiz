@@ -17,6 +17,38 @@ test("grading bounds and latency compensation", () => {
   for (const rtt of [20, 150, 400, 500]) expect(elapsedTime(1000 + rtt / 2, 0, rtt)).toBe(1000);
   expect(elapsedTime(1000, 0, 5000)).toBe(750);
 });
+async function score(preset: "competition" | "assessment", elapsed: number, correct: boolean) {
+  const game = await ArenaRound.create(
+    {
+      schema: 2,
+      title: "Quiz",
+      version: "1",
+      id: "id",
+      themes: [{ name: "Theme", questions: [question] }],
+    },
+    "revision",
+    { ...arenaDefaults(preset), timerDuration: 1, readMs: 0, showCorrect: true },
+    new Uint8Array(32),
+  );
+  await game.join("p", 0);
+  game.command({ t: "arena_start", id: "s" }, 0);
+  const options = game.reconnect("p", 0)?.question?.options ?? [];
+  const display = options.indexOf(correct ? "E" : "A");
+  expect(display).toBeGreaterThanOrEqual(0);
+  expect(game.answer("p", "q000", display, elapsed)).toEqual({ stored: true });
+  game.command({ t: "arena_reveal", id: "r" }, elapsed + 1);
+  game.command({ t: "arena_end", id: "e" }, elapsed + 2);
+  return game.snapshot("a".repeat(32), elapsed + 3).answers.q000?.p;
+}
+test("Competition scores speed while Assessment awards flat correctness points", async () => {
+  expect(await score("competition", 0, true)).toEqual([4, 0, 1000, true]);
+  expect(await score("competition", 500, true)).toEqual([4, 500, 750, true]);
+  expect(await score("assessment", 0, true)).toEqual([4, 0, 1000, true]);
+  expect(await score("assessment", 500, true)).toEqual([4, 500, 1000, true]);
+  expect((await score("competition", 100, false))?.[2]).toBe(0);
+  expect((await score("assessment", 100, false))?.[2]).toBe(0);
+});
+
 test("1000 seeded games map display positions back to the stored correct option", async () => {
   for (let i = 0; i < 1000; i++) {
     const seed = crypto.getRandomValues(new Uint8Array(32));

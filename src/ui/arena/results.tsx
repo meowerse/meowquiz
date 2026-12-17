@@ -129,42 +129,45 @@ export function Dashboard({
     });
   }
   function rows(kind: Table) {
-    if (kind === "participants") return [headers, ...players.map(cells)];
-    if (kind === "answers")
-      return [
-        [
-          t("arenaUi.name"),
-          "#",
-          t("arenaUi.question"),
-          t("arenaUi.answer"),
-          t("arenaUi.correct"),
-          t("arenaUi.points"),
-          t("arenaUi.time"),
-        ],
-        ...players.flatMap(details),
-      ];
-    return [
-      [
-        "#",
-        t("arenaUi.question"),
-        t("arenaUi.accuracy"),
-        t("arenaUi.unanswered"),
-        t("arenaUi.average"),
-        t("arenaUi.correct"),
-        ..."ABCDEF",
-      ],
-      ...questions.map((q) => [
-        q.i + 1,
-        q.text,
-        percent(q.correctRate),
-        q.unanswered,
-        q.avgSeconds ?? "—",
-        option(q.correctIndex, q.options[q.correctIndex]),
-        ...Array.from({ length: 6 }, (_, i) =>
-          i < q.options.length ? q.options[i] + " (" + q.distribution[i] + ")" : "",
-        ),
-      ]),
-    ];
+    const data =
+      kind === "participants"
+        ? [headers, ...players.map(cells)]
+        : kind === "answers"
+          ? [
+              [
+                t("arenaUi.name"),
+                "#",
+                t("arenaUi.question"),
+                t("arenaUi.answer"),
+                t("arenaUi.correct"),
+                t("arenaUi.points"),
+                t("arenaUi.time"),
+              ],
+              ...players.flatMap(details),
+            ]
+          : [
+              [
+                "#",
+                t("arenaUi.question"),
+                t("arenaUi.accuracy"),
+                t("arenaUi.unanswered"),
+                t("arenaUi.average"),
+                t("arenaUi.correct"),
+                ..."ABCDEF",
+              ],
+              ...questions.map((q) => [
+                q.i + 1,
+                q.text,
+                percent(q.correctRate),
+                q.unanswered,
+                q.avgSeconds ?? "—",
+                option(q.correctIndex, q.options[q.correctIndex]),
+                ...Array.from({ length: 6 }, (_, i) =>
+                  i < q.options.length ? q.options[i] + " (" + q.distribution[i] + ")" : "",
+                ),
+              ]),
+            ];
+    return [[t("arenaUi.preset"), t(`arenaUi.${summary.preset}`)], ...data];
   }
   async function save() {
     try {
@@ -198,12 +201,12 @@ export function Dashboard({
       <h2>
         {summary.title} · {t("arenaUi.final")}
       </h2>
-      <p>
+      <p data-testid="arena-results-meta">
         {fmtDate(snapshot.startedAt ?? snapshot.endedAt, {
           dateStyle: "medium",
           timeStyle: "short",
         })}{" "}
-        · {t(`arenaUi.${summary.preset}`)} ·{" "}
+        · <span data-testid="arena-result-preset">{t(`arenaUi.${summary.preset}`)}</span> ·{" "}
         {t(`arenaUi.${summary.endReason === "close" ? "roomClosed" : summary.endReason}`)}
       </p>
       <div className="ar-card ar-tools">

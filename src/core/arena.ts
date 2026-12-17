@@ -165,8 +165,9 @@ export class ArenaRound {
     state: ReturnType<ArenaRound["checkpoint"]>,
     pending: ReturnType<ArenaRound["submissions"]>,
   ) {
-    const { players, leaders, commands, ...fields } = state;
+    const { players, leaders, commands, settings, ...fields } = state;
     Object.assign(this, fields);
+    this.settings = settingsSchema.parse(settings);
     this.players = new Map(players.map((p) => [p.pid, { ...p, replies: new Map(p.replies) }]));
     this.leaders = leaders.map((pid) => required(this.players.get(pid)));
     this.commands = new Map(commands);
@@ -319,9 +320,11 @@ export class ArenaRound {
       const correct = grade(q, stored);
       const points = !correct
         ? 0
-        : this.settings.speed
-          ? speedPoints(q.base, elapsed, this.deadline - this.startsAt)
-          : q.base;
+        : this.settings.preset === "assessment"
+          ? q.base
+          : this.settings.speed
+            ? speedPoints(q.base, elapsed, this.deadline - this.startsAt)
+            : q.base;
       row[pid] = [stored, elapsed, points, correct];
       p.points += points;
       if (correct) p.correct++;
@@ -484,6 +487,7 @@ export class ArenaRound {
     const s = this.settings;
     const view: ArenaView = {
       phase: this.phase,
+      preset: s.preset,
       total: this.asking || this.phase === "reveal" ? this.presentCount() : this.active().length,
       count: this.questions.length,
       joiningLocked: this.joiningLocked,

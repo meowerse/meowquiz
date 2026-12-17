@@ -26,6 +26,22 @@ test("empty game and strict JSON import", () => {
   expect(() => parseSnapshot(JSON.stringify({ ...empty, version: 2 }))).toThrow();
   expect(() => parseSnapshot(" ".repeat(2000001))).toThrow();
 });
+test("scoring presets round-trip in snapshots and legacy results default to Competition", () => {
+  const assessment = buildSnapshot({
+    ...empty,
+    settings: arenaDefaults("assessment"),
+  });
+  expect(parseSnapshot(JSON.stringify(assessment))).toEqual(assessment);
+  expect(summarize(parseSnapshot(JSON.stringify(assessment))).preset).toBe("assessment");
+  const legacy = JSON.parse(JSON.stringify(assessment)) as {
+    settings: Partial<typeof assessment.settings>;
+  };
+  delete legacy.settings.preset;
+  const parsed = parseSnapshot(JSON.stringify(legacy));
+  expect(parsed.settings.preset).toBe("competition");
+  expect(summarize(parsed).preset).toBe("competition");
+});
+
 test("late joins, departures, polls, skips, ties, timing and hardest order", () => {
   const snapshot = buildSnapshot({
     ...empty,

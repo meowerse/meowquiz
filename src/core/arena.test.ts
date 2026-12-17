@@ -1,6 +1,11 @@
 import { test, expect } from "bun:test";
 import { ArenaRound, arenaDefaults } from "./arena";
-import { playerFrameSchema, resultsSchema, type ArenaSettings } from "../contracts/arena";
+import {
+  playerFrameSchema,
+  resultsSchema,
+  settingsSchema,
+  type ArenaSettings,
+} from "../contracts/arena";
 import type { Quiz } from "../contracts/quiz";
 import { summarize } from "./results";
 const quiz: Quiz = {
@@ -181,6 +186,77 @@ test("server grace, assessment suppression, late join, skips, adjustments and ex
     round.expire(reason, 1);
     expect(round.snapshot(snapshotId, 2)).toMatchObject({ endReason: reason, skipped: ["q000"] });
   }
+});
+
+test("scoring presets validate, default legacy settings to Competition and stay immutable", async () => {
+  const legacy = { ...arenaDefaults("competition") } as Partial<ArenaSettings>;
+  delete legacy.preset;
+  expect(settingsSchema.parse(legacy).preset).toBe("competition");
+  expect(
+    settingsSchema.safeParse({ ...arenaDefaults("competition"), preset: "exam" }).success,
+  ).toBe(false);
+  expect(settingsSchema.safeParse({ ...arenaDefaults("assessment"), speed: true }).success).toBe(
+    false,
+  );
+  expect(settingsSchema.safeParse({ ...arenaDefaults("competition"), extra: true }).success).toBe(
+    false,
+  );
+  await expect(
+    ArenaRound.create(
+      quiz,
+      "revision",
+      { ...arenaDefaults("assessment"), speed: true },
+      new Uint8Array(32),
+    ),
+  ).rejects.toThrow();
+
+  const restoredLegacy = await ArenaRound.create(
+    quiz,
+    "revision",
+    legacy as ArenaSettings,
+    new Uint8Array(32),
+  );
+  expect(restoredLegacy.projector(0).preset).toBe("competition");
+  await restoredLegacy.join("a", 0);
+  restoredLegacy.command({ t: "arena_start", id: "s" }, 0);
+  expect(
+    restoredLegacy.command(
+      { t: "set_preset", id: "p", preset: "assessment" } as unknown as Parameters<
+        ArenaRound["command"]
+      >[0],
+      1,
+    ),
+  ).toBe("invalid");
+  expect(restoredLegacy.command({ t: "names_lock", id: "l", locked: true }, 1)).toBeTrue();
+  restoredLegacy.command({ t: "arena_end", id: "e" }, 2);
+  const snapshot = restoredLegacy.snapshot(snapshotId, 3);
+  expect(snapshot.settings.preset).toBe("competition");
+  const view = JSON.parse(JSON.stringify(restoredLegacy.projector(3)));
+  expect(view.preset).toBe("competition");
+
+  const source = await create();
+  await source.join("a", 0);
+  const legacyState = JSON.parse(JSON.stringify(source.checkpoint())) as Omit<
+    ReturnType<ArenaRound["checkpoint"]>,
+    "settings"
+  > & { settings: Partial<ArenaSettings> };
+  delete legacyState.settings.preset;
+  legacyState.settings.speed = true;
+  const restored = (await create(arenaDefaults("assessment"))).restore(
+    legacyState as unknown as ReturnType<ArenaRound["checkpoint"]>,
+    [],
+  );
+  expect(restored.checkpoint().settings).toMatchObject({
+    preset: "competition",
+    speed: true,
+  });
+
+  const assessment = await create({ ...arenaDefaults("assessment"), readMs: 0 });
+  await assessment.join("p", 0);
+  expect(assessment.projector(0).preset).toBe("assessment");
+  expect(JSON.parse(JSON.stringify(assessment.reconnect("p", 0) ?? {}))).toMatchObject({
+    preset: "assessment",
+  });
 });
 
 test("concurrent individual admissions recheck the cap and lock after shuffle", async () => {
