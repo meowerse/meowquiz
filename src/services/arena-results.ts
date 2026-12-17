@@ -46,7 +46,13 @@ export async function saveResults(store: StorageAdapter, snapshot: ResultsSnapsh
   const existing = await store.readText(file);
   if (existing === json) return;
   if (existing !== null) {
-    if (JSON.stringify(parseSnapshot(existing)) === JSON.stringify(parsed)) return;
+    let same = false;
+    try {
+      same = JSON.stringify(parseSnapshot(existing)) === JSON.stringify(parsed);
+    } catch {
+      same = false;
+    }
+    if (same) return;
     throw Error("conflict");
   }
   await store.writeTextAtomic(file, json);

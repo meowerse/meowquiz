@@ -81,6 +81,7 @@ test("Legacy Competition checkpoint without preset and speed disabled scores fla
   const restored = (
     await ArenaRound.create(quiz, "revision", arenaDefaults("assessment"), new Uint8Array(32))
   ).restore(legacyState as unknown as ReturnType<ArenaRound["checkpoint"]>, []);
+  expect(restored.checkpoint().settings.preset).toBe("competition");
   expect(await play(restored, 500, true)).toEqual([4, 500, 1000, true]);
 });
 
