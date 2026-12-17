@@ -22,6 +22,21 @@
   --focus: #7cf7c4;
   --scrim: #000000a3;
   --elevation: 0 12px 28px #0000006b;
+  --meow-color-bg: var(--bg);
+  --meow-color-surface: var(--surface);
+  --meow-color-surface-raised: var(--raised);
+  --meow-color-fg: var(--text);
+  --meow-color-fg-muted: var(--muted);
+  --meow-color-line: var(--line);
+  --meow-color-accent: var(--accent);
+  --meow-color-on-accent: var(--accent-ink);
+  --meow-color-accent-text: var(--accent-text);
+  --meow-color-success: var(--success);
+  --meow-color-warning: var(--warning);
+  --meow-color-danger: var(--danger);
+  --meow-color-info: var(--info);
+  --meow-color-focus: var(--focus);
+  --meow-color-scrim: var(--scrim);
 }
 [data-theme="light"] {
   --bg: #f7f3ec;
@@ -46,6 +61,21 @@
   --focus: #14734f;
   --scrim: #15161a5c;
   --elevation: 0 12px 28px #15161a29;
+  --meow-color-bg: var(--bg);
+  --meow-color-surface: var(--surface);
+  --meow-color-surface-raised: var(--raised);
+  --meow-color-fg: var(--text);
+  --meow-color-fg-muted: var(--muted);
+  --meow-color-line: var(--line);
+  --meow-color-accent: var(--accent);
+  --meow-color-on-accent: var(--accent-ink);
+  --meow-color-accent-text: var(--accent-text);
+  --meow-color-success: var(--success);
+  --meow-color-warning: var(--warning);
+  --meow-color-danger: var(--danger);
+  --meow-color-info: var(--info);
+  --meow-color-focus: var(--focus);
+  --meow-color-scrim: var(--scrim);
 }
 :root {
   --radius-sm: 8px;
@@ -85,4 +115,20 @@
   --scrim-floor: 0.5;
   --font-body: "Golos Text", system-ui, sans-serif;
   --font-mono: ui-monospace, monospace;
+  --meow-space-1: var(--space-xs);
+  --meow-space-2: var(--space-sm);
+  --meow-space-3: var(--space-md);
+  --meow-space-4: var(--space-lg);
+  --meow-space-5: var(--space-xl);
+  --meow-space-6: var(--space-xxl);
+  --meow-space-7: var(--space-xxxl);
+  --meow-space-8: var(--space-huge);
+  --meow-radius-sm: var(--radius-sm);
+  --meow-radius-md: var(--radius-md);
+  --meow-radius-lg: var(--radius-lg);
+  --meow-radius-xl: var(--radius-xl);
+  --meow-font-weight-regular: 400;
+  --meow-font-weight-medium: 500;
+  --meow-font-weight-semibold: 600;
+  --meow-font-weight-bold: 700;
 }

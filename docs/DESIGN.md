@@ -5,6 +5,19 @@ system lives in `alxnko/justgame` at tag `v1.0-godot` and is **not** a source of
 truth for this repo. Tokens are generated from [`design/tokens.json`](../design/tokens.json)
 into `src/styles/tokens.gen.css`; components never invent colours.
 
+The generator also emits canonical shared `--meow-*` aliases without changing
+existing local tokens: `--meow-color-*` in both the dark `:root` and
+`[data-theme="light"]` blocks reference the local variables (`--bg`, `--accent`,
+etc.) so inline appearance overrides still resolve, and root-only
+`--meow-space-1..8`, `--meow-radius-sm/md/lg/xl`, and
+`--meow-font-weight-regular/medium/semibold/bold` (400/500/600/700) live once at
+`:root`. Existing local variables stay authoritative. `--meow-color-warning`
+maps `--warning` (fills, dots, borders, tints), not `--warning-text`; warning
+text semantics are unchanged. MeowQuiz has no type-scale tokens, so
+`--meow-font-size-*` aliases are deferred until a typography pass defines them.
+`bun run tokens:check` (`scripts/gen-tokens.mjs --check`) verifies the committed
+CSS without rewriting it; `bun run check` runs that check.
+
 ## 1. Product shape
 
 - One host on a laptop, one audience screen (projector/TV).

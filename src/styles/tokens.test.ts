@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import tokens from "../../design/tokens.json";
 import { QUIZ_LIMITS } from "../contracts/quiz";
 
@@ -214,5 +218,131 @@ test("every team slot has a distinct colour that carries its number ink", () => 
   expect(tokens.teams.length).toBeGreaterThanOrEqual(QUIZ_LIMITS.maxTeams);
   for (const color of tokens.teams) {
     expect(contrast(tokens.teamInk, color)).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const THEME_COLOR_ALIASES: ReadonlyArray<readonly [string, string]> = [
+  ["bg", "bg"],
+  ["surface", "surface"],
+  ["surface-raised", "raised"],
+  ["fg", "text"],
+  ["fg-muted", "muted"],
+  ["line", "line"],
+  ["accent", "accent"],
+  ["on-accent", "accent-ink"],
+  ["accent-text", "accent-text"],
+  ["success", "success"],
+  ["warning", "warning"],
+  ["danger", "danger"],
+  ["info", "info"],
+  ["focus", "focus"],
+  ["scrim", "scrim"],
+];
+const ROOT_SPACE_ALIASES = [
+  ["1", "xs"],
+  ["2", "sm"],
+  ["3", "md"],
+  ["4", "lg"],
+  ["5", "xl"],
+  ["6", "xxl"],
+  ["7", "xxxl"],
+  ["8", "huge"],
+] as const;
+const ROOT_RADIUS_ALIASES = ["sm", "md", "lg", "xl"] as const;
+const ROOT_WEIGHT_ALIASES = [
+  ["regular", "400"],
+  ["medium", "500"],
+  ["semibold", "600"],
+  ["bold", "700"],
+] as const;
+
+function parseBlocks(css: string): Array<{ selector: string; declarations: Map<string, string> }> {
+  const blocks: Array<{ selector: string; declarations: Map<string, string> }> = [];
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = (match[1] ?? "").trim();
+    const declarations = new Map<string, string>();
+    for (const line of (match[2] ?? "").split(";")) {
+      const colon = line.indexOf(":");
+      if (colon === -1) continue;
+      declarations.set(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+    }
+    blocks.push({ selector, declarations });
+  }
+  return blocks;
+}
+
+test("generated CSS emits canonical colour aliases in both themes referencing local vars", () => {
+  const css = readFileSync(join(ROOT, "src/styles/tokens.gen.css"), "utf8");
+  const blocks = parseBlocks(css);
+  expect(blocks.map((block) => block.selector)).toEqual([":root", '[data-theme="light"]', ":root"]);
+  const expectedKeys = new Set(THEME_COLOR_ALIASES.map(([role]) => `--meow-color-${role}`));
+
+  for (const block of blocks.slice(0, 2)) {
+    const aliasKeys = [...block.declarations.keys()].filter((key) => key.startsWith("--meow-"));
+    expect(aliasKeys.toSorted()).toEqual([...expectedKeys].toSorted());
+    for (const [role, local] of THEME_COLOR_ALIASES) {
+      expect(block.declarations.has(`--${local}`)).toBe(true);
+      expect(block.declarations.get(`--meow-color-${role}`)).toBe(`var(--${local})`);
+    }
+  }
+});
+
+test("root-only canonical spacing, radius, and weight aliases live at :root", () => {
+  const css = readFileSync(join(ROOT, "src/styles/tokens.gen.css"), "utf8");
+  const [dark, light, root] = parseBlocks(css);
+  if (!dark || !light || !root) throw new Error("generated tokens blocks missing");
+
+  const expected = new Map<string, string>();
+  for (const [index, local] of ROOT_SPACE_ALIASES) {
+    expected.set(`--meow-space-${index}`, `var(--space-${local})`);
+  }
+  for (const key of ROOT_RADIUS_ALIASES) {
+    expected.set(`--meow-radius-${key}`, `var(--radius-${key})`);
+  }
+  for (const [name, value] of ROOT_WEIGHT_ALIASES) {
+    expected.set(`--meow-font-weight-${name}`, value);
+  }
+
+  expect(
+    [...root.declarations.keys()].filter((key) => key.startsWith("--meow-")).toSorted(),
+  ).toEqual([...expected.keys()].toSorted());
+  for (const [key, value] of expected) {
+    expect(root.declarations.get(key)).toBe(value);
+    expect(dark.declarations.has(key)).toBe(false);
+    expect(light.declarations.has(key)).toBe(false);
+  }
+  expect(css).not.toContain("--meow-font-size-");
+});
+
+test("token generator --check passes on committed output and does not rewrite a stale file", () => {
+  const clean = spawnSync(process.execPath, ["scripts/gen-tokens.mjs", "--check"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  expect(clean.status).toBe(0);
+  expect(clean.stdout).toContain("up to date");
+
+  const dir = mkdtempSync(join(tmpdir(), "mq-tokens-"));
+  try {
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    mkdirSync(join(dir, "design"), { recursive: true });
+    mkdirSync(join(dir, "src/styles"), { recursive: true });
+    copyFileSync(join(ROOT, "scripts/gen-tokens.mjs"), join(dir, "scripts/gen-tokens.mjs"));
+    copyFileSync(join(ROOT, "design/tokens.json"), join(dir, "design/tokens.json"));
+    const stale = "/* stale */\n";
+    const target = join(dir, "src/styles/tokens.gen.css");
+    writeFileSync(target, stale);
+
+    const dirty = spawnSync(process.execPath, [join(dir, "scripts/gen-tokens.mjs"), "--check"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    expect(dirty.status).not.toBe(0);
+    expect(dirty.stderr).toContain("out of date");
+    expect(readFileSync(target, "utf8")).toBe(stale);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
