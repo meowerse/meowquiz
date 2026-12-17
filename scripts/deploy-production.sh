@@ -29,6 +29,13 @@ fi
 # Committed-config invariants (a stray edit must not ship a test-mode or open-by-default release).
 grep -qE '"ENVIRONMENT":[[:space:]]*"production"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ENVIRONMENT is not production"
 grep -qE '"ROOM_AUTH":[[:space:]]*"bff"' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: ROOM_AUTH is not bff"
+grep -qE '"redact_query_string":[[:space:]]*true' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: query redaction is not enabled"
+grep -qE '"invocation_logs":[[:space:]]*false' rooms/wrangler.jsonc || fail "rooms/wrangler.jsonc: invocation logs are not disabled"
+grep -qE '^[[:space:]]*"observability":[[:space:]]*\{[[:space:]]*"enabled":[[:space:]]*false' library/wrangler.jsonc || fail "library/wrangler.jsonc: observability is not disabled"
+grep -qE '^[[:space:]]*"observability":[[:space:]]*\{[[:space:]]*"enabled":[[:space:]]*false' wrangler.jsonc || fail "wrangler.jsonc: observability is not disabled"
+if grep -qE '"destinations"' rooms/wrangler.jsonc library/wrangler.jsonc wrangler.jsonc; then
+  fail "worker configs must not declare observability destinations"
+fi
 if grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:' library/wrangler.jsonc; then
   grep -qE '^[[:space:]]*"PREVIEW_MODE"[[:space:]]*:[[:space:]]*"closed"' library/wrangler.jsonc || fail "library/wrangler.jsonc: committed PREVIEW_MODE is not closed"
 fi

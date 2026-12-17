@@ -10,7 +10,14 @@
   "main": "entry.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
-  "observability": { "enabled": true },
+  // Privacy: keep fixed-name app metrics and class-only errors in Workers Logs, but disable
+  // invocation logs (request URL/query + headers, including IP) and redact query strings.
+  // No log/trace destinations.
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+  },
   "routes": [
     { "pattern": "quiz.alxnko.dev/api/rooms*", "zone_name": "alxnko.dev" },
     { "pattern": "quiz.alxnko.dev/api/join*", "zone_name": "alxnko.dev" },

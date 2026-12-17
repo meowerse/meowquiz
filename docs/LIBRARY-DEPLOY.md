@@ -118,6 +118,28 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
 4. Register the redirect URI `https://quiz.alxnko.dev/api/auth/callback` on `meowquiz-web` at Auth.
 5. Create production test accounts (named `test-*` in your notes) and put their subs in `PREVIEW_ALLOWLIST`.
 
+### Observability and privacy
+
+Workers Logs must not become a second analytics or PII sink. The committed configs keep app
+console logs (fixed-name room metrics and class/code-only errors) but never invocation logs:
+
+- `rooms/wrangler.jsonc`: `observability.enabled=true`, `redact_query_string=true`,
+  `logs.enabled=true`, `logs.invocation_logs=false`; no log/trace destinations. Platform
+  invocation logs would otherwise record request URLs/query strings and headers including IP.
+- `library/wrangler.jsonc` and root `wrangler.jsonc`: `observability.enabled=false`; no persisted
+  Workers Logs. If enabling the library later, set `invocation_logs: false`,
+  `redact_query_string: true` and no destinations in the same reviewed change.
+- No Logpush, Tail Worker, OpenTelemetry or other external log/trace destination is configured.
+
+Owner live-dashboard verification (after each deployment or account setting change): in Cloudflare
+dashboard -> Workers & Pages -> `meowquiz-rooms` -> Settings/Observability, confirm Workers Logs is
+enabled as configured, invocation logs are off, query-string redaction is on, and no destination
+is attached; check `meowquiz-library` and `meowquiz` remain disabled and account-level Logpush
+does not export these Workers. Run one synthetic room action and confirm only fixed-name metric
+lines appear (no URL, query string, IP/header, room id or quiz text). Retention is Cloudflare
+account-controlled (currently up to 7 days); if the dashboard does not expose/honor these nested
+settings, disable observability on that Worker and redeploy.
+
 ## 2. Deploy
 
 ```sh
