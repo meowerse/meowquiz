@@ -112,3 +112,66 @@ export function cryptoInt(n: number): number {
   while ((buf[0] as number) >= limit);
   return (buf[0] as number) % n;
 }
+
+export interface MultiOptionSet {
+  options: string[];
+  correctIndexes: number[];
+}
+
+/** Multi-correct: removing an option drops it from the correct set and shifts later indexes down. */
+export function removeOptionAtMulti(set: MultiOptionSet, index: number): MultiOptionSet {
+  if (index < 0 || index >= set.options.length) return set;
+  return {
+    options: removeAt(set.options, index),
+    correctIndexes: set.correctIndexes
+      .filter((item) => item !== index)
+      .map((item) => (item > index ? item - 1 : item))
+      .toSorted((a, b) => a - b),
+  };
+}
+
+/** Multi-correct: the correct set follows its items through a reorder. */
+export function moveOptionMulti(set: MultiOptionSet, index: number, delta: number): MultiOptionSet {
+  const options = moveItem(set.options, index, delta);
+  if (options === set.options) return set;
+  const target = index + delta;
+  const moved = (item: number): number => {
+    if (item === index) return target;
+    if (delta > 0 && item > index && item <= target) return item - 1;
+    if (delta < 0 && item < index && item >= target) return item + 1;
+    return item;
+  };
+  return {
+    options,
+    correctIndexes: set.correctIndexes.map(moved).toSorted((a, b) => a - b),
+  };
+}
+
+export function addOptionMulti(set: MultiOptionSet, max: number): MultiOptionSet {
+  return set.options.length >= max ? set : { ...set, options: [...set.options, ""] };
+}
+
+export function toggleCorrectIndex(correctIndexes: number[], optionIndex: number): number[] {
+  return correctIndexes.includes(optionIndex)
+    ? correctIndexes.filter((item) => item !== optionIndex)
+    : [...correctIndexes, optionIndex].toSorted((a, b) => a - b);
+}
+
+/** Fisher-Yates over options, keeping every correct item and returning the permutation. */
+export function shuffleOptionsOnceMulti(
+  set: MultiOptionSet,
+  rand: (n: number) => number,
+): MultiOptionSet & { permutation: number[] } {
+  const order = set.options.map((_, index) => index);
+  for (let i = order.length - 1; i > 0; i -= 1) {
+    const j = rand(i + 1);
+    [order[i], order[j]] = [order[j] as number, order[i] as number];
+  }
+  return {
+    options: order.map((from) => set.options[from] as string),
+    correctIndexes: set.correctIndexes
+      .map((index) => order.indexOf(index))
+      .toSorted((a, b) => a - b),
+    permutation: order,
+  };
+}

@@ -15,7 +15,7 @@ import {
   type Source,
 } from "../../services/public-api";
 import { createHttpApi } from "../../services/library-api";
-import { exportQuizBundle } from "../../services/bundles";
+import { exportQuizBundle, godotCannotPlay } from "../../services/bundles";
 import { MemoryStorage } from "../../services/memory";
 import { downloadBytes } from "../../services/shell";
 import { parseQuiz } from "../../core/quiz";
@@ -314,6 +314,7 @@ function Details({ item, props }: { item: Preview; props: Props }) {
     return () => controller.abort();
   }, [item.pid, props.signedIn]);
   const [sent, setSent] = useState(false);
+  const [godotWarning, setGodotWarning] = useState(false);
   return (
     <article className="pub-stack">
       <Summary item={item} />
@@ -333,48 +334,51 @@ function Details({ item, props }: { item: Preview; props: Props }) {
       ) : (
         <Action>
           {(run) => (
-            <div className="pub-row">
-              <Button
-                variant="primary"
-                onClick={() =>
-                  run(async () =>
-                    props.onPlay(parseQuiz((await openPublic(item.pid, "play")).doc, item.pid)),
-                  )
-                }
-              >
-                {t("pub.play")}
-              </Button>
-              <Button
-                onClick={() =>
-                  run(async () => {
-                    const opened = await openPublic(item.pid, "copy");
-                    const bundle = await exportQuizBundle(
-                      new MemoryStorage(),
-                      parseQuiz(opened.doc),
-                    );
-                    downloadBytes(bundle.bytes, bundle.filename);
-                  })
-                }
-              >
-                {t("pub.download")}
-              </Button>
-              {props.signedIn ? (
+            <>
+              <div className="pub-row">
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    run(async () =>
+                      props.onPlay(parseQuiz((await openPublic(item.pid, "play")).doc, item.pid)),
+                    )
+                  }
+                >
+                  {t("pub.play")}
+                </Button>
                 <Button
                   onClick={() =>
                     run(async () => {
-                      const request = current.current;
+                      setGodotWarning(false);
                       const opened = await openPublic(item.pid, "copy");
-                      if (request && !request.signal.aborted)
-                        await props.onCopy(parseQuiz(opened.doc));
+                      const quiz = parseQuiz(opened.doc, item.pid);
+                      const bundle = await exportQuizBundle(new MemoryStorage(), quiz);
+                      downloadBytes(bundle.bytes, bundle.filename);
+                      setGodotWarning(godotCannotPlay(quiz));
                     })
                   }
                 >
-                  {t("pub.copy")}
+                  {t("pub.download")}
                 </Button>
-              ) : (
-                <Button onClick={() => props.onSignIn(item.pid)}>{t("pub.signCopy")}</Button>
-              )}
-            </div>
+                {props.signedIn ? (
+                  <Button
+                    onClick={() =>
+                      run(async () => {
+                        const request = current.current;
+                        const opened = await openPublic(item.pid, "copy");
+                        if (request && !request.signal.aborted)
+                          await props.onCopy(parseQuiz(opened.doc));
+                      })
+                    }
+                  >
+                    {t("pub.copy")}
+                  </Button>
+                ) : (
+                  <Button onClick={() => props.onSignIn(item.pid)}>{t("pub.signCopy")}</Button>
+                )}
+              </div>
+              {godotWarning && <p role="status">{t("editor.exportGodot")}</p>}
+            </>
           )}
         </Action>
       )}

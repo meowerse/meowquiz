@@ -1043,6 +1043,10 @@ function HostApp({
               session.pickOption(index);
               bump();
             }}
+            onToggle={(index) => {
+              session.toggleOption(index);
+              bump();
+            }}
             onResolve={resolveQuestion}
             onCancel={() => {
               transition(

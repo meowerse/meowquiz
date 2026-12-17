@@ -150,7 +150,8 @@ export const ru = {
   "arenaUi.competitive": "За верный ответ 1000–500 баллов: чем быстрее ответ, тем больше.",
   "arenaUi.assess":
     "За каждый верный ответ 1000 баллов. Время ответа показывается, но не влияет на баллы.",
-  "arenaUi.unsupported": "Выберите набор только с вопросами с выбором ответа, без картинок.",
+  "arenaUi.unsupported":
+    "Выберите набор только с вопросами выбора и несколькими верными ответами, без картинок.",
   "arenaUi.timer": "Время на ответ (сек.)",
   "arenaUi.read": "Время на чтение (сек.)",
   "arenaUi.speed": "Бонус за скорость",
@@ -258,6 +259,8 @@ export const ru = {
   "arenaUi.savedNotice": "После сохранения копия на сервере удалится через 10 минут.",
   "arenaUi.removed": "Удалён",
   "arenaUi.selected": "Ваш ответ",
+  "arenaUi.submit": "Ответить",
+  "arenaUi.multiHint": "Выберите все верные варианты",
   // --- app
   "app.title": "MeowQuiz",
   // --- err
@@ -283,6 +286,9 @@ export const ru = {
   "val.newerSchema":
     "Квиз создан в более новой версии MeowQuiz: здесь он только для чтения. Обновите MeowQuiz, чтобы редактировать и играть",
   "val.correctMissing": "{label}: не выбран правильный вариант",
+  "val.multiCorrectMissing": "{label}: не отмечен ни один верный вариант",
+  "val.multiCorrectRange": "{label}: верный вариант {optionIndex} вне диапазона",
+  "val.multiCorrectDup": "{label}: верный вариант {optionIndex} отмечен дважды",
   // --- quiz
   "quiz.newTitle": "Новый набор",
   "quiz.themeDefault": "Тема {themeIndex}",
@@ -444,7 +450,7 @@ export const ru = {
   "editor.duplicateBody": "Несохранённые изменения текущего набора будут потеряны.",
   "editor.exportedFile": "Набор сохранён: {filename}",
   "editor.exportGodot":
-    "Godot-версия играет только текстовые вопросы и вопросы ровно с 4 вариантами.",
+    "Godot-версия играет только наборы схемы 2: текстовые вопросы и одиночный выбор ровно с 4 вариантами.",
   "editor.importedReadOnly":
     "Импортирован «{title}», но он создан в более новой версии MeowQuiz: он сохранён без изменений и здесь только для чтения. Обновите MeowQuiz, чтобы редактировать и играть.",
   "editor.exported": "Набор экспортирован в .justquiz",
@@ -514,6 +520,7 @@ export const ru = {
   "editor.typeLabel": "Тип: {label}",
   "editor.typeText": "Текст",
   "editor.typeChoice": "Выбор",
+  "editor.typeMulti": "Несколько верных",
   "editor.moveUp": "Выше",
   "editor.moveDown": "Ниже",
   "editor.deleteQuestionN": "Удалить вопрос {questionIndex}",
@@ -532,6 +539,7 @@ export const ru = {
   "editor.answerPreview": "Предпросмотр ответа",
   "editor.options": "Варианты",
   "editor.correctOptionN": "Верный вариант {optionIndex}",
+  "editor.multiHint": "Отметьте один или несколько верных вариантов.",
   "editor.optionAdd": "Добавить вариант",
   "editor.optionsMax": "Не больше 6 вариантов",
   "editor.optionRemove": "Удалить вариант {letter}",
@@ -717,6 +725,10 @@ export const ru = {
   "question.toBoard": "К полю",
   "question.answering": "Отвечает",
   "question.pickOption": "Нажмите вариант, который назвала команда.",
+  "question.pickOptions": "Отметьте все варианты, которые назвала команда.",
+  "question.keysMulti": " — отметить или снять вариант, Пробел — показать ответ",
+  "question.setMatch": "Набор совпал",
+  "question.setMismatch": "Набор не совпал",
   "question.hostAnswer": "Ответ для ведущего",
   "question.hostOnly": "Только для ведущего",
   "question.shownToAudience": "Открыто зрителям",
@@ -919,6 +931,9 @@ export const ru = {
   "rm.operators": "Ведущие",
   "rm.options": "Варианты ответа",
   "rm.pickHint": "Выберите вариант, который назвала команда, и подтвердите.",
+  "rm.multiHint": "Отметьте все варианты, которые назвала команда, затем откройте ответ.",
+  "rm.multiRight": "Команда выбрала верный набор.",
+  "rm.multiWrong": "Команда выбрала неверный набор.",
   "rm.lockIn": "Выбрать {letter}",
   "rm.noPick": "Команда не выбирала вариант.",
   "rm.pickedRight": "Команда выбрала {letter}: верно.",

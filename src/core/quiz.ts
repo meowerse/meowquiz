@@ -6,6 +6,7 @@ import {
   QUIZ_LIMITS,
   WRITER_CAPABILITIES,
   type ChoiceQuestion,
+  type MultiChoiceQuestion,
   type PlayableQuestion,
   type Question,
   type QuestionWire,
@@ -15,7 +16,7 @@ import {
   type Theme,
 } from "../contracts/quiz";
 import { hasMeaningfulContent } from "./rich-text";
-import { cleanText } from "./text";
+import { cleanText, OPTION_LETTERS } from "./text";
 import { getLanguage, t, tn, type Language } from "../i18n";
 import { enDemoQuiz, ruDemoQuiz } from "./demo-quiz";
 
@@ -43,6 +44,24 @@ function restOf(
 
 const TEXT_KEYS = ["type", "text", "answer", "notes"] as const;
 const CHOICE_KEYS = ["type", "text", "options", "correct", "notes"] as const;
+const MULTI_KEYS = ["type", "text", "options", "correct", "notes"] as const;
+
+function parseMulti(raw: Record<string, unknown>, legacyOptions: unknown[]): MultiChoiceQuestion {
+  const options = (Array.isArray(raw.options) ? raw.options : legacyOptions).map((item) =>
+    asString(item),
+  );
+  const notes = asString(raw.notes);
+  const correctIndexes = Array.isArray(raw.correct)
+    ? raw.correct.map((item) => exactInt(item, -1))
+    : [];
+  return {
+    type: "multi",
+    text: asString(raw.text),
+    options,
+    correctIndexes,
+    ...(notes ? { notes } : {}),
+  };
+}
 
 function parseChoice(raw: Record<string, unknown>, legacyOptions: unknown[]): ChoiceQuestion {
   const options = (Array.isArray(raw.options) ? raw.options : legacyOptions).map((item) =>
@@ -65,6 +84,11 @@ function parseChoice(raw: Record<string, unknown>, legacyOptions: unknown[]): Ch
  */
 export function parseQuestion(raw: unknown, keep = false): Question | null {
   if (keep && isRecord(raw)) {
+    if (raw.type === "multi") {
+      const base = parseMulti(raw, []);
+      const extra = restOf(raw, MULTI_KEYS);
+      return extra ? { ...base, extra } : base;
+    }
     if (raw.type !== "text" && raw.type !== "choice") return { type: "unsupported", raw };
     const base = parseQuestion(raw) as TextQuestion | ChoiceQuestion;
     const extra = restOf(raw, raw.type === "text" ? TEXT_KEYS : CHOICE_KEYS);
@@ -176,6 +200,16 @@ export function serializeQuestion(question: Question): QuestionWire {
       ...(notes ? { notes } : {}),
     };
   }
+  if (question.type === "multi") {
+    return {
+      ...question.extra,
+      type: "multi",
+      text: question.text,
+      options: [...question.options],
+      correct: [...question.correctIndexes],
+      ...(notes ? { notes } : {}),
+    };
+  }
   return {
     ...question.extra,
     type: "text",
@@ -187,9 +221,12 @@ export function serializeQuestion(question: Question): QuestionWire {
 
 /** Deterministic wire copy without the runtime `id`. */
 export function serializeQuiz(quiz: Quiz): QuizWire {
+  const hasMulti = quiz.themes.some((theme) =>
+    theme.questions.some((question) => question.type === "multi"),
+  );
   return {
     ...quiz.extra,
-    schema: quiz.schema,
+    schema: hasMulti && quiz.schema < 3 ? 3 : quiz.schema,
     title: quiz.title,
     version: quiz.version || CURRENT_CONTENT_VERSION,
     themes: quiz.themes.map((theme) => ({
@@ -244,6 +281,23 @@ export function isChoice(question: Question): question is ChoiceQuestion {
   return question.type === "choice";
 }
 
+export function isMulti(question: Question): question is MultiChoiceQuestion {
+  return question.type === "multi";
+}
+
+function optionLabel(index: number, text: string | undefined): string {
+  return `${OPTION_LETTERS[index] ?? String(index + 1)}. ${text ?? ""}`;
+}
+
+/** Human-readable answer for host/audience cards; keeps rich-text image tokens intact. */
+export function optionAnswerText(question: ChoiceQuestion | MultiChoiceQuestion): string {
+  if (question.type === "choice")
+    return optionLabel(question.correctIndex, question.options[question.correctIndex]);
+  return question.correctIndexes
+    .map((index) => optionLabel(index, question.options[index]))
+    .join("; ");
+}
+
 export function cloneQuiz(quiz: Quiz): Quiz {
   return {
     ...quiz,
@@ -252,7 +306,13 @@ export function cloneQuiz(quiz: Quiz): Quiz {
       questions: theme.questions.map((question) =>
         question.type === "choice"
           ? { ...question, options: [...question.options] }
-          : { ...question },
+          : question.type === "multi"
+            ? {
+                ...question,
+                options: [...question.options],
+                correctIndexes: [...question.correctIndexes],
+              }
+            : { ...question },
       ),
     })),
   };
@@ -327,12 +387,30 @@ export function validateQuiz(quiz: Quiz): string[] {
           seenOptions.add(trimmed.toLowerCase());
         }
       });
-      if (
-        !Number.isInteger(question.correctIndex) ||
-        question.correctIndex < 0 ||
-        question.correctIndex >= question.options.length
-      ) {
-        errors.push(t("val.correctMissing", { label }));
+      if (question.type === "multi" && quiz.schema < 3) {
+        errors.push(t("val.newerSchema"));
+      }
+      if (question.type === "choice") {
+        if (
+          !Number.isInteger(question.correctIndex) ||
+          question.correctIndex < 0 ||
+          question.correctIndex >= question.options.length
+        ) {
+          errors.push(t("val.correctMissing", { label }));
+        }
+      } else if (question.correctIndexes.length === 0) {
+        errors.push(t("val.multiCorrectMissing", { label }));
+      } else {
+        const seenCorrect = new Set<number>();
+        question.correctIndexes.forEach((index) => {
+          if (!Number.isInteger(index) || index < 0 || index >= question.options.length) {
+            errors.push(t("val.multiCorrectRange", { label, optionIndex: index + 1 }));
+          } else if (seenCorrect.has(index)) {
+            errors.push(t("val.multiCorrectDup", { label, optionIndex: index + 1 }));
+          } else {
+            seenCorrect.add(index);
+          }
+        });
       }
     });
   });
@@ -348,7 +426,10 @@ export function usesNewContent(quiz: {
     (quiz.schema ?? 2) > 2 ||
     quiz.themes.some((theme) =>
       theme.questions.some(
-        (q) => q.type === "unsupported" || (q.type === "choice" && q.options?.length !== 4),
+        (q) =>
+          q.type === "unsupported" ||
+          q.type === "multi" ||
+          (q.type === "choice" && q.options?.length !== 4),
       ),
     )
   );
@@ -370,7 +451,10 @@ export function requiredCapabilities(doc: unknown): Set<string> {
   for (const theme of quiz.themes)
     for (const q of theme.questions) {
       if (q.type === "unsupported") caps.add("question-unsupported");
-      else if (q.type === "choice" && q.options.length !== 4) caps.add("options-variable");
+      else if (q.type === "multi") {
+        caps.add("question-multiple");
+        if (q.options.length !== 4) caps.add("options-variable");
+      } else if (q.type === "choice" && q.options.length !== 4) caps.add("options-variable");
     }
   return caps;
 }

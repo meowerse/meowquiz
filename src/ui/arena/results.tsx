@@ -57,6 +57,28 @@ async function copyText(text: string) {
 function option(i: number, text: string | undefined) {
   return String.fromCharCode(i + 65) + ". " + text;
 }
+type Question = {
+  type: "choice" | "multi";
+  options: string[];
+  correctIndex?: number;
+  correctIndexes?: number[];
+};
+function isCorrect(q: Question, index: number): boolean {
+  return q.type === "multi" ? q.correctIndexes?.includes(index) === true : q.correctIndex === index;
+}
+function correctOptions(q: Question): string {
+  return q.options
+    .map((text, index) => (isCorrect(q, index) ? option(index, text) : null))
+    .filter((item): item is string => item !== null)
+    .join("; ");
+}
+function answerOptions(q: Question, index: number | number[] | null): string {
+  if (index === null) return "—";
+  if (Array.isArray(index)) {
+    return index.map((item) => option(item, q.options[item])).join("; ");
+  }
+  return option(index, q.options[index]);
+}
 
 export function Dashboard({
   snapshot,
@@ -120,7 +142,7 @@ export function Dashboard({
           p.nick,
           q.i + 1,
           q.text,
-          d.index === null ? "—" : option(d.index, q.options[d.index]),
+          answerOptions(q, d.index),
           verdict(d.correct),
           d.points,
           d.elapsedMs === null ? "—" : d.elapsedMs / 1000,
@@ -161,7 +183,7 @@ export function Dashboard({
                 percent(q.correctRate),
                 q.unanswered,
                 q.avgSeconds ?? "—",
-                option(q.correctIndex, q.options[q.correctIndex]),
+                correctOptions(q),
                 ...Array.from({ length: 6 }, (_, i) =>
                   i < q.options.length ? q.options[i] + " (" + q.distribution[i] + ")" : "",
                 ),
@@ -426,7 +448,7 @@ export function Dashboard({
             {q.options.map((value, i) => (
               <div key={i} className="ar-row">
                 <span>
-                  {option(i, value)} {q.correctIndex === i ? "✓ " + t("arenaUi.correct") : ""}
+                  {option(i, value)} {isCorrect(q, i) ? "✓ " + t("arenaUi.correct") : ""}
                 </span>
                 <progress value={q.distribution[i]} max={q.present || 1} /> {q.distribution[i]}
               </div>

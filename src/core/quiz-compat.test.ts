@@ -107,9 +107,37 @@ describe("schema 3 passthrough", () => {
     expect(isReadOnly(quiz)).toBe(true);
     expect(isPlayable(quiz)).toBe(false);
     expect(validateQuiz(quiz).length).toBeGreaterThan(0);
-    expect(questionAt(quiz, 0, 2)).toBeNull();
+    // multi is known now; the trailing number question is still unsupported.
+    expect(questionAt(quiz, 0, 2)).toMatchObject({ type: "multi", correctIndexes: [0, 2] });
+    expect(questionAt(quiz, 0, 3)).toBeNull();
     expect(questionAt(quiz, 0, 0)?.type).toBe("text");
     expect(() => toAudienceQuiz(quiz)).toThrow("unsupported");
+  });
+
+  test("schema 3 with multiple-correct questions alone is editable, playable and round-trips", () => {
+    const doc = {
+      schema: 3,
+      title: "Multi",
+      version: "1",
+      themes: [
+        {
+          name: "A",
+          questions: [
+            { type: "multi", text: "Pick two", options: ["a", "b", "c"], correct: [0, 2] },
+            { type: "choice", text: "One", options: ["a", "b"], correct: 1 },
+          ],
+        },
+      ],
+    };
+    const quiz = parseQuiz(doc, "m");
+    expect(isReadOnly(quiz)).toBe(false);
+    expect(isPlayable(quiz)).toBe(true);
+    expect(questionAt(quiz, 0, 0)).toMatchObject({
+      type: "multi",
+      options: ["a", "b", "c"],
+      correctIndexes: [0, 2],
+    });
+    expect(JSON.parse(canon(doc))).toEqual(doc);
   });
 
   test("schema 3 with only known types stays schema 3 and is playable", () => {

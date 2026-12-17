@@ -1,6 +1,6 @@
 /** Frozen quiz content contracts. Schema 2, byte-compatible with the Godot build. */
 
-export type QuestionType = "text" | "choice";
+export type QuestionType = "text" | "choice" | "multi";
 
 export interface TextQuestion {
   type: "text";
@@ -23,6 +23,19 @@ export interface ChoiceQuestion {
   extra?: Record<string, unknown>;
 }
 
+/** Multiple-correct choice: the player selects a set, graded exactly against `correctIndexes`. */
+export interface MultiChoiceQuestion {
+  type: "multi";
+  text: string;
+  options: string[];
+  /** Unique stored option indexes; order is not significant for grading. */
+  correctIndexes: number[];
+  /** Host-only note; never copied to the audience payload. */
+  notes?: string;
+  /** Schema >= 3 only: keys this client does not know, re-emitted verbatim on save. */
+  extra?: Record<string, unknown>;
+}
+
 /** A question type this client cannot play (schema >= 3). Kept verbatim, never playable, never projected. */
 export interface UnsupportedQuestion {
   type: "unsupported";
@@ -30,7 +43,7 @@ export interface UnsupportedQuestion {
 }
 
 /** What this client can play, edit and project. */
-export type PlayableQuestion = TextQuestion | ChoiceQuestion;
+export type PlayableQuestion = TextQuestion | ChoiceQuestion | MultiChoiceQuestion;
 
 export type Question = PlayableQuestion | UnsupportedQuestion;
 
@@ -59,7 +72,14 @@ export interface Quiz {
  */
 export type QuestionWire =
   | { type: "text"; text: string; answer: string; notes?: string }
-  | { type: "choice"; text: string; options: string[]; correct: number; notes?: string };
+  | { type: "choice"; text: string; options: string[]; correct: number; notes?: string }
+  | {
+      type: "multi";
+      text: string;
+      options: string[];
+      correct: number[];
+      notes?: string;
+    };
 
 export interface ThemeWire {
   name: string;
@@ -91,18 +111,18 @@ export const MAX_KNOWN_SCHEMA = 3;
 
 /**
  * Owner decision (Addendum 8): quizzes with content older clients cannot play (2/3/5/6 options,
- * true/false, schema >= 3) must not be DISTRIBUTED (public publishing, connected rooms) until the
- * compatibility guard is deployed on the library Worker and the web build. Flip to true in the
- * release that follows that deploy; the rooms Worker already accepts the content.
+ * true/false, multiple-correct, schema >= 3) must not be DISTRIBUTED until the compatibility guard
+ * is deployed on the library Worker and the web build. The guard is deployed, so this is true;
+ * set it and SERVER_NEW_CONTENT back to false together to restore the rollback hold.
  */
-export const NEW_CONTENT_DISTRIBUTION: boolean = false;
+export const NEW_CONTENT_DISTRIBUTION: boolean = true;
 
 /**
  * Server twin of NEW_CONTENT_DISTRIBUTION, shared by the public library (`PUBLIC_NEW_CONTENT`) and the rooms
  * Worker (room creation). The Workers are compiled separately from the web build: flip this together with
  * NEW_CONTENT_DISTRIBUTION, by hand, in the same release.
  */
-export const SERVER_NEW_CONTENT: boolean = false;
+export const SERVER_NEW_CONTENT: boolean = true;
 
 /**
  * Writer capability declaration: only what this client can actually EDIT (schema >= 3 and unsupported questions
@@ -111,13 +131,13 @@ export const SERVER_NEW_CONTENT: boolean = false;
  * lets its writes replace a head that uses them. Sent as CAPABILITY_HEADER on every library commit; absent or
  * short on one (an older client) means the Worker refuses a write that would drop that capability.
  */
-export const WRITER_CAPABILITIES: readonly string[] = ["options-variable"];
+export const WRITER_CAPABILITIES: readonly string[] = ["options-variable", "question-multiple"];
 export const CAPABILITY_HEADER = "x-mq-capabilities";
 
 /**
  * Capabilities this client understands. A schema >= 3 document may declare `requires: string[]`;
  * any entry not listed here makes the quiz read-only ("made with a newer version").
  */
-export const KNOWN_CAPABILITIES: readonly string[] = [];
+export const KNOWN_CAPABILITIES: readonly string[] = ["options-variable", "question-multiple"];
 
 export const CURRENT_CONTENT_VERSION = "1.0.0";

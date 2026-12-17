@@ -101,8 +101,8 @@ export const PUB_STATUS: Record<PubCode, number> = {
 /**
  * Server-side twin of the client's `NEW_CONTENT_DISTRIBUTION` (src/contracts/quiz.ts): while false, publish and
  * version refuse (422 QUIZ_INVALID) a quiz an older client cannot play (schema >= 3, an unsupported question, or a
- * choice question without exactly 4 options). The Worker is compiled separately from the web build, so the two
- * flags are flipped together in the release that follows the compatibility-guard deploy.
+ * choice question without exactly 4 options). The compatibility guard is deployed, so both flags are true; flipping
+ * them back together restores the rollback hold without a Worker/client mismatch.
  */
 export const PUBLIC_NEW_CONTENT: boolean = SERVER_NEW_CONTENT;
 

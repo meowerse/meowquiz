@@ -94,7 +94,18 @@ export const gameCommandSchema = z.discriminatedUnion("type", [
       .optional(),
   }),
   z.strictObject({ type: z.literal("reveal_answer") }),
-  z.strictObject({ type: z.literal("pick_option"), option: int.min(0) }),
+  z.strictObject({
+    type: z.literal("pick_option"),
+    option: z.union([
+      int.min(0),
+      z
+        .array(int.min(0))
+        .min(1)
+        .max(6)
+        .refine((items) => new Set(items).size === items.length),
+    ]),
+  }),
+  z.strictObject({ type: z.literal("toggle_option"), option: int.min(0) }),
   z.strictObject({
     type: z.literal("award_points"),
     correct: z.boolean(),
@@ -199,7 +210,7 @@ export const audienceQuizSchema = z.strictObject({
       name: z.string(),
       questions: z.array(
         z.strictObject({
-          type: z.enum(["text", "choice"]),
+          type: z.enum(["text", "choice", "multi"]),
           text: z.string(),
           options: z.array(z.string()),
         }),
@@ -217,6 +228,7 @@ const publicBase = {
   answered: z.array(z.string()),
   open: z.strictObject({ themeIndex: int, questionIndex: int }).nullable(),
   pickedOption: int.nullable(),
+  pickedOptions: z.array(int.min(0)).max(6).optional(),
   value: z.number(),
   totalQuestions: int,
   themeMode: z.enum(["dark", "light"]),
@@ -243,6 +255,7 @@ export const publicViewSchema = z.union([
     reveal: z.literal(true),
     answerText: z.string(),
     correctOption: int.nullable(),
+    correctOptions: z.array(int.min(0)).max(6).optional(),
   }),
 ]);
 
@@ -259,28 +272,41 @@ export type PublicView = SessionView extends infer V
 // ---------------------------------------------------------------------------------------------
 // Privileged payloads.
 
-const questionWire = z.union([
-  z.strictObject({
-    type: z.literal("text"),
-    text: z.string(),
-    answer: z.string(),
-    notes: z.string().optional(),
-  }),
-  z.strictObject({
-    type: z.literal("choice"),
-    text: z.string(),
-    options: z.array(z.string()),
-    correct: int,
-    notes: z.string().optional(),
-  }),
-]);
+const textWire = {
+  type: z.literal("text"),
+  text: z.string(),
+  answer: z.string(),
+  notes: z.string().optional(),
+};
+const choiceWire = {
+  type: z.literal("choice"),
+  text: z.string(),
+  options: z.array(z.string()),
+  correct: int,
+  notes: z.string().optional(),
+};
+const multiWire = {
+  type: z.literal("multi"),
+  text: z.string(),
+  options: z.array(z.string()),
+  correct: z.array(int),
+  notes: z.string().optional(),
+};
 
-export const quizWireSchema = z.strictObject({
-  schema: z.literal(2),
-  title: z.string(),
-  version: z.string(),
-  themes: z.array(z.strictObject({ name: z.string(), questions: z.array(questionWire) })),
-});
+/** Schema 2 is frozen and strict; schema 3 carries unknown keys verbatim. */
+function quizWireSchemaFor(schema: 2 | 3) {
+  const make = schema === 2 ? z.strictObject : z.looseObject;
+  const question = z.union([make(textWire), make(choiceWire), make(multiWire)]);
+  return make({
+    schema: z.literal(schema),
+    title: z.string(),
+    version: z.string(),
+    requires: z.array(z.string()).optional(),
+    themes: z.array(make({ name: z.string(), questions: z.array(question) })),
+  });
+}
+
+export const quizWireSchema = z.union([quizWireSchemaFor(2), quizWireSchemaFor(3)]);
 
 export const sessionStateSchema = z.strictObject({
   schema: z.literal(1),
@@ -292,6 +318,7 @@ export const sessionStateSchema = z.strictObject({
   open: z.strictObject({ themeIndex: int, questionIndex: int }).nullable(),
   reveal: z.boolean(),
   pickedOption: int.nullable(),
+  pickedOptions: z.array(int.min(0)).max(6).optional(),
   timerDuration: z.number().optional(),
   timerDeadline: z.number().nullable().optional(),
   timerRemainingMs: z.number().optional(),
@@ -434,6 +461,7 @@ export const seedSchema = z.strictObject({
   open: z.strictObject({ themeIndex: int.min(0), questionIndex: int.min(0) }).nullable(),
   reveal: z.boolean(),
   pickedOption: int.min(0).nullable(),
+  pickedOptions: z.array(int.min(0)).max(6).optional(),
 });
 
 export const createKeySchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);

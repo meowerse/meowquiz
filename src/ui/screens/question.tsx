@@ -12,6 +12,7 @@ import {
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
 import { OPTION_LETTERS } from "../../core/text";
+import { optionAnswerText } from "../../core/quiz";
 import { t } from "../../i18n";
 import { useStageFocus } from "../motion";
 import { deviceEntryLabel } from "../device-entry";
@@ -129,6 +130,7 @@ export function Question({
   session,
   onReveal,
   onPick,
+  onToggle,
   onResolve,
   onCancel,
   onOpenViewer,
@@ -145,6 +147,7 @@ export function Question({
   session: GameSession;
   onReveal: () => void;
   onPick: (index: number) => void;
+  onToggle: (index: number) => void;
   onResolve: (correct: boolean) => void;
   onCancel: () => void;
   onOpenViewer: () => void;
@@ -163,6 +166,8 @@ export function Question({
   const { quiz } = session;
   const question = session.currentQuestion;
   const choice = question?.type === "choice" ? question : null;
+  const multi = question?.type === "multi" ? question : null;
+  const optionsQuestion = choice ?? multi;
   const canResolve = session.reveal || viewerConnected;
   // Keyboard picks are two-step (digit selects, same digit or Enter/Space confirms) so a
   // stray key cannot irrevocably reveal the answer to the room. Clicks stay one action.
@@ -207,7 +212,18 @@ export function Question({
             if (armed === index) onPick(index);
             else setArmed(index);
           }
-        } else if (!choice && viewerConnected && (event.key === "1" || event.key === "2")) {
+        } else if (multi && /^[1-6]$/.test(event.key)) {
+          const index = Number(event.key) - 1;
+          if (index < multi.options.length) {
+            event.preventDefault();
+            onToggle(index);
+          }
+        } else if (
+          !choice &&
+          !multi &&
+          viewerConnected &&
+          (event.key === "1" || event.key === "2")
+        ) {
           // In cockpit mode the host may judge a text question without
           // revealing it first; the projector still shows the full verdict.
           event.preventDefault();
@@ -228,10 +244,12 @@ export function Question({
   }, [
     armed,
     choice,
+    multi,
     onCancel,
     onPick,
     onReveal,
     onResolve,
+    onToggle,
     session,
     session.reveal,
     viewerConnected,
@@ -273,29 +291,38 @@ export function Question({
     </div>
   ) : null;
 
-  const answerText =
-    question.type === "text"
-      ? question.answer
-      : `${LETTERS[question.correctIndex] ?? ""}. ${question.options[question.correctIndex] ?? ""}`;
+  const answerText = question.type === "text" ? question.answer : optionAnswerText(question);
 
-  const keyHint = !choice
+  const keyHint = !optionsQuestion
     ? t("question.keysText")
     : session.reveal
       ? t("question.keysVerdict")
-      : armed !== null
-        ? t("question.armed", { armed: LETTERS[armed] ?? armed + 1 })
-        : "1–" + choice.options.length + t("question.keysChoice");
+      : multi
+        ? "1–" + multi.options.length + t("question.keysMulti")
+        : armed !== null
+          ? t("question.armed", { armed: LETTERS[armed] ?? armed + 1 })
+          : "1–" + (choice?.options.length ?? 0) + t("question.keysChoice");
 
-  const options = choice ? (
+  const options = optionsQuestion ? (
     <div className={`options-grid ${viewerConnected ? "cockpit-options" : ""}`.trim()}>
-      {choice.options.map((option, index) => {
+      {optionsQuestion.options.map((option, index) => {
+        const isCorrect = multi
+          ? multi.correctIndexes.includes(index)
+          : choice
+            ? index === choice.correctIndex
+            : false;
+        const picked = multi
+          ? session.pickedOptions.includes(index)
+          : choice
+            ? index === session.pickedOption
+            : false;
         const state = session.reveal
-          ? index === choice.correctIndex
+          ? isCorrect
             ? "is-correct"
-            : index === session.pickedOption
+            : picked
               ? "is-wrong"
               : "is-dim"
-          : index === session.pickedOption || index === armed
+          : picked || (choice !== null && index === armed)
             ? "is-picked"
             : "";
         return (
@@ -305,7 +332,7 @@ export function Question({
             className={`option-card ${state}`.trim()}
             aria-pressed={session.reveal ? undefined : state === "is-picked"}
             disabled={session.reveal}
-            onClick={() => onPick(index)}
+            onClick={() => (multi ? onToggle(index) : onPick(index))}
             data-testid={`option-${index}`}
           >
             <span className="option-key" aria-hidden="true">
@@ -321,7 +348,7 @@ export function Question({
                   {state === "is-correct" ? t("verdict.correct") : t("question.wrong")}
                 </span>
               </span>
-            ) : viewerConnected && index === choice.correctIndex ? (
+            ) : viewerConnected && isCorrect ? (
               <span className="option-host-tag">{t("question.correctWord")}</span>
             ) : null}
           </button>
@@ -408,7 +435,8 @@ export function Question({
               <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
             </h1>
             {options}
-            {choice && !session.reveal ? <p className="hint">{t("question.pickOption")}</p> : null}
+            {!session.reveal && choice ? <p className="hint">{t("question.pickOption")}</p> : null}
+            {!session.reveal && multi ? <p className="hint">{t("question.pickOptions")}</p> : null}
           </div>
 
           <aside
@@ -431,6 +459,11 @@ export function Question({
             <p className="host-answer-text">
               <RichText text={answerText} storage={storage} quizId={quiz.id} />
             </p>
+            {multi && session.reveal && session.pickedCorrect !== null ? (
+              <p className="hint" data-testid="multi-picked-verdict">
+                {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
+              </p>
+            ) : null}
             {question.notes ? (
               <p className="host-notes" data-testid="host-notes">
                 <span>{t("question.note")}</span>
@@ -458,6 +491,11 @@ export function Question({
               <p className="answer-text">
                 <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
               </p>
+              {multi && session.pickedCorrect !== null ? (
+                <p className="hint" data-testid="multi-picked-verdict">
+                  {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
+                </p>
+              ) : null}
               {question.notes && !presenter ? (
                 <p className="host-notes" data-testid="host-notes">
                   <span>{t("question.hostNote")}</span>

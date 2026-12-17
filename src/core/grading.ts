@@ -1,13 +1,31 @@
-import type { ChoiceQuestion } from "../contracts/quiz";
+import type { ChoiceQuestion, MultiChoiceQuestion } from "../contracts/quiz";
 
-export function grade(question: ChoiceQuestion, response: unknown): boolean {
-  return (
-    typeof response === "number" &&
-    Number.isInteger(response) &&
-    response >= 0 &&
-    response < question.options.length &&
-    response === question.correctIndex
-  );
+function optionIndex(value: unknown, length: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < length;
+}
+
+/** Exact-set comparison for multi-correct grading: order is irrelevant, duplicates are invalid. */
+export function sameSet(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) return false;
+  const values = new Set(left);
+  if (values.size !== left.length) return false;
+  if (new Set(right).size !== right.length) return false;
+  return right.every((value) => values.has(value));
+}
+
+export function grade(question: ChoiceQuestion | MultiChoiceQuestion, response: unknown): boolean {
+  if (question.type === "choice") {
+    return optionIndex(response, question.options.length) && response === question.correctIndex;
+  }
+  if (!Array.isArray(response)) return false;
+  const selected: number[] = [];
+  const seen = new Set<number>();
+  for (const item of response) {
+    if (!optionIndex(item, question.options.length) || seen.has(item)) return false;
+    seen.add(item);
+    selected.push(item);
+  }
+  return sameSet(selected, question.correctIndexes);
 }
 
 export function speedPoints(base: number, elapsedMs: number, windowMs: number): number {

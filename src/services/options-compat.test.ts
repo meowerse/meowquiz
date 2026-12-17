@@ -14,7 +14,7 @@ describe("2-6 option quizzes keep loading everywhere (no schema bump)", () => {
     expect(JSON.parse(serializeQuizText(quiz))).toEqual(options);
   });
 
-  test("the Godot export warning fires only for choice questions with other than 4 options", () => {
+  test("the Godot export warning fires for schema-2 choice questions with other than 4 options", () => {
     expect(godotCannotPlay(parseQuiz(options, "o"))).toBe(true);
     const four = parseQuiz(options, "o");
     const first = four.themes[0];

@@ -1,6 +1,7 @@
 import type { GameSession } from "../core/session";
 import type { SessionView, VerdictInfo } from "../contracts/session";
 import { toAudienceQuiz } from "../contracts/session";
+import { optionAnswerText } from "../core/quiz";
 import type { Language } from "../i18n";
 
 /** Builds the audience snapshot. Answer fields exist only when revealed. */
@@ -20,6 +21,7 @@ export function createSessionView(
   now = Date.now(),
   language: Language = "ru",
 ): SessionView {
+  const question = session.currentQuestion;
   const base = {
     sessionId: session.sessionId,
     seq,
@@ -36,6 +38,7 @@ export function createSessionView(
     answered: [...session.answered].toSorted(),
     open: session.open ? { ...session.open } : null,
     pickedOption: session.pickedOption,
+    ...(question?.type === "multi" ? { pickedOptions: [...session.pickedOptions] } : {}),
     value: session.currentValue(),
     totalQuestions: session.totalQuestions,
     themeMode,
@@ -60,17 +63,14 @@ export function createSessionView(
     return { ...base, stage: "verdict", reveal: false };
   }
 
-  const question = session.currentQuestion;
   if (session.reveal && question) {
     return {
       ...base,
       stage: "question",
       reveal: true,
-      answerText:
-        question.type === "text"
-          ? question.answer
-          : (question.options[question.correctIndex] ?? ""),
+      answerText: question.type === "text" ? question.answer : optionAnswerText(question),
       correctOption: question.type === "choice" ? question.correctIndex : null,
+      ...(question.type === "multi" ? { correctOptions: [...question.correctIndexes] } : {}),
     };
   }
   return { ...base, reveal: false };

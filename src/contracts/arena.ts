@@ -9,11 +9,17 @@ const id = arenaIdSchema;
 const key = z.string().regex(/^q[0-9]{3}$/);
 const time = z.int().nonnegative();
 const index = z.int().min(0).max(5);
+const answerSet = z
+  .array(index)
+  .min(1)
+  .max(6)
+  .refine((items) => new Set(items).size === items.length);
+const answerValue = z.union([index, answerSet]);
 const nick = z.string().max(256);
 export const playerFrameSchema = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("join"), code: z.string().min(1).max(32) }),
   z.strictObject({ t: z.literal("resume"), token: z.string().min(1).max(256) }),
-  z.strictObject({ t: z.literal("answer"), id, q: key, r: index }),
+  z.strictObject({ t: z.literal("answer"), id, q: key, r: answerValue }),
   z.strictObject({ t: z.literal("rename"), id, nick }),
 ]);
 export type PlayerFrame = z.infer<typeof playerFrameSchema>;
@@ -101,8 +107,10 @@ export interface ArenaView {
     deadline: number;
     answered: number;
     letters: boolean;
+    type: "choice" | "multi";
     options?: string[];
     correctIndex?: number;
+    correctIndexes?: number[];
     distribution?: number[];
   };
   me?: {
@@ -110,7 +118,7 @@ export interface ArenaView {
     locked: boolean;
     eligible: boolean;
     stored: boolean;
-    answer?: number;
+    answer?: number | number[];
     correct?: boolean;
     points?: number;
     score?: number;
@@ -119,7 +127,7 @@ export interface ArenaView {
     detail?: Record<string, boolean | null>;
   };
 }
-const question = z
+const choiceQuestion = z
   .strictObject({
     qKey: key,
     type: z.literal("choice"),
@@ -129,6 +137,21 @@ const question = z
     base: z.int().positive(),
   })
   .refine((q) => q.correctIndex < q.options.length);
+const multiQuestion = z
+  .strictObject({
+    qKey: key,
+    type: z.literal("multi"),
+    text: z.string(),
+    options: z.array(z.string()).min(2).max(6),
+    correctIndexes: z.array(index).min(1).max(6),
+    base: z.int().positive(),
+  })
+  .refine(
+    (q) =>
+      new Set(q.correctIndexes).size === q.correctIndexes.length &&
+      q.correctIndexes.every((item) => item < q.options.length),
+  );
+const question = z.union([choiceQuestion, multiQuestion]);
 const handle = z.string().min(2).max(20);
 const participant = z.strictObject({
   pid: id,
@@ -139,7 +162,16 @@ const participant = z.strictObject({
   leftQ: time.max(100).nullable(),
   points: z.int(),
 });
-const answer = z.tuple([index, time, z.int().nonnegative(), z.boolean()]);
+const answer = z.tuple([answerValue, time, z.int().nonnegative(), z.boolean()]);
+function sameSet(left: readonly number[], right: readonly number[]): boolean {
+  if (left.length !== right.length) return false;
+  const seen = new Set(left);
+  return (
+    seen.size === left.length &&
+    new Set(right).size === right.length &&
+    right.every((item) => seen.has(item))
+  );
+}
 export const resultsSchema = z
   .strictObject({
     format: z.literal("meowquiz-results"),
@@ -189,8 +221,15 @@ export const resultsSchema = z
               p &&
               p.firstQ <= item.i &&
               (p.leftQ === null || item.i < p.leftQ) &&
-              r < item.q.options.length &&
-              correct === (r === item.q.correctIndex)
+              (item.q.type === "choice"
+                ? typeof r === "number" &&
+                  r < item.q.options.length &&
+                  correct === (r === item.q.correctIndex)
+                : Array.isArray(r) &&
+                  r.length > 0 &&
+                  new Set(r).size === r.length &&
+                  r.every((value) => value < item.q.options.length) &&
+                  correct === sameSet(r, item.q.correctIndexes))
             );
           })
         );

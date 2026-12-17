@@ -50,7 +50,8 @@ export type GameCommand =
       autostart?: Autostart | undefined;
     }
   | { type: "reveal_answer" }
-  | { type: "pick_option"; option: number }
+  | { type: "pick_option"; option: number | number[] }
+  | { type: "toggle_option"; option: number }
   | { type: "award_points"; correct: boolean; autoReturn?: 3 | 5 | 8 | 10 | undefined }
   | { type: "continue" }
   /** Cancels the verdict auto-return; the verdict stays until `continue`. */
@@ -131,6 +132,9 @@ export function applyCommand(game: RoomGame, cmd: GameCommand, now: number): boo
     case "pick_option":
       if (!session.open || session.reveal) return false;
       return session.pickOption(cmd.option);
+    case "toggle_option":
+      if (!session.open || session.reveal) return false;
+      return session.toggleOption(cmd.option);
     case "award_points": {
       if (!session.open) return false;
       const teamName = session.currentTeam?.name;

@@ -67,7 +67,11 @@ export function summarize(snapshot: SummaryInput) {
     ).length;
     const entries = Object.values(answers[q.qKey] ?? {});
     const distribution: number[] = q.options.map(() => 0);
-    for (const [index] of entries) distribution[index] = (distribution[index] ?? 0) + 1;
+    for (const [stored] of entries) {
+      for (const index of Array.isArray(stored) ? stored : [stored]) {
+        distribution[index] = (distribution[index] ?? 0) + 1;
+      }
+    }
     const times = entries.map((a) => a[1]);
     return [
       {

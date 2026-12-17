@@ -83,7 +83,7 @@ function isAudienceQuiz(value: unknown): boolean {
       theme.questions.every(
         (question) =>
           isRecord(question) &&
-          (question.type === "text" || question.type === "choice") &&
+          (question.type === "text" || question.type === "choice" || question.type === "multi") &&
           typeof question.text === "string" &&
           Array.isArray(question.options),
       ),
@@ -110,6 +110,13 @@ export function isSessionView(value: unknown): value is SessionView {
     if (!Number.isSafeInteger(value.open.questionIndex)) return false;
   }
   if (value.pickedOption !== null && !Number.isSafeInteger(value.pickedOption)) return false;
+  if (
+    value.pickedOptions !== undefined &&
+    (!Array.isArray(value.pickedOptions) ||
+      !value.pickedOptions.every((item) => Number.isSafeInteger(item) && item >= 0))
+  ) {
+    return false;
+  }
   if (typeof value.value !== "number" || typeof value.totalQuestions !== "number") return false;
   if (value.themeMode !== "dark" && value.themeMode !== "light") return false;
   if (typeof value.backgroundImage !== "string") return false;
@@ -166,12 +173,19 @@ export function isSessionView(value: unknown): value is SessionView {
     return false;
   }
   if (value.reveal === true) {
+    if (
+      value.correctOptions !== undefined &&
+      (!Array.isArray(value.correctOptions) ||
+        !value.correctOptions.every((item) => Number.isSafeInteger(item) && item >= 0))
+    ) {
+      return false;
+    }
     return (
       typeof value.answerText === "string" &&
       (value.correctOption === null || Number.isSafeInteger(value.correctOption))
     );
   }
-  return value.reveal === false;
+  return value.reveal === false && value.correctOptions === undefined;
 }
 
 export function isSyncMessage(value: unknown): value is SyncMessage {

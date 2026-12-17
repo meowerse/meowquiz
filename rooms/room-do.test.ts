@@ -1124,6 +1124,66 @@ describe("Arena authority across hibernation", () => {
     ).toBe(false);
   });
 
+  test("arena create accepts schema-3 quiz, theme and question extras", async () => {
+    const quiz = {
+      schema: 3,
+      title: "Arena extras",
+      version: "1",
+      meta: { source: "future" },
+      themes: [
+        {
+          name: "One",
+          hint: "theme-hint",
+          questions: [
+            {
+              type: "choice",
+              text: "Pick",
+              options: ["First", "Second"],
+              correct: 0,
+              extra: { tag: "choice" },
+            },
+            {
+              type: "multi",
+              text: "Pick set",
+              options: ["A", "B", "C", "D"],
+              correct: [0, 2],
+              notes: "drop me",
+              extra: { tag: "multi" },
+            },
+          ],
+        },
+      ],
+    };
+    const body = {
+      createKey: "a".repeat(22),
+      settings: arenaDefaults("competition"),
+      quiz,
+    };
+    expect(arenaCreateSchema.safeParse(body).success).toBe(true);
+    expect(arenaCreateSchema.safeParse({ ...body, quiz: { ...quiz, schema: 2 } }).success).toBe(
+      false,
+    );
+    const r = rig();
+    r.session.live.set("S1", { state: "live", sub: "owner" });
+    const token = newToken();
+    const res = await r.post(
+      "/arena-create",
+      { ...principal("owner", "S1"), "x-device-token": token },
+      JSON.stringify({ ...body, settings: arenaDefaults("assessment") }),
+    );
+    expect(res.status).toBe(201);
+    const stored = r.ctx.db.query("SELECT quiz_json FROM room").get() as { quiz_json: string };
+    const storedQuiz = JSON.parse(stored.quiz_json) as {
+      meta?: unknown;
+      themes: { hint?: unknown; questions: { notes?: unknown; extra?: unknown }[] }[];
+    };
+    expect(storedQuiz.meta).toEqual({ source: "future" });
+    expect(storedQuiz.themes[0]?.hint).toBe("theme-hint");
+    expect(storedQuiz.themes[0]?.questions[0]?.extra).toEqual({ tag: "choice" });
+    expect(storedQuiz.themes[0]?.questions[1]?.extra).toEqual({ tag: "multi" });
+    expect(storedQuiz.themes[0]?.questions[1]?.notes).toBeUndefined();
+  });
+
   test("failed rename write sends no renamed frame and retry is durable", async () => {
     const r = await arenaRig();
     const restore = failSql(r.ctx, /UPDATE arena SET/);

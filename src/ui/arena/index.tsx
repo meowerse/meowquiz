@@ -81,7 +81,7 @@ function Room({ quiz, mode, code, onClose }: Props) {
   const secured = !!resultKey && resultKey === savedKey;
   const [renaming, setRenaming] = useState(false);
   const [gone, setGone] = useState(false);
-  const [answer, setAnswer] = useState<{ q: string; r: number; stored: boolean }>();
+  const [answer, setAnswer] = useState<{ q: string; r: number | number[]; stored: boolean }>();
   const link = useRef<ReturnType<typeof arenaLink> | null>(null);
   const pending = useRef<Extract<ArenaClientFrame, { t: "answer" }> | null>(null);
   const viewer = mode === "viewer";

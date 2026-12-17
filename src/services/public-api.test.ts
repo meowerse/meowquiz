@@ -117,3 +117,33 @@ test("only the plain allowlist gate can retry with a session, never a missing li
   await expect(publicApi.preview(pid)).rejects.toThrow("NOT_FOUND");
   expect(calls.map((c) => c.init.credentials)).toEqual(["same-origin", "omit"]);
 });
+
+test("open accepts a canonical schema-3 multiple-correct document and rejects invalid sets", async () => {
+  const multi = {
+    schema: 3,
+    title: "Multi",
+    version: "1",
+    themes: [
+      {
+        name: "T",
+        questions: [
+          { type: "multi" as const, text: "Q", options: ["a", "b", "c"], correct: [0, 2] },
+        ],
+      },
+    ],
+  };
+  reply({ pid, ver: 1, doc: multi, hash: await contentHash(multi), media: [] });
+  const opened = await openPublic(pid, "play");
+  expect(opened.doc).toEqual(multi);
+  const bad = {
+    ...multi,
+    themes: [
+      {
+        name: "T",
+        questions: [{ type: "multi" as const, text: "Q", options: ["a", "b"], correct: [0, 0] }],
+      },
+    ],
+  };
+  reply({ pid, ver: 1, doc: bad, hash: await contentHash(bad), media: [] });
+  await expect(openPublic(pid, "play")).rejects.toThrow("QUIZ_INVALID");
+});

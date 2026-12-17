@@ -39,6 +39,14 @@ export function fingerprintText(quiz: Quiz): string {
           const { notes: _notes, ...rest } = q.raw;
           return ["u", canonical(rest)];
         }
+        if (q.type === "multi") {
+          return [
+            "m",
+            norm(q.text),
+            q.options.map(norm).toSorted(),
+            q.correctIndexes.map((index) => norm(q.options[index] ?? "")).toSorted(),
+          ];
+        }
         return [
           "c",
           norm(q.text),

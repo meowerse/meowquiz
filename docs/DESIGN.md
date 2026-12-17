@@ -115,13 +115,13 @@ backwards-compatible, so there is no negotiated `team_management` capability.
 
 ## 4. Stage hierarchy (projector)
 
-| Stage    | Top                             | Body                                                         | Bottom             |
-| -------- | ------------------------------- | ------------------------------------------------------------ | ------------------ |
-| waiting  | —                               | «Ожидание игры» + one hint line                              | —                  |
-| board    | quiz title + `answered / total` | full-bleed grid                                              | turn chip + scores |
-| question | —                               | `Тема · 200` eyebrow, prompt + media, 2-column options (2-6) | turn chip + scores |
-| verdict  | —                               | full-screen green/red, thumb, `+N`, team                     | —                  |
-| results  | —                               | quiz title eyebrow, winner spotlight, standings              | scores             |
+| Stage    | Top                             | Body                                                                                                   | Bottom             |
+| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------ |
+| waiting  | —                               | «Ожидание игры» + one hint line                                                                        | —                  |
+| board    | quiz title + `answered / total` | full-bleed grid                                                                                        | turn chip + scores |
+| question | —                               | `Тема · 200` eyebrow, prompt + media, 2-column options (2-6; multi-correct marks every correct option) | turn chip + scores |
+| verdict  | —                               | full-screen green/red, thumb, `+N`, team                                                               | —                  |
+| results  | —                               | quiz title eyebrow, winner spotlight, standings                                                        | scores             |
 
 No role label («Экран зрителей»), no quiz title and no brand on a live question.
 The fullscreen toggle is a floating corner button that fades out unless the
@@ -134,7 +134,8 @@ Shown when a projector is connected (`viewerConnected`):
 - Prompt at 20–30 px in a left column; options as single-column cards.
 - Right card «Только для ведущего» always contains the correct answer. Its state
   pill reads «Не видно зрителям» or «Открыто зрителям».
-- Choice options carry a host-only «верный» tag.
+- Choice options carry a host-only «верный» tag; a multiple-correct question marks every correct option and lets the host toggle the team's selected set before revealing, with a «набор совпал/не совпал» exact-set hint after reveal.
+- Editor type toggle offers Text / Choice / Multiple answers; a multi question presents checkboxes labelled for each correct option, add/remove/reorder/shuffle/TF controls, live validation errors and the shared en/ru copy. New multi questions bump the quiz to schema 3. The same schema-3 document opens in Arena and connected rooms; Arena players toggle choices and submit the set, connected remote operators toggle via `toggle_option` and reveal through the existing answer gate. Godot export warns that schema-3 quizzes, including multi questions, are not playable there.
 - Options (2-6): always a 2-column grid on the projector and the operator screen; an odd last card spans both columns (`.options-grid > :last-child:nth-child(odd)`), the narrow breakpoint and the cockpit stay one column. Text wraps and is never clamped. Phone remote: one full-width list. Labels are Latin A-F in both languages (`OPTION_LETTERS`), keys 1-6.
 - Controls live in the host card: «Показать ответ», «Верно +N», «Неверно».
 - The host card shows optional per-question notes («Заметка»), written in the
@@ -147,7 +148,7 @@ Shown when a projector is connected (`viewerConnected`):
 - The board adds a host rail: click a team to give it the turn, `±100` to fix a
   score without opening a dialog.
 
-Keyboard: `Space` reveal, `1/2` verdict, `1–4` pick an option, `Esc` back,
+Keyboard: `Space` reveal, `1/2` verdict, `1–6` pick or toggle an option, `Esc` back,
 `F10` open/close projector, `F11` host fullscreen, `Ctrl+S` save in the editor.
 
 ## 6. Settings
@@ -212,7 +213,7 @@ The editor has no text-input dialog (its fields are inline and guarded by the ex
 so no dialog holds unsaved text today; a new one must pass its dirty state as `locked`.
 
 - The answer never exists in the audience payload before reveal; this is
-  enforced by the discriminated `SessionView` type and Playwright.
+  enforced by the discriminated `SessionView` type and Playwright. For multiple-correct questions the audience view carries `pickedOptions` while open and adds `correctOptions` only on reveal; Arena exposes `correctIndexes` only after reveal.
 - Custom colours are contrast-guarded across canvas, layers, and host-note tint; sampled canvases are unit-tested.
 
 ## 8a. Navigation

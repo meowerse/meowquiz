@@ -79,7 +79,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
   const theme = view.open ? view.quiz?.themes[view.open.themeIndex] : null;
   const question = view.open ? theme?.questions[view.open.questionIndex] : null;
   if (!question) return null;
-  const isChoice = question.type === "choice";
+  const isChoice = question.type === "choice" || question.type === "multi";
   return (
     <section className="question-stage viewer-question" data-testid="viewer-question">
       <p className="eyebrow">
@@ -96,14 +96,23 @@ function ViewerQuestion({ view }: { view: SessionView }) {
       {isChoice ? (
         <div className="options-grid" data-dense={question.options.length >= 5 ? "" : undefined}>
           {question.options.map((option, index) => {
-            const state =
-              view.reveal && view.correctOption === index
-                ? "is-correct"
-                : view.reveal && view.pickedOption === index
-                  ? "is-wrong"
-                  : view.reveal
-                    ? "is-dim"
-                    : "";
+            const correct =
+              view.reveal &&
+              (question.type === "multi"
+                ? view.correctOptions?.includes(index) === true
+                : view.correctOption === index);
+            const picked =
+              view.reveal &&
+              (question.type === "multi"
+                ? view.pickedOptions?.includes(index) === true
+                : view.pickedOption === index);
+            const state = correct
+              ? "is-correct"
+              : picked
+                ? "is-wrong"
+                : view.reveal
+                  ? "is-dim"
+                  : "";
             return (
               <div
                 className={`option-card ${state}`.trim()}

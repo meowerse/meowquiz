@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
-  clampCorrectIndex,
   addOption,
+  addOptionMulti,
+  clampCorrectIndex,
   cryptoInt,
   insertTokenAt,
   moveItem,
   moveOption,
+  moveOptionMulti,
   removeOptionAt,
+  removeOptionAtMulti,
   shuffleOptionsOnce,
+  shuffleOptionsOnceMulti,
+  toggleCorrectIndex,
   removeAt,
   replaceOption,
 } from "./editor-helpers";
@@ -106,6 +111,59 @@ describe("editor helpers", () => {
 
     test("cryptoInt stays in range", () => {
       for (let i = 0; i < 200; i += 1) expect(cryptoInt(6)).toBeLessThan(6);
+    });
+  });
+});
+
+describe("multiple-correct option editing keeps the correct set on its items", () => {
+  const set = { options: ["a", "b", "c", "d", "e"], correctIndexes: [0, 2, 4] };
+
+  test("remove drops a correct item and shifts later correct indexes down", () => {
+    expect(removeOptionAtMulti(set, 0)).toEqual({
+      options: ["b", "c", "d", "e"],
+      correctIndexes: [1, 3],
+    });
+    expect(removeOptionAtMulti(set, 2)).toEqual({
+      options: ["a", "b", "d", "e"],
+      correctIndexes: [0, 3],
+    });
+    expect(removeOptionAtMulti(set, 4)).toEqual({
+      options: ["a", "b", "c", "d"],
+      correctIndexes: [0, 2],
+    });
+    expect(removeOptionAtMulti(set, 9)).toBe(set);
+  });
+
+  test("move carries every correct index, both directions", () => {
+    const up = moveOptionMulti(set, 3, -1);
+    expect(up.options).toEqual(["a", "b", "d", "c", "e"]);
+    expect(up.correctIndexes).toEqual([0, 3, 4]);
+    const down = moveOptionMulti(set, 1, 1);
+    expect(down.options).toEqual(["a", "c", "b", "d", "e"]);
+    expect(down.correctIndexes).toEqual([0, 1, 4]);
+    expect(moveOptionMulti(set, 0, -1)).toBe(set);
+    const moved = moveOptionMulti(set, 2, 1);
+    expect(moved.options[moved.correctIndexes[1] ?? -1]).toBe("c");
+  });
+
+  test("add appends, toggle flips, shuffle keeps every correct item and returns the permutation", () => {
+    expect(addOptionMulti(set, 6)).toEqual({
+      options: [...set.options, ""],
+      correctIndexes: [0, 2, 4],
+    });
+    expect(addOptionMulti({ ...set, options: Array(6).fill("x") }, 6)).toMatchObject({
+      options: Array(6).fill("x"),
+    });
+    expect(toggleCorrectIndex([0, 2], 3)).toEqual([0, 2, 3]);
+    expect(toggleCorrectIndex([0, 2, 3], 2)).toEqual([0, 3]);
+    const out = shuffleOptionsOnceMulti(set, () => 0);
+    expect([...out.options].toSorted()).toEqual(["a", "b", "c", "d", "e"]);
+    expect(out.correctIndexes).toHaveLength(3);
+    for (const slot of out.correctIndexes) {
+      expect(["a", "c", "e"]).toContain(out.options[slot] ?? "");
+    }
+    out.options.forEach((item, slot) => {
+      expect(item).toBe(set.options.at(out.permutation[slot] ?? -1) ?? "");
     });
   });
 });

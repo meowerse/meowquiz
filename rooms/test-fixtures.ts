@@ -157,6 +157,7 @@ const FORBIDDEN_KEYS = new Set([
   "answer",
   "notes",
   "correctIndex",
+  "correctIndexes",
   "priv",
   "devices",
   "codes",
@@ -213,7 +214,11 @@ export function leakViolations(text: string, model?: LeakModel): string[] {
       match[2] === String(open.questionIndex);
     if (!allowed) violations.push(`answer marker ${match[0]} outside its revealed question`);
   }
-  if (!revealed && view && ("answerText" in view || "correctOption" in view)) {
+  if (
+    !revealed &&
+    view &&
+    ("answerText" in view || "correctOption" in view || "correctOptions" in view)
+  ) {
     violations.push("answer field on an unrevealed view");
   }
   const keys: string[] = [];

@@ -148,7 +148,8 @@ export const en: Record<MsgKey, string> = {
   "arenaUi.assessment": "Assessment",
   "arenaUi.competitive": "Correct answers score 1000–500 points; faster answers earn more.",
   "arenaUi.assess": "Equal 1000 points per correct answer; speed is shown but not scored.",
-  "arenaUi.unsupported": "Select a quiz with only multiple-choice questions and no images.",
+  "arenaUi.unsupported":
+    "Select a quiz with only choice or multiple-answer questions and no images.",
   "arenaUi.timer": "Answer time (seconds)",
   "arenaUi.read": "Reading time (seconds)",
   "arenaUi.speed": "Speed bonus",
@@ -255,6 +256,8 @@ export const en: Record<MsgKey, string> = {
   "arenaUi.savedNotice": "After saving, the server copy expires in 10 minutes.",
   "arenaUi.removed": "Removed",
   "arenaUi.selected": "Your answer",
+  "arenaUi.submit": "Submit",
+  "arenaUi.multiHint": "Select all correct options",
   // --- app
   "app.title": "MeowQuiz",
   // --- err
@@ -280,6 +283,9 @@ export const en: Record<MsgKey, string> = {
   "val.newerSchema":
     "Made with a newer version of MeowQuiz: read-only here. Update MeowQuiz to edit or play it",
   "val.correctMissing": "{label}: no correct option is selected",
+  "val.multiCorrectMissing": "{label}: mark at least one correct option",
+  "val.multiCorrectRange": "{label}: correct option {optionIndex} is out of range",
+  "val.multiCorrectDup": "{label}: correct option {optionIndex} is repeated",
   // --- quiz
   "quiz.newTitle": "New quiz",
   "quiz.themeDefault": "Category {themeIndex}",
@@ -438,7 +444,8 @@ export const en: Record<MsgKey, string> = {
   "editor.duplicateTitle": "Duplicate the saved version?",
   "editor.duplicateBody": "Unsaved changes to the current quiz will be lost.",
   "editor.exportedFile": "Quiz saved: {filename}",
-  "editor.exportGodot": "Godot can play only text and 4-option questions.",
+  "editor.exportGodot":
+    "Godot can play only schema-2 quizzes with text and single-answer 4-option questions.",
   "editor.importedReadOnly":
     'Imported "{title}", but it was made with a newer version of MeowQuiz: it is kept unchanged and is read-only here. Update MeowQuiz to edit or play it.',
   "editor.exported": "Quiz exported to .justquiz",
@@ -508,6 +515,7 @@ export const en: Record<MsgKey, string> = {
   "editor.typeLabel": "Type: {label}",
   "editor.typeText": "Text",
   "editor.typeChoice": "Choice",
+  "editor.typeMulti": "Multiple answers",
   "editor.moveUp": "Up",
   "editor.moveDown": "Down",
   "editor.deleteQuestionN": "Delete question {questionIndex}",
@@ -526,6 +534,7 @@ export const en: Record<MsgKey, string> = {
   "editor.answerPreview": "Answer preview",
   "editor.options": "Options",
   "editor.correctOptionN": "Correct option {optionIndex}",
+  "editor.multiHint": "Mark one or more correct options.",
   "editor.optionAdd": "Add option",
   "editor.optionsMax": "At most 6 options",
   "editor.optionRemove": "Remove option {letter}",
@@ -711,6 +720,10 @@ export const en: Record<MsgKey, string> = {
   "question.toBoard": "To the board",
   "question.answering": "Answering",
   "question.pickOption": "Press the option the team named.",
+  "question.pickOptions": "Press every option the team named.",
+  "question.keysMulti": " - toggle an option, Space - reveal answer",
+  "question.setMatch": "Selection matches",
+  "question.setMismatch": "Selection differs",
   "question.hostAnswer": "Answer for the host",
   "question.hostOnly": "Host only",
   "question.shownToAudience": "Shown to the audience",
@@ -913,6 +926,9 @@ export const en: Record<MsgKey, string> = {
   "rm.operators": "Hosts",
   "rm.options": "Answer options",
   "rm.pickHint": "Choose the option the team named, then confirm.",
+  "rm.multiHint": "Mark every option the team named, then reveal the answer.",
+  "rm.multiRight": "The team picked the correct set.",
+  "rm.multiWrong": "The team picked the wrong set.",
   "rm.lockIn": "Lock in {letter}",
   "rm.noPick": "The team did not pick an option.",
   "rm.pickedRight": "The team picked {letter}: correct.",

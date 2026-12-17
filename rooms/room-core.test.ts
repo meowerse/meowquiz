@@ -855,11 +855,18 @@ describe("limits (scenario 23)", () => {
     const target = broken.themes[0]?.questions[1];
     if (target?.type === "choice") target.correct = 9;
     expect(create({ quiz: broken })).toEqual({ ok: false, code: "QUIZ_INVALID" });
-    // content this build cannot play (schema >= 3) is refused, never silently reduced
-    expect(create({ quiz: { ...markedQuiz(), schema: 3 } })).toEqual({
-      ok: false,
-      code: "QUIZ_INVALID",
-    });
+    // known schema-3 content is playable now; unknown question types are still refused.
+    expect(create({ quiz: { ...markedQuiz(), schema: 3 } })).toMatchObject({ ok: true });
+    expect(
+      create({
+        quiz: {
+          schema: 3,
+          title: "Future",
+          version: "1",
+          themes: [{ name: "T", questions: [{ type: "number", text: "Q", answer: 42 }] }],
+        },
+      }),
+    ).toEqual({ ok: false, code: "QUIZ_INVALID" });
     expect(create({ quiz: { schema: 2, extra: 1 } })).toEqual({
       ok: false,
       code: "QUIZ_INVALID",
@@ -868,6 +875,45 @@ describe("limits (scenario 23)", () => {
       ok: false,
       code: "BAD_MESSAGE",
     });
+  });
+});
+
+describe("schema 3 pass-through fields", () => {
+  test("create accepts and preserves quiz, theme and question extras; schema 2 stays strict", () => {
+    const quiz = {
+      schema: 3,
+      title: "Extras",
+      version: "1",
+      meta: { source: "future" },
+      themes: [
+        {
+          name: "T",
+          hint: "theme-hint",
+          questions: [
+            {
+              type: "multi",
+              text: "Pick",
+              options: ["A", "B", "C", "D"],
+              correct: [0, 2],
+              extra: { tag: "question-extra" },
+            },
+          ],
+        },
+      ],
+    };
+    const h = createHarness(quiz);
+    const stored = h.db.query("SELECT quiz_json FROM room").get() as { quiz_json: string };
+    expect(JSON.parse(stored.quiz_json)).toEqual(quiz);
+    expect(
+      create({
+        quiz: {
+          schema: 2,
+          title: "Strict",
+          version: "1",
+          themes: [{ name: "T", questions: [{ type: "text", text: "Q", answer: "A", hint: "x" }] }],
+        },
+      }),
+    ).toEqual({ ok: false, code: "QUIZ_INVALID" });
   });
 });
 
