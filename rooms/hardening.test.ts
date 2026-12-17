@@ -123,7 +123,16 @@ describe("configuration files", () => {
       expect(obs(read(file))).toEqual({ enabled: false });
     }
     for (const file of ["rooms/wrangler.jsonc", "library/wrangler.jsonc", "wrangler.jsonc"]) {
-      expect(JSON.stringify(obs(read(file)))).not.toContain("destinations");
+      const config = read(file);
+      for (const sink of [
+        "logpush",
+        "tail_consumers",
+        "streaming_tail_consumers",
+        "otlp",
+        "logfwdr",
+      ]) {
+        expect(sink in config).toBe(false);
+      }
     }
   });
 
