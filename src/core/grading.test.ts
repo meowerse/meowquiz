@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { elapsedTime, speedPoints, grade } from "./grading";
 import { ArenaRound, arenaDefaults } from "./arena";
+import type { ArenaSettings } from "../contracts/arena";
 import type { ChoiceQuestion } from "../contracts/quiz";
 const question: ChoiceQuestion = {
   type: "choice",
@@ -17,19 +18,14 @@ test("grading bounds and latency compensation", () => {
   for (const rtt of [20, 150, 400, 500]) expect(elapsedTime(1000 + rtt / 2, 0, rtt)).toBe(1000);
   expect(elapsedTime(1000, 0, 5000)).toBe(750);
 });
-async function score(preset: "competition" | "assessment", elapsed: number, correct: boolean) {
-  const game = await ArenaRound.create(
-    {
-      schema: 2,
-      title: "Quiz",
-      version: "1",
-      id: "id",
-      themes: [{ name: "Theme", questions: [question] }],
-    },
-    "revision",
-    { ...arenaDefaults(preset), timerDuration: 1, readMs: 0, showCorrect: true },
-    new Uint8Array(32),
-  );
+const quiz = {
+  schema: 2 as const,
+  title: "Quiz",
+  version: "1",
+  id: "id",
+  themes: [{ name: "Theme", questions: [question] }],
+};
+async function play(game: ArenaRound, elapsed: number, correct: boolean) {
   await game.join("p", 0);
   game.command({ t: "arena_start", id: "s" }, 0);
   const options = game.reconnect("p", 0)?.question?.options ?? [];
@@ -40,13 +36,52 @@ async function score(preset: "competition" | "assessment", elapsed: number, corr
   game.command({ t: "arena_end", id: "e" }, elapsed + 2);
   return game.snapshot("a".repeat(32), elapsed + 3).answers.q000?.p;
 }
+async function score(
+  preset: "competition" | "assessment",
+  elapsed: number,
+  correct: boolean,
+  overrides: Partial<ArenaSettings> = {},
+) {
+  const game = await ArenaRound.create(
+    quiz,
+    "revision",
+    { ...arenaDefaults(preset), timerDuration: 1, readMs: 0, showCorrect: true, ...overrides },
+    new Uint8Array(32),
+  );
+  return play(game, elapsed, correct);
+}
 test("Competition scores speed while Assessment awards flat correctness points", async () => {
   expect(await score("competition", 0, true)).toEqual([4, 0, 1000, true]);
   expect(await score("competition", 500, true)).toEqual([4, 500, 750, true]);
   expect(await score("assessment", 0, true)).toEqual([4, 0, 1000, true]);
   expect(await score("assessment", 500, true)).toEqual([4, 500, 1000, true]);
+  expect(await score("competition", 500, true, { speed: false })).toEqual([4, 500, 1000, true]);
   expect((await score("competition", 100, false))?.[2]).toBe(0);
   expect((await score("assessment", 100, false))?.[2]).toBe(0);
+});
+
+test("Legacy Competition checkpoint without preset and speed disabled scores flat 1000", async () => {
+  const source = await ArenaRound.create(
+    quiz,
+    "revision",
+    {
+      ...arenaDefaults("competition"),
+      speed: false,
+      timerDuration: 1,
+      readMs: 0,
+      showCorrect: true,
+    },
+    new Uint8Array(32),
+  );
+  const legacyState = JSON.parse(JSON.stringify(source.checkpoint())) as Omit<
+    ReturnType<ArenaRound["checkpoint"]>,
+    "settings"
+  > & { settings: Partial<ArenaSettings> };
+  delete legacyState.settings.preset;
+  const restored = (
+    await ArenaRound.create(quiz, "revision", arenaDefaults("assessment"), new Uint8Array(32))
+  ).restore(legacyState as unknown as ReturnType<ArenaRound["checkpoint"]>, []);
+  expect(await play(restored, 500, true)).toEqual([4, 500, 1000, true]);
 });
 
 test("1000 seeded games map display positions back to the stored correct option", async () => {

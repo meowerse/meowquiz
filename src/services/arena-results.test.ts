@@ -50,6 +50,13 @@ test("Arena history refuses volatile, conflicting and lost writes and can reopen
   await saveResults(store, snapshot);
   await saveResults(store, snapshot);
   expect(await readResults(store, snapshotId)).toEqual(snapshot);
+  const legacyJson = JSON.stringify({
+    ...snapshot,
+    settings: { ...snapshot.settings, preset: undefined },
+  });
+  store.files.set(`arena-results/${snapshotId}.json`, new TextEncoder().encode(legacyJson));
+  await saveResults(store, snapshot);
+  expect(await readResults(store, snapshotId)).toEqual(snapshot);
   expect(await listResults(store)).toEqual([
     { id: snapshotId, title: snapshot.quiz.title, date: 20, count: 0 },
   ]);
