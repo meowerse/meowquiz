@@ -2,8 +2,9 @@
 
 Scope: menu, editor, team setup, board, question, verdict (full-screen and docked), viewer/projector,
 results, settings/data, library panel and sign-out, public library/discover and moderation, Arena
-setup/live/results, and the phone remote. Visual tokens, CSP, Trusted Types, offline behaviour and
-bundle budget were not changed.
+setup/live/results, and the phone remote. The earlier pass left visual tokens, CSP, Trusted Types,
+offline behaviour and bundle budget unchanged; the Quiet contrast follow-up below updates only
+contrast tokens, one warning-text CSS reference, and the contrast guards.
 
 ## Existing coverage kept
 
@@ -13,8 +14,8 @@ bundle budget were not changed.
 - 44×44 touch targets, 320 px overflow, 960/1280/1920 geometry, themes, reduced motion and
   `prefers-reduced-motion`, projector answer redaction, verdict focus trap/restoration, modal
   Esc/backdrop/browser Back and locked-dialog announcements.
-- Static colour guard (`bun tools/check-colours.ts`) plus token tests continue to own contrast and
-  raw-colour bans; no colour values changed in this pass.
+- Static colour guard (`bun tools/check-colours.ts`) plus token tests own contrast and raw-colour
+  bans; the Quiet contrast follow-up expands those token checks (see `docs/DESIGN.md` §2).
 
 ## Fixes in this pass
 
@@ -54,6 +55,19 @@ bundle budget were not changed.
 - `e2e-library/a11y.spec.ts`: public discover main landmark, entry focus, 320 px fit and axe clean.
 - `e2e-connected/arena.spec.ts`: non-assertive invalid nickname association and non-live Arena
   timer.
+
+## Quiet contrast follow-up
+
+- Light `warning` text moved to a separate `warningText` token: the amber `warning` accent
+  stays for fills, dots, borders, and tints; warning text, host notes, and warning badges
+  clear 4.5:1 on their actual backgrounds. The host-note label now uses `--warning-text`.
+- `faint` now clears 4.5:1 on every opaque layer in both themes (and custom canvases nudge
+  it to 4.5:1); light `muted` and `brandInk` values were nudged to close the tint and
+  brand-fill gaps without changing hue.
+- `src/styles/tokens.test.ts` guards text/status roles on all four opaque layers, status
+  and accent tints used by the UI, fill ink pairs, and 3:1 control/focus/brand edges for
+  both themes. `e2e/a11y.spec.ts` adds a light-theme axe pass over the editor, a rendered
+  host note, and results.
 
 ## Remaining owner / hardware checks
 

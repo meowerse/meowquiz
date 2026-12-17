@@ -31,6 +31,44 @@ Two modes, chosen automatically:
 - Dark is the default; light is a first-class theme. Both are WCAG AA against
   every derived layer, including custom canvases.
 
+### Contrast roles and guard
+
+`src/styles/tokens.test.ts` guards both Quiet themes against `bg`, `surface`, `raised`,
+`sunken`, and the tinted backgrounds used by status badges, verdicts, notes, and links.
+Normal and status text clear 4.5:1; control edges, focus rings, and the decorative brand
+mark clear 3:1. Text/fill roles stay separate like `accentText`/`accent`:
+
+| Role                      | Token(s)                                       | Dark min                  | Light min                 | Floor       |
+| ------------------------- | ---------------------------------------------- | ------------------------- | ------------------------- | ----------- |
+| Body / muted              | `text` `muted`                                 | 15.11 / 6.72              | 14.96 / 5.34              | 4.5         |
+| Indicator dots (non-text) | `faint`                                        | 4.66                      | 4.65                      | 4.5 (guard) |
+| Links / focus / controls  | `accentText` `focus` `control`                 | 9.65 / 12.96 / 9.65       | 4.83 / 4.83 / 4.83        | 4.5 / 3 / 3 |
+| Status text               | `success` `danger` `warningText` `info`        | 8.31 / 5.66 / 9.31 / 7.14 | 6.40 / 5.41 / 4.76 / 5.36 | 4.5         |
+| Filled actions            | `accentInk` on `accent`; `brandInk` on `brand` | 10.72 / 10.72             | 10.72 / 4.52              | 4.5         |
+| Brand mark                | `brand`                                        | 9.65                      | 3.60                      | 3           |
+
+`warning` is the amber accent (`#F2B544` in both themes) for fills, status dots, borders,
+and translucent tints; it is not a text colour. `warningText` carries text such as the
+host-note label: dark `#F2B544`, light `#8A5D0A` (5.20 on `bg`, 5.75 on `surface`). The
+light host-note tint also clears AA for muted body text: 5.12.
+
+Light fixes from the Quiet contrast audit:
+
+| Token                                  | Before    | After     | Before -> after on `bg` / `surface` |
+| -------------------------------------- | --------- | --------- | ----------------------------------- |
+| `warningText` (was `warning` for text) | `#F2B544` | `#8A5D0A` | 1.66 / 1.83 -> 5.20 / 5.75          |
+| `faint` light                          | `#928C82` | `#6C675E` | 3.02 / 3.34 -> 5.08 / 5.62          |
+| `faint` dark                           | `#6F6A62` | `#8B857C` | 3.65 / 3.43 -> 5.35 / 5.04          |
+| `muted` light                          | `#6B675F` | `#625E56` | 5.09 / 5.63 -> 5.83 / 6.45          |
+| `brandInk` light on `brand`            | `#07130D` | `#020E08` | 4.36 -> 4.52                        |
+
+Custom canvases choose a single ink per text role (`--text`, `--muted`, `--faint`,
+`--warning-text`, `--accent-text`) that clears 4.5:1 against the canvas, all derived
+opaque layers, and the host-note tint; `--control` and `--focus` clear 3:1 against the
+opaque layers (`src/core/palette.ts`). Sampled canvases, including near-threshold
+`#0078cf`, are guarded in `src/core/palette.test.ts`.
+Raw colours remain banned outside `design/tokens.json` and the generated CSS.
+
 ## 3. Layout
 
 - Base viewport 1280×720, minimum 960×540, target 1920×1080.
@@ -176,7 +214,7 @@ so no dialog holds unsaved text today; a new one must pass its dirty state as `l
 
 - The answer never exists in the audience payload before reveal; this is
   enforced by the discriminated `SessionView` type and Playwright. For multiple-correct questions the audience view carries `pickedOptions` while open and adds `correctOptions` only on reveal; Arena exposes `correctIndexes` only after reveal.
-- Custom colours are contrast-nudged; sampled canvases are unit-tested.
+- Custom colours are contrast-guarded across canvas, layers, and host-note tint; sampled canvases are unit-tested.
 
 ## 8a. Navigation
 
