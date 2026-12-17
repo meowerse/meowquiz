@@ -48,7 +48,8 @@ Quiet Stage, dark by default:
 | `surface` | `#121419` | `#FFFFFF` |
 | `raised`  | `#191C23` | `#FFFFFF` |
 | `text`    | `#F4F1EA` | `#15161A` |
-| `muted`   | `#A7A29A` | `#6B675F` |
+| `muted`   | `#A7A29A` | `#625E56` |
+| `faint`   | `#8B857C` | `#6C675E` |
 
 Type: **Golos Text** (bundled). One accent, no gradients, no glow, no glass.
 

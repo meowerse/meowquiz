@@ -9,6 +9,7 @@ const VARS = [
   "--text",
   "--muted",
   "--faint",
+  "--warning-text",
   "--accent",
   "--accent-ink",
   "--accent-text",
