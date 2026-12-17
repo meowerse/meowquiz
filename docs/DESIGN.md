@@ -62,8 +62,11 @@ Light fixes from the Quiet contrast audit:
 | `muted` light                          | `#6B675F` | `#625E56` | 5.09 / 5.63 -> 5.83 / 6.45          |
 | `brandInk` light on `brand`            | `#07130D` | `#020E08` | 4.36 -> 4.52                        |
 
-Custom canvases now nudge `--faint` and `--warning-text` to 4.5:1 too
-(`src/core/palette.ts`), the latter against the canvas, derived layers, and host-note tint.
+Custom canvases choose a single ink per text role (`--text`, `--muted`, `--faint`,
+`--warning-text`, `--accent-text`) that clears 4.5:1 against the canvas, all derived
+opaque layers, and the host-note tint; `--control` and `--focus` clear 3:1 against the
+opaque layers (`src/core/palette.ts`). Sampled canvases, including near-threshold
+`#0078cf`, are guarded in `src/core/palette.test.ts`.
 Raw colours remain banned outside `design/tokens.json` and the generated CSS.
 
 ## 3. Layout
@@ -210,7 +213,7 @@ so no dialog holds unsaved text today; a new one must pass its dirty state as `l
 
 - The answer never exists in the audience payload before reveal; this is
   enforced by the discriminated `SessionView` type and Playwright.
-- Custom colours are contrast-nudged; sampled canvases are unit-tested.
+- Custom colours are contrast-guarded across canvas, layers, and host-note tint; sampled canvases are unit-tested.
 
 ## 8a. Navigation
 

@@ -8,16 +8,14 @@ function checkCanvas(hex: string): void {
     defaultBase("dark"),
   );
   const vars = resolved.vars;
-  for (const layer of ["--bg", "--surface", "--raised", "--sunken"]) {
+  const layers = ["--bg", "--surface", "--raised", "--sunken"];
+  const warning = tokens.presets.quiet[resolved.mode].warning;
+  const hostNote = mix(vars["--sunken"] ?? "", warning, 0.09);
+  for (const layer of layers) {
     const layerHex = vars[layer] ?? "";
-    for (const ink of ["--text", "--muted"]) {
-      const ratio = contrastRatio(vars[ink] ?? "", layerHex);
-      if (ratio < 4.5) {
-        throw new Error(`contrast ${ratio.toFixed(2)} for ${hex} ${ink} on ${layer}`);
-      }
-      expect(ratio).toBeGreaterThanOrEqual(4.5);
-    }
     for (const [ink, minimum] of [
+      ["--text", 4.5],
+      ["--muted", 4.5],
       ["--faint", 4.5],
       ["--warning-text", 4.5],
       ["--accent-text", 4.5],
@@ -31,13 +29,13 @@ function checkCanvas(hex: string): void {
       expect(ratio).toBeGreaterThanOrEqual(minimum);
     }
   }
-  const warning = tokens.presets.quiet[resolved.mode].warning;
-  const hostNote = mix(vars["--sunken"] ?? "", warning, 0.09);
-  const noteRatio = contrastRatio(vars["--warning-text"] ?? "", hostNote);
-  if (noteRatio < 4.5) {
-    throw new Error(`contrast ${noteRatio.toFixed(2)} for ${hex} --warning-text on host note`);
+  for (const ink of ["--text", "--muted", "--faint", "--warning-text", "--accent-text"] as const) {
+    const ratio = contrastRatio(vars[ink] ?? "", hostNote);
+    if (ratio < 4.5) {
+      throw new Error(`contrast ${ratio.toFixed(2)} for ${hex} ${ink} on host note`);
+    }
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
   }
-  expect(noteRatio).toBeGreaterThanOrEqual(4.5);
 }
 
 describe("custom palette guardrails", () => {
@@ -123,7 +121,7 @@ describe("custom palette guardrails", () => {
   });
 
   test("every sampled canvas keeps all derived layers readable", () => {
-    const steps = [0, 51, 102, 153, 204, 255];
+    const steps = Array.from({ length: 16 }, (_, index) => index * 17);
     for (const r of steps) {
       for (const g of steps) {
         for (const b of steps) {
@@ -135,7 +133,36 @@ describe("custom palette guardrails", () => {
         }
       }
     }
-    for (const hex of ["#0066ff", "#447799", "#886688", "#808080", "#f4efe6"]) checkCanvas(hex);
+    for (const hex of ["#0066ff", "#0078cf", "#447799", "#886688", "#808080", "#f4efe6"]) {
+      checkCanvas(hex);
+    }
+  });
+
+  test("near-threshold dark canvas clears every text role on all layers", () => {
+    const resolved = resolveAppearance(
+      {
+        themeMode: "dark",
+        backgroundColor: "#0078cf",
+        accentColor: "",
+        focusColor: "",
+      },
+      defaultBase("dark"),
+    );
+    expect(resolved.mode).toBe("dark");
+    const vars = resolved.vars;
+    const hostNote = mix(vars["--sunken"] ?? "", tokens.presets.quiet.dark.warning, 0.09);
+    for (const ink of [
+      "--text",
+      "--muted",
+      "--faint",
+      "--warning-text",
+      "--accent-text",
+    ] as const) {
+      for (const layer of ["--bg", "--surface", "--raised", "--sunken"]) {
+        expect(contrastRatio(vars[ink] ?? "", vars[layer] ?? "")).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrastRatio(vars[ink] ?? "", hostNote)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   test("custom mid-tone light canvas guards warning text on canvas and host note", () => {

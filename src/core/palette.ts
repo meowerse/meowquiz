@@ -112,6 +112,45 @@ export function ensureContrast(fg: string, bg: string, minimum: number): string 
   return target;
 }
 
+/**
+ * Nudges `fg` toward black/white until one choice clears `minimum` against
+ * every background. A sequential per-background pass can flip direction and
+ * break a previously safe layer.
+ */
+function ensureContrastAcross(fg: string, backgrounds: readonly string[], minimum: number): string {
+  const layerLuminances = backgrounds.map(luminance);
+  const minRatio = (color: string): number => {
+    const ink = luminance(color);
+    return Math.min(
+      ...layerLuminances.map(
+        (layer) => (Math.max(ink, layer) + 0.05) / (Math.min(ink, layer) + 0.05),
+      ),
+    );
+  };
+  let closest = fg;
+  let closestRatio = minRatio(fg);
+  if (closestRatio >= minimum) return closest;
+  for (let step = 1; step <= 20; step += 1) {
+    let passing: string | null = null;
+    let passingRatio = minimum;
+    for (const target of [toHex(BLACK), toHex(WHITE)]) {
+      const candidate = mix(fg, target, step / 20);
+      const ratio = minRatio(candidate);
+      if (ratio >= minimum) {
+        if (passing === null || ratio > passingRatio) {
+          passing = candidate;
+          passingRatio = ratio;
+        }
+      } else if (ratio > closestRatio) {
+        closest = candidate;
+        closestRatio = ratio;
+      }
+    }
+    if (passing !== null) return passing;
+  }
+  return closest;
+}
+
 function bestInk(bg: string): string {
   const dark = normalizeHex(tokens.presets.quiet.dark.accentInk) ?? toHex(BLACK);
   const light = normalizeHex(tokens.presets.quiet.light.surface) ?? toHex(WHITE);
@@ -161,30 +200,21 @@ export function resolveAppearance(
     const palette = tokens.presets.quiet[mode];
     const light = toHex(WHITE);
     const dark = toHex(BLACK);
-    const text = ensureContrast(palette.text, bg, 4.5);
-    // Surfaces normally sit nearer the light; near the contrast threshold flip
-    // them away from the ink so a single text colour still clears 4.5 on all.
+    let text = ensureContrast(palette.text, bg, 4.5);
+    // Surfaces normally sit nearer the light; if the ink cannot clear one layer,
+    // flip that layer away from the ink so one ink clears every derived layer.
     surface = mix(bg, light, 0.08);
     raised = mix(bg, light, 0.16);
     sunken = mix(bg, dark, 0.24);
-    if (mode === "dark") {
-      if (contrastRatio(text, surface) < 4.5) surface = mix(bg, dark, 0.08);
-      if (contrastRatio(text, raised) < 4.5) raised = mix(bg, dark, 0.16);
-    } else if (contrastRatio(text, sunken) < 4.5) {
-      sunken = mix(bg, light, 0.06);
-    }
-    let muted = ensureContrast(mix(text, bg, 0.35), bg, 4.5);
-    let faint = ensureContrast(mix(text, bg, 0.55), bg, 4.5);
-    let warningText = ensureContrast(palette.warningText, bg, 4.5);
+    if (contrastRatio(text, surface) < 4.5) surface = mix(bg, dark, 0.08);
+    if (contrastRatio(text, raised) < 4.5) raised = mix(bg, dark, 0.16);
+    if (contrastRatio(text, sunken) < 4.5) sunken = mix(bg, light, 0.06);
     const hostNote = mix(sunken, palette.warning, 0.09);
-    for (const layer of [surface, raised, sunken, hostNote]) {
-      muted = ensureContrast(muted, layer, 4.5);
-      faint = ensureContrast(faint, layer, 4.5);
-      warningText = ensureContrast(warningText, layer, 4.5);
-    }
-    muted = ensureContrast(muted, bg, 4.5);
-    faint = ensureContrast(faint, bg, 4.5);
-    warningText = ensureContrast(warningText, bg, 4.5);
+    const layers = [bg, surface, raised, sunken, hostNote];
+    text = ensureContrastAcross(palette.text, layers, 4.5);
+    const muted = ensureContrastAcross(mix(text, bg, 0.35), layers, 4.5);
+    const faint = ensureContrastAcross(mix(text, bg, 0.55), layers, 4.5);
+    const warningText = ensureContrastAcross(palette.warningText, layers, 4.5);
     const line = mix(text, bg, 0.2);
 
     vars["--bg"] = bg;
@@ -201,17 +231,11 @@ export function resolveAppearance(
   if (customBg || customAccent || customFocus) {
     const accent = customAccent ?? base.accent;
     const ink = ensureContrast(bestInk(accent), accent, 4.5);
-    let accentText = ensureContrast(accent, bg, 4.5);
-    let control = ensureContrast(accent, bg, 3);
-    let focus = customFocus ?? accentText;
-    for (const layer of [surface, raised, sunken]) {
-      accentText = ensureContrast(accentText, layer, 4.5);
-      control = ensureContrast(control, layer, 3);
-      focus = ensureContrast(focus, layer, 3);
-    }
-    accentText = ensureContrast(accentText, bg, 4.5);
-    control = ensureContrast(control, bg, 3);
-    focus = ensureContrast(focus, bg, 3);
+    const layers = [bg, surface, raised, sunken];
+    const hostNote = mix(sunken, tokens.presets.quiet[mode].warning, 0.09);
+    const accentText = ensureContrastAcross(accent, [...layers, hostNote], 4.5);
+    const control = ensureContrastAcross(accent, layers, 3);
+    const focus = ensureContrastAcross(customFocus ?? accentText, layers, 3);
     vars["--accent"] = accent;
     vars["--accent-ink"] = ink;
     vars["--accent-text"] = accentText;
