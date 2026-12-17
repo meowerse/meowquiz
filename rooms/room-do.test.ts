@@ -10,7 +10,7 @@ import { AUTH_OUTAGE_GRACE_MS, withinOutageGrace } from "./lifecycle";
 import { arenaDefaults } from "../src/core/arena";
 import { ARENA_PROTOCOL } from "../src/contracts/arena-transport";
 import { parseSnapshot } from "../src/core/results";
-import { resultFrames } from "./arena-protocol";
+import { arenaCreateSchema, resultFrames } from "./arena-protocol";
 import { CLOSE, SUBPROTOCOL, LIMITS } from "./protocol";
 import type { RoomCore, Sql, SqlValue } from "./room-core";
 import { markedQuiz, mediaName, mediaQuiz } from "./test-fixtures";
@@ -1039,6 +1039,89 @@ describe("Arena authority across hibernation", () => {
     expect(r.ctx.db.query("SELECT COUNT(*) AS n FROM q_pending").get()).toEqual({ n: 1 });
     await r.command("arena_next", 2);
     expect(r.ctx.db.query("SELECT COUNT(*) AS n FROM q_pending").get()).toEqual({ n: 0 });
+  });
+
+  test("legacy Arena rooms without preset default to Competition and keep speed scoring", async () => {
+    const r = await arenaRig();
+    const row = r.ctx.db.query("SELECT state FROM arena").get() as { state: string };
+    const state = JSON.parse(row.state) as {
+      settings: Record<string, unknown>;
+    };
+    state.settings = {
+      ...state.settings,
+      speed: true,
+      shuffle: "shared",
+      timerDuration: 2,
+      readMs: 0,
+      showCorrect: true,
+      showScore: true,
+    };
+    delete state.settings.preset;
+    r.ctx.db.query("UPDATE arena SET state=?").run(JSON.stringify(state));
+    r.wake();
+    const owner = await r.connect(r.token, principal("owner", "S1"), true);
+    const player = await r.connect(r.playerToken, {}, true);
+    expect(player.frames()[0]).toMatchObject({
+      t: "state",
+      view: { phase: "lobby", preset: "competition" },
+    });
+    const command = (t: string, rev: number) =>
+      r.send(owner, {
+        t: "cmd",
+        rev,
+        epoch: 1,
+        command: { t, id: t },
+      });
+    await command("arena_start", 0);
+    const started = JSON.parse(player.sent.at(-1) ?? "{}") as {
+      view?: { question?: { options?: string[] } };
+    };
+    const display = started.view?.question?.options?.indexOf("First") ?? -1;
+    expect(display).toBeGreaterThanOrEqual(0);
+    setSystemTime(new Date(T0 + 1000));
+    await r.send(player, { t: "answer", id: "legacy", q: "q000", r: display });
+    expect(JSON.parse(player.sent.at(-1) ?? "{}")).toMatchObject({ stored: true });
+    setSystemTime(new Date(T0 + 1500));
+    await command("arena_reveal", 1);
+    await command("arena_end", 2);
+    const snapshot = r.snapshot();
+    expect(snapshot.settings.preset).toBe("competition");
+    const stored = Object.values(snapshot.answers.q000 ?? {})[0];
+    expect(stored).toEqual([0, 1000, 750, true]);
+  });
+
+  test("arena create protocol defaults missing preset to Competition and rejects invalid presets", () => {
+    const quiz = {
+      ...markedQuiz(),
+      themes: [
+        {
+          name: "One",
+          questions: [{ type: "choice", text: "Pick", options: ["First", "Second"], correct: 0 }],
+        },
+      ],
+    };
+    const legacySettings = { ...arenaDefaults("competition") } as Record<string, unknown>;
+    delete legacySettings.preset;
+    const parsed = arenaCreateSchema.parse({
+      createKey: "a".repeat(22),
+      settings: legacySettings,
+      quiz,
+    });
+    expect(parsed.settings.preset).toBe("competition");
+    expect(
+      arenaCreateSchema.safeParse({
+        createKey: "a".repeat(22),
+        settings: { ...arenaDefaults("competition"), preset: "exam" },
+        quiz,
+      }).success,
+    ).toBe(false);
+    expect(
+      arenaCreateSchema.safeParse({
+        createKey: "a".repeat(22),
+        settings: { ...arenaDefaults("assessment"), speed: true },
+        quiz,
+      }).success,
+    ).toBe(false);
   });
 
   test("failed rename write sends no renamed frame and retry is durable", async () => {

@@ -296,13 +296,16 @@ export function Live({
   stored: boolean;
 }) {
   const { view, role } = state;
-  const { phase, question: q, me, leaders } = view;
+  const { phase, preset = "competition", question: q, me, leaders } = view;
   const done = phase === "results";
   const received = stored || me?.stored;
   const selected = me?.answer ?? pick;
   return (
     <div className="ar-stack">
       {(role === "owner" || role === "operator") && !done && <Controls state={state} send={send} />}
+      <p data-testid="arena-preset">
+        {t("arenaUi.preset")} · {t(`arenaUi.${preset}`)}
+      </p>
       {me && (
         <div className="ar-row">
           <strong>{me.nick}</strong>

@@ -57,9 +57,12 @@ export const hostCommandSchema = z.discriminatedUnion("t", [
   }),
 ]);
 export type HostCommand = z.infer<typeof hostCommandSchema>;
+export const arenaPresetSchema = z.enum(["competition", "assessment"]);
+export type ArenaPreset = z.infer<typeof arenaPresetSchema>;
+export const DEFAULT_ARENA_PRESET: ArenaPreset = "competition";
 export const settingsSchema = z
   .strictObject({
-    preset: z.enum(["competition", "assessment"]),
+    preset: arenaPresetSchema.default(DEFAULT_ARENA_PRESET),
     speed: z.boolean(),
     shuffle: z.enum(["shared", "individual"]),
     names: z.enum(["allow", "locked"]),
@@ -83,6 +86,7 @@ export interface Standing {
 }
 export interface ArenaView {
   phase: ArenaPhase;
+  preset?: ArenaPreset;
   total: number;
   count: number;
   joiningLocked: boolean;

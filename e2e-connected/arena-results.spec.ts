@@ -121,6 +121,30 @@ async function expectTouchTargets(page: Page) {
   expect(small).toEqual([]);
 }
 
+test("setup scoring presets use an accessible radio group with linked help", async ({ page }) => {
+  await stubSession(page);
+  await signedInAs(page.context(), "arena-preset-setup");
+  await page.goto("/");
+  await page.getByTestId("arena-host").click();
+  await page.getByTestId("arena-sign-in").click();
+  const group = page.getByRole("group", { name: "Scoring" });
+  await expect(group).toBeVisible();
+  const competition = page.getByRole("radio", { name: "Competition" });
+  const assessment = page.getByRole("radio", { name: "Assessment" });
+  await expect(competition).toBeChecked();
+  await expect(assessment).not.toBeChecked();
+  await expect(competition).toHaveAccessibleDescription(/1000–500 points/);
+  await expect(assessment).toHaveAccessibleDescription(/not scored/);
+  await expect(page.getByText(/speed is shown but not scored/i)).toBeVisible();
+  await assessment.check();
+  await expect(assessment).toBeChecked();
+  await expect(competition).not.toBeChecked();
+  expect(await page.getByTestId("arena-preset-assessment").getAttribute("aria-describedby")).toBe(
+    await page.getByText(/speed is shown but not scored/i).getAttribute("id"),
+  );
+  await axeClean(page, "setup");
+});
+
 test("results dashboard sorts, copies with fallback, prints and stays accessible at phone and desktop sizes", async ({
   page,
 }) => {
@@ -158,6 +182,7 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
   await openImported(page);
   const summary = page.getByTestId("arena-summary");
   await expect(page.getByTestId("arena-results")).toContainText("=Results QA");
+  await expect(page.getByTestId("arena-result-preset")).toHaveText("Competition");
 
   await expect(
     summary.locator(".ar-stats > div").filter({ hasText: "Unanswered" }).locator("strong"),
@@ -236,6 +261,7 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
       ) ?? "",
   );
   const participantsText = [
+    "Scoring\tCompetition",
     "Rank\tNickname\tPoints\tCorrect\tIncorrect\tUnanswered\tAccuracy\tAvg. time (s)",
     "1\t'=Alice\t1500\t1\t0\t1\t50%\t1.2",
     "2\tBob\t1000\t1\t1\t0\t50%\t2",
@@ -282,6 +308,7 @@ test("results dashboard sorts, copies with fallback, prints and stays accessible
   const csv = readFileSync(await download.path(), "utf8");
   expect(csv).toContain("'=Alice");
   expect(csv).toContain("\uFEFF");
+  expect(csv).toContain("Scoring,Competition");
 
   await page.getByTestId("arena-print").click();
   expect(

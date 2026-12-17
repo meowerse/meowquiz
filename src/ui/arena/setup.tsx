@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Quiz } from "../../contracts/quiz";
 import { settingsSchema, type ResultsSnapshot } from "../../contracts/arena";
 import { arenaDefaults } from "../../core/arena";
@@ -52,6 +52,7 @@ export function Setup({
   const [history, setHistory] = useState<Awaited<ReturnType<typeof listResults>>>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const presetHelpId = useId();
   const attempt = useRef<ReturnType<typeof newCreateAttempt> | null>(null);
   const playable =
     quiz &&
@@ -192,19 +193,33 @@ export function Setup({
             </option>
           </select>
         </label>
-        <div className="ar-row">
-          {(["competition", "assessment"] as const).map((p) => (
-            <button
-              type="button"
-              key={p}
-              aria-pressed={settings.preset === p}
-              onClick={() => set(arenaDefaults(p))}
-            >
-              {t(`arenaUi.${p}`)}
-            </button>
-          ))}
-        </div>
-        <p>{settings.preset === "competition" ? t("arenaUi.competitive") : t("arenaUi.assess")}</p>
+        <fieldset className="ar-preset">
+          <legend>{t("arenaUi.preset")}</legend>
+          <div className="ar-preset-options">
+            {(["competition", "assessment"] as const).map((p) => {
+              const helpId = `${presetHelpId}-${p}`;
+              return (
+                <div className="ar-preset-option" key={p}>
+                  <label>
+                    <input
+                      type="radio"
+                      name="arena-preset"
+                      value={p}
+                      data-testid={`arena-preset-${p}`}
+                      checked={settings.preset === p}
+                      aria-describedby={helpId}
+                      onChange={() => set(arenaDefaults(p))}
+                    />
+                    {t(`arenaUi.${p}`)}
+                  </label>
+                  <p id={helpId}>
+                    {t(p === "competition" ? "arenaUi.competitive" : "arenaUi.assess")}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </fieldset>
         <div className="ar-row">
           <label>
             {t("arenaUi.timer")}

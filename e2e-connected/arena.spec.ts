@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import { signedInAs } from "./helpers";
 
@@ -145,6 +146,72 @@ test("Arena keeps the host, a phone and the projector separate through reconnect
     await expect(host.getByTestId("arena-results")).toBeVisible();
     await host.getByTestId("arena-save").click();
     await expect(host.getByTestId("arena-save")).toBeDisabled();
+  } finally {
+    await phone.close();
+    await projector.close();
+  }
+});
+
+test("Assessment preset flows from setup through audience results and exports", async ({
+  page,
+  browser,
+  context,
+}) => {
+  await signedInAs(context, "arena-assessment");
+  const phone = await browser.newPage({ viewport: { width: 360, height: 740 }, locale: "ru-RU" });
+  const projector = await context.newPage();
+  try {
+    await page.goto("/");
+    await page.getByTestId("arena-host").click();
+    await page.getByTestId("arena-sign-in").click();
+    const competition = page.getByRole("radio", { name: "Соревнование" });
+    const assessment = page.getByRole("radio", { name: "Проверка знаний" });
+    await expect(competition).toBeChecked();
+    await expect(assessment).toHaveAccessibleDescription(/не влияет на баллы/);
+    await assessment.check();
+    await expect(assessment).toBeChecked();
+    await page.getByText("Другие настройки").click();
+    await expect(page.getByLabel("Бонус за скорость")).toBeDisabled();
+    await page.getByTestId("arena-create").click();
+    const code = await page.getByTestId("arena-code");
+    await expect(code).toHaveText(/^[A-Za-z0-9]{8}$/);
+    const invitation = await code.innerText();
+    const viewerUrl = await page.getByTestId("arena-viewer").getAttribute("href");
+    if (!viewerUrl) throw Error("missing viewer invitation");
+    await projector.goto(viewerUrl);
+    await expect(projector.getByTestId("arena-code")).toHaveText(invitation);
+    await expect(page.getByTestId("arena-preset")).toContainText("Проверка знаний");
+    await expect(projector.getByTestId("arena-preset")).toContainText("Проверка знаний");
+    await phone.goto("/");
+    await phone.getByTestId("arena-enter").click();
+    await phone.getByTestId("arena-join-code").fill(invitation);
+    await phone.getByTestId("arena-join").click();
+    await expect(phone.getByTestId("arena-name")).toBeVisible();
+    await expect(phone.getByTestId("arena-preset")).toContainText("Проверка знаний");
+    await page.getByTestId("arena-start").click();
+    await expect(phone.getByTestId("arena-option-0")).toBeEnabled();
+    await phone.getByTestId("arena-option-0").click();
+    await expect(phone.getByTestId("arena-stored")).toBeVisible();
+    await page.getByTestId("arena-reveal").click();
+    await expect(projector.getByTestId("arena-screen")).toHaveAttribute("data-phase", "reveal");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("arena-end").click();
+    await expect(page.getByTestId("arena-results")).toBeVisible();
+    await expect(page.getByTestId("arena-result-preset")).toHaveText("Проверка знаний");
+    const [csvDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("arena-csv").click(),
+    ]);
+    const csv = readFileSync(await csvDownload.path(), "utf8");
+    expect(csv).toContain("Подсчёт очков;Проверка знаний");
+    const [jsonDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Скачать JSON" }).click(),
+    ]);
+    const exported = JSON.parse(readFileSync(await jsonDownload.path(), "utf8"));
+    expect(exported.settings.preset).toBe("assessment");
+    await expect(phone.getByTestId("arena-preset")).toContainText("Проверка знаний");
+    await expect(projector.getByTestId("arena-preset")).toContainText("Проверка знаний");
   } finally {
     await phone.close();
     await projector.close();
