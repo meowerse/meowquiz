@@ -175,12 +175,16 @@ export function resolveAppearance(
     }
     let muted = ensureContrast(mix(text, bg, 0.35), bg, 4.5);
     let faint = ensureContrast(mix(text, bg, 0.55), bg, 4.5);
-    for (const layer of [surface, raised, sunken]) {
+    let warningText = ensureContrast(palette.warningText, bg, 4.5);
+    const hostNote = mix(sunken, palette.warning, 0.09);
+    for (const layer of [surface, raised, sunken, hostNote]) {
       muted = ensureContrast(muted, layer, 4.5);
       faint = ensureContrast(faint, layer, 4.5);
+      warningText = ensureContrast(warningText, layer, 4.5);
     }
     muted = ensureContrast(muted, bg, 4.5);
     faint = ensureContrast(faint, bg, 4.5);
+    warningText = ensureContrast(warningText, bg, 4.5);
     const line = mix(text, bg, 0.2);
 
     vars["--bg"] = bg;
@@ -191,6 +195,7 @@ export function resolveAppearance(
     vars["--text"] = text;
     vars["--muted"] = muted;
     vars["--faint"] = faint;
+    vars["--warning-text"] = warningText;
   }
 
   if (customBg || customAccent || customFocus) {

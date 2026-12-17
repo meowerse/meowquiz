@@ -76,6 +76,7 @@ test("Quiet light editor, host note and results are axe-clean", async ({ page })
   await page.getByRole("button", { name: "Меню" }).click();
 
   await startGame(page, { tile: "tile-0-0" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByTestId("reveal-answer").click();
   await expect(page.getByTestId("host-notes")).toContainText("Не говорить вслух");
   await settled(page);

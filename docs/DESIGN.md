@@ -38,13 +38,14 @@ Two modes, chosen automatically:
 Normal and status text clear 4.5:1; control edges, focus rings, and the decorative brand
 mark clear 3:1. Text/fill roles stay separate like `accentText`/`accent`:
 
-| Role                     | Token(s)                                       | Dark min                  | Light min                 | Floor       |
-| ------------------------ | ---------------------------------------------- | ------------------------- | ------------------------- | ----------- |
-| Body / muted / faint     | `text` `muted` `faint`                         | 15.11 / 6.72 / 4.66       | 14.96 / 5.34 / 4.65       | 4.5         |
-| Links / focus / controls | `accentText` `focus` `control`                 | 9.65 / 12.96 / 9.65       | 4.83 / 4.83 / 4.83        | 4.5 / 3 / 3 |
-| Status text              | `success` `danger` `warningText` `info`        | 8.31 / 5.66 / 9.31 / 7.14 | 6.40 / 5.41 / 4.76 / 5.36 | 4.5         |
-| Filled actions           | `accentInk` on `accent`; `brandInk` on `brand` | 10.72 / 10.72             | 10.72 / 4.52              | 4.5         |
-| Brand mark               | `brand`                                        | 9.65                      | 3.60                      | 3           |
+| Role                      | Token(s)                                       | Dark min                  | Light min                 | Floor       |
+| ------------------------- | ---------------------------------------------- | ------------------------- | ------------------------- | ----------- |
+| Body / muted              | `text` `muted`                                 | 15.11 / 6.72              | 14.96 / 5.34              | 4.5         |
+| Indicator dots (non-text) | `faint`                                        | 4.66                      | 4.65                      | 4.5 (guard) |
+| Links / focus / controls  | `accentText` `focus` `control`                 | 9.65 / 12.96 / 9.65       | 4.83 / 4.83 / 4.83        | 4.5 / 3 / 3 |
+| Status text               | `success` `danger` `warningText` `info`        | 8.31 / 5.66 / 9.31 / 7.14 | 6.40 / 5.41 / 4.76 / 5.36 | 4.5         |
+| Filled actions            | `accentInk` on `accent`; `brandInk` on `brand` | 10.72 / 10.72             | 10.72 / 4.52              | 4.5         |
+| Brand mark                | `brand`                                        | 9.65                      | 3.60                      | 3           |
 
 `warning` is the amber accent (`#F2B544` in both themes) for fills, status dots, borders,
 and translucent tints; it is not a text colour. `warningText` carries text such as the
@@ -61,8 +62,9 @@ Light fixes from the Quiet contrast audit:
 | `muted` light                          | `#6B675F` | `#625E56` | 5.09 / 5.63 -> 5.83 / 6.45          |
 | `brandInk` light on `brand`            | `#07130D` | `#020E08` | 4.36 -> 4.52                        |
 
-Custom canvases now nudge `--faint` to 4.5:1 too (`src/core/palette.ts`). Raw colours remain
-banned outside `design/tokens.json` and the generated CSS.
+Custom canvases now nudge `--faint` and `--warning-text` to 4.5:1 too
+(`src/core/palette.ts`), the latter against the canvas, derived layers, and host-note tint.
+Raw colours remain banned outside `design/tokens.json` and the generated CSS.
 
 ## 3. Layout
 

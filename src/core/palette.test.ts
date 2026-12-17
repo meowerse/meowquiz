@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { contrastRatio, defaultBase, normalizeHex, resolveAppearance } from "./palette";
+import tokens from "../../design/tokens.json";
+import { contrastRatio, defaultBase, mix, normalizeHex, resolveAppearance } from "./palette";
 
 function checkCanvas(hex: string): void {
-  const vars = resolveAppearance(
+  const resolved = resolveAppearance(
     { themeMode: "dark", backgroundColor: hex, accentColor: "", focusColor: "" },
     defaultBase("dark"),
-  ).vars;
+  );
+  const vars = resolved.vars;
   for (const layer of ["--bg", "--surface", "--raised", "--sunken"]) {
     const layerHex = vars[layer] ?? "";
     for (const ink of ["--text", "--muted"]) {
@@ -17,6 +19,7 @@ function checkCanvas(hex: string): void {
     }
     for (const [ink, minimum] of [
       ["--faint", 4.5],
+      ["--warning-text", 4.5],
       ["--accent-text", 4.5],
       ["--control", 3],
       ["--focus", 3],
@@ -28,6 +31,13 @@ function checkCanvas(hex: string): void {
       expect(ratio).toBeGreaterThanOrEqual(minimum);
     }
   }
+  const warning = tokens.presets.quiet[resolved.mode].warning;
+  const hostNote = mix(vars["--sunken"] ?? "", warning, 0.09);
+  const noteRatio = contrastRatio(vars["--warning-text"] ?? "", hostNote);
+  if (noteRatio < 4.5) {
+    throw new Error(`contrast ${noteRatio.toFixed(2)} for ${hex} --warning-text on host note`);
+  }
+  expect(noteRatio).toBeGreaterThanOrEqual(4.5);
 }
 
 describe("custom palette guardrails", () => {
@@ -125,7 +135,26 @@ describe("custom palette guardrails", () => {
         }
       }
     }
-    for (const hex of ["#0066ff", "#447799", "#886688"]) checkCanvas(hex);
+    for (const hex of ["#0066ff", "#447799", "#886688", "#808080", "#f4efe6"]) checkCanvas(hex);
+  });
+
+  test("custom mid-tone light canvas guards warning text on canvas and host note", () => {
+    const resolved = resolveAppearance(
+      {
+        themeMode: "dark",
+        backgroundColor: "#808080",
+        accentColor: "",
+        focusColor: "",
+      },
+      defaultBase("dark"),
+    );
+    expect(resolved.mode).toBe("light");
+    const warningText = resolved.vars["--warning-text"] ?? "";
+    for (const layer of ["--bg", "--surface", "--raised", "--sunken"]) {
+      expect(contrastRatio(warningText, resolved.vars[layer] ?? "")).toBeGreaterThanOrEqual(4.5);
+    }
+    const hostNote = mix(resolved.vars["--sunken"] ?? "", tokens.presets.quiet.light.warning, 0.09);
+    expect(contrastRatio(warningText, hostNote)).toBeGreaterThanOrEqual(4.5);
   });
 
   test("custom focus is nudged to a visible UI edge", () => {

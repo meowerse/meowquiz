@@ -121,6 +121,13 @@ for (const [presetName, preset] of Object.entries(presets)) {
           ["muted", "info tint on surface", tint(colors.info, colors.surface, 0.08)],
           ["accentText", "accent tint on surface", tint(colors.accent, colors.surface, 0.16)],
           ["accentText", "accent-link tint", tint(colors.accentText, colors.surface, 0.12)],
+          [
+            "accentText",
+            "quiz glyph tint",
+            tint(colors.accentText, tint(colors.text, colors.surface, 0.03), 0.13),
+          ],
+          ["muted", "verdict bar success tint", tint(colors.success, colors.raised, 0.12)],
+          ["muted", "verdict bar danger tint", tint(colors.danger, colors.raised, 0.12)],
         ];
         for (const [token, label, background] of checks) {
           expectContrast(
