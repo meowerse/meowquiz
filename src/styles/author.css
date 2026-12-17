@@ -293,7 +293,8 @@
   min-width: 48px;
 }
 
-.option-choice input[type="radio"] {
+.option-choice input[type="radio"],
+.option-choice input[type="checkbox"] {
   margin: 0;
 }
 
@@ -336,10 +337,11 @@
   .editor-question-head .type-toggle {
     grid-column: 1 / -1;
     grid-row: 2;
+    flex-wrap: wrap;
   }
 
   .type-option {
-    flex: 1;
+    flex: 1 1 auto;
   }
 
   .editor-question-tools {

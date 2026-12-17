@@ -71,6 +71,7 @@ export function seedOf(game: GameSession): RoomSeed {
     open: game.open ? { ...game.open } : null,
     reveal: game.reveal,
     pickedOption: game.pickedOption,
+    pickedOptions: [...game.pickedOptions],
   };
 }
 

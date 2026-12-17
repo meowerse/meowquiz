@@ -7,6 +7,7 @@ import { teamHasHistory } from "../../core/session";
 import { DEFAULT_SETTINGS, type Settings } from "../../core/settings";
 import { autoReturnArg } from "../../core/verdict-timer";
 import { OPTION_LETTERS } from "../../core/text";
+import { sameSet } from "../../core/grading";
 import { t } from "../../i18n";
 import { loadWorkspace } from "../../services/persistence";
 import { isTauri } from "../../services/shell";
@@ -649,12 +650,16 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
     : null;
   const theme = view.open ? quiz.themes[view.open.themeIndex] : null;
   const choice = open?.type === "choice" ? open : null;
+  const multi = open?.type === "multi" ? open : null;
+  const optionQuestion = choice ?? multi;
   const [armed, setArmed] = useState<number | null>(null);
   const openKey = `${view.open?.themeIndex}:${view.open?.questionIndex}`;
   useEffect(() => setArmed(null), [openKey]);
   const revealed = view.reveal;
   const arm = autoReturnArg(settings.verdictAutoReturn, snap.features);
   const correctIndex = view.reveal ? view.correctOption : null;
+  const correctIndexes = view.reveal ? (view.correctOptions ?? []) : [];
+  const pickedIndexes = view.pickedOptions ?? [];
 
   const primary = useCallback((): void => {
     if (!isOperator || off) return;
@@ -696,11 +701,16 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
       } else if (choice && /^[1-6]$/.test(event.key)) {
         const index = Number(event.key) - 1;
         if (index < choice.options.length) setArmed(index);
+      } else if (multi && /^[1-6]$/.test(event.key)) {
+        const index = Number(event.key) - 1;
+        if (index < multi.options.length && isOperator && !off) {
+          send({ type: "toggle_option", option: index });
+        }
       }
     };
     globalThis.addEventListener("keydown", onKey);
     return () => globalThis.removeEventListener("keydown", onKey);
-  }, [revealed, choice, isOperator, off, primary, verdict, send]);
+  }, [revealed, choice, multi, isOperator, off, primary, verdict, send]);
 
   if (!open || !theme) return null;
   const value = view.value;
@@ -708,8 +718,18 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
   const answer =
     open.type === "text"
       ? open.answer
-      : `${LETTERS[open.correct] ?? ""}. ${open.options[open.correct] ?? ""}`;
-  const pickedRight = revealed && choice && picked !== null && picked === correctIndex;
+      : open.type === "choice"
+        ? `${LETTERS[open.correct] ?? ""}. ${open.options[open.correct] ?? ""}`
+        : open.correct
+            .map((index) => `${LETTERS[index] ?? String(index + 1)}. ${open.options[index] ?? ""}`)
+            .join("; ");
+  const pickedRight =
+    revealed && optionQuestion
+      ? choice
+        ? picked !== null && picked === correctIndex
+        : sameSet(pickedIndexes, correctIndexes)
+      : false;
+  const noPick = choice ? picked === null : pickedIndexes.length === 0;
 
   return (
     <>
@@ -720,18 +740,27 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
         <h2 className="remote-q" data-testid="remote-question" data-stage-focus>
           <RichText text={open.text} storage={storage} quizId="room" />
         </h2>
-        {choice ? (
+        {optionQuestion ? (
           <ul className="remote-options" aria-label={t("rm.options")}>
-            {choice.options.map((option, index) => {
-              const isCorrect = revealed && index === correctIndex;
-              const isPicked = revealed && picked === index;
+            {optionQuestion.options.map((option, index) => {
+              const isCorrect = revealed
+                ? choice
+                  ? index === correctIndex
+                  : correctIndexes.includes(index)
+                : false;
+              const isPicked = revealed
+                ? choice
+                  ? picked === index
+                  : pickedIndexes.includes(index)
+                : false;
+              const active = choice ? armed === index : pickedIndexes.includes(index);
               const state = revealed
                 ? isCorrect
                   ? "is-correct"
                   : isPicked
                     ? "is-wrong"
                     : "is-dim"
-                : armed === index
+                : active
                   ? "is-armed"
                   : "";
               return (
@@ -740,9 +769,13 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
                     type="button"
                     className={`remote-option ${state}`.trim()}
                     data-testid={`remote-option-${index}`}
-                    aria-pressed={revealed ? isPicked : armed === index}
+                    aria-pressed={revealed ? isPicked : active}
                     disabled={revealed || off || !isOperator}
-                    onClick={() => setArmed(armed === index ? null : index)}
+                    onClick={() =>
+                      choice
+                        ? setArmed(armed === index ? null : index)
+                        : send({ type: "toggle_option", option: index })
+                    }
                   >
                     <span className="ro-key" aria-hidden="true">
                       {LETTERS[index] ?? index + 1}
@@ -766,14 +799,18 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
             })}
           </ul>
         ) : null}
-        {choice && !revealed ? <p className="hint">{t("rm.pickHint")}</p> : null}
-        {revealed && choice ? (
+        {!revealed && optionQuestion ? (
+          <p className="hint">{multi ? t("rm.multiHint") : t("rm.pickHint")}</p>
+        ) : null}
+        {revealed && optionQuestion ? (
           <p className="remote-result" data-testid="remote-result">
-            {picked === null
+            {noPick
               ? t("rm.noPick")
-              : pickedRight
-                ? t("rm.pickedRight", { letter: LETTERS[picked] ?? "" })
-                : t("rm.pickedWrong", { letter: LETTERS[picked] ?? "" })}
+              : multi
+                ? t(pickedRight ? "rm.multiRight" : "rm.multiWrong")
+                : pickedRight
+                  ? t("rm.pickedRight", { letter: LETTERS[picked ?? 0] ?? "" })
+                  : t("rm.pickedWrong", { letter: LETTERS[picked ?? 0] ?? "" })}
           </p>
         ) : null}
         <div className="remote-private">

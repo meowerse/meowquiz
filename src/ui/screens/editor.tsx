@@ -47,13 +47,19 @@ import { plainText } from "../../core/rich-text";
 import { graphemeLength, OPTION_LETTERS } from "../../core/text";
 import {
   addOption,
+  addOptionMulti,
   cryptoInt,
   insertTokenAt,
   moveItem,
   moveOption,
+  moveOptionMulti,
   removeOptionAt,
+  removeOptionAtMulti,
   replaceOption,
   shuffleOptionsOnce,
+  shuffleOptionsOnceMulti,
+  toggleCorrectIndex,
+  type MultiOptionSet,
   type OptionSet,
 } from "../editor-helpers";
 import { EditorHistory } from "../editor-history";
@@ -420,22 +426,23 @@ export function Editor({
     field?: string,
   ): void => {
     if (!draft) return;
+    const themes = draft.themes.map((theme, currentTheme) =>
+      currentTheme !== themeIndex
+        ? theme
+        : {
+            ...theme,
+            questions: theme.questions.map((question, currentQuestion) =>
+              currentQuestion !== questionIndex || question.type === "unsupported"
+                ? question
+                : updater(question),
+            ),
+          },
+    );
+    const hasMulti = themes.some((theme) =>
+      theme.questions.some((question) => question.type === "multi"),
+    );
     updateDraft(
-      {
-        ...draft,
-        themes: draft.themes.map((theme, currentTheme) =>
-          currentTheme !== themeIndex
-            ? theme
-            : {
-                ...theme,
-                questions: theme.questions.map((question, currentQuestion) =>
-                  currentQuestion !== questionIndex || question.type === "unsupported"
-                    ? question
-                    : updater(question),
-                ),
-              },
-        ),
-      },
+      { ...draft, schema: hasMulti && draft.schema < 3 ? 3 : draft.schema, themes },
       field,
     );
   };
@@ -479,21 +486,51 @@ export function Editor({
     if (focus !== undefined) focusOption.current = `${activeTheme}:${questionIndex}:${focus}`;
   };
 
-  const removeOption = (questionIndex: number, index: number, question: PlayableQuestion): void => {
-    if (question.type !== "choice") return;
-    const text = question.options[index] ?? "";
-    editOptions(
-      questionIndex,
-      (set) => removeOptionAt(set, index),
-      Math.min(index, question.options.length - 2),
+  /** Same as editOptions for both multiple-correct questions. */
+  const editMultiOptions = (
+    questionIndex: number,
+    change: (set: MultiOptionSet) => MultiOptionSet,
+    focus?: number,
+  ): void => {
+    selection.current = null;
+    lastTarget.current = null;
+    updateQuestion(activeTheme, questionIndex, (current) =>
+      current.type === "multi"
+        ? {
+            ...current,
+            ...change({ options: current.options, correctIndexes: current.correctIndexes }),
+          }
+        : current,
     );
+    if (focus !== undefined) focusOption.current = `${activeTheme}:${questionIndex}:${focus}`;
+  };
+
+  const removeOption = (questionIndex: number, index: number, question: PlayableQuestion): void => {
+    if (question.type !== "choice" && question.type !== "multi") return;
+    const text = question.options[index] ?? "";
+    if (question.type === "multi") {
+      editMultiOptions(
+        questionIndex,
+        (set) => removeOptionAtMulti(set, index),
+        Math.min(index, question.options.length - 2),
+      );
+    } else {
+      editOptions(
+        questionIndex,
+        (set) => removeOptionAt(set, index),
+        Math.min(index, question.options.length - 2),
+      );
+    }
     setRemoved(
       text.trim()
         ? {
             key: `${activeTheme}:${questionIndex}:${index}`,
             index,
             text,
-            wasCorrect: question.correctIndex === index,
+            wasCorrect:
+              question.type === "multi"
+                ? question.correctIndexes.includes(index)
+                : question.correctIndex === index,
             theme: activeTheme,
             question: questionIndex,
           }
@@ -507,26 +544,41 @@ export function Editor({
     setRemoved(null);
     selection.current = null; // the insert shifts option positions
     lastTarget.current = null;
-    updateQuestion(themeIndex, questionIndex, (current) =>
-      current.type !== "choice" || current.options.length >= QUIZ_LIMITS.maxOptions
-        ? current
-        : {
-            ...current,
-            options: [...current.options.slice(0, index), text, ...current.options.slice(index)],
-            correctIndex: wasCorrect
-              ? index
-              : current.correctIndex >= index
-                ? current.correctIndex + 1
-                : current.correctIndex,
-          },
-    );
+    updateQuestion(themeIndex, questionIndex, (current) => {
+      if (
+        (current.type !== "choice" && current.type !== "multi") ||
+        current.options.length >= QUIZ_LIMITS.maxOptions
+      ) {
+        return current;
+      }
+      const options = [...current.options.slice(0, index), text, ...current.options.slice(index)];
+      if (current.type === "multi") {
+        const shifted = current.correctIndexes
+          .map((item) => (item >= index ? item + 1 : item))
+          .toSorted((a, b) => a - b);
+        return {
+          ...current,
+          options,
+          correctIndexes: wasCorrect ? [...shifted, index].toSorted((a, b) => a - b) : shifted,
+        };
+      }
+      return {
+        ...current,
+        options,
+        correctIndex: wasCorrect
+          ? index
+          : current.correctIndex >= index
+            ? current.correctIndex + 1
+            : current.correctIndex,
+      };
+    });
   };
 
-  const applyTrueFalse = (questionIndex: number): void =>
-    editOptions(questionIndex, () => ({
-      options: [t("editor.tfTrue"), t("editor.tfFalse")],
-      correctIndex: -1,
-    }));
+  const applyTrueFalse = (questionIndex: number, multi: boolean): void => {
+    const options = [t("editor.tfTrue"), t("editor.tfFalse")];
+    if (multi) editMultiOptions(questionIndex, () => ({ options, correctIndexes: [] }));
+    else editOptions(questionIndex, () => ({ options, correctIndex: -1 }));
+  };
 
   const trackCaret =
     (key: string) =>
@@ -977,7 +1029,7 @@ export function Editor({
         }
         if (
           target.field === "option" &&
-          question.type === "choice" &&
+          (question.type === "choice" || question.type === "multi") &&
           target.option !== undefined
         ) {
           const current = question.options[target.option] ?? "";
@@ -1030,7 +1082,7 @@ export function Editor({
     const valid =
       targetQuestion !== undefined &&
       (remembered.field !== "option" ||
-        (targetQuestion.type === "choice" &&
+        ((targetQuestion.type === "choice" || targetQuestion.type === "multi") &&
           option !== undefined &&
           option >= 0 &&
           option < targetQuestion.options.length)) &&
@@ -1482,16 +1534,53 @@ export function Editor({
                                 updateQuestion(activeTheme, questionIndex, (current) =>
                                   current.type === "choice"
                                     ? current
-                                    : {
-                                        type: "choice",
-                                        text: current.text,
-                                        options: ["", "", "", ""],
-                                        correctIndex: 0,
-                                      },
+                                    : current.type === "multi"
+                                      ? {
+                                          type: "choice",
+                                          text: current.text,
+                                          options: [...current.options],
+                                          correctIndex: current.correctIndexes[0] ?? 0,
+                                        }
+                                      : {
+                                          type: "choice",
+                                          text: current.text,
+                                          options: ["", "", "", ""],
+                                          correctIndex: 0,
+                                        },
                                 )
                               }
                             >
                               {t("editor.typeChoice")}
+                            </button>
+                            <button
+                              type="button"
+                              className={`type-option ${question.type === "multi" ? "is-active" : ""}`.trim()}
+                              aria-pressed={question.type === "multi"}
+                              onClick={() =>
+                                updateQuestion(activeTheme, questionIndex, (current) =>
+                                  current.type === "multi"
+                                    ? current
+                                    : current.type === "choice"
+                                      ? {
+                                          type: "multi",
+                                          text: current.text,
+                                          options: [...current.options],
+                                          correctIndexes:
+                                            current.correctIndex >= 0 &&
+                                            current.correctIndex < current.options.length
+                                              ? [current.correctIndex]
+                                              : [],
+                                        }
+                                      : {
+                                          type: "multi",
+                                          text: current.text,
+                                          options: ["", "", "", ""],
+                                          correctIndexes: [],
+                                        },
+                                )
+                              }
+                            >
+                              {t("editor.typeMulti")}
                             </button>
                           </div>
                           <div className="editor-question-tools">
@@ -1710,20 +1799,39 @@ export function Editor({
                         ) : (
                           <fieldset className="options-editor">
                             <legend className="field-label">{t("editor.options")}</legend>
+                            {question.type === "multi" ? (
+                              <p className="field-hint">{t("editor.multiHint")}</p>
+                            ) : null}
                             {question.options.map((option, optionIndex) => (
                               <div className="option-editor" key={optionIndex}>
                                 <div className="option-editor-row">
                                   <label className="option-choice">
                                     <input
-                                      type="radio"
-                                      name={`correct-${activeTheme}-${questionIndex}`}
-                                      checked={question.correctIndex === optionIndex}
+                                      type={question.type === "multi" ? "checkbox" : "radio"}
+                                      name={
+                                        question.type === "multi"
+                                          ? undefined
+                                          : `correct-${activeTheme}-${questionIndex}`
+                                      }
+                                      checked={
+                                        question.type === "multi"
+                                          ? question.correctIndexes.includes(optionIndex)
+                                          : question.correctIndex === optionIndex
+                                      }
                                       onChange={() =>
-                                        updateQuestion(activeTheme, questionIndex, (current) =>
-                                          current.type === "choice"
-                                            ? { ...current, correctIndex: optionIndex }
-                                            : current,
-                                        )
+                                        question.type === "multi"
+                                          ? editMultiOptions(questionIndex, (set) => ({
+                                              ...set,
+                                              correctIndexes: toggleCorrectIndex(
+                                                set.correctIndexes,
+                                                optionIndex,
+                                              ),
+                                            }))
+                                          : updateQuestion(activeTheme, questionIndex, (current) =>
+                                              current.type === "choice"
+                                                ? { ...current, correctIndex: optionIndex }
+                                                : current,
+                                            )
                                       }
                                       aria-label={t("editor.correctOptionN", {
                                         optionIndex: optionIndex + 1,
@@ -1754,18 +1862,26 @@ export function Editor({
                                             : 0;
                                       if (!delta) return;
                                       event.preventDefault();
-                                      editOptions(
-                                        questionIndex,
-                                        (set) => moveOption(set, optionIndex, delta),
-                                        optionIndex + delta,
-                                      );
+                                      if (question.type === "multi") {
+                                        editMultiOptions(
+                                          questionIndex,
+                                          (set) => moveOptionMulti(set, optionIndex, delta),
+                                          optionIndex + delta,
+                                        );
+                                      } else {
+                                        editOptions(
+                                          questionIndex,
+                                          (set) => moveOption(set, optionIndex, delta),
+                                          optionIndex + delta,
+                                        );
+                                      }
                                     }}
                                     onChange={(event) =>
                                       updateQuestion(
                                         activeTheme,
                                         questionIndex,
                                         (current) =>
-                                          current.type === "choice"
+                                          current.type === "choice" || current.type === "multi"
                                             ? {
                                                 ...current,
                                                 options: replaceOption(
@@ -1817,11 +1933,17 @@ export function Editor({
                                       })}
                                       disabled={optionIndex === 0}
                                       onClick={() =>
-                                        editOptions(
-                                          questionIndex,
-                                          (set) => moveOption(set, optionIndex, -1),
-                                          optionIndex - 1,
-                                        )
+                                        question.type === "multi"
+                                          ? editMultiOptions(
+                                              questionIndex,
+                                              (set) => moveOptionMulti(set, optionIndex, -1),
+                                              optionIndex - 1,
+                                            )
+                                          : editOptions(
+                                              questionIndex,
+                                              (set) => moveOption(set, optionIndex, -1),
+                                              optionIndex - 1,
+                                            )
                                       }
                                     />
                                     <IconButton
@@ -1831,11 +1953,17 @@ export function Editor({
                                       })}
                                       disabled={optionIndex === question.options.length - 1}
                                       onClick={() =>
-                                        editOptions(
-                                          questionIndex,
-                                          (set) => moveOption(set, optionIndex, 1),
-                                          optionIndex + 1,
-                                        )
+                                        question.type === "multi"
+                                          ? editMultiOptions(
+                                              questionIndex,
+                                              (set) => moveOptionMulti(set, optionIndex, 1),
+                                              optionIndex + 1,
+                                            )
+                                          : editOptions(
+                                              questionIndex,
+                                              (set) => moveOption(set, optionIndex, 1),
+                                              optionIndex + 1,
+                                            )
                                       }
                                     />
                                     <IconButton
@@ -1877,11 +2005,17 @@ export function Editor({
                                 disabled={question.options.length >= QUIZ_LIMITS.maxOptions}
                                 data-testid={`editor-option-add-${questionIndex}`}
                                 onClick={() =>
-                                  editOptions(
-                                    questionIndex,
-                                    (set) => addOption(set, QUIZ_LIMITS.maxOptions),
-                                    question.options.length,
-                                  )
+                                  question.type === "multi"
+                                    ? editMultiOptions(
+                                        questionIndex,
+                                        (set) => addOptionMulti(set, QUIZ_LIMITS.maxOptions),
+                                        question.options.length,
+                                      )
+                                    : editOptions(
+                                        questionIndex,
+                                        (set) => addOption(set, QUIZ_LIMITS.maxOptions),
+                                        question.options.length,
+                                      )
                                 }
                               >
                                 {t("editor.optionAdd")}
@@ -1891,13 +2025,21 @@ export function Editor({
                                 icon="refresh"
                                 data-testid={`editor-option-shuffle-${questionIndex}`}
                                 onClick={() =>
-                                  editOptions(questionIndex, (set) => {
-                                    const { options, correctIndex } = shuffleOptionsOnce(
-                                      set,
-                                      cryptoInt,
-                                    );
-                                    return { options, correctIndex };
-                                  })
+                                  question.type === "multi"
+                                    ? editMultiOptions(questionIndex, (set) => {
+                                        const { options, correctIndexes } = shuffleOptionsOnceMulti(
+                                          set,
+                                          cryptoInt,
+                                        );
+                                        return { options, correctIndexes };
+                                      })
+                                    : editOptions(questionIndex, (set) => {
+                                        const { options, correctIndex } = shuffleOptionsOnce(
+                                          set,
+                                          cryptoInt,
+                                        );
+                                        return { options, correctIndex };
+                                      })
                                 }
                               >
                                 {t("editor.optionsShuffle")}
@@ -1910,9 +2052,10 @@ export function Editor({
                                     ? setConfirm({
                                         title: t("editor.tfPreset"),
                                         message: t("editor.tfReplace"),
-                                        run: () => applyTrueFalse(questionIndex),
+                                        run: () =>
+                                          applyTrueFalse(questionIndex, question.type === "multi"),
                                       })
-                                    : applyTrueFalse(questionIndex)
+                                    : applyTrueFalse(questionIndex, question.type === "multi")
                                 }
                               >
                                 {t("editor.tfPreset")}

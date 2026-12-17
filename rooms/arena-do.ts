@@ -137,13 +137,32 @@ export class ArenaRoom {
     const pending = (
       q
         ? this.sql
-            .exec<{ pid: string; stored: number; elapsed: number }>(
+            .exec<{ pid: string; stored: number | string; elapsed: number }>(
               "SELECT pid,stored,elapsed FROM q_pending WHERE q=? ORDER BY seq",
               q,
             )
             .toArray()
         : []
-    ).map((row): [string, [number, number]] => [row.pid, [row.stored, row.elapsed]]);
+    ).map((row): [string, [number | number[], number]] => {
+      let stored: number | number[];
+      if (typeof row.stored === "number") stored = row.stored;
+      else {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.stored);
+        } catch {
+          throw new Error("corrupt arena pending");
+        }
+        if (
+          !Array.isArray(parsed) ||
+          !parsed.every((value) => typeof value === "number" && Number.isInteger(value))
+        ) {
+          throw new Error("corrupt arena pending");
+        }
+        stored = parsed;
+      }
+      return [row.pid, [stored, row.elapsed]];
+    });
     this.round = round.restore(state, pending);
     this.live = live;
   }
@@ -174,7 +193,7 @@ export class ArenaRoom {
             q,
             pid,
             seq,
-            value[0],
+            Array.isArray(value[0]) ? JSON.stringify(value[0]) : value[0],
             value[1],
           );
         });
@@ -543,7 +562,7 @@ export class ArenaRoom {
                 q,
                 a.deviceId,
                 before,
-                entry[0],
+                Array.isArray(entry[0]) ? JSON.stringify(entry[0]) : entry[0],
                 entry[1],
               );
             });

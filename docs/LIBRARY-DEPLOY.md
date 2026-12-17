@@ -28,7 +28,9 @@ and `SESSION.check` over the service binding. The library Worker must therefore 
 2. **Library Worker (downgrade guard) before the frontend**: from then on a schema-2 commit over a schema >= 3 head is
    refused with `QUIZ_INVALID` / `schema_downgrade`.
 3. Then the web build. Distribution of the new content (connected rooms, public publishing) stays held by
-   `NEW_CONTENT_DISTRIBUTION = false` in `src/contracts/quiz.ts` until steps 1-3 are live; the follow-up release flips it.
+   `NEW_CONTENT_DISTRIBUTION` / `SERVER_NEW_CONTENT` in `src/contracts/quiz.ts` until steps 1-3 are live. The
+   multiple-correct release flips both to `true` (the guard is deployed); redeploy the Library and Rooms Workers
+   before the web build that emits schema-3 `multi` questions, and keep unknown question types rejected/held.
 
 ## 1. Owner actions before the first deploy (in order)
 

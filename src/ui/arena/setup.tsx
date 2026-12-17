@@ -56,9 +56,10 @@ export function Setup({
   const attempt = useRef<ReturnType<typeof newCreateAttempt> | null>(null);
   const playable =
     quiz &&
-    quiz.schema === 2 &&
     !validateQuiz(quiz).length &&
-    quiz.themes.every((theme) => theme.questions.every((q) => q.type === "choice")) &&
+    quiz.themes.every((theme) =>
+      theme.questions.every((q) => q.type === "choice" || q.type === "multi"),
+    ) &&
     !imageRefs(JSON.stringify(quiz)).length;
   const [useDemo, setDemo] = useState(!playable);
   const sample = demo();

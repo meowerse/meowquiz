@@ -1,8 +1,10 @@
 import {
   distributionHeld,
+  isReadOnly,
   parseQuiz,
   serializeQuizText,
   totalQuestions,
+  validateQuiz,
 } from "../../src/core/quiz";
 import type { Quiz } from "../../src/contracts/quiz";
 import type { BlobStore } from "../blob";
@@ -189,14 +191,15 @@ export interface Snapshot {
 /** Notes are presenter-only: stripped always. The hash is recomputed after the strip (PB04). */
 export async function snapshotOf(doc: unknown): Promise<Snapshot | "empty" | "held"> {
   const quiz: Quiz = parseQuiz(doc, "q");
-  // Distribution hold (Addendum 8): content an older client cannot play is not published.
+  // Distribution hold plus the client compatibility view: unknown/future content is refused.
   if (distributionHeld(quiz, PUBLIC_NEW_CONTENT)) return "held";
+  if (quiz.themes.length === 0 || totalQuestions(quiz) === 0) return "empty";
+  if (isReadOnly(quiz) || validateQuiz(quiz).length) return "held";
   for (const theme of quiz.themes)
     for (const q of theme.questions) {
       if (q.type === "unsupported") delete q.raw["notes"]; // presenter-only, whatever its type
       else delete q.notes;
     }
-  if (quiz.themes.length === 0 || totalQuestions(quiz) === 0) return "empty";
   const text = serializeQuizText(quiz);
   return {
     text,

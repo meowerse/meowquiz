@@ -54,6 +54,8 @@ interface SessionViewBase {
   answered: string[];
   open: { themeIndex: number; questionIndex: number } | null;
   pickedOption: number | null;
+  /** Multi-correct selections (stored option indexes); present while a multi question is open. */
+  pickedOptions?: number[] | undefined;
   /** Current question value in points, 0 when no question is open. */
   value: number;
   totalQuestions: number;
@@ -88,7 +90,16 @@ interface SessionViewBase {
  * un-revealed variant, so no serializer or renderer can leak them early.
  */
 export type SessionView = SessionViewBase &
-  ({ reveal: false } | { reveal: true; answerText: string; correctOption: number | null });
+  (
+    | { reveal: false }
+    | {
+        reveal: true;
+        answerText: string;
+        correctOption: number | null;
+        /** Multi-correct only: every correct stored option index. */
+        correctOptions?: number[] | undefined;
+      }
+  );
 
 /**
  * Copy, never cast. Constructs fresh audience objects from the full quiz and
@@ -103,9 +114,10 @@ export function toAudienceQuiz(quiz: Quiz): AudienceQuiz {
       questions: theme.questions.map((question) => {
         // Unsupported content is never playable, so it can never be projected.
         if (question.type === "unsupported") throw new Error("unsupported question projected");
-        return question.type === "choice"
-          ? { type: "choice", text: question.text, options: [...question.options] }
-          : { type: "text", text: question.text, options: [] };
+        if (question.type === "choice" || question.type === "multi") {
+          return { type: question.type, text: question.text, options: [...question.options] };
+        }
+        return { type: "text", text: question.text, options: [] };
       }),
     })),
   };

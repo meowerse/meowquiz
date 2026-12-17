@@ -348,6 +348,7 @@ export class RoomCore {
         open: seed.open,
         reveal: seed.reveal,
         pickedOption: seed.pickedOption,
+        ...(seed.pickedOptions !== undefined ? { pickedOptions: seed.pickedOptions } : {}),
       });
       if (!seeded || seeded.toState(now).answered.length !== seed.answered.length) {
         return fail("BAD_MESSAGE");

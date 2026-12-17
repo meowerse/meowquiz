@@ -291,7 +291,7 @@ export function Live({
   state: ArenaState;
   send: Send;
   offset: number;
-  pick: number | undefined;
+  pick: number | number[] | undefined;
   renaming: boolean;
   stored: boolean;
 }) {
@@ -299,7 +299,15 @@ export function Live({
   const { phase, preset = "competition", question: q, me, leaders } = view;
   const done = phase === "results";
   const received = stored || me?.stored;
-  const selected = me?.answer ?? pick;
+  const multi = q?.type === "multi";
+  const [selection, setSelection] = useState<number[]>([]);
+  useEffect(() => {
+    setSelection([]);
+  }, [q?.q, phase]);
+  const submitted = me?.answer ?? pick;
+  const selected = submitted === undefined ? (multi ? selection : undefined) : submitted;
+  const isSelected = (index: number): boolean =>
+    Array.isArray(selected) ? selected.includes(index) : selected === index;
   return (
     <div className="ar-stack">
       {(role === "owner" || role === "operator") && !done && <Controls state={state} send={send} />}
@@ -364,17 +372,23 @@ export function Live({
             ) : pick !== undefined ? (
               t("arenaUi.awaiting")
             ) : me ? (
-              t("arenaUi.open")
+              <>
+                {t("arenaUi.open")}
+                {multi ? <small> · {t("arenaUi.multiHint")}</small> : null}
+              </>
             ) : null}
           </div>
           <div className="ar-options">
             {q.options?.map((option, i) => {
+              const correct =
+                q.type === "multi" ? q.correctIndexes?.includes(i) === true : q.correctIndex === i;
+              const picked = isSelected(i);
               const content = (
                 <>
                   {(q.letters || me) && <b>{String.fromCharCode(65 + i)}</b>}
                   <span>{option}</span>
-                  {q.correctIndex === i && <strong>✓ {t("arenaUi.correct")}</strong>}
-                  {selected === i && <small>{t("arenaUi.selected")}</small>}
+                  {correct && <strong>✓ {t("arenaUi.correct")}</strong>}
+                  {picked && <small>{t("arenaUi.selected")}</small>}
                   {q.distribution && (
                     <span>
                       <progress value={q.distribution[i]} max={view.total || 1} />{" "}
@@ -388,19 +402,41 @@ export function Live({
                   key={i}
                   data-testid={"arena-option-" + i}
                   className="ar-option"
-                  aria-pressed={selected === i}
+                  aria-pressed={picked}
                   disabled={received || pick !== undefined}
-                  onClick={() => send({ t: "answer", id: id(), r: i, q: q.q })}
+                  onClick={() => {
+                    if (multi) {
+                      setSelection((current) =>
+                        current.includes(i)
+                          ? current.filter((item) => item !== i)
+                          : [...current, i].toSorted((a, b) => a - b),
+                      );
+                    } else {
+                      send({ t: "answer", id: id(), r: i, q: q.q });
+                    }
+                  }}
                 >
                   {content}
                 </button>
               ) : (
-                <div className="ar-option" key={i} data-correct={q.correctIndex === i}>
+                <div className="ar-option" key={i} data-correct={correct}>
                   {content}
                 </div>
               );
             })}
           </div>
+          {multi && me?.eligible && phase === "open" && !received && pick === undefined ? (
+            <button
+              className="ar-primary"
+              data-testid="arena-submit"
+              disabled={selection.length === 0}
+              onClick={() =>
+                send({ t: "answer", id: id(), r: selection.toSorted((a, b) => a - b), q: q.q })
+              }
+            >
+              {t("arenaUi.submit")}
+            </button>
+          ) : null}
         </>
       )}
       {done && <h2>{t("arenaUi.final")}</h2>}

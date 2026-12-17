@@ -14,7 +14,7 @@ import {
   type ResultsSnapshot,
   type StoredAnswer,
 } from "../contracts/arena";
-import type { ChoiceQuestion, Quiz } from "../contracts/quiz";
+import type { ChoiceQuestion, MultiChoiceQuestion, Quiz } from "../contracts/quiz";
 import { validateQuiz } from "./quiz";
 import { grade, elapsedTime, speedPoints, shuffleOrder } from "./grading";
 import { assignNickname, generatedName } from "./nickname";
@@ -47,7 +47,8 @@ type Player = ResultsSnapshot["participants"][number] & {
   rank: number;
   movement: number;
 };
-type Question = ChoiceQuestion & { qKey: string; base: number };
+type Question = (ChoiceQuestion | MultiChoiceQuestion) & { qKey: string; base: number };
+type PendingAnswer = [number | number[], number];
 type Reason = ResultsSnapshot["endReason"];
 type CommandResult = true | "invalid" | "phase" | "denied" | NameReason;
 const graceMs = 500;
@@ -72,7 +73,7 @@ export class ArenaRound {
   private deadline = 0;
   private startedAt: number | null = null;
   private end: { at: number; reason: Reason } | null = null;
-  private pending = new Map<string, [number, number]>();
+  private pending = new Map<string, PendingAnswer>();
   private answers: ResultsSnapshot["answers"] = {};
   private adjustments: ResultsSnapshot["adjustments"] = [];
   private skipped: string[] = [];
@@ -88,15 +89,28 @@ export class ArenaRound {
     this.questions = quiz.themes
       .flatMap((t) => t.questions)
       .map((q, i) => {
-        if (q.type !== "choice") throw new Error("unsupported");
-        return {
-          type: "choice",
-          text: q.text,
-          options: [...q.options],
-          correctIndex: q.correctIndex,
-          qKey: "q" + String(i).padStart(3, "0"),
-          base: 1000,
-        };
+        const qKey = "q" + String(i).padStart(3, "0");
+        if (q.type === "choice") {
+          return {
+            type: "choice",
+            text: q.text,
+            options: [...q.options],
+            correctIndex: q.correctIndex,
+            qKey,
+            base: 1000,
+          };
+        }
+        if (q.type === "multi") {
+          return {
+            type: "multi",
+            text: q.text,
+            options: [...q.options],
+            correctIndexes: [...q.correctIndexes],
+            qKey,
+            base: 1000,
+          };
+        }
+        throw new Error("unsupported");
       });
   }
   static async create(
@@ -157,7 +171,7 @@ export class ArenaRound {
     return this.pending.size;
   }
 
-  pendingFor(pid: string): readonly [number, number] | undefined {
+  pendingFor(pid: string): Readonly<PendingAnswer> | undefined {
     return this.pending.get(pid);
   }
 
@@ -284,9 +298,33 @@ export class ArenaRound {
     if (this.phase !== "open") return { reason: "late" };
     if (p.firstQ > this.index) return { reason: "denied" };
     const order = required(p.order[this.index]);
-    if (typeof r !== "number" || !Number.isInteger(r) || r < 0 || r >= order.length)
-      return { reason: "invalid" };
-    this.pending.set(pid, [required(order[r]), elapsedTime(now, this.startsAt, rtt)]);
+    const current = this.current;
+    let stored: number | number[];
+    if (current.type === "choice") {
+      if (typeof r !== "number" || !Number.isInteger(r) || r < 0 || r >= order.length)
+        return { reason: "invalid" };
+      stored = required(order[r]);
+    } else {
+      if (!Array.isArray(r) || r.length === 0 || r.length > order.length)
+        return { reason: "invalid" };
+      const seen = new Set<number>();
+      const mapped: number[] = [];
+      for (const item of r) {
+        if (
+          typeof item !== "number" ||
+          !Number.isInteger(item) ||
+          item < 0 ||
+          item >= order.length ||
+          seen.has(item)
+        ) {
+          return { reason: "invalid" };
+        }
+        seen.add(item);
+        mapped.push(required(order[item]));
+      }
+      stored = mapped.toSorted((a, b) => a - b);
+    }
+    this.pending.set(pid, [stored, elapsedTime(now, this.startsAt, rtt)]);
     return { stored: true };
   }
   tick(now: number) {
@@ -512,6 +550,7 @@ export class ArenaRound {
         q: q.qKey,
         number: this.index + 1,
         text: q.text,
+        type: q.type,
         startsAt: this.startsAt,
         deadline: this.deadline,
         answered: this.pending.size,
@@ -519,9 +558,19 @@ export class ArenaRound {
       };
       if (this.phase !== "read") view.question.options = order.map((i) => required(q.options[i]));
       if (revealed && s.showCorrect) {
-        view.question.correctIndex = order.indexOf(q.correctIndex);
+        if (q.type === "choice") {
+          view.question.correctIndex = order.indexOf(q.correctIndex);
+        } else {
+          view.question.correctIndexes = q.correctIndexes
+            .map((index) => order.indexOf(index))
+            .toSorted((a, b) => a - b);
+        }
         const counts = q.options.map(() => 0);
-        for (const [i] of this.pending.values()) counts[i] = (counts[i] ?? 0) + 1;
+        for (const [stored] of this.pending.values()) {
+          for (const index of Array.isArray(stored) ? stored : [stored]) {
+            counts[index] = (counts[index] ?? 0) + 1;
+          }
+        }
         view.question.distribution = order.map((i) => counts[i] ?? 0);
       }
     }
@@ -533,7 +582,11 @@ export class ArenaRound {
         eligible: p.firstQ <= this.index,
         stored: !!pending && !this.end,
       };
-      if (pending && !this.end) me.answer = order.indexOf(pending[0]);
+      if (pending && !this.end) {
+        me.answer = Array.isArray(pending[0])
+          ? pending[0].map((index) => order.indexOf(index)).toSorted((a, b) => a - b)
+          : order.indexOf(pending[0]);
+      }
       if (revealed && s.showCorrect && pending) {
         const answer = required(this.answers[this.current.qKey]?.[p.pid]);
         me.correct = answer[3];

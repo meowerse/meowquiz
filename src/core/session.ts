@@ -11,6 +11,7 @@ import {
   validateStructure,
 } from "./quiz";
 import { t } from "../i18n";
+import { grade } from "./grading";
 
 export interface UndoRecord {
   themeIndex: number;
@@ -39,6 +40,7 @@ export interface SessionCheckpoint {
   open: { themeIndex: number; questionIndex: number } | null;
   reveal: boolean;
   pickedOption: number | null;
+  pickedOptions?: number[];
   timerDuration: number;
   timerDeadline: number | null;
   timerRemainingMs: number;
@@ -67,6 +69,8 @@ export interface SessionState {
   open: { themeIndex: number; questionIndex: number } | null;
   reveal: boolean;
   pickedOption: number | null;
+  /** Multi-correct selections (stored option indexes); absent in older saves. */
+  pickedOptions?: number[];
   /** Optional host-controlled countdown, persisted across reloads. */
   timerDuration?: number;
   timerDeadline?: number | null;
@@ -134,6 +138,7 @@ export class GameSession {
   open: { themeIndex: number; questionIndex: number } | null = null;
   reveal = false;
   pickedOption: number | null = null;
+  pickedOptions: number[] = [];
   timerDuration = 0;
   timerDeadline: number | null = null;
   timerRemainingMs = 0;
@@ -268,6 +273,16 @@ export class GameSession {
     return questionAt(this.quiz, this.open.themeIndex, this.open.questionIndex);
   }
 
+  /** Exact-set verdict of the recorded pick after reveal; null when there is no machine-graded pick. */
+  get pickedCorrect(): boolean | null {
+    const question = this.currentQuestion;
+    if (!question || !this.reveal) return null;
+    if (question.type === "choice")
+      return this.pickedOption === null ? null : grade(question, this.pickedOption);
+    if (question.type === "multi") return grade(question, this.pickedOptions);
+    return null;
+  }
+
   get currentThemeName(): string {
     if (!this.open) return "";
     return this.quiz.themes[this.open.themeIndex]?.name ?? "";
@@ -292,6 +307,7 @@ export class GameSession {
     this.open = { themeIndex, questionIndex };
     this.reveal = false;
     this.pickedOption = null;
+    this.pickedOptions = [];
     this.clearTimer();
     return true;
   }
@@ -368,12 +384,45 @@ export class GameSession {
     this.reveal = true;
   }
 
-  /** Choice mode: the host records the team's pick and reveals the verdict. */
-  pickOption(index: number): boolean {
+  /** Choice mode: records one pick; multi mode: accepts the complete set (compatibility alias). */
+  pickOption(index: number | readonly number[]): boolean {
+    if (typeof index !== "number") return this.pickOptions(index);
     const question = this.currentQuestion;
     if (!question || !isChoice(question)) return false;
     if (!Number.isInteger(index) || index < 0 || index >= question.options.length) return false;
     this.pickedOption = index;
+    this.reveal = true;
+    return true;
+  }
+
+  /** Multi-correct: toggle one option in the team's set without revealing the answer. */
+  toggleOption(index: number): boolean {
+    const question = this.currentQuestion;
+    if (!question || question.type !== "multi" || this.reveal) return false;
+    if (!Number.isInteger(index) || index < 0 || index >= question.options.length) return false;
+    this.pickedOptions = this.pickedOptions.includes(index)
+      ? this.pickedOptions.filter((item) => item !== index)
+      : [...this.pickedOptions, index].toSorted((a, b) => a - b);
+    return true;
+  }
+
+  /** Multi-correct: record the team's complete set and reveal the verdict. */
+  pickOptions(indexes: readonly number[]): boolean {
+    const question = this.currentQuestion;
+    if (!question || question.type !== "multi" || this.reveal) return false;
+    const seen = new Set<number>();
+    for (const index of indexes) {
+      if (
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= question.options.length ||
+        seen.has(index)
+      ) {
+        return false;
+      }
+      seen.add(index);
+    }
+    this.pickedOptions = [...indexes].toSorted((a, b) => a - b);
     this.reveal = true;
     return true;
   }
@@ -616,6 +665,7 @@ export class GameSession {
       open: this.open ? { ...this.open } : null,
       reveal: this.reveal,
       pickedOption: this.pickedOption,
+      pickedOptions: [...this.pickedOptions],
       timerDuration: this.timerDuration,
       timerDeadline: this.timerDeadline,
       timerRemainingMs: this.timerRemainingMs,
@@ -689,6 +739,7 @@ export class GameSession {
       open?: unknown;
       reveal?: unknown;
       pickedOption?: unknown;
+      pickedOptions?: unknown;
       timerDuration?: unknown;
       timerDeadline?: unknown;
       timerRemainingMs?: unknown;
@@ -822,6 +873,23 @@ export class GameSession {
         ) {
           session.pickedOption = rawPick;
         }
+        if (question?.type === "multi" && Array.isArray(state.pickedOptions)) {
+          const seen = new Set<number>();
+          const picked: number[] = [];
+          for (const item of state.pickedOptions) {
+            if (
+              typeof item === "number" &&
+              Number.isInteger(item) &&
+              item >= 0 &&
+              item < question.options.length &&
+              !seen.has(item)
+            ) {
+              seen.add(item);
+              picked.push(item);
+            }
+          }
+          session.pickedOptions = picked.toSorted((a, b) => a - b);
+        }
         const duration = Math.min(
           Math.max(Math.round(Number(state.timerDuration ?? 0)) || 0, 0),
           300,
@@ -880,6 +948,7 @@ export class GameSession {
     this.open = null;
     this.reveal = false;
     this.pickedOption = null;
+    this.pickedOptions = [];
     this.clearTimer();
   }
 }

@@ -1,6 +1,6 @@
 import { contentHash } from "../core/content-hash";
 import type { QuizWire } from "../contracts/quiz";
-import { parseQuiz, serializeQuiz, validateStructure } from "../core/quiz";
+import { isReadOnly, parseQuiz, serializeQuiz, validateQuiz } from "../core/quiz";
 import { refsFromQuiz } from "../core/rich-text";
 import { REQUEST_TIMEOUT_MS } from "./library-api";
 
@@ -178,7 +178,8 @@ export async function openPublic(pid: string, intent: "play" | "copy"): Promise<
     !Array.isArray(result.media) ||
     result.media.length ||
     refsFromQuiz(quiz).length ||
-    validateStructure(quiz).length
+    isReadOnly(quiz) ||
+    validateQuiz(quiz).length
   )
     throw new PublicError("QUIZ_INVALID");
   if ((await contentHash(result.doc)) !== result.hash) throw new PublicError("QUIZ_INVALID");

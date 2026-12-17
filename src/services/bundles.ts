@@ -82,7 +82,9 @@ function parseManifest(bytes: Uint8Array): Manifest {
 /** The Godot build plays only text and exactly-4-option questions; it loads anything else as invalid. */
 export function godotCannotPlay(quiz: Quiz): boolean {
   return quiz.themes.some((theme) =>
-    theme.questions.some((q) => q.type === "choice" && q.options.length !== 4),
+    theme.questions.some(
+      (q) => q.type === "multi" || (q.type === "choice" && q.options.length !== 4),
+    ),
   );
 }
 

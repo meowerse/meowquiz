@@ -89,6 +89,7 @@ export interface RoomSeed {
   open: { themeIndex: number; questionIndex: number } | null;
   reveal: boolean;
   pickedOption: number | null;
+  pickedOptions?: number[];
 }
 
 const b64url = (bytes: Uint8Array): string =>

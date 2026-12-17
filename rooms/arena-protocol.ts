@@ -9,7 +9,9 @@ export const arenaCreateSchema = z.strictObject({
   settings: settingsSchema,
   quiz: quizWireSchema.refine(
     (wire) =>
-      wire.themes.every((t) => t.questions.every((q) => q.type === "choice")) &&
+      wire.themes.every((t) =>
+        t.questions.every((q) => q.type === "choice" || q.type === "multi"),
+      ) &&
       !imageRefs(JSON.stringify(wire)).length &&
       !validateQuiz(parseQuiz(wire, "arena")).length,
   ),
