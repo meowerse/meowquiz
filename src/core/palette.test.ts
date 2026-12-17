@@ -16,7 +16,7 @@ function checkCanvas(hex: string): void {
       expect(ratio).toBeGreaterThanOrEqual(4.5);
     }
     for (const [ink, minimum] of [
-      ["--faint", 3],
+      ["--faint", 4.5],
       ["--accent-text", 4.5],
       ["--control", 3],
       ["--focus", 3],

@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, openMenu, settled, startGame, test } from "./fixtures";
+import { expect, openMenu, openSettings, settled, startGame, test } from "./fixtures";
 
 test("menu has no WCAG A/AA violations", async ({ page }) => {
   await openMenu(page);
@@ -53,4 +53,49 @@ test("dialog keeps focus on cancel and traps focus", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("button", { name: "Настройки" })).toBeFocused();
+});
+
+test("Quiet light editor, host note and results are axe-clean", async ({ page }) => {
+  await openMenu(page);
+  await openSettings(page, "general");
+  await page.getByRole("button", { name: "Светлая" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Готово" }).click();
+
+  await page.getByTestId("open-editor").click();
+  await expect(page.getByTestId("editor-title")).toBeVisible();
+  await settled(page);
+  const editor = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(editor.violations).toEqual([]);
+
+  await page.getByTestId("editor-notes-0-0").fill("Не говорить вслух");
+  await page.getByTestId("editor-save").click();
+  await expect(page.getByText("Набор сохранён")).toBeVisible();
+  await page.getByRole("button", { name: "Меню" }).click();
+
+  await startGame(page, { tile: "tile-0-0" });
+  await page.getByTestId("reveal-answer").click();
+  await expect(page.getByTestId("host-notes")).toContainText("Не говорить вслух");
+  await settled(page);
+  const note = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(note.violations).toEqual([]);
+
+  await page.getByTestId("verdict-correct").click();
+  await expect(page.getByRole("dialog", { name: "Верно" })).toBeVisible();
+  await page.getByRole("button", { name: "Дальше" }).click();
+  await expect(page.getByTestId("board-grid")).toBeVisible();
+  await page.getByRole("button", { name: "Изменить счёт" }).click();
+  const scores = page.getByRole("dialog", { name: "Счёт" });
+  await scores.getByRole("button", { name: "Завершить игру" }).click();
+  await page.getByRole("button", { name: "Завершить", exact: true }).click();
+  await expect(page.getByTestId("results")).toBeVisible();
+  await settled(page);
+  const results = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+    .analyze();
+  expect(results.violations).toEqual([]);
 });

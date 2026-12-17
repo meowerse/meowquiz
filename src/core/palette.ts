@@ -174,13 +174,13 @@ export function resolveAppearance(
       sunken = mix(bg, light, 0.06);
     }
     let muted = ensureContrast(mix(text, bg, 0.35), bg, 4.5);
-    let faint = ensureContrast(mix(text, bg, 0.55), bg, 3);
+    let faint = ensureContrast(mix(text, bg, 0.55), bg, 4.5);
     for (const layer of [surface, raised, sunken]) {
       muted = ensureContrast(muted, layer, 4.5);
-      faint = ensureContrast(faint, layer, 3);
+      faint = ensureContrast(faint, layer, 4.5);
     }
     muted = ensureContrast(muted, bg, 4.5);
-    faint = ensureContrast(faint, bg, 3);
+    faint = ensureContrast(faint, bg, 4.5);
     const line = mix(text, bg, 0.2);
 
     vars["--bg"] = bg;
