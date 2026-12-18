@@ -232,14 +232,18 @@ for (const { locale, language } of LOCALES) {
         );
         const pickedVerdict = picked.locator(".ar-option-verdict");
         await expect(pickedVerdict).toHaveCount(1);
+        const pickedCorrect = (await picked.getAttribute("data-correct")) === "true";
+        const verdictClass = (await pickedVerdict.getAttribute("class")) ?? "";
+        expect(verdictClass.includes("is-wrong")).toBe(!pickedCorrect);
+        expect(verdictClass.includes("is-correct")).toBe(pickedCorrect);
         await expect(pickedVerdict.locator(".visually-hidden")).toHaveText(
           language === "ru"
-            ? (await pickedVerdict.evaluate((el) => el.classList.contains("is-wrong")))
-              ? "Неверно"
-              : "Верно"
-            : (await pickedVerdict.evaluate((el) => el.classList.contains("is-wrong")))
-              ? "Incorrect"
-              : "Correct",
+            ? pickedCorrect
+              ? "Верно"
+              : "Неверно"
+            : pickedCorrect
+              ? "Correct"
+              : "Incorrect",
         );
         await expect(projector.locator(".ar-option-picked")).toHaveCount(0);
         await expectAudience(true);
@@ -266,6 +270,7 @@ for (const { locale, language } of LOCALES) {
           { width: 390, height: 844 },
         ]) {
           await page.setViewportSize(size);
+          await expect(page.locator(".remote-rail")).toHaveCount(size.width >= 900 ? 1 : 0);
           const first = await page.evaluate(() => {
             // oxlint-disable-next-line unicorn/consistent-function-scoping -- browser-side helper
             const rect = (selector: string) => {
