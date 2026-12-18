@@ -115,6 +115,9 @@ for (const { locale, language } of LOCALES) {
       const projectorCtx = await browser.newContext({
         viewport: { width: 1280, height: 720 },
         locale,
+        extraHTTPHeaders: {
+          "cf-connecting-ip": language === "ru" ? "198.51.100.11" : "198.51.100.12",
+        },
       });
       const phoneCtx = await browser.newContext({
         viewport: { width: 390, height: 844 },
