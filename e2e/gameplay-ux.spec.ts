@@ -193,13 +193,18 @@ test("projector correct option keeps its word whole beside the icon-only verdict
     page.waitForEvent("popup"),
     page.getByRole("button", { name: "Проектор" }).click(),
   ]);
-  await viewer.setViewportSize({ width: 1280, height: 720 });
+  await viewer.setViewportSize({ width: 720, height: 720 });
   await expect(viewer.getByTestId("viewer-option-2")).toBeVisible();
   await page.getByTestId("option-2").click();
   await expect(viewer.getByTestId("viewer-option-verdict-2")).toContainText("Верно");
   const optionText = viewer.getByTestId("viewer-option-2").locator(".option-text");
   await expect(optionText).toHaveText("Паразиты");
-  expect(await optionText.evaluate((el) => el.innerText.trim())).toBe("Паразиты");
+  const lines = await optionText.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size;
+  });
+  expect(lines).toBe(1);
   const box = await viewer.getByTestId("viewer-option-verdict-2").boundingBox();
   expect(box).not.toBeNull();
   expect(Math.abs((box?.width ?? 0) - (box?.height ?? 0))).toBeLessThanOrEqual(1);
