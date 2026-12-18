@@ -349,7 +349,10 @@ export function Question({
                 </span>
               </span>
             ) : viewerConnected && isCorrect ? (
-              <span className="option-host-tag">{t("question.correctWord")}</span>
+              <span className="option-host-tag" data-testid={`option-host-tag-${index}`}>
+                <Icon name="check" size={18} />
+                <span className="visually-hidden">{t("question.correctWord")}</span>
+              </span>
             ) : null}
           </button>
         );
@@ -486,23 +489,34 @@ export function Question({
           {options}
 
           {session.reveal ? (
-            <div className="answer-panel" data-testid="answer-panel">
-              <p className="eyebrow">{t("editor.answer")}</p>
-              <p className="answer-text">
-                <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
-              </p>
-              {multi && session.pickedCorrect !== null ? (
-                <p className="hint" data-testid="multi-picked-verdict">
-                  {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
+            question.type === "text" ? (
+              <div className="answer-panel" data-testid="answer-panel">
+                <p className="eyebrow">{t("editor.answer")}</p>
+                <p className="answer-text">
+                  <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
                 </p>
-              ) : null}
-              {question.notes && !presenter ? (
-                <p className="host-notes" data-testid="host-notes">
-                  <span>{t("question.hostNote")}</span>
-                  {question.notes}
-                </p>
-              ) : null}
-            </div>
+                {question.notes && !presenter ? (
+                  <p className="host-notes" data-testid="host-notes">
+                    <span>{t("question.hostNote")}</span>
+                    {question.notes}
+                  </p>
+                ) : null}
+              </div>
+            ) : (multi && session.pickedCorrect !== null) || (question.notes && !presenter) ? (
+              <div className="answer-panel answer-panel-compact" data-testid="answer-panel">
+                {multi && session.pickedCorrect !== null ? (
+                  <p className="hint" data-testid="multi-picked-verdict">
+                    {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
+                  </p>
+                ) : null}
+                {question.notes && !presenter ? (
+                  <p className="host-notes" data-testid="host-notes">
+                    <span>{t("question.hostNote")}</span>
+                    {question.notes}
+                  </p>
+                ) : null}
+              </div>
+            ) : null
           ) : (
             <div className="question-actions">{revealButton}</div>
           )}

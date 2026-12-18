@@ -73,7 +73,9 @@ test("editor authors, validates and plays a multiple-correct question with exact
   await expect(viewer.getByTestId("viewer-option-0")).toHaveClass(/is-correct/);
   await expect(viewer.getByTestId("viewer-option-2")).toHaveClass(/is-correct/);
   await expect(viewer.locator(".option-card.is-wrong")).toHaveCount(0);
-  await expect(viewer.getByTestId("viewer-answer")).toContainText("A. Альфа");
+  await expect(viewer.getByTestId("viewer-answer")).toHaveCount(0);
+  await expect(viewer.getByTestId("viewer-option-verdict-0")).toContainText("Верно");
+  await expect(viewer.getByTestId("viewer-option-verdict-2")).toContainText("Верно");
   await expect(page.getByTestId("multi-picked-verdict")).toHaveText("Набор совпал");
 
   await page.getByTestId("verdict-correct").click();

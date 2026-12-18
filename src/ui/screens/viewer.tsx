@@ -38,10 +38,11 @@ function ViewerBoard({ view }: { view: SessionView }) {
         const answered = view.answered.includes(`${themeIndex}:${questionIndex}`);
         return (
           <div
+            role="img"
             className={`board-tile ${answered ? "is-answered" : ""}`.trim()}
             key={key}
             data-tile={`${themeIndex}-${questionIndex}`}
-            aria-label={t("board.tileLabel", {
+            aria-label={t(answered ? "board.tileAnswered" : "board.tileLabel", {
               name: theme.name,
               questionIndex: (questionIndex + 1) * 100,
             })}
@@ -74,22 +75,40 @@ function fitFactor(text: string): number {
   return text.length <= 90 ? 1 : Math.max(0.5, Math.sqrt(90 / text.length));
 }
 
+/** Long option labels shrink card type without changing the grid, floored above 12px on phones. */
+function fitOptions(options: string[]): number {
+  const longest = Math.max(1, ...options.map((option) => option.length));
+  return Math.max(0.68, Math.min(1, Math.sqrt(48 / Math.max(48, longest))));
+}
+
+/** Long text answers shrink inside the panel rather than pushing the stage off screen. */
+function fitAnswer(text: string): number {
+  return Math.max(0.72, Math.min(1, Math.sqrt(100 / Math.max(100, text.length))));
+}
+
 function ViewerQuestion({ view }: { view: SessionView }) {
   const { storage } = useServices();
   const theme = view.open ? view.quiz?.themes[view.open.themeIndex] : null;
   const question = view.open ? theme?.questions[view.open.questionIndex] : null;
   if (!question) return null;
   const isChoice = question.type === "choice" || question.type === "multi";
+  const answerFit = view.reveal && question.type === "text" ? fitAnswer(view.answerText) : 1;
   return (
-    <section className="question-stage viewer-question" data-testid="viewer-question">
+    <section
+      className="question-stage viewer-question"
+      data-testid="viewer-question"
+      style={
+        {
+          "--fit": fitFactor(question.text),
+          "--options-fit": isChoice ? fitOptions(question.options) : 1,
+          "--answer-fit": answerFit,
+        } as CSSProperties
+      }
+    >
       <p className="eyebrow">
         {theme?.name} · {view.value}
       </p>
-      <h1
-        className="question-text"
-        style={{ "--fit": fitFactor(question.text) } as CSSProperties}
-        data-testid="viewer-question-text"
-      >
+      <h1 className="question-text" data-testid="viewer-question-text">
         <RichText text={question.text} storage={storage} quizId={view.quizId} zoomable />
       </h1>
 
@@ -140,7 +159,7 @@ function ViewerQuestion({ view }: { view: SessionView }) {
         </div>
       ) : null}
 
-      {view.reveal ? (
+      {view.reveal && question.type === "text" ? (
         <div className="answer-panel" data-testid="viewer-answer">
           <p className="eyebrow">{t("editor.answer")}</p>
           <p className="answer-text">

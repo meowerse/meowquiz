@@ -511,3 +511,354 @@ button.option-card.is-picked .option-key {
     font-size: 12px;
   }
 }
+
+/* ------------------------------------------------ compact UI pass */
+
+/* Dense projector questions: fit 5-6 long options and a text answer without scrolling. */
+.viewer .question-stage {
+  width: 100%;
+  max-width: 96vw;
+  gap: clamp(8px, 1.6vh, 18px);
+  padding-block: 0;
+}
+
+.viewer .question-text {
+  max-width: min(100%, calc(58ch / var(--fit, 1)));
+  font-size: max(
+    20px,
+    calc(clamp(28px, min(5.2vw, 9.5vh), 96px) * var(--presenter-scale, 1) * var(--fit, 1))
+  );
+  line-height: 1.12;
+}
+
+.viewer .question-stage > .eyebrow {
+  margin: 0;
+  font-size: calc(clamp(13px, 2vh, 20px) * var(--presenter-scale, 1));
+}
+
+.viewer .options-grid {
+  width: min(100%, 86vw);
+  max-width: none;
+  gap: clamp(6px, 1.4vh, 12px);
+}
+
+.viewer .option-card {
+  min-height: calc(clamp(64px, 13vh, 100px) * var(--presenter-scale, 1));
+  padding: clamp(8px, 1.6vh, 16px) clamp(12px, 1.4vw, 20px);
+  gap: clamp(8px, 1.2vw, 14px);
+  font-size: max(
+    16px,
+    calc(clamp(30px, 2.7vw, 44px) * var(--presenter-scale, 1) * var(--options-fit, 1))
+  );
+  line-height: 1.18;
+}
+
+.viewer .options-grid[data-dense] .option-card {
+  min-height: calc(clamp(48px, 7vh, 72px) * var(--presenter-scale, 1));
+  padding: clamp(4px, 1vh, 10px) clamp(8px, 1.2vw, 16px);
+  font-size: max(
+    14px,
+    calc(clamp(24px, 2.4vw, 40px) * var(--presenter-scale, 1) * var(--options-fit, 1))
+  );
+}
+
+.viewer .option-key {
+  width: 1.7em;
+  height: 1.7em;
+  font-size: calc(clamp(13px, 2.2vh, 22px) * var(--presenter-scale, 1));
+}
+
+.viewer .answer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.8vh, 8px);
+  width: min(100%, 86vw);
+  max-width: none;
+  padding: clamp(8px, 1.5vh, 18px) clamp(12px, 1.8vw, 24px);
+  border-radius: var(--radius-xl);
+}
+
+.viewer .answer-panel .eyebrow {
+  font-size: calc(clamp(11px, 1.6vh, 16px) * var(--presenter-scale, 1));
+}
+
+.viewer .answer-text {
+  margin: 0;
+  max-width: 72ch;
+  font-size: max(
+    18px,
+    calc(clamp(32px, 3.8vw, 64px) * var(--presenter-scale, 1) * var(--answer-fit, 1))
+  );
+  line-height: 1.15;
+}
+
+.viewer .board-grid {
+  grid-auto-rows: minmax(48px, 1fr);
+}
+
+.viewer .board-tile {
+  min-height: 48px;
+}
+
+.viewer[data-stage="board"] .viewer-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 640px) {
+  .viewer {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .viewer .question-stage {
+    max-width: 100%;
+    gap: 6px;
+  }
+
+  .viewer .question-text {
+    max-width: 100%;
+    font-size: max(
+      14px,
+      calc(clamp(16px, 3.8vh, 28px) * var(--presenter-scale, 1) * var(--fit, 1))
+    );
+  }
+
+  .viewer .question-stage > .eyebrow {
+    font-size: 12px;
+  }
+
+  .viewer .options-grid {
+    width: 100%;
+    gap: 4px;
+  }
+
+  .viewer .option-card {
+    min-height: calc(clamp(40px, 6vh, 54px) * var(--presenter-scale, 1));
+    padding: 6px 10px;
+    gap: 6px;
+    font-size: max(
+      13px,
+      calc(clamp(14px, 2vh, 18px) * var(--presenter-scale, 1) * var(--options-fit, 1))
+    );
+  }
+
+  .viewer .options-grid[data-dense] .option-card {
+    min-height: calc(clamp(34px, 5.2vh, 48px) * var(--presenter-scale, 1));
+    padding: 4px 8px;
+    font-size: max(
+      12px,
+      calc(clamp(12.5px, 1.8vh, 16px) * var(--presenter-scale, 1) * var(--options-fit, 1))
+    );
+  }
+
+  .viewer .option-key {
+    width: 1.55em;
+    height: 1.55em;
+    font-size: calc(clamp(11px, 1.6vh, 15px) * var(--presenter-scale, 1));
+  }
+
+  .viewer .answer-panel {
+    width: 100%;
+    padding: 6px 10px;
+  }
+
+  .viewer .answer-panel .eyebrow {
+    font-size: 11px;
+  }
+
+  .viewer .answer-text {
+    font-size: max(
+      12px,
+      calc(clamp(15px, 2.6vh, 22px) * var(--presenter-scale, 1) * var(--answer-fit, 1))
+    );
+  }
+
+  .viewer .board-header {
+    max-height: none;
+    padding: 4px;
+    font-size: clamp(12px, 3.4vw, 16px);
+    line-height: 1.15;
+  }
+
+  .viewer .board-tile {
+    min-height: 48px;
+    padding: 4px;
+  }
+
+  .viewer .board-value {
+    font-size: clamp(16px, 5vw, 30px);
+  }
+
+  .viewer .scoreboard-item {
+    min-width: 0;
+    padding: 4px 8px;
+  }
+
+  .viewer .scoreboard-name,
+  .viewer .scoreboard-score,
+  .viewer .turn-chip {
+    font-size: 13px;
+  }
+
+  .viewer .viewer-footer {
+    gap: 8px;
+  }
+}
+
+@media (max-height: 680px) and (max-width: 640px) {
+  .viewer .viewer-footer .scoreboard {
+    display: none;
+  }
+
+  .viewer .viewer-footer {
+    gap: 6px;
+  }
+
+  .viewer .viewer-status-row {
+    gap: 6px;
+  }
+}
+
+/* Choice/multi reveals mark cards only; notes and multi set status stay in a compact block. */
+.answer-panel-compact {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.answer-panel-compact .hint {
+  margin: 0;
+}
+
+.answer-panel-compact .host-notes {
+  text-align: left;
+}
+
+.option-host-tag {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 1.9em;
+  height: 1.9em;
+  margin-left: auto;
+  padding: 0;
+  border: 2px solid currentColor;
+  border-radius: 999px;
+  color: var(--success);
+  font-size: 16px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.option-host-tag svg {
+  width: 60%;
+  height: 60%;
+}
+
+/* Dense score strips and long device titles: two-line clamp plus a full-name title tooltip. */
+.scoreboard[data-dense] .scoreboard-name,
+.viewer .scoreboard[data-dense] .scoreboard-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-width: none;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.score-edit-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.remote-quiz {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+/* Phone remote: the action bar sits in its own flex row below the scroll area, never over it. */
+.remote-shell {
+  height: var(--app-vh);
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: max(var(--space-lg), env(safe-area-inset-bottom));
+}
+
+.remote-shell .remote-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.remote-shell .remote-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.remote-shell .remote-main > .remote-scores,
+.remote-shell .remote-main > .notice {
+  flex: 0 0 auto;
+}
+
+.remote-shell .remote-stage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--space-sm);
+}
+
+.remote-shell .remote-stage:has(> .remote-bar) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.remote-shell .remote-stage:has(> .remote-bar) > .remote-card {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.remote-shell .remote-bar {
+  position: static;
+  flex: 0 0 auto;
+  width: 100%;
+  padding-bottom: var(--space-sm);
+}
+
+@media (max-width: 640px) {
+  .remote-shell .remote-main {
+    gap: 6px;
+  }
+
+  .remote-shell .remote-bar {
+    padding: var(--space-sm);
+  }
+}

@@ -103,7 +103,7 @@ test.describe("pages", () => {
     // Unknown editor ref: the list, with a notice.
     await page.goto("/editor/zzzzzz");
     await expect(page.getByTestId("editor-list")).toBeVisible();
-    await expect(page.getByText("Такой викторины нет")).toBeVisible();
+    await expect(page.getByText("Такого набора нет")).toBeVisible();
     expect(path(page)).toBe("/library");
     // Setup and play have no state to restore without a game.
     await page.goto("/setup");

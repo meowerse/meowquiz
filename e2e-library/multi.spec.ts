@@ -74,8 +74,9 @@ test("a published multiple-correct quiz opens and plays from the public library 
     await discover.getByTestId("option-2").click();
     await discover.getByTestId("reveal-answer").click();
     await expect(discover.locator(".option-card.is-correct")).toHaveCount(2);
-    await expect(discover.getByTestId("answer-panel")).toContainText("A. Option A");
-    await expect(discover.getByTestId("answer-panel")).toContainText("C. Option C");
+    await expect(discover.getByTestId("answer-panel")).not.toContainText("A. Option A");
+    await expect(discover.getByTestId("answer-panel")).not.toContainText("C. Option C");
+    await expect(discover.locator(".answer-text")).toHaveCount(0);
     await expect(discover.getByTestId("multi-picked-verdict")).toHaveText("Набор совпал");
     await expect(discover.locator("body")).not.toContainText("PRIVATE_MARKER");
     expect(problems).toEqual([]);

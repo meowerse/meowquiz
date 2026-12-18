@@ -101,7 +101,8 @@ test("choice question: arm, lock in, the pick and the correct option show only a
   await expect(phone.getByTestId("remote-option-0")).toHaveClass(/is-correct/);
   await expect(phone.getByTestId("remote-option-0")).toContainText("Верный");
   await expect(phone.getByTestId("remote-result")).toContainText("неверно");
-  await expect(tv.getByTestId("viewer-answer")).toBeVisible();
+  await expect(tv.getByTestId("viewer-answer")).toHaveCount(0);
+  await expect(tv.getByTestId("viewer-option-0")).toHaveClass(/is-correct/);
   // One pick only: the options are locked, the verdict is the next step.
   await expect(phone.getByTestId("remote-option-2")).toBeDisabled();
   await expect(phone.getByTestId("remote-correct")).toBeVisible();

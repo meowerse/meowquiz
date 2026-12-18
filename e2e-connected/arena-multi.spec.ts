@@ -100,7 +100,10 @@ test("Arena hosts a schema-3 multiple-correct quiz and grades the exact set", as
     await expect(phone.locator('[data-correct="true"]')).toHaveCount(2);
     await expect(red).toHaveAttribute("data-correct", "true");
     await expect(blue).toHaveAttribute("data-correct", "true");
-    await expect(phone.getByText("Correct", { exact: false }).first()).toBeVisible();
+    await expect(phone.locator(".ar-option-verdict .visually-hidden").first()).toHaveText(
+      "Correct",
+    );
+    await expect(phone.locator(".ar-option-verdict svg")).toHaveCount(2);
 
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("arena-end").click();

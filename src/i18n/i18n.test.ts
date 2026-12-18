@@ -113,6 +113,40 @@ describe("t and tn", () => {
     expect(tn("plural.files", 1234)).toBe("1,234 files");
   });
 
+  test("Russian and English terminology stay consistent across screens", () => {
+    setLanguagePref("ru");
+    expect(t("val.newerSchema")).toStartWith("Набор создан");
+    expect(t("nav.unknownQuiz")).toBe("Такого набора нет. Открыт список.");
+    expect(t("editor.tfReplace")).toContain("Затем отметьте верный вариант.");
+    expect(t("editor.hostNote")).toBe("Заметка ведущего");
+    expect(t("question.note")).toBe("Заметка ведущего");
+    expect(t("question.hostNote")).toBe("Заметка ведущего");
+    for (const key of [
+      "connect.uploadBody",
+      "connect.uploadImages",
+      "connect.noQuiz",
+      "connect.err.media",
+      "connect.err.quiz",
+      "menu.quizReadOnly",
+      "editor.readOnly",
+      "editor.recoverBody",
+    ] as const) {
+      expect(t(key), key).not.toMatch(/викторин|квиз/i);
+    }
+
+    setLanguagePref("en");
+    expect(t("question.wrong")).toBe("Incorrect");
+    expect(t("verdict.correct")).toBe("Correct");
+    expect(t("arenaUi.correct")).toBe("Correct");
+    expect(t("arenaUi.incorrect")).toBe("Incorrect");
+    expect(t("question.keysVerdict")).toBe("1 - correct · 2 - incorrect");
+    expect(t("settings.keyVerdict")).toBe("Correct / incorrect");
+    expect(t("rm.multiWrong")).toContain("incorrect");
+    expect(t("rm.pickedWrong")).toContain("incorrect");
+    expect(t("question.note")).toBe("Host note");
+    expect(t("question.hostNote")).toBe("Host note");
+  });
+
   test("the projector follows the host without touching the saved preference", () => {
     setLanguagePref("ru");
     followLanguage("en");

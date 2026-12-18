@@ -3,6 +3,7 @@ import type { ArenaState, ArenaClientFrame } from "../../contracts/arena-transpo
 import type { HostCommand, ArenaView } from "../../contracts/arena";
 import { validateNickname } from "../../core/nickname";
 import { t, fmtNumber, getLanguage } from "../../i18n";
+import { Icon } from "../icons";
 import { QrCode } from "../qr-code";
 
 type Send = (frame: ArenaClientFrame) => void;
@@ -300,6 +301,7 @@ export function Live({
   const done = phase === "results";
   const received = stored || me?.stored;
   const multi = q?.type === "multi";
+  const optionCount = q?.options?.length ?? 0;
   const [selection, setSelection] = useState<number[]>([]);
   useEffect(() => {
     setSelection([]);
@@ -378,7 +380,11 @@ export function Live({
               </>
             ) : null}
           </div>
-          <div className="ar-options">
+          <div
+            className="ar-options"
+            data-dense={optionCount >= 5 ? "" : undefined}
+            data-count={optionCount}
+          >
             {q.options?.map((option, i) => {
               const correct =
                 q.type === "multi" ? q.correctIndexes?.includes(i) === true : q.correctIndex === i;
@@ -387,11 +393,26 @@ export function Live({
                 <>
                   {(q.letters || me) && <b>{String.fromCharCode(65 + i)}</b>}
                   <span>{option}</span>
-                  {correct && <strong>✓ {t("arenaUi.correct")}</strong>}
-                  {picked && <small>{t("arenaUi.selected")}</small>}
+                  {correct && (
+                    <strong className="ar-option-verdict">
+                      <Icon name="check" size={18} />
+                      <span className="visually-hidden">{t("arenaUi.correct")}</span>
+                    </strong>
+                  )}
+                  {!correct && picked && phase === "reveal" && (
+                    <strong className="ar-option-verdict is-wrong">
+                      <Icon name="x" size={18} />
+                      <span className="visually-hidden">{t("arenaUi.incorrect")}</span>
+                    </strong>
+                  )}
+                  {picked && (
+                    <small className="ar-option-picked">
+                      <span className="visually-hidden">{t("arenaUi.selected")}</span>
+                    </small>
+                  )}
                   {q.distribution && (
-                    <span>
-                      <progress value={q.distribution[i]} max={view.total || 1} />{" "}
+                    <span className="ar-option-dist">
+                      <progress value={q.distribution[i]} max={view.total || 1} />
                       {q.distribution[i]}
                     </span>
                   )}

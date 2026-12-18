@@ -386,7 +386,12 @@ export function Dashboard({
         hidden={!!player || tab !== "participants"}
       >
         <h3>{t("arenaUi.participants")}</h3>
-        <div className="ar-scroll">
+        <div
+          className="ar-scroll"
+          role="region"
+          aria-label={t("arenaUi.participants")}
+          tabIndex={0}
+        >
           <table>
             <thead>
               <tr>
@@ -412,7 +417,7 @@ export function Dashboard({
               {players.map((p) => (
                 <tr key={p.pid}>
                   {cells(p).map((v, i) => (
-                    <td key={i}>
+                    <td key={i} className={i === 1 ? "ar-name-cell" : undefined}>
                       {i === 1 ? <button onClick={() => setPid(p.pid)}>{v}</button> : v}
                     </td>
                   ))}

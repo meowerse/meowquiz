@@ -20,18 +20,20 @@ production build (`bun run build:production`) ships `/remote` and the library UI
 
 ## Control surface (`src/ui/screens/remote.tsx`)
 
-One column, one primary action per stage in a sticky bottom bar:
+One column, one primary action per stage in a bottom action bar. The bar is a
+normal flex row below the scrollable stage (with safe-area bottom padding), so
+it never overlays the private answer card or timer:
 
-| Stage            | Main area                                         | Primary action (bar)                                |
-| ---------------- | ------------------------------------------------- | --------------------------------------------------- |
-| not the operator | read-only game                                    | Take control                                        |
-| board            | team strip (tap a team to pass the turn), tiles   | none: tap a tile                                    |
-| question, choice | text, options, private answer card, timer         | Reveal answer, or Lock in B once an option is armed |
-| question, multi  | text, option toggles, private answer card, timer  | Reveal answer                                       |
-| question, text   | text, private answer card, timer                  | Reveal answer                                       |
-| revealed         | picked option(s) marked, correct option(s) marked | Correct +N / Wrong (icon + word, not colour only)   |
-| verdict          | result, countdown when auto-return is on          | Continue (+ Stay here while the countdown runs)     |
-| results          | standings                                         | none                                                |
+| Stage            | Main area                                                                                 | Primary action (bar)                                  |
+| ---------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| not the operator | read-only game                                                                            | Take control                                          |
+| board            | team strip (tap a team to pass the turn), tiles                                           | none: tap a tile                                      |
+| question, choice | text, options, private answer card, timer                                                 | Reveal answer, or Lock in B once an option is armed   |
+| question, multi  | text, option toggles, private answer card, timer                                          | Reveal answer                                         |
+| question, text   | text, private answer card, timer                                                          | Reveal answer                                         |
+| revealed         | picked option(s) marked, correct option(s) marked (icon tags with visually hidden labels) | Correct +N / Incorrect (icon + word, not colour only) |
+| verdict          | result, countdown when auto-return is on                                                  | Continue (+ Stay here while the countdown runs)       |
+| results          | standings                                                                                 | none                                                  |
 
 Option selection mirrors the local operator. For single choice, `pick_option` records the team's
 choice **and** reveals in one command (`GameSession.pickOption`), allowed only before the reveal,

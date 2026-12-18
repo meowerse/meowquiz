@@ -94,7 +94,14 @@ Raw colours remain banned outside `design/tokens.json` and the generated CSS.
   space is always reserved on the board (`--verdict-reserve`) so nothing shifts.
 - 44 px minimum targets, 2 px focus ring using `--focus`.
 - The projector is `100dvh`, full-bleed; the question stage takes the whole
-  screen between the eyebrow and the bottom score strip.
+  screen between the eyebrow and the bottom score strip. It scales prompt, option
+  and answer type from text length and uses a dense 5–6 option layout so the
+  target viewports fit before and after reveal; the options grid widens to 86vw
+  and collapses to one column at 640 px.
+- Viewer board tiles keep a 48 px minimum row height (page scroll is the safe
+  fallback when rows do not fit), and short portrait hides the footer scoreboard
+  so the board never collapses. Long scoreboard names, score-dialog team names
+  and the remote header use a two-line clamp plus a full-name `title` tooltip.
 - The operator never scrolls horizontally at 960 px. Long prompts scroll inside
   their own column.
 
@@ -128,17 +135,29 @@ backwards-compatible, so there is no negotiated `team_management` capability.
 
 ## 4. Stage hierarchy (projector)
 
-| Stage    | Top                             | Body                                                                                                   | Bottom             |
-| -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------ |
-| waiting  | —                               | «Ожидание игры» + one hint line                                                                        | —                  |
-| board    | quiz title + `answered / total` | full-bleed grid                                                                                        | turn chip + scores |
-| question | —                               | `Тема · 200` eyebrow, prompt + media, 2-column options (2-6; multi-correct marks every correct option) | turn chip + scores |
-| verdict  | —                               | full-screen green/red, thumb, `+N`, team                                                               | —                  |
-| results  | —                               | quiz title eyebrow, winner spotlight, standings                                                        | scores             |
+| Stage    | Top                             | Body                                                                                                                                                                                          | Bottom             |
+| -------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| waiting  | —                               | «Ожидание игры» + one hint line                                                                                                                                                               | —                  |
+| board    | quiz title + `answered / total` | full-bleed grid                                                                                                                                                                               | turn chip + scores |
+| question | —                               | `Тема · 200` eyebrow, prompt + media, 2-column options (2-6; dense 5-6, multi-correct marks every correct option); reveal uses option cards, with a text answer panel only for text questions | turn chip + scores |
+| verdict  | —                               | full-screen green/red, thumb, `+N`, team                                                                                                                                                      | —                  |
+| results  | —                               | quiz title eyebrow, winner spotlight, standings                                                                                                                                               | scores             |
 
 No role label («Экран зрителей»), no quiz title and no brand on a live question.
 The fullscreen toggle is a floating corner button that fades out unless the
 window is hovered or the button is focused.
+
+### Arena and phone remote compactness
+
+- Arena audience (`ar-viewer`) 5–6 option questions use a compact 3-column grid
+  on wide screens and 2 columns on phones, with inline distribution bars and
+  counts. Option verdicts are icons with visually hidden localized labels.
+- Arena results tables keep a wide `max-content` table inside a labelled,
+  focusable horizontal scroll region; headers and numeric cells stay on one line
+  and names wrap only at spaces.
+- The phone remote reserves its action bar in a flex row below the scrollable
+  stage, so the private answer card and timer scroll above the bar instead of
+  sitting behind it.
 
 ## 5. Host cockpit
 
@@ -147,12 +166,12 @@ Shown when a projector is connected (`viewerConnected`):
 - Prompt at 20–30 px in a left column; options as single-column cards.
 - Right card «Только для ведущего» always contains the correct answer. Its state
   pill reads «Не видно зрителям» or «Открыто зрителям».
-- Choice options carry a host-only «верный» tag; a multiple-correct question marks every correct option and lets the host toggle the team's selected set before revealing, with a «набор совпал/не совпал» exact-set hint after reveal.
+- Choice options carry a host-only check icon with a visually hidden «верный» label; a multiple-correct question marks every correct option and lets the host toggle the team's selected set before revealing, with a «набор совпал/не совпал» exact-set hint after reveal. Revealed choice/multi cards replace the duplicate answer panel; notes and the exact-set result stay in a compact block, while text questions keep the full answer panel.
 - Editor type toggle offers Text / Choice / Multiple answers; a multi question presents checkboxes labelled for each correct option, add/remove/reorder/shuffle/TF controls, live validation errors and the shared en/ru copy. New multi questions bump the quiz to schema 3. The same schema-3 document opens in Arena and connected rooms; Arena players toggle choices and submit the set, connected remote operators toggle via `toggle_option` and reveal through the existing answer gate. Godot export warns that schema-3 quizzes, including multi questions, are not playable there.
 - Options (2-6): always a 2-column grid on the projector and the operator screen; an odd last card spans both columns (`.options-grid > :last-child:nth-child(odd)`), the narrow breakpoint and the cockpit stay one column. Text wraps and is never clamped. Phone remote: one full-width list. Labels are Latin A-F in both languages (`OPTION_LETTERS`), keys 1-6.
 - Controls live in the host card: «Показать ответ», «Верно +N», «Неверно».
-- The host card shows optional per-question notes («Заметка»), written in the
-  editor and never included in the audience payload.
+- The host card shows optional per-question notes («Заметка ведущего»), written
+  in the editor and never included in the audience payload.
 - A host-controlled timer chip (`30–300 с`) can start, pause, resume and reset;
   the projector mirrors the same countdown above the turn chip.
 - After a verdict the operator gets a **docked bar** (thumb, team, `+N`,
