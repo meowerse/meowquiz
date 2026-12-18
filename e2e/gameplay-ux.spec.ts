@@ -149,7 +149,9 @@ for (const size of [
   });
 }
 
-test("projector verdict: big word, icon+word tags, nothing before the reveal", async ({ page }) => {
+test("projector verdict: big word, icon-only tag with screen-reader label, nothing before reveal", async ({
+  page,
+}) => {
   await startGame(page, { tile: "tile-0-0" });
   const [viewer] = await Promise.all([
     page.waitForEvent("popup"),
@@ -160,13 +162,52 @@ test("projector verdict: big word, icon+word tags, nothing before the reveal", a
   await expect(viewer.locator(".option-verdict")).toHaveCount(0);
 
   await page.getByTestId("option-0").click();
-  await expect(viewer.getByTestId("viewer-option-verdict-0")).toContainText("Верно");
+  const verdict = viewer.getByTestId("viewer-option-verdict-0");
+  await expect(verdict).toContainText("Верно");
+  await expect(verdict.locator("svg")).toHaveCount(1);
+  expect(
+    await verdict.evaluate((el) =>
+      [...el.childNodes].some(
+        (node) => node.nodeType === 1 && node.classList.contains("visually-hidden"),
+      ),
+    ),
+  ).toBe(true);
+  expect(
+    await verdict.evaluate((el) =>
+      [...el.childNodes].some((node) => node.nodeType === 3 && node.textContent?.trim()),
+    ),
+  ).toBe(false);
   await page.getByTestId("verdict-correct").click();
   const headline = viewer.locator(".verdict-headline");
   await expect(headline).toHaveText("Верно");
   // Key status text must be >= ~4vh to read from the back of the room.
   const size = await headline.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
   expect(size).toBeGreaterThanOrEqual(720 * 0.04);
+});
+
+test("projector correct option keeps its word whole beside the icon-only verdict", async ({
+  page,
+}) => {
+  await startGame(page, { tile: "tile-2-2" });
+  const [viewer] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Проектор" }).click(),
+  ]);
+  await viewer.setViewportSize({ width: 720, height: 720 });
+  await expect(viewer.getByTestId("viewer-option-2")).toBeVisible();
+  await page.getByTestId("option-2").click();
+  await expect(viewer.getByTestId("viewer-option-verdict-2")).toContainText("Верно");
+  const optionText = viewer.getByTestId("viewer-option-2").locator(".option-text");
+  await expect(optionText).toHaveText("Паразиты");
+  const lines = await optionText.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size;
+  });
+  expect(lines).toBe(1);
+  const box = await viewer.getByTestId("viewer-option-verdict-2").boundingBox();
+  expect(box).not.toBeNull();
+  expect(Math.abs((box?.width ?? 0) - (box?.height ?? 0))).toBeLessThanOrEqual(1);
 });
 
 function expectBox<T>(box: T | null): T {
