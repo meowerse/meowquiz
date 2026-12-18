@@ -11,10 +11,11 @@ import {
   watchErrors,
 } from "./helpers";
 
+test.skip(process.env["VITE_MQ_TEXT_ONLY"] !== "1", "Requires the text-only library build");
+
 test("text-only cloud keeps local images, blocks media uploads and syncs text", async ({
   page,
 }) => {
-  test.skip(process.env["VITE_MQ_TEXT_ONLY"] !== "1", "Requires the text-only library build");
   const problems: string[] = [];
   watchErrors(page, problems);
   const creates: string[] = [];

@@ -16,13 +16,22 @@ The `changes` job classifies pull-request paths from the GitHub API:
 - Non-PR events and PRs with 300+ changed files run every gate; if listing files fails, CI
   falls back to every gate.
 
-Linux jobs run `web-build` (check, token diff, build, production build), `web-test` (unit,
-rooms leak walk, rooms real-socket suite), the 6-way `web-e2e` shard matrix, library and
-connected Playwright journeys, and the Rust test job. `web-cross` (macOS) runs check, unit
-tests and build; `rust-cross` runs Linux/macOS fmt and tests, and the Windows `rust` job runs
-fmt and tests on `windows-latest`. The aggregate `web` job still
-fails unless every required web gate succeeded (skipped gates are allowed only when the
-`changes` job skipped them).
+Linux jobs run `web-build` (check, token diff, offline build, verified build artifact and
+inventory upload, production build), `web-test` (unit, rooms leak walk, rooms real-socket
+suite), the 6-way `web-e2e` shard matrix, `web-e2e-report` (merge and validate shard
+reports against the inventory), library and connected Playwright journeys, and the Rust test
+job. `web-cross` (macOS) runs check, unit tests and build; `rust-cross` runs Linux/macOS fmt
+and tests, and the Windows `rust` job runs fmt and tests on `windows-latest`.
+
+`tools/ci-inventory.ts` generates the exact expected Playwright test inventory from the
+actual configs with `playwright test --list --reporter=json` (offline, connected, library and
+library-text suites), stamps/verifies the offline build artifact with its git SHA and
+directory hash, validates Playwright JSON or merged reports against the inventory
+(identities, totals, expected skips and result items), and evaluates the aggregate web
+verdict. The `web` job requires exact success/skip results derived from
+`changes.outputs.check/web/e2e`, not just "success or skipped": a required gate that skipped,
+an excluded gate that ran, a failed/cancelled gate, or missing/invalid changes outputs fails
+the aggregate.
 
 ## Host-wide verification admission
 
@@ -115,17 +124,29 @@ key...`), recording the run IDs with any CI change. The workflow cache choices r
   producer dependency and failure path to eight jobs to avoid one occasional ~282 MiB
   download. Revisit if Playwright version changes become frequent or cache eviction causes
   repeated misses.
-- **Generated artifacts:** no job uploads or downloads `dist/`, `dist-library/`,
-  `dist-connected/` or `dist-arena-guest/`. Each job builds its exact checkout from source;
-  local builds are about 0.6–1.5 s and 0.8–1.0 MiB, so a producer job plus artifact
-  upload/download would serialize the 6 e2e shards and add a failure surface for little gain.
-  `web-build` separately verifies `bun run build` and the production profile. Revisit if a
-  build approaches ~10 s or ~50 MiB, or if shard count grows substantially.
+- **Generated artifacts:** `web-build` copies the verified offline `dist/` into
+  `ci-artifacts/`, writes `build-info.json` (checked-out git SHA, directory SHA-256 and file
+  count) and `offline-inventory.json`, and uploads them as `web-dist-<sha>` with 3-day
+  retention and `if-no-files-found: error` before the production build overwrites `dist/`.
+  The six offline `web-e2e` shards download that artifact, verify the hash and git SHA against
+  their checked-out HEAD, then install dependencies/browsers and run their shard without
+  rebuilding. Each shard uploads its unique Playwright blob report (`shard-N.zip`) as
+  `e2e-blob-N`; `web-e2e-report` requires all six names, runs `playwright merge-reports`
+  with JSON + list reporters, and validates exact test identities/statuses/result items
+  against `offline-inventory.json`. Connected and library jobs keep their distinct build
+  flags (`build:connected`, `build-library` with/without text-only env) and validate their
+  JSON-reporter results against their own inventories. Upload steps run only after earlier
+  steps succeed; there is no `if: always()` artifact upload. Local builds measured about
+  0.6–1.5 s and 0.8–1.0 MiB (above); hosted artifact overhead was not measured. Revisit the
+  shard artifact handoff if its upload/download time or size becomes material relative to a
+  shard run.
 
 ## Hosted-runner failure handling
 
-- Do not bypass required checks, set `continue-on-error`, or merge with a cancelled required
-  job. The aggregate `web` job must stay green for a merge.
+- Do not bypass required checks, set `continue-on-error`, upload partial/failing build
+  artifacts, or merge with a cancelled required job. The aggregate `web` job must stay green
+  for a merge; it fails on any mismatch between `changes` outputs, expected
+  success/skipped gates, job results, or the merged e2e inventory.
 - If a job is cancelled or fails before any repository step runs and the message is
   `The job was not acquired by Runner of type hosted` (or another explicit runner
   provisioning/infrastructure error), treat it as non-code infrastructure failure,
