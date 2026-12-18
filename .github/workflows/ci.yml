@@ -119,6 +119,26 @@ jobs:
         run: git diff --exit-code -- src/styles/tokens.gen.css
       - if: needs.changes.outputs.web == 'true'
         run: bun run build
+      - name: Prepare verified offline build artifact and expected inventory
+        if: needs.changes.outputs.web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf ci-artifacts
+          mkdir -p ci-artifacts
+          cp -R dist ci-artifacts/dist
+          bun tools/ci-inventory.ts build-info --dist ci-artifacts/dist --git-sha "$(git rev-parse HEAD)" --out ci-artifacts/build-info.json
+          bun tools/ci-inventory.ts write --suite offline --out ci-artifacts/offline-inventory.json
+      - name: Upload verified offline build and inventory
+        if: needs.changes.outputs.web == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-dist-${{ github.sha }}
+          path: ci-artifacts/
+          if-no-files-found: error
+          overwrite: true
+          include-hidden-files: true
+          retention-days: 3
       - name: Verify production build excludes test sign-in
         if: needs.changes.outputs.web == 'true'
         run: VITE_MQ_OPEN=1 bun run build:production
@@ -174,7 +194,7 @@ jobs:
           exit "$status"
 
   web-e2e:
-    needs: changes
+    needs: [changes, web-build]
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -189,6 +209,17 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+      - name: Download verified offline build and inventory
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-dist-${{ github.sha }}
+          path: ci-artifacts
+      - name: Verify offline build matches checked-out HEAD
+        shell: bash
+        run: |
+          set -euo pipefail
+          mv ci-artifacts/dist dist
+          bun tools/ci-inventory.ts verify-build --dist dist --info ci-artifacts/build-info.json --git-sha "$(git rev-parse HEAD)"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.bun/install/cache
@@ -207,9 +238,67 @@ jobs:
       - name: Install Chromium headless shell
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: bunx playwright install chromium --only-shell
-      - run: bun run build
       - name: Run Playwright E2E (shard ${{ matrix.shard }}/6)
-        run: bunx playwright test --shard=${{ matrix.shard }}/6
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_DIR: blob-reports/shard-${{ matrix.shard }}
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: shard-${{ matrix.shard }}.zip
+        run: bunx playwright test --shard=${{ matrix.shard }}/6 --add-reporter=blob
+      - name: Upload shard blob report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-blob-${{ matrix.shard }}
+          path: blob-reports/shard-${{ matrix.shard }}/shard-${{ matrix.shard }}.zip
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  web-e2e-report:
+    needs: [changes, web-build, web-e2e]
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'bunfig.toml') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
+      - name: Download verified offline build and expected inventory
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-dist-${{ github.sha }}
+          path: ci-artifacts
+      - name: Verify offline build matches checked-out HEAD
+        run: bun tools/ci-inventory.ts verify-build --dist ci-artifacts/dist --info ci-artifacts/build-info.json --git-sha "$(git rev-parse HEAD)"
+      - name: Download shard blob reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-blob-*
+          path: blob-reports
+          merge-multiple: true
+      - name: Verify every shard report is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          for shard in 1 2 3 4 5 6; do
+            test -f "blob-reports/shard-$shard.zip" || { echo "missing shard $shard blob report"; exit 1; }
+          done
+          count="$(find blob-reports -maxdepth 1 -name '*.zip' | wc -l | tr -d ' ')"
+          test "$count" -eq 6 || { echo "expected 6 shard blob reports, found $count"; exit 1; }
+          echo "shard blob reports: $count"
+      - name: Merge shard reports
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ci-artifacts/offline-merged-report.json
+        run: bunx playwright merge-reports --reporter=list,json blob-reports
+      - name: Validate merged results against expected inventory
+        run: bun tools/ci-inventory.ts validate --inventory ci-artifacts/offline-inventory.json --report ci-artifacts/offline-merged-report.json
 
   web-e2e-library:
     needs: changes
@@ -241,10 +330,31 @@ jobs:
       - name: Install Chromium headless shell
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: bunx playwright install chromium --only-shell
+      - name: Library build with library flag
+        run: bun tools/build-library.ts
+      - name: Write library inventory
+        run: bun tools/ci-inventory.ts write --suite library --out ci-artifacts/library-inventory.json
       - name: Library journey (build with library flag, chromium)
-        run: bun run library:e2e
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ci-artifacts/library-run.json
+        run: bunx playwright test -c playwright.library.config.ts --add-reporter=json
+      - name: Validate library results against inventory
+        run: bun tools/ci-inventory.ts validate --inventory ci-artifacts/library-inventory.json --report ci-artifacts/library-run.json
+      - name: Text-only library build
+        env:
+          VITE_MQ_OPEN: "1"
+          VITE_MQ_TEXT_ONLY: "1"
+        run: bun tools/build-library.ts
+      - name: Write text-only library inventory
+        run: bun tools/ci-inventory.ts write --suite library-text --out ci-artifacts/library-text-inventory.json
       - name: Text-only library without object storage
-        run: bun run library:text
+        env:
+          VITE_MQ_OPEN: "1"
+          VITE_MQ_TEXT_ONLY: "1"
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ci-artifacts/library-text-run.json
+        run: bunx playwright test -c playwright.library.config.ts text-only.spec.ts --add-reporter=json
+      - name: Validate text-only library results against inventory
+        run: bun tools/ci-inventory.ts validate --inventory ci-artifacts/library-text-inventory.json --report ci-artifacts/library-text-run.json
 
   web-e2e-connected:
     needs: changes
@@ -276,31 +386,43 @@ jobs:
       - name: Install Chromium headless shell
         if: steps.pw-cache.outputs.cache-hit != 'true'
         run: bunx playwright install chromium --only-shell
+      - name: Connected journeys build
+        run: VITE_MQ_TEXT_ONLY=1 bun run build:connected && bun run build:arena-guest
+      - name: Write connected inventory
+        run: bun tools/ci-inventory.ts write --suite connected --out ci-artifacts/connected-inventory.json
       - name: Connected journeys (synthetic-auth build + rooms Worker, chromium)
-        run: bun run e2e:connected
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ci-artifacts/connected-run.json
+        run: bunx playwright test -c playwright.connected.config.ts --add-reporter=json
+      - name: Validate connected results against inventory
+        run: bun tools/ci-inventory.ts validate --inventory ci-artifacts/connected-inventory.json --report ci-artifacts/connected-run.json
 
   web:
-    needs: [changes, web-build, web-test, web-e2e, web-e2e-library, web-e2e-connected]
+    needs:
+      [changes, web-build, web-test, web-e2e, web-e2e-library, web-e2e-connected, web-e2e-report]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
       - name: Verify web gates
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_CHECK: ${{ needs.changes.outputs.check }}
+          CHANGES_WEB: ${{ needs.changes.outputs.web }}
+          CHANGES_E2E: ${{ needs.changes.outputs.e2e }}
           BUILD_RESULT: ${{ needs.web-build.result }}
           TEST_RESULT: ${{ needs.web-test.result }}
           E2E_RESULT: ${{ needs.web-e2e.result }}
           LIBRARY_RESULT: ${{ needs.web-e2e-library.result }}
           CONNECTED_RESULT: ${{ needs.web-e2e-connected.result }}
-        run: |
-          echo "changes=$CHANGES_RESULT web-build=$BUILD_RESULT web-test=$TEST_RESULT web-e2e=$E2E_RESULT web-e2e-library=$LIBRARY_RESULT web-e2e-connected=$CONNECTED_RESULT"
-          for r in "$CHANGES_RESULT" "$BUILD_RESULT" "$TEST_RESULT" "$E2E_RESULT" "$LIBRARY_RESULT" "$CONNECTED_RESULT"; do
-            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
-              echo "A required web gate did not succeed (result=$r)"
-              exit 1
-            fi
-          done
+          REPORT_RESULT: ${{ needs.web-e2e-report.result }}
+        run: bun tools/ci-inventory.ts verdict
 
   web-cross:
     needs: changes
