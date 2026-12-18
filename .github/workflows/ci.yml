@@ -136,6 +136,8 @@ jobs:
           name: web-dist-${{ github.sha }}
           path: ci-artifacts/
           if-no-files-found: error
+          overwrite: true
+          include-hidden-files: true
           retention-days: 3
       - name: Verify production build excludes test sign-in
         if: needs.changes.outputs.web == 'true'
@@ -247,6 +249,7 @@ jobs:
           name: e2e-blob-${{ matrix.shard }}
           path: blob-reports/shard-${{ matrix.shard }}/shard-${{ matrix.shard }}.zip
           if-no-files-found: error
+          overwrite: true
           retention-days: 3
 
   web-e2e-report:

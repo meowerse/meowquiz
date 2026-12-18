@@ -440,8 +440,11 @@ export function validateResults(inventory: Inventory, report: unknown): Validati
         errors.push(`test has a non-passed result: ${actual.id}`);
       }
     } else if (expected.expectedStatus === "failed") {
-      if (actual.status !== "unexpected") {
+      if (actual.status !== "expected") {
         errors.push(`expected failure but got status=${actual.status || "unknown"}: ${actual.id}`);
+      }
+      if (actual.results.some((result) => result.status !== "failed")) {
+        errors.push(`expected failed result for ${actual.id}`);
       }
     }
   }
@@ -475,11 +478,22 @@ export function validateResults(inventory: Inventory, report: unknown): Validati
     if (!(file in expectedFiles)) errors.push(`unexpected file result: ${file} (${actualCount})`);
   }
 
-  if (parsed.stats) {
-    const unexpected = numberField(parsed.stats, "unexpected");
-    const flaky = numberField(parsed.stats, "flaky");
-    const statsSkipped = numberField(parsed.stats, "skipped");
-    const statsExpected = numberField(parsed.stats, "expected");
+  if (!isObject(parsed.stats)) {
+    errors.push("report stats missing");
+  } else {
+    const stats = parsed.stats;
+    const integerField = (key: string): number | undefined => {
+      const value = stats[key];
+      if (typeof value !== "number" || !Number.isInteger(value)) {
+        errors.push(`report stats.${key} missing or not an integer`);
+        return undefined;
+      }
+      return value;
+    };
+    const unexpected = integerField("unexpected");
+    const flaky = integerField("flaky");
+    const statsSkipped = integerField("skipped");
+    const statsExpected = integerField("expected");
     if (unexpected !== undefined && unexpected !== 0) {
       errors.push(`report stats.unexpected is ${unexpected}`);
     }

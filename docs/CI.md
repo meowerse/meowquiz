@@ -128,10 +128,11 @@ key...`), recording the run IDs with any CI change. The workflow cache choices r
   `ci-artifacts/`, writes `build-info.json` (checked-out git SHA, directory SHA-256 and file
   count) and `offline-inventory.json`, and uploads them as `web-dist-<sha>` with 3-day
   retention and `if-no-files-found: error` before the production build overwrites `dist/`.
-  The six offline `web-e2e` shards download that artifact, verify the hash and git SHA against
-  their checked-out HEAD, then install dependencies/browsers and run their shard without
-  rebuilding. Each shard uploads its unique Playwright blob report (`shard-N.zip`) as
-  `e2e-blob-N`; `web-e2e-report` requires all six names, runs `playwright merge-reports`
+  The six offline `web-e2e` shards download that artifact (hidden build files included in the
+  hash/upload), verify the hash and git SHA against their checked-out HEAD, then install
+  dependencies/browsers and run their shard without rebuilding. Each shard uploads its unique
+  Playwright blob report (`shard-N.zip`) as `e2e-blob-N`; build and blob uploads set
+  `overwrite: true` so rerunning a workflow attempt does not fail with an artifact-name conflict; `web-e2e-report` requires all six names, runs `playwright merge-reports`
   with JSON + list reporters, and validates exact test identities/statuses/result items
   against `offline-inventory.json`. Connected and library jobs keep their distinct build
   flags (`build:connected`, `build-library` with/without text-only env) and validate their

@@ -363,6 +363,30 @@ describe("result validation", () => {
   });
 });
 
+test("accepts expected failures (test.fail) with failed results and rejects bad stats", () => {
+  const expectedFailures = fixtureTests.map((entry) =>
+    entry.id === "a"
+      ? { ...entry, expectedStatus: "failed", status: "expected", results: [{ status: "failed" }] }
+      : entry,
+  );
+  const inventory = inventoryFromReport(listReport(expectedFailures), "expected-failure");
+  const ok = validateResults(inventory, actualReport(expectedFailures));
+  expect(ok.ok, ok.errors.join("\n")).toBe(true);
+
+  const missingStatsReport = actualReport(fixtureTests) as { stats?: unknown };
+  delete missingStatsReport.stats;
+  const missingStats = validateResults(fixtureInventory(), missingStatsReport);
+  expect(missingStats.ok).toBe(false);
+  expect(missingStats.errors.join("\n")).toContain("report stats missing");
+
+  const badStats = validateResults(
+    fixtureInventory(),
+    actualReport(fixtureTests, { expected: 2, skipped: 1, unexpected: 0 }),
+  );
+  expect(badStats.ok).toBe(false);
+  expect(badStats.errors.join("\n")).toContain("report stats.flaky missing or not an integer");
+});
+
 describe("build artifact verification", () => {
   test("hashes a directory deterministically and detects tampering or wrong HEAD", () => {
     const dir = mkdtempSync(join(tmpdir(), "mq-ci-inventory-"));

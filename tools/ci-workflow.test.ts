@@ -26,6 +26,9 @@ test("ci workflow parses and every action is pinned to a full commit SHA", () =>
 
 test("ci workflow shares the offline build, merges shard reports and verifies inventory", () => {
   expect(text).toContain("name: web-dist-${{ github.sha }}");
+  expect(text).toContain("overwrite: true");
+  expect(text).toContain("include-hidden-files: true");
+  expect(text.match(/overwrite: true/g)?.length).toBe(2);
   expect(text).toContain("bun tools/ci-inventory.ts build-info");
   expect(text).toContain("bun tools/ci-inventory.ts verify-build");
   expect(text).toContain("--add-reporter=blob");
