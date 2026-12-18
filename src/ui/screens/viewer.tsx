@@ -126,10 +126,12 @@ function ViewerQuestion({ view }: { view: SessionView }) {
                   <RichText text={option} storage={storage} quizId={view.quizId} />
                 </span>
                 {state === "is-correct" || state === "is-wrong" ? (
-                  // Icon and word, so the verdict never rests on colour alone.
+                  // Icon only on the card; the word stays for screen readers so it never rests on colour.
                   <span className="option-verdict" data-testid={`viewer-option-verdict-${index}`}>
                     <Icon name={state === "is-correct" ? "check" : "x"} size={24} />
-                    {state === "is-correct" ? VIEWER_TEXT.correct : VIEWER_TEXT.wrong}
+                    <span className="visually-hidden">
+                      {state === "is-correct" ? VIEWER_TEXT.correct : VIEWER_TEXT.wrong}
+                    </span>
                   </span>
                 ) : null}
               </div>

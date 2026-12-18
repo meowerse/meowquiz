@@ -1012,7 +1012,9 @@ button.option-card:hover:not(:disabled) {
 }
 
 .option-text {
+  flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .option-card.is-picked {
@@ -4355,9 +4357,8 @@ main.app[tabindex="-1"]:focus {
   }
 }
 
-/* Unbreakable long words (theme names, options) wrap instead of widening the page. */
-.toolbar-title-group,
-.option-text {
+/* Unbreakable long words (theme names) wrap instead of widening the page. */
+.toolbar-title-group {
   overflow-wrap: anywhere;
 }
 
@@ -4463,19 +4464,20 @@ main.app[tabindex="-1"]:focus {
 }
 
 .option-verdict {
-  display: inline-flex;
+  display: inline-grid;
+  place-items: center;
   flex: 0 0 auto;
-  align-items: center;
-  gap: 0.3em;
+  width: 1.9em;
+  height: 1.9em;
   margin-left: auto;
-  padding: 2px 12px;
   border: 2px solid currentcolor;
   border-radius: 999px;
   font-size: calc(clamp(18px, 2.4vh, 30px) * min(var(--presenter-scale, 1), 1.5));
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
+}
+
+.option-verdict svg {
+  width: 60%;
+  height: 60%;
 }
 
 .option-card.is-correct .option-verdict {
