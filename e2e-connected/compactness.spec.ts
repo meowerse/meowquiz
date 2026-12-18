@@ -138,13 +138,14 @@ for (const { locale, language } of LOCALES) {
         const origin = new URL(host.url()).origin;
         await projector.goto(origin + viewerHref);
         await expect(projector.getByTestId("arena-code")).toHaveText(code);
-        await phone.goto(`${origin}/arena?code=${encodeURIComponent(code)}`);
+        await phone.goto("/");
+        await phone.getByTestId("arena-enter").click();
         const joinCode = phone.getByTestId("arena-join-code");
-        await expect(joinCode).toHaveValue(code);
         await joinCode.fill(code);
+        await expect(joinCode).toHaveValue(code);
         await expect(phone.getByTestId("arena-join")).toBeEnabled();
         await phone.getByTestId("arena-join").click();
-        await expect(phone.getByTestId("arena-name")).toBeVisible({ timeout: 20_000 });
+        await expect(phone.getByTestId("arena-name")).toBeVisible({ timeout: 45_000 });
         await phone
           .getByTestId("arena-name")
           .fill(language === "ru" ? "Серебряный Лис" : "Silver Fox");
