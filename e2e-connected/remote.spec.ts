@@ -100,8 +100,15 @@ test("choice question: arm, lock in, the pick and the correct option show only a
   await expect(phone.getByTestId("remote-option-1")).toContainText("Выбрали");
   await expect(phone.getByTestId("remote-option-0")).toHaveClass(/is-correct/);
   await expect(phone.getByTestId("remote-option-0")).toContainText("Верный");
+  await expect(
+    phone.getByTestId("remote-option-0").getByTestId("remote-option-picked"),
+  ).toHaveCount(0);
+  await expect(
+    phone.getByTestId("remote-option-1").getByTestId("remote-option-correct"),
+  ).toHaveCount(0);
   await expect(phone.getByTestId("remote-result")).toContainText("неверно");
-  await expect(tv.getByTestId("viewer-answer")).toBeVisible();
+  await expect(tv.getByTestId("viewer-answer")).toHaveCount(0);
+  await expect(tv.getByTestId("viewer-option-0")).toHaveClass(/is-correct/);
   // One pick only: the options are locked, the verdict is the next step.
   await expect(phone.getByTestId("remote-option-2")).toBeDisabled();
   await expect(phone.getByTestId("remote-correct")).toBeVisible();
@@ -117,6 +124,25 @@ test("choice question: arm, lock in, the pick and the correct option show only a
   await phone.getByTestId("remote-lock").click();
   await expect(phone.getByTestId("remote-result")).toContainText("верно");
   await expect(phone.getByTestId("remote-option-0")).toHaveClass(/is-correct/);
+  const pickedCorrect = phone.getByTestId("remote-option-0");
+  await expect(pickedCorrect.getByTestId("remote-option-correct")).toBeVisible();
+  await expect(pickedCorrect.getByTestId("remote-option-picked")).toBeVisible();
+  await expect(
+    pickedCorrect.getByTestId("remote-option-correct").locator(".visually-hidden"),
+  ).toHaveText("Верный");
+  await expect(
+    pickedCorrect.getByTestId("remote-option-picked").locator(".visually-hidden"),
+  ).toHaveText("Выбрали");
+  await expect(pickedCorrect.locator(".ro-tag svg")).toHaveCount(2);
+  await phone.emulateMedia({ forcedColors: "active" });
+  for (const testId of ["remote-option-correct", "remote-option-picked"]) {
+    const tag = pickedCorrect.getByTestId(testId);
+    await expect(tag).toBeVisible();
+    const stroke = await tag.locator("svg").evaluate((element) => getComputedStyle(element).stroke);
+    expect(stroke).not.toBe("none");
+    expect(stroke).not.toBe("rgba(0, 0, 0, 0)");
+  }
+  await phone.emulateMedia({ forcedColors: "none" });
   await phone.getByTestId("remote-correct").click();
   await expect(phone.getByTestId("remote-scores")).toContainText("300");
 

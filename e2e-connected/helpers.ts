@@ -54,6 +54,43 @@ export async function watchSockets(page: Page): Promise<Net> {
   };
 }
 
+/** Seeds the committed quiz and settings without racing the app's first schema upgrade. */
+export async function seedQuiz(
+  page: Page,
+  quizData: unknown,
+  settingsText: string,
+  quizId: string,
+): Promise<void> {
+  await page.evaluate(
+    async (data) => {
+      const { quiz, settings, id } = data;
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("meowquiz", 1);
+        request.addEventListener("upgradeneeded", () => {
+          if (!request.result.objectStoreNames.contains("files")) {
+            request.result.createObjectStore("files");
+          }
+        });
+        request.addEventListener("success", () => resolve(request.result));
+        request.addEventListener("error", () => reject(request.error));
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction("files", "readwrite");
+          const store = tx.objectStore("files");
+          store.put({ kind: "text", text: JSON.stringify(quiz) }, `quizzes/${id}.json`);
+          store.put({ kind: "text", text: settings }, "settings.json");
+          tx.addEventListener("complete", () => resolve());
+          tx.addEventListener("error", () => reject(tx.error));
+        });
+      } finally {
+        db.close();
+      }
+    },
+    { quiz: quizData, settings: settingsText, id: quizId },
+  );
+}
+
 /** Pre-sets the synthetic identity (test build only) before any page script runs. */
 export async function signedInAs(context: BrowserContext, sub: string): Promise<void> {
   await context.addInitScript((value) => {

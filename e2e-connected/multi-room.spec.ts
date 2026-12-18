@@ -1,6 +1,6 @@
 import { expect, test } from "../e2e/fixtures";
 import { MANUAL_SETTINGS } from "../e2e/manual-settings";
-import { createRoom, signedInAs } from "./helpers";
+import { createRoom, seedQuiz, signedInAs } from "./helpers";
 
 const QUIZ_ID = "q00000000000000000000000000000004";
 const QUIZ = {
@@ -31,28 +31,11 @@ test("connected room: multi toggles travel by command and reveal marks every cor
   const phone = await phoneCtx.newPage();
   try {
     await phone.goto("/");
-    await phone.evaluate(
-      async ({ quiz, settings, id }) => {
-        const db = await new Promise<IDBDatabase>((resolve, reject) => {
-          const request = indexedDB.open("meowquiz");
-          request.addEventListener("success", () => resolve(request.result));
-          request.addEventListener("error", () => reject(request.error));
-        });
-        await new Promise<void>((resolve, reject) => {
-          const tx = db.transaction("files", "readwrite");
-          const store = tx.objectStore("files");
-          store.put({ kind: "text", text: JSON.stringify(quiz) }, `quizzes/${id}.json`);
-          store.put({ kind: "text", text: settings }, "settings.json");
-          tx.addEventListener("complete", () => resolve());
-          tx.addEventListener("error", () => reject(tx.error));
-        });
-        db.close();
-      },
-      {
-        quiz: QUIZ,
-        settings: JSON.stringify({ ...JSON.parse(MANUAL_SETTINGS), lastQuizId: QUIZ_ID }),
-        id: QUIZ_ID,
-      },
+    await seedQuiz(
+      phone,
+      QUIZ,
+      JSON.stringify({ ...JSON.parse(MANUAL_SETTINGS), lastQuizId: QUIZ_ID }),
+      QUIZ_ID,
     );
     await createRoom(phone);
 

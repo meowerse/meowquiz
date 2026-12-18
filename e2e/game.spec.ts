@@ -56,7 +56,7 @@ test("a choice question reveals the correct card to the audience on pick", async
   await page.getByTestId("option-0").click();
   await expect(viewer.getByTestId("viewer-option-0")).toHaveClass(/is-correct/);
   await expect(page.getByTestId("verdict-correct")).toBeVisible();
-  await expect(viewer.getByTestId("viewer-answer")).toBeVisible();
+  await expect(viewer.getByTestId("viewer-answer")).toHaveCount(0);
 });
 
 test("a wrong choice pick marks the picked card red and the correct card green", async ({

@@ -153,7 +153,9 @@ export function Scoreboard({
           className={`scoreboard-item ${team.id === currentTeamId ? "is-active" : ""}`.trim()}
         >
           <TeamDot colorIndex={team.colorIndex} />
-          <span className="scoreboard-name">{team.name}</span>
+          <span className="scoreboard-name" title={team.name}>
+            {team.name}
+          </span>
           <span className="scoreboard-score tabular">{team.score}</span>
         </li>
       ))}

@@ -18,6 +18,7 @@ import {
   recoverOwner,
 } from "../../sync/connected/api";
 import { currentAuth, loadSession, login, signInSynthetic } from "../../sync/connected/session";
+import { Button } from "../components";
 import { useServices } from "../services-context";
 
 function demo() {
@@ -53,6 +54,7 @@ export function Setup({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const presetHelpId = useId();
+  const importInput = useRef<HTMLInputElement>(null);
   const attempt = useRef<ReturnType<typeof newCreateAttempt> | null>(null);
   const playable =
     quiz &&
@@ -183,7 +185,7 @@ export function Setup({
         <h2>{t("arenaUi.settings")}</h2>
         {quiz && !playable && <p>{t("arenaUi.unsupported")}</p>}
         <label>
-          {t("arenaUi.title")} · {t("arenaUi.questions")}
+          {t("arenaUi.quiz")}
           <select
             value={useDemo || !playable ? "demo" : "selected"}
             onChange={(e) => setDemo(e.target.value === "demo")}
@@ -373,22 +375,31 @@ export function Setup({
               {t("arenaUi.deleteAll")}
             </button>
           )}
-          <label>
+          <Button
+            variant="secondary"
+            icon="upload"
+            disabled={busy}
+            onClick={() => importInput.current?.click()}
+          >
             {t("arenaUi.import")}
-            <input
-              type="file"
-              accept=".json"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = "";
-                if (file)
-                  void run(async () => {
-                    if (file.size > 2000000) throw Error();
-                    open(parseSnapshot(await file.text()));
-                  });
-              }}
-            />
-          </label>
+          </Button>
+          <input
+            ref={importInput}
+            type="file"
+            accept=".json"
+            className="visually-hidden"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file)
+                void run(async () => {
+                  if (file.size > 2000000) throw Error();
+                  open(parseSnapshot(await file.text()));
+                });
+            }}
+          />
         </section>
       </aside>
     </div>

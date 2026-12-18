@@ -53,7 +53,9 @@ export function ScoreDialog({
             {session.activeTeams.map((team) => (
               <li key={team.id} className="score-edit-row">
                 <TeamDot colorIndex={team.colorIndex} />
-                <span className="score-edit-name">{team.name}</span>
+                <span className="score-edit-name" title={team.name}>
+                  {team.name}
+                </span>
                 <IconButton
                   name="minus"
                   label={t("score.minus100", { name: team.name })}

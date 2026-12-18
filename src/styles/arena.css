@@ -295,6 +295,152 @@
     flex: auto;
   }
 }
+/* Compact Arena projector pass: dense 5-6 options, icon-only marks and scrollable results tables. */
+.ar-viewer .ar-options[data-dense] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+.ar-viewer .ar-options[data-dense] :is(.ar-option, button.ar-option) {
+  min-height: 3.25rem;
+  padding: var(--space-sm) var(--space-md);
+  gap: var(--space-xs) var(--space-sm);
+  font-size: clamp(1rem, 1.4vw, 1.5rem);
+  line-height: 1.2;
+}
+
+.ar-viewer .ar-option b {
+  flex: 0 0 auto;
+}
+
+.ar-viewer .ar-options[data-dense] .ar-option > span:first-of-type {
+  flex: 1 1 62%;
+}
+
+.ar-option-dist {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-size: 0.8em;
+}
+
+.ar-viewer .ar-option-dist progress {
+  width: clamp(2.2rem, 4vw, 4.5rem);
+}
+
+.ar-option-verdict {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--accent-text);
+}
+
+.ar-option-verdict.is-wrong {
+  color: var(--danger);
+}
+
+.ar-option-verdict svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+.ar-option-picked {
+  display: inline-block;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 0.85em;
+  height: 0.85em;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  color: var(--text);
+  font-size: inherit;
+}
+
+.ar-option[data-correct="true"] .ar-option-picked,
+.ar-option[aria-pressed="true"] .ar-option-picked {
+  color: inherit;
+}
+
+.ar-viewer .ar-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+.ar-viewer .ar-scroll:focus-visible,
+.arena .ar-scroll:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.arena table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.arena :is(th, td) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.arena :is(th, td) button {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.arena :is(th, td):not(.ar-name-cell) {
+  white-space: nowrap;
+}
+
+.arena .ar-name-cell {
+  min-width: 8rem;
+  max-width: 16rem;
+  white-space: normal;
+}
+
+.arena .ar-name-cell button {
+  white-space: normal;
+  text-align: left;
+}
+
+@media (max-width: 700px) {
+  .ar-viewer .ar-options[data-dense] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-xs);
+  }
+
+  .ar-viewer .ar-options[data-dense] :is(.ar-option, button.ar-option) {
+    min-height: 3rem;
+    padding: var(--space-xs) var(--space-sm);
+    gap: 4px 6px;
+    font-size: clamp(0.95rem, 4vw, 1.1rem);
+  }
+
+  .ar-viewer .ar-option-dist progress {
+    width: 2.25rem;
+  }
+}
+
+@media (max-height: 620px) {
+  .ar-viewer .ar-stack {
+    gap: var(--space-sm);
+  }
+
+  .ar-viewer h2 {
+    font-size: clamp(1.35rem, 2.8vw, 2.25rem);
+  }
+
+  .ar-viewer .ar-options[data-dense] :is(.ar-option, button.ar-option) {
+    min-height: 2.75rem;
+    padding: var(--space-xs) var(--space-sm);
+  }
+}
+
 @media print {
   html:has(.arena),
   body:has(.arena),

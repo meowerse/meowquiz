@@ -361,7 +361,7 @@ function RemoteRoom({
           onMenu();
         }}
       />
-      <main className="app remote-app" data-testid="remote-page">
+      <main className="app remote-app remote-shell" data-testid="remote-page">
         <header className="remote-head">
           <IconButton
             name="back"
@@ -370,7 +370,9 @@ function RemoteRoom({
             data-testid="remote-menu"
           />
           <div className="remote-title">
-            <h1 className="remote-quiz">{quiz?.title ?? t("rm.title")}</h1>
+            <h1 className="remote-quiz" title={quiz?.title ?? t("rm.title")}>
+              {quiz?.title ?? t("rm.title")}
+            </h1>
             <p
               className={`status-chip is-${snap.link}`}
               role="status"
@@ -784,13 +786,13 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
                     {isCorrect ? (
                       <span className="ro-tag" data-testid="remote-option-correct">
                         <Icon name="check" size={16} />
-                        {t("rm.tag.correct")}
+                        <span className="visually-hidden">{t("rm.tag.correct")}</span>
                       </span>
                     ) : null}
                     {isPicked ? (
                       <span className="ro-tag" data-testid="remote-option-picked">
-                        {isCorrect ? null : <Icon name="x" size={16} />}
-                        {t("rm.tag.picked")}
+                        <Icon name="x" size={16} />
+                        <span className="visually-hidden">{t("rm.tag.picked")}</span>
                       </span>
                     ) : null}
                   </button>

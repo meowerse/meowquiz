@@ -46,6 +46,27 @@ contrast tokens, one warning-text CSS reference, and the contrast guards.
 - **Public library** root is a `<main>` landmark, receives focus on entry and hides its programmatic
   focus ring; its discover screen is tested axe-clean at 320 px.
 
+## Compactness and projector pass
+
+- Viewer board tiles are `role="img"` with the theme, value and answered status
+  in their accessible name, fixing `aria-prohibited-attr` on answered tiles at
+  320/390/desktop; tiles keep a 48 px floor and short portrait hides the dense
+  footer scoreboard instead of crushing the grid.
+- The projector scales long prompts, dense/5–6 options and text answers to fit
+  960×540, 1280×720, 1920×1080, 390×844 and 320×640 without page scroll; options
+  become one column at 640 px, and choice/multi reveals no longer duplicate the
+  answer text already marked on the cards (notes and exact-set results remain).
+- Arena audience dense options use compact columns with inline distributions and
+  icon-only verdicts carrying visually hidden labels; the results table is a
+  labelled, focusable `region` with horizontal scrolling and space-only name
+  wrapping.
+- The phone remote action bar reserves its own layout row with safe-area bottom
+  padding, so it never covers the private answer card or timer at 390 or 1280.
+- Long scoreboard names, score-dialog names and the remote header keep full-name
+  `title` tooltips and a two-line clamp; host option check tags are icon-only
+  with screen-reader text. Russian copy uses «набор» consistently, English uses
+  Correct/Incorrect, and host notes use «Заметка ведущего» / Host note.
+
 ## Tests added
 
 - `e2e/a11y-keyboard.spec.ts`: skip link, editor tablist keyboard semantics, switch description and
@@ -55,6 +76,12 @@ contrast tokens, one warning-text CSS reference, and the contrast guards.
 - `e2e-library/a11y.spec.ts`: public discover main landmark, entry focus, 320 px fit and axe clean.
 - `e2e-connected/arena.spec.ts`: non-assertive invalid nickname association and non-live Arena
   timer.
+- `e2e/compactness.spec.ts`: ru/en projector fit for long 4/5/6-option and text questions at all
+  five target viewports before/after reveal, viewer board min-height/axe answered labels at
+  320/390/1280, dense scoreboard and score-dialog tooltips/clamps.
+- `e2e-connected/compactness.spec.ts`: ru/en Arena audience 6-option layout, setup select/import
+  controls, remote bar non-overlap at 390/1280, and Arena results table scroll/word-wrap checks at
+  390/320.
 
 ## Quiet contrast follow-up
 
