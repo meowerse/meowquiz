@@ -105,7 +105,7 @@ for (const { locale, language } of LOCALES) {
   test.describe(`connected compactness ${locale}`, () => {
     test.use({ locale, extraHTTPHeaders: { "Accept-Language": locale } });
 
-    test("Arena audience fits 6 options before and after reveal on projector and phone", async ({
+    test("Arena audience fits 6 options before and after reveal on projector and phone-sized views", async ({
       browser,
     }) => {
       const sub = `arena-compact-${language}-${crypto.randomUUID()}`;
@@ -116,7 +116,13 @@ for (const { locale, language } of LOCALES) {
         viewport: { width: 1280, height: 720 },
         locale,
       });
-      const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale });
+      const phoneCtx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        locale,
+        extraHTTPHeaders: {
+          "cf-connecting-ip": language === "ru" ? "198.51.100.41" : "198.51.100.42",
+        },
+      });
       const projector = await projectorCtx.newPage();
       const phone = await phoneCtx.newPage();
       try {
@@ -215,6 +221,24 @@ for (const { locale, language } of LOCALES) {
           language === "ru" ? "Верно" : "Correct",
         );
         await expect(projector.locator(".ar-option-verdict svg")).toHaveCount(1);
+        const picked = phone.locator(".ar-options .ar-option:has(.ar-option-picked)");
+        await expect(picked).toHaveCount(1);
+        await expect(picked.locator(".ar-option-picked")).toBeVisible();
+        await expect(picked.locator(".ar-option-picked .visually-hidden")).toHaveText(
+          language === "ru" ? "Ваш ответ" : "Your answer",
+        );
+        const pickedVerdict = picked.locator(".ar-option-verdict");
+        await expect(pickedVerdict).toHaveCount(1);
+        await expect(pickedVerdict.locator(".visually-hidden")).toHaveText(
+          language === "ru"
+            ? (await pickedVerdict.evaluate((el) => el.classList.contains("is-wrong")))
+              ? "Неверно"
+              : "Верно"
+            : (await pickedVerdict.evaluate((el) => el.classList.contains("is-wrong")))
+              ? "Incorrect"
+              : "Correct",
+        );
+        await expect(projector.locator(".ar-option-picked")).toHaveCount(0);
         await expectAudience(true);
       } finally {
         await hostCtx.close();
@@ -456,8 +480,6 @@ for (const { locale } of LOCALES) {
           return {
             overflowX: document.documentElement.scrollWidth - window.innerWidth,
             scrollOverflowX: scroll.scrollWidth - scroll.clientWidth,
-            tableWidth: table.getBoundingClientRect().width,
-            scrollWidth: scroll.getBoundingClientRect().width,
             scrollOverflow: getComputedStyle(scroll).overflowX,
             headerNowrap: [...element.querySelectorAll<HTMLElement>("th")].every(
               (th) => getComputedStyle(th).whiteSpace === "nowrap",
@@ -473,10 +495,19 @@ for (const { locale } of LOCALES) {
         const why = `${locale} ${size.width}x${size.height} ${JSON.stringify(info)}`;
         expect(info.overflowX, why).toBeLessThanOrEqual(1);
         expect(info.scrollOverflow, why).toBe("auto");
-        expect(info.tableWidth, why).toBeGreaterThanOrEqual(info.scrollWidth - 1);
+        expect(info.scrollOverflowX, why).toBeGreaterThan(0);
         expect(info.headerNowrap, why).toBe(true);
         expect(info.nameWrap, why).toBe(true);
         expect(info.splits, why).toEqual([]);
+        const scrolled = await section.evaluate((element) => {
+          const scroll = element.querySelector<HTMLElement>(".ar-scroll");
+          if (!scroll) throw Error("missing results table");
+          scroll.scrollLeft = scroll.scrollWidth;
+          const moved = scroll.scrollLeft;
+          scroll.scrollLeft = 0;
+          return moved;
+        });
+        expect(scrolled, why).toBeGreaterThan(0);
       }
     });
   });

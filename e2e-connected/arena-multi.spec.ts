@@ -92,6 +92,10 @@ test("Arena hosts a schema-3 multiple-correct quiz and grades the exact set", as
     await blue.click();
     await expect(red).toHaveAttribute("aria-pressed", "true");
     await expect(blue).toHaveAttribute("aria-pressed", "true");
+    for (const option of [red, blue]) {
+      await expect(option.locator(".ar-option-picked")).toBeVisible();
+      await expect(option.locator(".ar-option-picked .visually-hidden")).toHaveText("Your answer");
+    }
     expect(frames.join("\n")).not.toMatch(/correctIndex/);
     await phone.getByTestId("arena-submit").click();
     await expect(phone.getByTestId("arena-stored")).toBeVisible();
@@ -104,6 +108,30 @@ test("Arena hosts a schema-3 multiple-correct quiz and grades the exact set", as
       "Correct",
     );
     await expect(phone.locator(".ar-option-verdict svg")).toHaveCount(2);
+    for (const option of [red, blue]) {
+      await expect(option.locator(".ar-option-picked")).toBeVisible();
+      await expect(option.locator(".ar-option-picked .visually-hidden")).toHaveText("Your answer");
+      await expect(option.locator(".ar-option-verdict .visually-hidden")).toHaveText("Correct");
+    }
+    await phone.emulateMedia({ forcedColors: "active" });
+    for (const option of [red, blue]) {
+      const cue = option.locator(".ar-option-picked");
+      await expect(cue).toBeVisible();
+      const style = await cue.evaluate((element) => {
+        const computed = getComputedStyle(element);
+        return {
+          borderStyle: computed.borderTopStyle,
+          borderWidth: Number.parseFloat(computed.borderTopWidth),
+          borderColor: computed.borderTopColor,
+          width: element.getBoundingClientRect().width,
+        };
+      });
+      expect(style).toMatchObject({ borderStyle: "solid" });
+      expect(style.borderWidth).toBeGreaterThanOrEqual(2);
+      expect(style.borderColor).not.toBe("rgba(0, 0, 0, 0)");
+      expect(style.width).toBeGreaterThan(0);
+    }
+    await phone.emulateMedia({ forcedColors: "none" });
 
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("arena-end").click();

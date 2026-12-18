@@ -348,10 +348,11 @@
 .ar-option-picked {
   display: inline-block;
   flex: 0 0 auto;
-  width: 0.65em;
-  height: 0.65em;
+  box-sizing: border-box;
+  width: 0.85em;
+  height: 0.85em;
+  border: 2px solid currentColor;
   border-radius: 50%;
-  background: currentColor;
   color: var(--text);
   font-size: inherit;
 }

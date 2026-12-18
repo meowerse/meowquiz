@@ -788,7 +788,8 @@ function QuestionStage({ view, quiz, isOperator, off, settings, snap, send }: St
                         <Icon name="check" size={16} />
                         <span className="visually-hidden">{t("rm.tag.correct")}</span>
                       </span>
-                    ) : isPicked ? (
+                    ) : null}
+                    {isPicked ? (
                       <span className="ro-tag" data-testid="remote-option-picked">
                         <Icon name="x" size={16} />
                         <span className="visually-hidden">{t("rm.tag.picked")}</span>
