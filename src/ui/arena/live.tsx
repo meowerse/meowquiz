@@ -394,7 +394,7 @@ export function Live({
                   {(q.letters || me) && <b>{String.fromCharCode(65 + i)}</b>}
                   <span>{option}</span>
                   {correct && (
-                    <strong className="ar-option-verdict">
+                    <strong className="ar-option-verdict is-correct">
                       <Icon name="check" size={18} />
                       <span className="visually-hidden">{t("arenaUi.correct")}</span>
                     </strong>
