@@ -213,6 +213,11 @@ for (const { locale, language } of LOCALES) {
         await expect(picked.locator(".ar-option-picked .visually-hidden")).toHaveText(
           language === "ru" ? "Ваш ответ" : "Your answer",
         );
+        // The shared shuffle is seeded per room, so option 0 is only sometimes correct: check the
+        // correct badge's class every run instead of leaving it to the 1-in-6 correct-pick branch.
+        await expect(phone.locator('[data-correct="true"] .ar-option-verdict')).toHaveClass(
+          /\bis-correct\b/,
+        );
         const pickedVerdict = picked.locator(".ar-option-verdict");
         await expect(pickedVerdict).toHaveCount(1);
         const pickedCorrect = (await picked.getAttribute("data-correct")) === "true";
