@@ -65,12 +65,6 @@ Rules:
 
 ## Conventions
 
-Follow `docs/PONYTAIL.md`: understand the touching code first, then take the
-first rung that holds (needed at all → already here → standard library → browser
-or Tauri native → installed dependency → one line → minimum code). Never cut
-validation, data-loss handling, security or accessibility. No new dependency
-before the slice that needs it.
-
 - TypeScript strict, no `any` in `src/core`.
 - UI copy is localised, Russian (source) and English: every user-visible string
   lives in `src/i18n/ru.ts` + `src/i18n/en.ts` and is read through `t()` / `tn()`
@@ -94,7 +88,7 @@ bun run check        # tokens + vp check (format/lint/types) + guards
 bun run test         # bun test src (pure rules and contracts)
 bun run e2e          # Playwright, includes the two-window flow
 bun run build        # production web build
-bun run gate         # check + test + build + e2e
+bun run gate         # check + test + build + e2e + library and connected e2e
 bun run bench        # data-path benchmark (list, palette, migration, backup, stats)
 ```
 
@@ -109,8 +103,8 @@ bunx @tauri-apps/cli@2 build
 
 A change is done only with command output:
 
-- `bun run check` (tokens + `tsc --noEmit` + Oxfmt/Oxlint + guards),
-  `bun run test`, `bun run build` and `bunx playwright test` all exit 0.
+- `bun run gate` exits 0: `bun run check` (tokens + typecheck + Oxfmt/Oxlint + guards), `bun run test`,
+  `bun run build`, `playwright test`, `bun run library:e2e`, `bun run library:text` and `bun run e2e:connected`.
 - Presenter specs cover: open before a game, mid-question before reveal, after
   reveal, after a pick, on results, and a viewer opened late (snapshot recovery).
 - Every E2E test fails on uncaught errors, console/CSP errors and any request
