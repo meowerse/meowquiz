@@ -184,7 +184,6 @@ export function Editor({
   routeRef.current = onRoute;
   const unknownRef = useRef(onUnknown);
   unknownRef.current = onUnknown;
-  useStageFocus("main.editor-screen");
   const { storage, cloud } = useServices();
   // Cloud space: stable uid file names; every save schedules a sync push (spec 2.8).
   const [library] = useState(() => (cloud ? cloud.engine.userLibrary() : new QuizLibrary(storage)));
@@ -331,6 +330,7 @@ export function Editor({
 
   const [paused, setPaused] = useState<Recovery | null>(null);
   const [switching, setSwitching] = useState(false);
+  useStageFocus("main.editor-screen", switching);
   const changing = useRef(false);
   const openQuiz = useCallback(
     async (id: string): Promise<void> => {

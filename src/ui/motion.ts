@@ -122,9 +122,11 @@ export function useStagedView<V extends Staged>(incoming: V | null): V | null {
 /**
  * After a stage change the element that had focus is gone: park focus on the new screen (never
  * stealing it from something the user already focused), so keys and screen readers continue there.
+ * Pass `busy` while the screen is `inert`: that drops focus, so it is parked again afterwards.
  */
-export function useStageFocus(selector = "main.app"): void {
+export function useStageFocus(selector = "main.app", busy = false): void {
   useEffect(() => {
+    if (busy) return;
     let raf: number | undefined;
     let retries = 0;
     const focusMain = (): boolean => {
@@ -151,5 +153,5 @@ export function useStageFocus(selector = "main.app"): void {
     return () => {
       if (raf !== undefined) cancelAnimationFrame(raf);
     };
-  }, [selector]);
+  }, [selector, busy]);
 }
