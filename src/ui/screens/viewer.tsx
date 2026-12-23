@@ -294,7 +294,6 @@ function SoundGate({ onEnable }: { onEnable: () => void }) {
         type="button"
         className="button button-primary"
         data-testid="enable-sound"
-        autoFocus
         onClick={onEnable}
       >
         <Icon name="volume" size={24} />

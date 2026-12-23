@@ -345,7 +345,7 @@ export function RichText({
       return (
         <span key={key} className="video-badge">
           <Icon name="video" size={16} />
-          {t("video.afterReveal")}
+          {t("video.label")}
         </span>
       );
     }

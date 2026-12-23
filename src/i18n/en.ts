@@ -1031,7 +1031,6 @@ export const en: Record<MsgKey, string> = {
     'The player window blocked the sound. Click "Enable sound" in that window, then press play.',
   "video.failed": "The video did not start. Press play again.",
   "video.enableSound": "Enable sound",
-  "video.afterReveal": "Video - plays after the reveal",
   "video.label": "Video",
   "online.textOnly":
     "Only quizzes without images can sync or play online. Remove the images, or use “This device” to edit and play offline.",

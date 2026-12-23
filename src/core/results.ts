@@ -6,7 +6,7 @@ type SnapshotInput = Omit<ResultsSnapshot, "format" | "version">;
 function excerpt(value: string) {
   return cleanText(
     parseRichText(value)
-      .map((run) => (run.kind === "text" ? run.text : "[image]"))
+      .map((run) => (run.kind === "text" ? run.text : `[${run.kind}]`))
       .join(""),
   );
 }

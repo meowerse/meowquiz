@@ -434,6 +434,7 @@ export function VideoBar({
           aria-valuetext={clock(time.at)}
           data-testid="video-seek"
           min={0}
+          disabled={!time.duration}
           max={time.duration || 1}
           step={0.1}
           value={Math.min(time.at, time.duration || 1)}
@@ -465,7 +466,7 @@ export function VideoBar({
         />
       </span>
       {video.problem ? (
-        <span className="video-warning" role="alert">
+        <span className="video-warning" role="alert" data-testid="video-warning">
           {t(video.problem === "blocked" ? "video.blocked" : "video.failed")}
         </span>
       ) : null}
