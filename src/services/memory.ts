@@ -109,7 +109,7 @@ export class MemoryStorage implements StorageAdapter {
     let files = 0;
     let bytes = 0;
     for (const [key, value] of this.files) {
-      if (!key.startsWith(prefix)) continue;
+      if (key !== safe && !key.startsWith(prefix)) continue;
       files += 1;
       bytes += value.byteLength;
     }

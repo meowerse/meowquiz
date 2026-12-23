@@ -404,20 +404,38 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
-      const backup = await (await import("../../services/backup")).exportBackup(storage);
-      if (native) {
-        const path = await saveExportFile(backup.bytes, backup.filename);
-        setLastExport(backup.filename);
-        setMessage(t("settings.savedTo", { path: path ?? `exports/${backup.filename}` }));
-      } else {
-        downloadBytes(backup.bytes, backup.filename);
-        setMessage(
-          t("settings.backupDone", {
-            files: tn("plural.files", backup.files),
-            value: fmtMegabytes(backup.size / 1024 / 1024),
-          }),
-        );
+      const { backupParts } = await import("../../services/backup");
+      let files = 0;
+      let size = 0;
+      let parts = 1;
+      let skipped: string[] = [];
+      let saved = "";
+      // One part in memory at a time.
+      for await (const backup of backupParts(storage)) {
+        ({ parts, skipped } = backup);
+        files += backup.files;
+        size += backup.size;
+        if (native) {
+          const path = await saveExportFile(backup.bytes, backup.filename);
+          setLastExport(backup.filename);
+          saved = path ?? `exports/${backup.filename}`;
+        } else downloadBytes(backup.bytes, backup.filename);
       }
+      const summary = native
+        ? t("settings.savedTo", { path: saved })
+        : t("settings.backupDone", {
+            files: tn("plural.files", files),
+            value: fmtMegabytes(size / 1024 / 1024),
+          });
+      setMessage(
+        [
+          summary,
+          parts > 1 ? t("settings.backupParts", { count: parts }) : "",
+          skipped.length > 0 ? t("settings.backupSkipped", { names: skipped.join(", ") }) : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
     } catch (exportError) {
       setError(exportError instanceof Error ? exportError.message : t("settings.backupFailed"));
     } finally {
@@ -446,14 +464,22 @@ export function SettingsDialog({
     setError("");
     setMessage("");
     try {
-      const bytes = await storage.readBytes(`exports/${lastExport}`);
-      if (!bytes) throw new Error(t("settings.backupMissing"));
-      await onBeforeRestore();
-      await afterRestore(
-        await (
-          await import("../../services/backup")
-        ).restoreBackup(storage, bytes, cloud?.key ?? "local"),
-      );
+      const { restoreBackup } = await import("../../services/backup");
+      // The last export may be one part of several: restore the whole set.
+      const set = /^(.*-part)\d+(of(\d+)\.mquiz)$/.exec(lastExport);
+      const names = set
+        ? Array.from({ length: Number(set[3]) }, (_, index) => `${set[1]}${index + 1}${set[2]}`)
+        : [lastExport];
+      for (const [index, name] of names.entries()) {
+        if (!(await storage.list("exports")).includes(name)) {
+          throw new Error(t("settings.backupMissing"));
+        }
+        const bytes = await storage.readBytes(`exports/${name}`);
+        if (!bytes) throw new Error(t("settings.backupMissing"));
+        if (index === 0) await onBeforeRestore();
+        const result = await restoreBackup(storage, bytes, cloud?.key ?? "local");
+        if (index === names.length - 1) await afterRestore(result);
+      }
     } catch (restoreError) {
       setError(restoreError instanceof Error ? restoreError.message : t("settings.restoreFailed"));
     } finally {

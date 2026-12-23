@@ -292,17 +292,21 @@ export class BrowserStorage implements StorageAdapter {
     const safe = assertSafePath(path);
     const prefix = `${safe}/`;
     return this.run("readonly", async (store) => {
+      const encoder = new TextEncoder();
+      const size = (entry: Entry): number =>
+        entry.kind === "bytes" ? entry.bytes.byteLength : encoder.encode(entry.text).byteLength;
+      // A file path measures itself, without listing every key.
+      const own = await request<Entry | undefined>(store.get(safe));
+      if (own) return { files: 1, bytes: size(own) };
       const keys = await request<IDBValidKey[]>(store.getAllKeys());
       let files = 0;
       let bytes = 0;
-      const encoder = new TextEncoder();
       for (const key of keys) {
         if (typeof key !== "string" || !key.startsWith(prefix)) continue;
         const entry = await request<Entry | undefined>(store.get(key));
         if (!entry) continue;
         files += 1;
-        bytes +=
-          entry.kind === "bytes" ? entry.bytes.byteLength : encoder.encode(entry.text).byteLength;
+        bytes += size(entry);
       }
       return { files, bytes };
     });

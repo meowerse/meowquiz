@@ -1,3 +1,4 @@
+import { DATA_LAYOUT } from "../../contracts/storage";
 import { textOnly } from "../../services/text-only";
 import {
   useCallback,
@@ -10,7 +11,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { QUIZ_LIMITS, type PlayableQuestion, type Question, type Quiz } from "../../contracts/quiz";
-import { newSessionId } from "../../core/ids";
+import { makeId, newSessionId } from "../../core/ids";
 import {
   cloneQuiz,
   createBlankQuiz,
@@ -223,11 +224,22 @@ export function Editor({
       return false;
     }
   }, [draftStore]);
+  /** Only a never-saved quiz has a `draft-` folder; call on explicit discard alone. */
+  const discardDraftMedia = useCallback(
+    (folder: string): void => {
+      // A save in flight may still be copying out of it.
+      if (!folder.startsWith("draft-") || saveRun.current) return;
+      void storage.remove(`${DATA_LAYOUT.media}/${makeId(folder)}`).catch(() => undefined);
+    },
+    [storage],
+  );
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
   const [source, setSource] = useState<DraftSource>({ id: "" });
   const previousId = source.orphan ? "" : source.id;
   const [mediaId, setMediaId] = useState("");
+  const mediaRef = useRef(mediaId);
+  mediaRef.current = mediaId;
   const [activeTheme, setActiveTheme] = useState(0);
   const [dirty, setDirty] = useState(false);
   // Synchronous mirror of `dirty` plus an edit counter: a save that finishes after the user typed
@@ -354,6 +366,8 @@ export function Editor({
         }
         const held = draftStore.read(id);
         if (!clearJournal()) return;
+        // Opening another quiz over an unsaved new one was confirmed as discarding it.
+        discardDraftMedia(mediaRef.current);
         const old = handle.current;
         handle.current = opened;
         setPaused(null);
@@ -382,7 +396,7 @@ export function Editor({
         if (opened && opened !== handle.current) await opened.release();
       }
     },
-    [library, cloud, draftStore, history, clearJournal],
+    [library, cloud, draftStore, history, clearJournal, discardDraftMedia],
   );
 
   // The URL decides which quiz opens, once; later route changes come from here, not from outside.
@@ -752,6 +766,7 @@ export function Editor({
           if (!clearJournal()) return;
           // Blur, visibility changes and unmount must not recreate the discarded draft.
           markClean();
+          discardDraftMedia(mediaId);
         }
       }
       await closeEditor();
@@ -860,6 +875,7 @@ export function Editor({
     lastTarget.current = null;
     setRemoved(null); // the remembered option belongs to one quiz position
     if (!clearJournal()) return;
+    discardDraftMedia(mediaId);
     setPaused(null);
     void detach();
     revisionRef.current = "";
@@ -1030,6 +1046,14 @@ export function Editor({
         ? await importVideo(storage, folder, file)
         : await importImage(storage, folder, file, imageSize);
       if (latestDraft.current !== draft || startedAt !== editVer.current || saveRun.current) {
+        // Names are content hashes: remove only a file this call created and nothing now uses.
+        if (
+          imported.written &&
+          !saveRun.current &&
+          !JSON.stringify(latestDraft.current).includes(imported.file)
+        ) {
+          await storage.remove(imported.path);
+        }
         setNotice({ message: t("editor.fieldChanged"), tone: "info" });
         return;
       }
@@ -2341,6 +2365,7 @@ export function Editor({
             setDraftStatus("error");
             return;
           }
+          if (recovery && !recovery.id) discardDraftMedia(recovery.held.mediaId);
           setPaused(null);
           setRecovery(null);
           if (recovery?.nextDraft) runNewQuiz(recovery.nextDraft);

@@ -2,7 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
-import { validVideo } from "../core/video";
+import { validVideo, VIDEO_NAME } from "../core/video";
 import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
 import { isSnapshotTextFor, rebaseSnapshotLedger } from "./snapshot-gc";
 import { sessionQuizPath, sessionQuizQuarantinePath } from "./persistence";
@@ -94,20 +94,48 @@ function isAllowedPath(path: string): boolean {
   return rest.length >= 1 && rest.length <= 2 && rest.every(safeName);
 }
 
+const COMPRESSED = /\.(png|jpe?g|webp|mp4|webm)$/i;
+/** Zip end record, plus the manifest's own headers and fixed fields. */
+const PART_BASE = 512;
+
+interface Entry {
+  path: string;
+  size: number;
+  read: () => Promise<Uint8Array | null>;
+}
+
+/** Upper bound of what one file adds to an archive: data, both zip headers and its manifest line. */
+function weight({ path, size }: Entry): number {
+  const name = strToU8(path).byteLength;
+  // Deflate can grow incompressible data by a few bytes per block.
+  return size + Math.ceil(size / 16_000) * 5 + 3 * name + 96;
+}
+
+/** Lists files with their sizes; contents are read later, one part at a time. */
 async function collect(
   storage: StorageAdapter,
-  dir: string,
-  into: Map<string, Uint8Array>,
+  root: string,
+  into: Entry[],
+  skipped: string[],
 ): Promise<void> {
-  for (const name of await storage.list(dir)) {
-    if (!safeName(name)) continue;
-    const path = `${dir}/${name}`;
-    const bytes = await storage.readBytes(path);
-    if (bytes) {
-      if (isAllowedPath(path)) into.set(path, bytes);
-    } else {
-      await collect(storage, path, into);
+  const add = async (path: string): Promise<void> => {
+    if (!isAllowedPath(path)) return;
+    // Restore refuses the whole archive over one such name, so it stays behind.
+    if (path.startsWith(`${DATA_LAYOUT.media}/`) && /\.(mp4|webm)$/i.test(path)) {
+      if (!VIDEO_NAME.test(path.slice(path.lastIndexOf("/") + 1))) {
+        skipped.push(path);
+        return;
+      }
     }
+    const { files, bytes } = await storage.measure(path);
+    if (files > 0) into.push({ path, size: bytes, read: () => storage.readBytes(path) });
+  };
+  for (const name of await storage.list(root)) {
+    if (!safeName(name)) continue;
+    const path = `${root}/${name}`;
+    const children = await storage.list(path);
+    if (children.length === 0) await add(path);
+    for (const child of children) if (safeName(child)) await add(`${path}/${child}`);
   }
 }
 
@@ -116,64 +144,124 @@ export interface BackupResult {
   filename: string;
   files: number;
   size: number;
+  /** 1-based; `parts` is 1 for an ordinary backup. */
+  part: number;
+  parts: number;
+  /** Files left out so far because restore would refuse them. */
+  skipped: string[];
 }
 
-export async function exportBackup(storage: StorageAdapter): Promise<BackupResult> {
-  const files = new Map<string, Uint8Array>();
-  for (const root of [
-    DATA_LAYOUT.quizzes,
-    DATA_LAYOUT.media,
-    DATA_LAYOUT.backgrounds,
-    DATA_LAYOUT.sessionQuiz,
-  ]) {
-    await collect(storage, root, files);
-  }
-  for (const name of ROOT_FILES) {
-    const bytes = await storage.readBytes(name);
-    if (bytes) files.set(name, bytes);
-  }
-  const sessionBytes = files.get(DATA_LAYOUT.session);
+/**
+ * Greedy split in the given order (media first). `tail` (quizzes, snapshots, session, settings)
+ * moves to a fresh part whole when it would straddle two but fits in one.
+ */
+function plan(media: Entry[], tail: Entry[], cap: number): Entry[][] {
+  const parts: Entry[][] = [[]];
+  let used = PART_BASE;
+  const fresh = (): void => {
+    parts.push([]);
+    used = PART_BASE;
+  };
+  const add = (entry: Entry): void => {
+    const cost = weight(entry);
+    if (PART_BASE + cost > cap) throw new Error(t("err.backupItemTooBig", { name: entry.path }));
+    // One entry is backup.json.
+    if (used + cost > cap || (parts.at(-1)?.length ?? 0) >= MAX_ENTRIES - 1) fresh();
+    parts.at(-1)?.push(entry);
+    used += cost;
+  };
+  for (const entry of media) add(entry);
+  const rest = tail.reduce((sum, entry) => sum + weight(entry), 0);
+  if (used > PART_BASE && used + rest > cap && PART_BASE + rest <= cap) fresh();
+  for (const entry of tail) add(entry);
+  return parts;
+}
+
+/**
+ * The whole data set as one or more archives, each restorable on its own and none above `cap`.
+ * Only the part being built is held in memory.
+ */
+export async function* backupParts(
+  storage: StorageAdapter,
+  cap = MAX_BACKUP,
+): AsyncGenerator<BackupResult, void, undefined> {
+  const skipped: string[] = [];
+  const media: Entry[] = [];
+  const tail: Entry[] = [];
+  await collect(storage, DATA_LAYOUT.media, media, skipped);
+  await collect(storage, DATA_LAYOUT.backgrounds, media, skipped);
+  await collect(storage, DATA_LAYOUT.quizzes, tail, skipped);
+  await collect(storage, DATA_LAYOUT.sessionQuiz, tail, skipped);
+  const sessionBytes = await storage.readBytes(DATA_LAYOUT.session);
   if (sessionBytes) {
     const revision = restoredCheckpointRevision(strFromU8(sessionBytes));
     const canonical = revision ? sessionQuizPath(revision) : null;
-    if (revision && canonical && !files.has(canonical)) {
+    if (revision && canonical && !tail.some((entry) => entry.path === canonical)) {
       // A GC crash can leave the checkpoint's only valid snapshot copy in quarantine.
       try {
         const text = await storage.readText(sessionQuizQuarantinePath(revision));
         if (text !== null && (await isSnapshotTextFor(text, revision))) {
-          files.set(canonical, strToU8(text));
+          const bytes = strToU8(text);
+          tail.push({ path: canonical, size: bytes.byteLength, read: async () => bytes });
         }
       } catch {
         // Unreadable quarantine: export the rest of the data unchanged.
       }
     }
   }
-
-  const manifest: BackupManifest = {
-    format: BACKUP_FORMAT,
-    format_version: BACKUP_VERSION,
-    created_at: new Date().toISOString(),
-    files: [...files.keys()].toSorted(),
-  };
-  if (files.size > MAX_ENTRIES) throw new Error(t("err.backupTooManyFiles"));
-  const entries: Zippable = {
-    "backup.json": [strToU8(JSON.stringify(manifest, null, 2)), { level: 6 }],
-  };
-  let size = 0;
-  for (const [path, bytes] of files) {
-    size += bytes.byteLength;
-    // Media is already compressed; deflating them wastes CPU for no gain.
-    entries[path] = [bytes, { level: /\.(png|jpe?g|webp|mp4|webm)$/i.test(path) ? 0 : 6 }];
+  for (const name of ROOT_FILES) {
+    const { files, bytes } = await storage.measure(name);
+    if (files > 0) tail.push({ path: name, size: bytes, read: () => storage.readBytes(name) });
   }
-  if (size > MAX_BACKUP) throw new Error(t("err.backupTooMuchData"));
-  const archive = zipSync(entries, { level: 6 });
+
+  const planned = plan(media, tail, cap);
   const stamp = new Date().toISOString().slice(0, 10);
-  return {
-    bytes: archive,
-    filename: `meowquiz-backup-${stamp}.mquiz`,
-    files: files.size,
-    size,
-  };
+  for (const [index, entries] of planned.entries()) {
+    const files = new Map<string, Uint8Array>();
+    let size = 0;
+    for (const { path, read } of entries) {
+      const bytes = await read();
+      if (!bytes) continue;
+      files.set(path, bytes);
+      size += bytes.byteLength;
+    }
+    const manifest: BackupManifest = {
+      format: BACKUP_FORMAT,
+      format_version: BACKUP_VERSION,
+      created_at: new Date().toISOString(),
+      files: [...files.keys()].toSorted(),
+    };
+    const zipped: Zippable = {
+      "backup.json": [strToU8(JSON.stringify(manifest, null, 2)), { level: 6 }],
+    };
+    for (const [path, bytes] of files) {
+      // Media is already compressed; deflating them wastes CPU for no gain.
+      zipped[path] = [bytes, { level: COMPRESSED.test(path) ? 0 : 6 }];
+    }
+    const archive = zipSync(zipped, { level: 6 });
+    // Files can grow between planning and reading.
+    if (archive.byteLength > cap) throw new Error(t("err.backupTooMuchData"));
+    const part = index + 1;
+    const label = planned.length > 1 ? `-part${part}of${planned.length}` : "";
+    yield {
+      bytes: archive,
+      filename: `meowquiz-backup-${stamp}${label}.mquiz`,
+      files: files.size,
+      size,
+      part,
+      parts: planned.length,
+      skipped: [...skipped],
+    };
+  }
+}
+
+/** A backup that must be one file; throws when the data needs several. */
+export async function exportBackup(storage: StorageAdapter): Promise<BackupResult> {
+  for await (const backup of backupParts(storage)) {
+    if (backup.parts > 1) break;
+    return backup;
+  }
+  throw new Error(t("err.backupTooMuchData"));
 }
 
 function parseManifest(bytes: Uint8Array): BackupManifest {

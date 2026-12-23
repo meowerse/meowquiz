@@ -329,7 +329,12 @@ fn measure_dir_in(root: &Path, path: &str) -> Result<DirMeasure, String> {
     let target = safe_join(root, path)?;
     let mut files = 0;
     let mut bytes = 0;
-    if target.exists() {
+    if target.is_file() {
+        files = 1;
+        bytes = fs::metadata(&target)
+            .map_err(|error| error.to_string())?
+            .len();
+    } else if target.exists() {
         measure_tree(&target, &mut files, &mut bytes).map_err(|error| error.to_string())?;
     }
     Ok(DirMeasure { files, bytes })
@@ -437,8 +442,17 @@ fn save_export_in(filename: String, bytes: Vec<u8>) -> Result<String, String> {
 /// Splits a raw IPC body: `u32` LE name length, the UTF-8 name, then the file bytes.
 fn unframe(body: &tauri::ipc::InvokeBody) -> Result<(String, Vec<u8>), String> {
     let invalid = || "invalid binary request".to_string();
-    let tauri::ipc::InvokeBody::Raw(frame) = body else {
-        return Err(invalid());
+    // After one custom-protocol failure Tauri falls back to postMessage, which delivers the
+    // same frame as a JSON array of numbers.
+    let frame: std::borrow::Cow<'_, [u8]> = match body {
+        tauri::ipc::InvokeBody::Raw(frame) => frame.into(),
+        tauri::ipc::InvokeBody::Json(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+            .collect::<Option<Vec<u8>>>()
+            .ok_or_else(invalid)?
+            .into(),
+        _ => return Err(invalid()),
     };
     let (head, rest) = frame.split_first_chunk::<4>().ok_or_else(invalid)?;
     let length = u32::from_le_bytes(*head) as usize;
@@ -1097,7 +1111,8 @@ pub async fn list_root() -> Result<Vec<String>, String> {
 }
 
 fn read_names(target: &Path) -> Result<Vec<String>, String> {
-    if !target.exists() {
+    // A file has no children, as in the web adapters.
+    if !target.is_dir() {
         return Ok(Vec::new());
     }
     let mut names = Vec::new();
@@ -2298,6 +2313,17 @@ mod tests {
     }
 
     #[test]
+    fn a_file_measures_itself_and_has_no_children() {
+        let root = std::env::temp_dir().join(format!("meowquiz-measure-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), [1, 2, 3]).unwrap();
+        let measured = super::measure_dir_in(&root, "a.bin").unwrap();
+        assert_eq!((measured.files, measured.bytes), (1, 3));
+        assert!(super::read_names(&root.join("a.bin")).unwrap().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn raw_frames_split_into_name_and_bytes_and_reject_bad_lengths() {
         use tauri::ipc::InvokeBody;
         let mut frame = 5u32.to_le_bytes().to_vec();
@@ -2310,5 +2336,19 @@ mod tests {
         assert!(super::unframe(&InvokeBody::Raw(vec![9, 0, 0, 0, b'a'])).is_err());
         assert!(super::unframe(&InvokeBody::Raw(vec![1])).is_err());
         assert!(super::unframe(&InvokeBody::Json(serde_json::Value::Null)).is_err());
+        // The postMessage fallback sends the same frame as JSON numbers.
+        assert_eq!(
+            super::unframe(&InvokeBody::Json(serde_json::json!([
+                1, 0, 0, 0, 97, 0, 255
+            ])))
+            .unwrap(),
+            ("a".to_string(), vec![0, 255])
+        );
+        for bad in [
+            serde_json::json!([1, 0, 0, 0, 97, 256]),
+            serde_json::json!([1, 0, 0, 0, "a"]),
+        ] {
+            assert!(super::unframe(&InvokeBody::Json(bad)).is_err());
+        }
     }
 }

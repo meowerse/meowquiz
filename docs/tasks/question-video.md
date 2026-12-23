@@ -57,3 +57,9 @@ is blocked there the way text-only mode blocks images. No YouTube/URL videos, no
   total, 100 MiB per video, images unchanged) and store video entries uncompressed.
 - Check both CSPs allow `media-src blob:` (web headers and `tauri.conf.json`).
 - Object URLs must be revoked; do not load a video into memory before its question opens.
+
+## Backups with video
+
+A full backup above 512 MiB is written as several `.mquiz` parts (`-partNofM`), each a valid
+archive on its own: media first, then quizzes, snapshots, session and settings. Restore every part,
+in any order. A single file larger than a part stops the export with its name.

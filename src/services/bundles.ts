@@ -166,6 +166,17 @@ export async function importQuizBundle(
         if (file.originalSize > MAX_ARCHIVE || seen > MAX_ARCHIVE) {
           throw new LimitError(t("err.archiveHugeUnpacked"));
         }
+        // Per type, before inflating: the archive cap alone lets quiz.json or an image reach it.
+        if (file.name === "manifest.json" || file.name === "quiz.json") {
+          if (file.originalSize > MAX_JSON) {
+            throw new LimitError(t("err.fileTooBig", { name: file.name }));
+          }
+        } else {
+          const name = file.name.slice("media/".length);
+          if (file.originalSize > (VIDEO_NAME.test(name) ? MAX_VIDEO_BYTES : MAX_MEDIA)) {
+            throw new LimitError(t("err.imageBadSize", { file: name }));
+          }
+        }
         return true;
       },
     });

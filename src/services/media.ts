@@ -14,6 +14,8 @@ export interface ImportedImage {
   file: string;
   token: string;
   path: string;
+  /** This call created the file; an identical one may already have been there. */
+  written: boolean;
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -95,10 +97,9 @@ export async function importImage(
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;
   const path = `${DATA_LAYOUT.media}/${makeId(quizId)}/${name}`;
-  if ((await storage.readBytes(path)) === null) {
-    await storage.writeBytesAtomic(path, bytes);
-  }
-  return { file: name, token: `[[img:${name}|${size}]]`, path };
+  const written = (await storage.readBytes(path)) === null;
+  if (written) await storage.writeBytesAtomic(path, bytes);
+  return { file: name, token: `[[img:${name}|${size}]]`, path, written };
 }
 
 /** Rejects a container the browser cannot actually play (e.g. HEVC where unsupported). */
@@ -142,10 +143,9 @@ export async function importVideo(
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;
   const path = `${DATA_LAYOUT.media}/${makeId(quizId)}/${name}`;
-  if ((await storage.readBytes(path)) === null) {
-    await storage.writeBytesAtomic(path, bytes);
-  }
-  return { file: name, token: `[[video:${name}]]`, path };
+  const written = (await storage.readBytes(path)) === null;
+  if (written) await storage.writeBytesAtomic(path, bytes);
+  return { file: name, token: `[[video:${name}]]`, path, written };
 }
 
 function mimeFor(file: string): string {
