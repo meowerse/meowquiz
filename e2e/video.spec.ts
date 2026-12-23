@@ -239,6 +239,25 @@ test("the timer does not autostart on a video question, and a refused play is re
   await expect(page.getByTestId("operator-timer-wait")).toBeVisible();
 });
 
+test("video keys work by code, and a focused slider never reveals or leaves", async ({ page }) => {
+  await playable(page);
+  await openQuestion(page);
+  const big = page.getByTestId("video-big");
+  await page.keyboard.press("KeyB");
+  await expect(big).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(big).toHaveAttribute("aria-pressed", "false");
+  for (const slider of ["video-seek", "video-volume"]) {
+    await expect(page.getByTestId("video-seek")).toBeEnabled();
+    await page.getByTestId(slider).focus();
+    for (const key of ["Space", "Enter", "Digit1", "Digit2", "Escape"]) {
+      await page.keyboard.press(key);
+    }
+    await expect(page.getByTestId("video-bar")).toBeVisible();
+    await expect(page.getByTestId("reveal-answer")).toBeVisible();
+  }
+});
+
 for (const theme of ["Тёмная", "Светлая"] as const) {
   test(`video controls pass geometry and axe (${theme})`, async ({ page, context }) => {
     await openMenu(page);
