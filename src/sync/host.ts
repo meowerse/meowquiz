@@ -32,7 +32,7 @@ export class HostLink {
   private viewerSeenAt = 0;
   private viewerConnected = false;
   private onViewerChange: ((connected: boolean) => void) | null = null;
-  private onVideo: ((slot: string, event: "blocked" | "dismiss") => void) | null = null;
+  private onVideo: ((slot: string, event: "blocked" | "failed" | "dismiss") => void) | null = null;
 
   /** The operator UI subscribes here to switch into split/cockpit mode. */
   setViewerListener(listener: ((connected: boolean) => void) | null): void {

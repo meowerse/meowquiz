@@ -36,8 +36,9 @@ export type SyncMessage =
       version: number;
       hostId: string;
       slot: string;
-      /** `blocked`: `play()` was refused. `dismiss`: big screen closed in that window. */
-      event: "blocked" | "dismiss";
+      /** `blocked`: autoplay was refused. `failed`: it cannot be decoded or played there.
+       * `dismiss`: big screen closed in that window. */
+      event: "blocked" | "failed" | "dismiss";
     };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -231,7 +232,7 @@ export function isSyncMessage(value: unknown): value is SyncMessage {
         value.version === SYNC_PROTOCOL_VERSION &&
         typeof value.hostId === "string" &&
         typeof value.slot === "string" &&
-        (value.event === "blocked" || value.event === "dismiss")
+        (value.event === "blocked" || value.event === "failed" || value.event === "dismiss")
       );
     case "snapshot":
     case "patch":

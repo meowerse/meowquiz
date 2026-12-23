@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type ReactNode,
 } from "react";
 import type { VideoCue } from "../contracts/session";
 import type { StorageAdapter } from "../contracts/storage";
@@ -28,6 +29,8 @@ export interface VideoStage {
   failed: (slot: string, blocked: boolean) => void;
   /** Player window only: asks the host to close the big screen. */
   dismiss?: (slot: string) => void;
+  /** Player window only: rendered inside the big screen, which covers everything else. */
+  gate?: ReactNode;
 }
 
 export const VideoContext = createContext<VideoStage | null>(null);
@@ -128,12 +131,15 @@ export function StageVideo({
       element.pause();
       return;
     }
-    if (applied.current !== cue.cue) {
+    const command = applied.current !== cue.cue;
+    if (command) {
       applied.current = cue.cue;
       element.currentTime = cue.time;
     }
     if (!cue.playing) {
-      element.pause();
+      // Without a new command this is the host mirror's natural end: a window that lags behind
+      // plays to its own end.
+      if (command) element.pause();
       return;
     }
     element.play().catch((error: unknown) => {
@@ -176,8 +182,10 @@ export function StageVideo({
           preload="auto"
           aria-label={t("video.label")}
           onEnded={() => stage.ended(slot)}
+          onError={() => stage.failed(slot, false)}
         />
       ) : null}
+      {big ? stage.gate : null}
       {big && stage.dismiss ? (
         <RoundButton
           name="minimize"
@@ -232,7 +240,9 @@ export interface HostVideo {
   live: () => VideoCue | null;
   cue: VideoCue | null;
   volume: number;
-  problem: "blocked" | "failed" | null;
+  problem: "blocked" | "failed" | "player-failed" | null;
+  /** A report from the player window; ignored unless it is about the active slot. */
+  report: (slot: string, event: "blocked" | "failed" | "dismiss") => void;
   element: (slot: string) => HTMLVideoElement | undefined;
   play: (slot: string) => void;
   pause: (slot: string) => void;
@@ -283,6 +293,17 @@ export function useHostVideo(key: string, viewerConnected: boolean): HostVideo {
         : current,
     );
 
+  /** A failure stops every window, so it is a command, unlike a natural end. */
+  const stop = (slot: string, reason: HostVideo["problem"]): void => {
+    counter.current += 1;
+    amend(slot, { playing: false, time: position(slot), cue: counter.current });
+    setProblem(reason);
+  };
+  const setBig = (slot: string, big: boolean): void => {
+    if (cue?.slot !== slot) command(slot, false, position(slot));
+    setState((current) => (current ? { key, cue: { ...current.cue, big } } : current));
+  };
+
   const stage: VideoStage = {
     cue,
     muted: viewerConnected,
@@ -292,9 +313,8 @@ export function useHostVideo(key: string, viewerConnected: boolean): HostVideo {
       else elements.current.delete(slot);
     },
     ended: (slot) => amend(slot, { playing: false }),
-    failed: (slot, blocked) => {
-      amend(slot, { playing: false });
-      setProblem(blocked && viewerConnected ? "blocked" : "failed");
+    failed: (slot) => {
+      if (cueRef.current?.slot === slot) stop(slot, "failed");
     },
   };
 
@@ -304,6 +324,11 @@ export function useHostVideo(key: string, viewerConnected: boolean): HostVideo {
     volume,
     problem,
     element,
+    report: (slot, event) => {
+      if (cueRef.current?.slot !== slot) return;
+      if (event === "dismiss") setBig(slot, false);
+      else stop(slot, event === "blocked" ? "blocked" : "player-failed");
+    },
     live: () => {
       const current = cueRef.current;
       if (!current) return null;
@@ -321,10 +346,7 @@ export function useHostVideo(key: string, viewerConnected: boolean): HostVideo {
     },
     seek: (slot, time) => command(slot, cue?.slot === slot && cue.playing, time),
     select: (slot) => command(slot, false, position(slot)),
-    setBig: (slot, big) => {
-      if (cue?.slot !== slot) command(slot, false, position(slot));
-      setState((current) => (current ? { key, cue: { ...current.cue, big } } : current));
-    },
+    setBig,
     setVolume,
   };
 }
@@ -467,7 +489,13 @@ export function VideoBar({
       </span>
       {video.problem ? (
         <span className="video-warning" role="alert" data-testid="video-warning">
-          {t(video.problem === "blocked" ? "video.blocked" : "video.failed")}
+          {t(
+            video.problem === "blocked"
+              ? "video.blocked"
+              : video.problem === "failed"
+                ? "video.failed"
+                : "video.playerFailed",
+          )}
         </span>
       ) : null}
     </span>

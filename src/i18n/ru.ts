@@ -297,7 +297,8 @@ export const ru = {
   "team.default": "Команда {index}",
   // --- err
   "err.pickImage": "Выберите файл изображения",
-  "err.backupTooManyFiles": "Слишком много файлов для одной копии",
+  "err.backupItemTooBig":
+    "Файл «{name}» больше, чем одна часть резервной копии. Замените его файлом поменьше.",
   "err.backupTooMuchData": "Слишком много данных для одной копии",
   "err.backupCorrupt": "backup.json повреждён",
   "err.backupIncompatible": "Это не совместимая резервная копия MeowQuiz",
@@ -598,6 +599,8 @@ export const ru = {
   "settings.dropBackground": "Перетащите изображение: PNG, JPEG или WebP",
   "settings.backgroundFailed": "Не удалось загрузить фон",
   "settings.backupDone": "Резервная копия: {files}, {value} МБ",
+  "settings.backupParts": "Копия разделена на части: {count}. Сохраните все и восстановите каждую.",
+  "settings.backupSkipped": "Не вошли в копию (имя не подходит): {names}.",
   "settings.backupFailed": "Не удалось создать копию",
   "settings.backupMissing": "Копия не найдена",
   "settings.restoreFailed": "Не удалось восстановить копию",
@@ -1035,6 +1038,8 @@ export const ru = {
   "video.blocked":
     "Окно игроков заблокировало звук. Нажмите в нём «Включить звук», затем снова пуск.",
   "video.failed": "Видео не запустилось. Нажмите пуск ещё раз.",
+  "video.playerFailed":
+    "Окно игроков не может воспроизвести это видео. Замените его на MP4 (H.264) или WebM.",
   "video.enableSound": "Включить звук",
   "video.label": "Видео",
   "online.textOnly":

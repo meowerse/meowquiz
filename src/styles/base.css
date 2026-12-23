@@ -5796,6 +5796,46 @@ button.rs-pick {
   max-width: 100%;
 }
 
+/* A question's own video takes whatever height the stage has left. */
+.viewer:has(.question-text .stage-video) {
+  height: 100dvh;
+}
+
+.viewer-question:has(.question-text .stage-video) {
+  min-height: 0;
+
+  .question-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+  }
+
+  .question-text > span {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    min-height: 0;
+  }
+
+  .question-text .stage-video:not(.is-big) {
+    flex: 1 1 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    width: 100%;
+    min-height: 22vh;
+
+    video {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+    }
+  }
+}
+
 .option-card .stage-video video {
   height: 16vh;
 }

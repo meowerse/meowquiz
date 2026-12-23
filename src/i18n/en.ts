@@ -294,7 +294,8 @@ export const en: Record<MsgKey, string> = {
   "team.default": "Team {index}",
   // --- err
   "err.pickImage": "Choose an image file",
-  "err.backupTooManyFiles": "Too many files for one backup",
+  "err.backupItemTooBig":
+    '"{name}" is larger than one backup part. Replace it with a smaller file.',
   "err.backupTooMuchData": "Too much data for one backup",
   "err.backupCorrupt": "backup.json is corrupted",
   "err.backupIncompatible": "This is not a compatible MeowQuiz backup",
@@ -593,6 +594,9 @@ export const en: Record<MsgKey, string> = {
   "settings.dropBackground": "Drop an image: PNG, JPEG or WebP",
   "settings.backgroundFailed": "Could not upload the background",
   "settings.backupDone": "Backup: {files}, {value} MB",
+  "settings.backupParts":
+    "The backup is split into {count} parts. Keep them all and restore every one.",
+  "settings.backupSkipped": "Left out of the backup (unsupported file name): {names}.",
   "settings.backupFailed": "Could not create the backup",
   "settings.backupMissing": "Backup not found",
   "settings.restoreFailed": "Could not restore the backup",
@@ -1030,6 +1034,8 @@ export const en: Record<MsgKey, string> = {
   "video.blocked":
     'The player window blocked the sound. Click "Enable sound" in that window, then press play.',
   "video.failed": "The video did not start. Press play again.",
+  "video.playerFailed":
+    "The players' window cannot play this video. Replace it with an MP4 (H.264) or WebM file.",
   "video.enableSound": "Enable sound",
   "video.label": "Video",
   "online.textOnly":

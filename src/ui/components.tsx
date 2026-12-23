@@ -337,9 +337,8 @@ export function RichText({
   const [preview, setPreview] = useState<string | null>(null);
   const runs = parseRichText(text);
   const stage = useContext(VideoContext);
-  let videos = 0;
+  const staged = new Set<string>();
   const videoRun = (file: string, key: string) => {
-    const slot = `${video}:${videos++}`;
     if (!stage) return <PreviewVideo key={key} file={file} storage={storage} quizId={quizId} />;
     if (!video) {
       return (
@@ -349,6 +348,10 @@ export function RichText({
         </span>
       );
     }
+    // One slot per file, as `videoRefs` counts them: a repeated token renders once.
+    if (staged.has(file)) return null;
+    const slot = `${video}:${staged.size}`;
+    staged.add(file);
     const props = { file, slot, storage, quizId, stage };
     return <StageVideo key={key} {...props} />;
   };

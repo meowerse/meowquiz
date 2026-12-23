@@ -26,7 +26,7 @@ function readStoredMessage(): SyncMessage | null {
 export function useViewerSession(
   fallbackTheme: "dark" | "light",
   /** Filled with the sender for playback status; a no-op until a host is latched. */
-  report?: { current: (slot: string, event: "blocked" | "dismiss") => void },
+  report?: { current: (slot: string, event: "blocked" | "failed" | "dismiss") => void },
 ): SessionView | null {
   const [stored] = useState<SyncMessage | null>(readStoredMessage);
   const initial = stored?.type === "snapshot" || stored?.type === "patch" ? stored : null;

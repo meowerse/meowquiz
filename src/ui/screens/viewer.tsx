@@ -277,7 +277,9 @@ export function Viewer({
   /** Offered on the idle screen: join a remote room instead (connected mode). */
   onConnect?: () => void;
 }) {
-  const report = useRef<(slot: string, event: "blocked" | "dismiss") => void>(() => undefined);
+  const report = useRef<(slot: string, event: "blocked" | "failed" | "dismiss") => void>(
+    () => undefined,
+  );
   const view = useViewerSession(fallbackTheme, report);
   return <ViewerStage view={view} report={report} {...(onConnect ? { onConnect } : {})} />;
 }
@@ -310,7 +312,7 @@ export function ViewerStage({
   onConnect,
 }: {
   /** Sends playback status to the host; absent in a room viewer, which has no video. */
-  report?: RefObject<(slot: string, event: "blocked" | "dismiss") => void>;
+  report?: RefObject<(slot: string, event: "blocked" | "failed" | "dismiss") => void>;
   view: SessionView | null;
   stale?: boolean;
   onConnect?: () => void;
@@ -319,7 +321,9 @@ export function ViewerStage({
   const view = useStagedView(incoming);
   const { storage } = useServices();
   const [sound, setSound] = useState(() => navigator.userActivation?.hasBeenActive ?? false);
+  const gate = view?.hasVideo && !sound ? <SoundGate onEnable={() => setSound(true)} /> : null;
   const videoStage: VideoStage = {
+    gate,
     cue: view?.stage === "question" ? (view.video ?? null) : null,
     muted: false,
     showsBig: true,
@@ -327,7 +331,7 @@ export function ViewerStage({
     ended: () => undefined,
     failed: (slot, blocked) => {
       if (blocked) setSound(false);
-      report?.current(slot, "blocked");
+      report?.current(slot, blocked ? "blocked" : "failed");
     },
     dismiss: (slot) => report?.current(slot, "dismiss"),
   };
@@ -440,7 +444,8 @@ export function ViewerStage({
     >
       <FullscreenControl />
       {stale ? <StaleBanner /> : null}
-      {view.hasVideo && !sound ? <SoundGate onEnable={() => setSound(true)} /> : null}
+      {/* The big screen is in the top layer and renders the gate itself. */}
+      {view.stage === "question" && view.video?.big ? null : gate}
 
       {view.stage === "board" ? (
         <header className="viewer-topbar">

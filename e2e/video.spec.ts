@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import {
   expect,
   expectTouchClean,
@@ -46,6 +47,168 @@ async function openQuestion(page: Page): Promise<void> {
   await page.getByTestId("tile-0-1").click();
   await expect(page.getByTestId("video-bar")).toBeVisible();
 }
+
+/** The question video takes the free stage and nothing is pushed off screen. */
+async function expectStageFilled(page: Page, size: { width: number; height: number }) {
+  const video = await page.locator('[data-video-slot="q:0"] video').boundingBox();
+  const footer = await page.locator(".viewer-footer").boundingBox();
+  expect(video?.height).toBeGreaterThan(size.height * 0.5);
+  expect((video?.y ?? 0) + (video?.height ?? 0)).toBeLessThanOrEqual(footer?.y ?? 0);
+  expect((footer?.y ?? 0) + (footer?.height ?? 0)).toBeLessThanOrEqual(size.height);
+  const overflow = await page.evaluate(() => [
+    document.documentElement.scrollWidth - innerWidth,
+    document.documentElement.scrollHeight - innerHeight,
+  ]);
+  expect(overflow).toEqual([0, 0]);
+}
+
+const mediaKeys = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string[]>((resolve) => {
+        const open = indexedDB.open("meowquiz");
+        open.addEventListener("success", () => {
+          const keys = open.result.transaction("files").objectStore("files").getAllKeys();
+          keys.addEventListener("success", () => {
+            open.result.close();
+            resolve(keys.result.map(String).filter((key) => key.startsWith("media/")));
+          });
+        });
+      }),
+  );
+
+test("a natural end on the host does not cut off a lagging player window", async ({
+  page,
+  context,
+}) => {
+  await playable(page);
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer");
+  await openQuestion(page);
+  await viewer.getByTestId("enable-sound").click();
+  await page.getByTestId("video-play").click();
+  await expect.poll(async () => (await state(viewer, "q:0")).paused).toBe(false);
+  await expect.poll(async () => (await state(page, "q:0")).paused).toBe(false);
+  await viewer.locator('[data-video-slot="q:0"] video').evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 1;
+  });
+  await page.locator('[data-video-slot="q:0"] video').evaluate((v: HTMLVideoElement) => {
+    v.currentTime = v.duration - 0.1;
+  });
+  // The host knows it ended...
+  await expect(page.getByTestId("video-play")).toHaveAccessibleName(/^Пуск/);
+  const at = (await state(viewer, "q:0")).at;
+  // ...and the player window keeps going to its own end.
+  await expect.poll(async () => (await state(viewer, "q:0")).at).toBeGreaterThan(at + 1);
+  expect((await state(viewer, "q:0")).paused).toBe(false);
+});
+
+test("the sound button stays clickable over the big screen", async ({ page, context }) => {
+  await playable(page);
+  const viewer = await context.newPage();
+  await viewer.goto("/viewer");
+  await openQuestion(page);
+  await expect(viewer.getByTestId("enable-sound")).toBeVisible();
+  await page.getByTestId("video-big").click();
+  await expect(viewer.locator(".stage-video.is-big")).toBeVisible();
+  // click() fails if anything covers the button.
+  await viewer.getByTestId("enable-sound").click();
+  await expect(viewer.getByTestId("enable-sound")).toHaveCount(0);
+});
+
+test("the player window's failure has its own warning, and other slots are ignored", async ({
+  page,
+  context,
+}) => {
+  await playable(page);
+  const viewer = await context.newPage();
+  await viewer.addInitScript(() => {
+    HTMLMediaElement.prototype.play = () =>
+      Promise.reject(new DOMException("codec", "NotSupportedError"));
+  });
+  await viewer.goto("/viewer");
+  await openQuestion(page);
+  await viewer.getByTestId("enable-sound").click();
+  await page.getByTestId("video-big").click();
+  await expect(page.getByTestId("video-big")).toHaveAttribute("aria-pressed", "true");
+  // A report about a slot that is not active changes nothing.
+  await viewer.evaluate(() => {
+    const { epoch } = JSON.parse(localStorage.getItem("meowquiz:session-snapshot") ?? "{}");
+    const channel = new BroadcastChannel("meowquiz-session");
+    for (const event of ["failed", "dismiss"]) {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel
+      channel.postMessage({ type: "viewer-video", version: 1, hostId: epoch, slot: "o3:0", event });
+    }
+    channel.close();
+  });
+  await page.getByTestId("video-play").click();
+  await expect(page.getByTestId("video-warning")).toContainText("не может воспроизвести");
+  await expect(page.getByTestId("video-big")).toHaveAttribute("aria-pressed", "true");
+  await expect(viewer.getByTestId("enable-sound")).toHaveCount(0);
+});
+
+test("a video repeated in one field renders once", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await attach(page, "Добавить видео");
+  const field = page.getByTestId("editor-question-1");
+  const text = await field.inputValue();
+  await field.fill(`${text} ${/\[\[video:[^\]]+\]\]/.exec(text)?.[0] ?? ""}`);
+  await page.getByTestId("editor-save").click();
+  await expect(page.getByText("Набор сохранён")).toBeVisible();
+  await openQuestion(page);
+  await expect(videos(page)).toHaveCount(1);
+});
+
+test("discarding a never-saved quiz removes its media", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await page.getByTestId("editor-new").click();
+  await page.getByRole("button", { name: "Добавить видео" }).first().click();
+  await page.getByTestId("question-video-input").setInputFiles(CLIP);
+  await expect.poll(async () => (await mediaKeys(page)).length).toBe(1);
+  expect((await mediaKeys(page))[0]).toMatch(/^media\/draft-/);
+  await page.getByRole("button", { name: "Меню" }).click();
+  await page.getByTestId("editor-leave-discard").click();
+  await expect.poll(() => mediaKeys(page)).toEqual([]);
+});
+
+test("a video that arrives after its field changed leaves no file", async ({ page }) => {
+  await page.addInitScript(() => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    const gate = new Promise<void>((resolve) => {
+      Object.assign(globalThis, { releaseDigest: resolve });
+    });
+    crypto.subtle.digest = async (...args) => {
+      // Only the clip is large enough to be held back.
+      if (args[1].byteLength > 1000) await gate;
+      return digest(...args);
+    };
+  });
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await page.getByTestId("editor-new").click();
+  await page.getByRole("button", { name: "Добавить видео" }).first().click();
+  await page.getByTestId("question-video-input").setInputFiles(CLIP);
+  await page.getByTestId("editor-question-0").fill("changed");
+  await page.evaluate(() => (globalThis as unknown as { releaseDigest(): void }).releaseDigest());
+  await expect(page.getByText("Поле изменилось")).toBeVisible();
+  await expect.poll(() => mediaKeys(page)).toEqual([]);
+});
+
+test("a backup from the browser carries the videos and the quiz", async ({ page }) => {
+  await playable(page);
+  await page.goto("/");
+  await openSettings(page);
+  await page.getByRole("tab", { name: "Данные" }).click();
+  const downloading = page.waitForEvent("download");
+  await page.getByTestId("export-backup").click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^meowquiz-backup-[\d-]+\.mquiz$/);
+  const names = Object.keys(unzipSync(readFileSync(await download.path())));
+  expect(names.filter((name) => name.endsWith(".webm"))).toHaveLength(2);
+  expect(names.some((name) => name.startsWith("quizzes/"))).toBe(true);
+});
 
 test("the editor attaches by button and drop, previews on demand and removes", async ({ page }) => {
   await page.goto("/");
@@ -281,6 +444,7 @@ for (const theme of ["Тёмная", "Светлая"] as const) {
       for (const target of [page, viewer]) {
         await target.setViewportSize(size);
         await settled(target);
+        if (target === viewer) await expectStageFilled(viewer, size);
         await expectTouchClean(target);
         expect((await new AxeBuilder({ page: target }).analyze()).violations).toEqual([]);
       }

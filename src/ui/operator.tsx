@@ -407,16 +407,11 @@ function HostApp({
     `${session?.sessionId}:${session?.open?.themeIndex}:${session?.open?.questionIndex}:${session?.reveal}:${Boolean(verdict)}`,
     viewerConnected,
   );
-  const videoFailed = useRef(video.stage.failed);
-  videoFailed.current = video.stage.failed;
-  const videoBig = useRef(video.setBig);
-  videoBig.current = video.setBig;
+  const videoReport = useRef(video.report);
+  videoReport.current = video.report;
   useEffect(() => {
     const host = sessionHost();
-    host.setVideoListener((slot, event) => {
-      if (event === "blocked") videoFailed.current(slot, true);
-      else videoBig.current(slot, false);
-    });
+    host.setVideoListener((slot, event) => videoReport.current(slot, event));
     return () => host.setVideoListener(null);
   }, []);
   // A quiz is edited outside a game, so the session object identifies its content.
