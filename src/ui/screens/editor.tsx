@@ -227,8 +227,8 @@ export function Editor({
   /** Only a never-saved quiz has a `draft-` folder; call on explicit discard alone. */
   const discardDraftMedia = useCallback(
     (folder: string): void => {
-      // A save in flight may still be copying out of it.
-      if (!folder.startsWith("draft-") || saveRun.current) return;
+      // A save in flight may still be copying out of it. A saved quiz can also be named `draft-…`.
+      if (!folder.startsWith("draft-") || sourceRef.current.id !== "" || saveRun.current) return;
       void storage.remove(`${DATA_LAYOUT.media}/${makeId(folder)}`).catch(() => undefined);
     },
     [storage],
@@ -237,6 +237,8 @@ export function Editor({
   const [draftStatus, setDraftStatus] = useState<"saving" | "saved" | "error">("saved");
   const [source, setSource] = useState<DraftSource>({ id: "" });
   const previousId = source.orphan ? "" : source.id;
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   const [mediaId, setMediaId] = useState("");
   const mediaRef = useRef(mediaId);
   mediaRef.current = mediaId;

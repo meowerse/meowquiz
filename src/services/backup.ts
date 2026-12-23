@@ -215,7 +215,9 @@ export async function* backupParts(
   }
 
   const planned = plan(media, tail, cap);
-  const stamp = new Date().toISOString().slice(0, 10);
+  // One stamp per export, with the time: "Restore last" takes the last name in sort order, and `T`
+  // sorts after the `.` of older date-only names.
+  const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "");
   for (const [index, entries] of planned.entries()) {
     const files = new Map<string, Uint8Array>();
     let size = 0;

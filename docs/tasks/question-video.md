@@ -33,6 +33,11 @@ option), plays it on the player screen with reliable sound, and makes it big wit
 10. If the question timer autostarts, it does not autostart for a question with a video.
 11. ru + en strings; keyboard accessible; axe clean; geometry checks of AGENTS.md pass.
 
+## Backup file names
+
+Every export has one `YYYY-MM-DDTHHMMSS` stamp shared by its parts (`-partNofM`); "Restore last"
+checks that all parts exist before writing any.
+
 ## Invariants
 
 - The answer (including an answer video's file name) never reaches the player window before the

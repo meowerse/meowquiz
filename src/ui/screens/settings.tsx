@@ -470,10 +470,10 @@ export function SettingsDialog({
       const names = set
         ? Array.from({ length: Number(set[3]) }, (_, index) => `${set[1]}${index + 1}${set[2]}`)
         : [lastExport];
+      // All parts must be there before the first one overwrites anything.
+      const present = new Set(await storage.list("exports"));
+      if (!names.every((name) => present.has(name))) throw new Error(t("settings.backupMissing"));
       for (const [index, name] of names.entries()) {
-        if (!(await storage.list("exports")).includes(name)) {
-          throw new Error(t("settings.backupMissing"));
-        }
         const bytes = await storage.readBytes(`exports/${name}`);
         if (!bytes) throw new Error(t("settings.backupMissing"));
         if (index === 0) await onBeforeRestore();

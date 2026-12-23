@@ -43,6 +43,18 @@ async function collectParts(storage: MemoryStorage, cap = CAP): Promise<BackupRe
 }
 
 describe("multi-part backup", () => {
+  test("one export shares a timestamp that sorts after older date-only names", async () => {
+    const storage = new MemoryStorage();
+    for (const [path, bytes] of await filled()) await storage.writeBytesAtomic(path, bytes);
+    const names = (await collectParts(storage)).map((part) => part.filename);
+    const stamps = new Set(names.map((name) => name.replace(/-part\d+of\d+\.mquiz$/, "")));
+    expect(stamps.size).toBe(1);
+    const [stamp] = [...stamps];
+    expect(stamp).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}T\d{6}$/);
+    const older = `${stamp?.slice(0, -7)}.mquiz`;
+    expect([...names, older].toSorted().at(-1)).not.toBe(older);
+  });
+
   test("parts stay under the cap and restore identically in any order", async () => {
     const files = await filled();
     const storage = new MemoryStorage();
@@ -71,7 +83,7 @@ describe("multi-part backup", () => {
     await storage.writeBytesAtomic("settings.json", strToU8("{}"));
     const parts = await collectParts(storage);
     expect(parts.map((part) => part.parts)).toEqual([1]);
-    expect(parts[0]?.filename).toMatch(/^meowquiz-backup-\d{4}-\d\d-\d\d\.mquiz$/);
+    expect(parts[0]?.filename).toMatch(/^meowquiz-backup-\d{4}-\d\d-\d\dT\d{6}\.mquiz$/);
   });
 
   test("an item larger than a part is named", async () => {
