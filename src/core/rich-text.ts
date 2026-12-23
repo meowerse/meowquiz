@@ -1,12 +1,14 @@
-/** Inline rich text: `[[img:<file>|s|m|l]]` tokens plus literal text. */
+/** Inline rich text: `[[img:<file>|s|m|l]]` and `[[video:<24 hex>.mp4|webm]]` tokens plus literal text. */
 
 import { cleanText } from "./text";
 
 export type RichRun =
   | { kind: "text"; text: string }
-  | { kind: "image"; file: string; size: "s" | "m" | "l" };
+  | { kind: "image"; file: string; size: "s" | "m" | "l" }
+  | { kind: "video"; file: string };
 
-const TOKEN = /\[\[img:([A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg))(?:\|([sml]))?\]\]/gi;
+const TOKEN =
+  /\[\[img:([A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg))(?:\|([sml]))?\]\]|\[\[video:([0-9a-f]{24}\.(?:mp4|webm))\]\]/gi;
 const SAFE_FILE = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
 const MAX_FILE_LENGTH = 128;
 
@@ -23,9 +25,14 @@ function safeFile(file: string): boolean {
   );
 }
 
+/** Cheap pre-check: may this string hold a media token at all? */
+export function hasMediaToken(input: string): boolean {
+  return input.includes("[[img:") || input.includes("[[video:");
+}
+
 export function parseRichText(input: string): RichRun[] {
   if (!input) return [];
-  if (!input.includes("[[img:")) return [{ kind: "text", text: input }];
+  if (!hasMediaToken(input)) return [{ kind: "text", text: input }];
 
   const runs: RichRun[] = [];
   const pushText = (text: string): void => {
@@ -38,11 +45,12 @@ export function parseRichText(input: string): RichRun[] {
   let cursor = 0;
   TOKEN.lastIndex = 0;
   for (let match = TOKEN.exec(input); match !== null; match = TOKEN.exec(input)) {
-    const file = match[1] ?? "";
-    if (!safeFile(file)) continue;
+    const video = match[3];
+    const file = video ?? match[1] ?? "";
+    if (!video && !safeFile(file)) continue;
     const size = match[2] === "s" || match[2] === "l" ? match[2] : "m";
     pushText(input.slice(cursor, match.index));
-    runs.push({ kind: "image", file, size });
+    runs.push(video ? { kind: "video", file } : { kind: "image", file, size });
     cursor = match.index + match[0].length;
   }
   pushText(input.slice(cursor));
@@ -51,7 +59,7 @@ export function parseRichText(input: string): RichRun[] {
 }
 
 export function plainText(input: string): string {
-  if (!input.includes("[[img:")) return cleanText(input);
+  if (!hasMediaToken(input)) return cleanText(input);
   return cleanText(
     parseRichText(input)
       .filter((run): run is Extract<RichRun, { kind: "text" }> => run.kind === "text")
@@ -61,23 +69,30 @@ export function plainText(input: string): string {
 }
 
 export function hasMeaningfulContent(input: string): boolean {
-  if (!input.includes("[[img:")) return cleanText(input).length > 0;
-  return parseRichText(input).some((run) => run.kind === "image" || cleanText(run.text).length > 0);
+  if (!hasMediaToken(input)) return cleanText(input).length > 0;
+  return parseRichText(input).some((run) => run.kind !== "text" || cleanText(run.text).length > 0);
 }
 
-export function imageRefs(input: string): string[] {
-  const seen = new Set<string>();
-  const refs: string[] = [];
+function refsOf(input: string, kinds: readonly RichRun["kind"][]): string[] {
+  const refs = new Set<string>();
   for (const run of parseRichText(input)) {
-    if (run.kind !== "image" || seen.has(run.file)) continue;
-    seen.add(run.file);
-    refs.push(run.file);
+    if (run.kind !== "text" && kinds.includes(run.kind)) refs.add(run.file);
   }
-  return refs;
+  return [...refs];
 }
+
+/** Images only: what online libraries and rooms can carry. */
+export const imageRefs = (input: string): string[] => refsOf(input, ["image"]);
+
+export const videoRefs = (input: string): string[] => refsOf(input, ["video"]);
+
+/** Whether any string of a quiz (or one question) holds a video; works on the JSON form. */
+export const hasVideo = (value: unknown): boolean =>
+  videoRefs(JSON.stringify(value) ?? "").length > 0;
 
 /**
- * Every library image a quiz references: text, presenter notes, answer and options. The ONE scan
+ * Every media file (image or video) a quiz references: text, presenter notes, answer and options.
+ * The ONE scan
  * shared by the library (GC refs, `refsPerQuiz`) and the rooms (pins, `MAX_MEDIA_REFS`), so a
  * notes-only image is kept alive by GC and counted against the cap on both sides.
  */
@@ -85,7 +100,7 @@ export function refsFromQuiz(quiz: { themes: { questions: unknown[] }[] }): stri
   const seen = new Set<string>();
   const refs: string[] = [];
   const add = (text: string): void => {
-    for (const file of imageRefs(text)) {
+    for (const file of refsOf(text, ["image", "video"])) {
       if (seen.has(file)) continue;
       seen.add(file);
       refs.push(file);

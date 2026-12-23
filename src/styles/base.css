@@ -5764,3 +5764,175 @@ button.rs-pick {
   white-space: normal;
   text-wrap: balance;
 }
+
+/* ---------------------------------------------------------------- video */
+
+.stage-video {
+  display: inline-grid;
+  justify-items: center;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.stage-video video {
+  display: block;
+  max-width: min(100%, 640px);
+  max-height: 30vh;
+  border-radius: var(--radius-md);
+  background: var(--sunken);
+  object-fit: contain;
+}
+
+.viewer .stage-video video {
+  max-height: 40vh;
+}
+
+.option-card .stage-video video {
+  max-height: 18vh;
+}
+
+/* A click on an option's video picks the option, like a click on its image. */
+.option-card .stage-video:not(.is-big) {
+  pointer-events: none;
+}
+
+.stage-video.is-big {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: var(--app-vh);
+  margin: 0;
+  padding: var(--space-lg);
+  border: 0;
+  background: var(--bg);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+}
+
+/* Room for the docked control bar on a single screen. */
+.stage-video.is-big.has-dock {
+  padding-bottom: 152px;
+}
+
+.stage-video.is-big video {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.stage-video.is-big .icon-button {
+  position: fixed;
+  top: var(--space-lg);
+  right: var(--space-lg);
+}
+
+.video-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 14px;
+  vertical-align: middle;
+}
+
+.video-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: min(900px, 100%);
+  margin-inline: auto;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.video-bar:popover-open {
+  position: fixed;
+  inset: auto 0 var(--space-md);
+  width: min(900px, calc(100% - 32px));
+  height: fit-content;
+  overflow: visible;
+}
+
+.video-bar-slots,
+.video-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.video-chip {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.video-chip.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+.video-bar input[type="range"] {
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.video-seek {
+  flex: 1 1 160px;
+}
+
+.video-time {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.video-volume {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--muted);
+}
+
+.video-volume input {
+  width: 96px;
+}
+
+.icon-button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.video-warning {
+  color: var(--warning-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sound-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: var(--space-lg);
+  background: var(--scrim);
+}

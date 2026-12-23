@@ -1,3 +1,4 @@
+import { hasVideo } from "../../core/rich-text";
 import { blockedOnline } from "../../services/text-only";
 import type { AuthSession } from "./session";
 import { distributionHeld } from "../../core/quiz";
@@ -130,7 +131,7 @@ export async function createRoom(
 ): Promise<DeviceCreds> {
   // Held until the compatibility guard is deployed (Addendum 8): a definitive local refusal, no request.
   const doc = quiz as Parameters<typeof distributionHeld>[0];
-  if (blockedOnline(doc)) throw new ApiError(422, "TEXT_ONLY");
+  if (blockedOnline(doc)) throw new ApiError(422, hasVideo(doc) ? "VIDEO" : "TEXT_ONLY");
   if (Array.isArray(doc.themes) && distributionHeld(doc)) {
     throw new ApiError(422, "QUIZ_INVALID");
   }

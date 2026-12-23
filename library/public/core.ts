@@ -1,3 +1,4 @@
+import { hasMediaToken } from "../../src/core/rich-text";
 import {
   distributionHeld,
   isReadOnly,
@@ -525,7 +526,7 @@ export class PublicLibrary {
     const snap = await snapshotOf(JSON.parse(row.doc));
     if (snap === "empty" || snap === "held") return fail("QUIZ_INVALID");
     if (new TextEncoder().encode(snap.text).length > L.docBytes) return fail("TOO_LARGE");
-    const hasImg = snap.text.includes("[[img:");
+    const hasImg = hasMediaToken(snap.text);
     // shortcut: public images stay disabled (Addendum 7); the pipeline lives in media.ts, not wired to publish.
     if (hasImg) return fail("MEDIA_NOT_ALLOWED");
     return ok({ ...snap, refs: [] });

@@ -18,7 +18,7 @@ import {
   serializeQuizText,
   losslessQuiz,
 } from "../core/quiz";
-import { refsFromQuiz } from "../core/rich-text";
+import { hasVideo, refsFromQuiz } from "../core/rich-text";
 import { sha256Hex } from "./media";
 import { accountKey } from "./scoped-storage";
 import { editorDrafts } from "./editor-drafts";
@@ -726,7 +726,7 @@ export class SyncEngine {
     const doc = JSON.parse(f.text) as unknown;
     const quiz = parseQuiz(doc, uid);
     if (isReadOnly(quiz)) return false; // newer-format content: this client downloads it, never pushes it
-    if (blockedOnline(doc)) return this.markNotSynced(uid, "TEXT_ONLY");
+    if (blockedOnline(doc)) return this.markNotSynced(uid, hasVideo(doc) ? "VIDEO" : "TEXT_ONLY");
     const names = refsFromQuiz(quiz);
     if (names.some((n) => !MEDIA_NAME.test(n))) {
       if (this.open.has(uid)) return false; // normalising writes the file: not while it is open (R1)

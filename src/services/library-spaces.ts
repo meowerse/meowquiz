@@ -1,4 +1,4 @@
-import { blockedOnline } from "./text-only";
+import { blockedMessage, blockedOnline } from "./text-only";
 import { t } from "../i18n";
 import { makeId, newSessionId } from "../core/ids";
 import type { Quiz } from "../contracts/quiz";
@@ -229,7 +229,7 @@ export async function importToCloud(opts: {
   for (const id of localIds) {
     const quiz = await rootLib.loadLossless(id);
     if (!quiz) throw new Error(t("err.quizJsonCorrupt"));
-    if (blockedOnline(quiz)) throw new Error(t("online.textOnly"));
+    if (blockedOnline(quiz)) throw new Error(blockedMessage(quiz));
     const sourceId = quiz.id;
     const hash = await contentHash(serializeQuiz(quiz));
     const existing = known.get(hash);

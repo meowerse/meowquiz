@@ -41,6 +41,18 @@ export interface AudienceQuiz {
   themes: AudienceTheme[];
 }
 
+/** One video at a time: `slot` is the field it sits in (`q:0`, `o2:0`, `a:0`). */
+export interface VideoCue {
+  slot: string;
+  playing: boolean;
+  /** Seconds. Applied when `cue` changes (and when the element is first mounted). */
+  time: number;
+  /** Command counter: heartbeats repeat it, so they never re-seek. */
+  cue: number;
+  big: boolean;
+  volume: number;
+}
+
 interface SessionViewBase {
   sessionId: string;
   seq: number;
@@ -74,6 +86,10 @@ interface SessionViewBase {
   reducedMotion: boolean;
   /** Host's resolved UI language; the projector follows it so both windows always match. */
   language: "ru" | "en";
+  /** The quiz holds a video somewhere, so the player window asks for a gesture to allow sound. */
+  hasVideo?: boolean;
+  /** Host's playback command for the open question; never names a file. */
+  video?: VideoCue | null;
   /** Host-controlled countdown for the open question. */
   timerDuration: number;
   timerEndsAt: number | null;

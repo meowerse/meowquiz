@@ -23,7 +23,11 @@ function readStoredMessage(): SyncMessage | null {
 }
 
 /** Read-only viewer subscription with host latching, ordering and reconnect. */
-export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView | null {
+export function useViewerSession(
+  fallbackTheme: "dark" | "light",
+  /** Filled with the sender for playback status; a no-op until a host is latched. */
+  report?: { current: (slot: string, event: "blocked" | "dismiss") => void },
+): SessionView | null {
   const [stored] = useState<SyncMessage | null>(readStoredMessage);
   const initial = stored?.type === "snapshot" || stored?.type === "patch" ? stored : null;
   const [view, setView] = useState<SessionView | null>(initial?.view ?? null);
@@ -53,6 +57,20 @@ export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView |
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
       channel?.postMessage(message);
     };
+    if (report) {
+      report.current = (slot, event) => {
+        if (!latch.current) return;
+        const message: SyncMessage = {
+          type: "viewer-video",
+          version: SYNC_PROTOCOL_VERSION,
+          hostId: latch.current.epoch,
+          slot,
+          event,
+        };
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel has no targetOrigin
+        channel?.postMessage(message);
+      };
+    }
     const clearHost = (): void => {
       latch.current = null;
       setView(null);
@@ -129,7 +147,7 @@ export function useViewerSession(fallbackTheme: "dark" | "light"): SessionView |
       globalThis.removeEventListener("storage", onStorage);
       globalThis.removeEventListener("pagehide", sayBye);
     };
-  }, []);
+  }, [report]);
 
   useEffect(() => {
     const mode = view?.themeMode ?? fallbackTheme;

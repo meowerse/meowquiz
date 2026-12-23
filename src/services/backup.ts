@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isQuizRevision } from "../core/session";
 import { clearMediaCache } from "./media";
+import { validVideo } from "../core/video";
 import { parseQuizAliases, recordQuizAliases } from "./quiz-aliases";
 import { isSnapshotTextFor, rebaseSnapshotLedger } from "./snapshot-gc";
 import { sessionQuizPath, sessionQuizQuarantinePath } from "./persistence";
@@ -161,8 +162,8 @@ export async function exportBackup(storage: StorageAdapter): Promise<BackupResul
   let size = 0;
   for (const [path, bytes] of files) {
     size += bytes.byteLength;
-    // Images are already compressed; deflating them wastes CPU for no gain.
-    entries[path] = [bytes, { level: /\.(png|jpe?g|webp)$/i.test(path) ? 0 : 6 }];
+    // Media is already compressed; deflating them wastes CPU for no gain.
+    entries[path] = [bytes, { level: /\.(png|jpe?g|webp|mp4|webm)$/i.test(path) ? 0 : 6 }];
   }
   if (size > MAX_BACKUP) throw new Error(t("err.backupTooMuchData"));
   const archive = zipSync(entries, { level: 6 });
@@ -334,7 +335,13 @@ export async function restoreBackup(
   for (const name of manifest.files) {
     if (name === "backup.json") throw new Error(t("err.backupJsonListed"));
     if (!isAllowedPath(name)) throw new Error(t("err.archiveBadPath", { name }));
-    if (!files[name]) throw new Error(t("err.archiveMissingFile", { name }));
+    const bytes = files[name];
+    if (!bytes) throw new Error(t("err.archiveMissingFile", { name }));
+    // Videos are a trust boundary: name, size and container must agree before anything is written.
+    if (name.startsWith(`${DATA_LAYOUT.media}/`) && /\.(mp4|webm)$/i.test(name)) {
+      const file = name.slice(name.lastIndexOf("/") + 1);
+      if (!validVideo(file, bytes)) throw new Error(t("err.videoCorrupt", { file }));
+    }
   }
 
   const restoreNow = Number.isFinite(now) && now >= 0 ? now : Date.now();

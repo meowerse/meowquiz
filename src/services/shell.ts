@@ -1,8 +1,21 @@
 import { t } from "../i18n";
-type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+type Invoke = <T>(command: string, args?: Record<string, unknown> | Uint8Array) => Promise<T>;
 
 interface TauriInternals {
   invoke?: Invoke;
+}
+
+/**
+ * Raw IPC body: `u32` LE name length, the UTF-8 name, then the file bytes. A JSON number array
+ * would cost several times the file in memory, which a 100 MB video cannot afford.
+ */
+export function frameBytes(name: string, bytes: Uint8Array): Uint8Array {
+  const head = new TextEncoder().encode(name);
+  const frame = new Uint8Array(4 + head.length + bytes.length);
+  new DataView(frame.buffer).setUint32(0, head.length, true);
+  frame.set(head, 4);
+  frame.set(bytes, 4 + head.length);
+  return frame;
 }
 
 export function getTauriInvoke(): Invoke | null {
@@ -240,7 +253,7 @@ export function downloadBytes(bytes: Uint8Array, filename: string): void {
 export async function saveExportFile(bytes: Uint8Array, filename: string): Promise<string | null> {
   const invoke = getTauriInvoke();
   if (!invoke) return null;
-  return invoke<string>("save_export", { filename, bytes: Array.from(bytes) });
+  return invoke<string>("save_export", frameBytes(filename, bytes));
 }
 
 /** F11 / Alt+Enter on the operator window, native in Tauri and browser. */

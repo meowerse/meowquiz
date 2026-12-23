@@ -29,7 +29,7 @@ import {
 } from "../../services/bundles";
 import { importLegacyQuiz, MAX_LEGACY_FILE } from "../../services/legacy";
 import { resolveQuizAliasTarget, resolveStoredQuizId } from "../../services/quiz-aliases";
-import { importImage, type ImageSize } from "../../services/media";
+import { importImage, importVideo, type ImageSize } from "../../services/media";
 import { downloadBytes, isTauri, saveExportFile } from "../../services/shell";
 import { editorDrafts, type EditorDraft } from "../../services/editor-drafts";
 import { QuizLibrary, type QuizSummary } from "../../services/library";
@@ -43,7 +43,7 @@ import {
   RichText,
   useDialogDismiss,
 } from "../components";
-import { plainText } from "../../core/rich-text";
+import { hasMediaToken, plainText, videoRefs } from "../../core/rich-text";
 import { graphemeLength, OPTION_LETTERS } from "../../core/text";
 import {
   addOption,
@@ -148,6 +148,22 @@ function LeaveEditorDialog({
   );
 }
 
+const isVideoFile = (file: File): boolean =>
+  file.type.startsWith("video/") || /\.(mp4|webm)$/i.test(file.name);
+
+/** Images are removed by deleting their token in the field; a video also gets a button. */
+function VideoRemove({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return videoRefs(value).map((file) => (
+    <IconButton
+      key={file}
+      name="trash"
+      label={t("editor.removeVideo")}
+      data-testid="remove-video"
+      onClick={() => onChange(value.replaceAll(`[[video:${file}]]`, "").trim())}
+    />
+  ));
+}
+
 export function Editor({
   onClose,
   initialRef,
@@ -241,6 +257,8 @@ export function Editor({
     run: () => void;
   } | null>(null);
   const imagesBlocked = Boolean(cloud && textOnly);
+  // Online spaces never carry video, whatever the build.
+  const videosBlocked = Boolean(cloud);
   const [pendingImage, setPendingImage] = useState<{
     theme: number;
     question: number;
@@ -259,6 +277,7 @@ export function Editor({
   const [imageSize, setImageSize] = useState<ImageSize>("m");
   const selection = useRef<{ key: string; start: number; end: number } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const videoInput = useRef<HTMLInputElement>(null);
   const bundleInput = useRef<HTMLInputElement>(null);
   const focusOption = useRef<string | null>(null);
   const [removed, setRemoved] = useState<{
@@ -1003,13 +1022,13 @@ export function Editor({
     if (!draft || saving || changing.current || paused) return;
     const startedAt = editVer.current;
     try {
-      if (imagesBlocked) throw new Error(t("online.textOnly"));
-      const imported = await importImage(
-        storage,
-        mediaId || previousId || `draft-${newSessionId()}`,
-        file,
-        imageSize,
-      );
+      const video = isVideoFile(file);
+      if (video && videosBlocked) throw new Error(t("online.noVideo"));
+      if (!video && imagesBlocked) throw new Error(t("online.textOnly"));
+      const folder = mediaId || previousId || `draft-${newSessionId()}`;
+      const imported = video
+        ? await importVideo(storage, folder, file)
+        : await importImage(storage, folder, file, imageSize);
       if (latestDraft.current !== draft || startedAt !== editVer.current || saveRun.current) {
         setNotice({ message: t("editor.fieldChanged"), tone: "info" });
         return;
@@ -1044,7 +1063,10 @@ export function Editor({
         }
         return question;
       });
-      setNotice({ message: t("editor.imageAdded"), tone: "success" });
+      setNotice({
+        message: video ? t("editor.videoAdded") : t("editor.imageAdded"),
+        tone: "success",
+      });
     } catch (error) {
       setNotice({ message: messageOf(error), tone: "danger" });
     }
@@ -1064,7 +1086,11 @@ export function Editor({
     setDraggingImage(false);
     const file = event.dataTransfer.files?.[0];
     if (!file || !draft) return;
-    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
+    if (
+      !isVideoFile(file) &&
+      !file.type.startsWith("image/") &&
+      !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)
+    ) {
       setNotice({ message: t("editor.dropImage"), tone: "info" });
       return;
     }
@@ -1681,7 +1707,7 @@ export function Editor({
                             data-testid={`editor-question-${questionIndex}`}
                           />
                         </label>
-                        {question.text.includes("[[img:") ? (
+                        {hasMediaToken(question.text) ? (
                           <div className="editor-preview" aria-label={t("editor.questionPreview")}>
                             <RichText
                               text={question.text}
@@ -1689,13 +1715,22 @@ export function Editor({
                               quizId={mediaId || previousId}
                               zoomable
                             />
+                            <VideoRemove
+                              value={question.text}
+                              onChange={(text) =>
+                                updateQuestion(activeTheme, questionIndex, (current) => ({
+                                  ...current,
+                                  text,
+                                }))
+                              }
+                            />
                           </div>
                         ) : null}
                         <div className="media-row">
-                          <Button
-                            variant="ghost"
-                            icon="image"
+                          <IconButton
+                            name="image"
                             disabled={imagesBlocked}
+                            label={t("editor.addImage")}
                             onClick={() => {
                               setPendingImage(
                                 withCaret({
@@ -1706,9 +1741,22 @@ export function Editor({
                               );
                               fileInput.current?.click();
                             }}
-                          >
-                            {t("editor.addImage")}
-                          </Button>
+                          />
+                          <IconButton
+                            name="video"
+                            disabled={videosBlocked}
+                            label={t("editor.addVideo")}
+                            onClick={() => {
+                              setPendingImage(
+                                withCaret({
+                                  theme: activeTheme,
+                                  question: questionIndex,
+                                  field: "text",
+                                }),
+                              );
+                              videoInput.current?.click();
+                            }}
+                          />
                           <div
                             className="size-toggle"
                             role="group"
@@ -1781,8 +1829,25 @@ export function Editor({
                                   fileInput.current?.click();
                                 }}
                               />
+                              <IconButton
+                                name="video"
+                                disabled={videosBlocked}
+                                label={t("editor.answerVideoN", {
+                                  questionIndex: questionIndex + 1,
+                                })}
+                                onClick={() => {
+                                  setPendingImage(
+                                    withCaret({
+                                      theme: activeTheme,
+                                      question: questionIndex,
+                                      field: "answer",
+                                    }),
+                                  );
+                                  videoInput.current?.click();
+                                }}
+                              />
                             </div>
-                            {question.answer.includes("[[img:") ? (
+                            {hasMediaToken(question.answer) ? (
                               <div
                                 className="editor-preview"
                                 aria-label={t("editor.answerPreview")}
@@ -1792,6 +1857,14 @@ export function Editor({
                                   storage={storage}
                                   quizId={mediaId || previousId}
                                   zoomable
+                                />
+                                <VideoRemove
+                                  value={question.answer}
+                                  onChange={(answer) =>
+                                    updateQuestion(activeTheme, questionIndex, (current) =>
+                                      current.type === "text" ? { ...current, answer } : current,
+                                    )
+                                  }
                                 />
                               </div>
                             ) : null}
@@ -1927,6 +2000,24 @@ export function Editor({
                                       }}
                                     />
                                     <IconButton
+                                      name="video"
+                                      disabled={videosBlocked}
+                                      label={t("editor.optionVideoN", {
+                                        optionIndex: optionIndex + 1,
+                                      })}
+                                      onClick={() => {
+                                        setPendingImage(
+                                          withCaret({
+                                            theme: activeTheme,
+                                            question: questionIndex,
+                                            field: "option",
+                                            option: optionIndex,
+                                          }),
+                                        );
+                                        videoInput.current?.click();
+                                      }}
+                                    />
+                                    <IconButton
                                       name="chevronUp"
                                       label={t("editor.optionUp", {
                                         letter: OPTION_LETTERS[optionIndex] ?? "",
@@ -1981,7 +2072,7 @@ export function Editor({
                                 {graphemeLength(plainText(option)) > LONG_OPTION_CHARS ? (
                                   <p className="field-hint">{t("editor.optionLong")}</p>
                                 ) : null}
-                                {option.includes("[[img:") ? (
+                                {hasMediaToken(option) ? (
                                   <div
                                     className="editor-preview"
                                     aria-label={t("editor.optionPreviewN", {
@@ -1993,6 +2084,23 @@ export function Editor({
                                       storage={storage}
                                       quizId={mediaId || previousId}
                                       zoomable
+                                    />
+                                    <VideoRemove
+                                      value={option}
+                                      onChange={(value) =>
+                                        updateQuestion(activeTheme, questionIndex, (current) =>
+                                          current.type === "choice" || current.type === "multi"
+                                            ? {
+                                                ...current,
+                                                options: replaceOption(
+                                                  current.options,
+                                                  optionIndex,
+                                                  value,
+                                                ),
+                                              }
+                                            : current,
+                                        )
+                                      }
                                     />
                                   </div>
                                 ) : null}
@@ -2148,6 +2256,16 @@ export function Editor({
         accept=".png,.jpg,.jpeg,.webp,.bmp"
         className="visually-hidden"
         data-testid="question-image-input"
+        onChange={(event) => void onFile(event)}
+        tabIndex={-1}
+        aria-hidden="true"
+      />
+      <input
+        ref={videoInput}
+        type="file"
+        accept=".mp4,.webm,video/mp4,video/webm"
+        className="visually-hidden"
+        data-testid="question-video-input"
         onChange={(event) => void onFile(event)}
         tabIndex={-1}
         aria-hidden="true"

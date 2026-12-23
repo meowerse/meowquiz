@@ -11,7 +11,8 @@ type Call = { command: string; args: Record<string, unknown> | undefined };
 
 function recordingInvoke(result: (command: string, args?: Record<string, unknown>) => unknown) {
   const calls: Call[] = [];
-  const invoke = <T>(command: string, args?: Record<string, unknown>): Promise<T> => {
+  const invoke = <T>(command: string, raw?: Record<string, unknown> | Uint8Array): Promise<T> => {
+    const args = raw as Record<string, unknown> | undefined;
     calls.push({ command, args });
     try {
       return Promise.resolve(result(command, args) as T);
@@ -23,6 +24,19 @@ function recordingInvoke(result: (command: string, args?: Record<string, unknown
 }
 
 describe("TauriStorage", () => {
+  test("moves file bytes as one raw frame, never a JSON number array", async () => {
+    const { calls, invoke } = recordingInvoke((command) =>
+      command === "read_bytes" ? new Uint8Array([7, 8]).buffer : null,
+    );
+    const storage = new TauriStorage(invoke);
+    await storage.writeBytesAtomic("media\\q\\a.webm", new Uint8Array([1, 2]));
+    const frame = calls[0]?.args as unknown as Uint8Array;
+    const length = new DataView(frame.buffer).getUint32(0, true);
+    expect(new TextDecoder().decode(frame.slice(4, 4 + length))).toBe("media/q/a.webm");
+    expect(frame.slice(4 + length)).toEqual(new Uint8Array([1, 2]));
+    expect(await storage.readBytes("media/q/a.webm")).toEqual(new Uint8Array([7, 8]));
+  });
+
   test("writeTextIfNewer calls the native locked compare-and-write", async () => {
     const { calls, invoke } = recordingInvoke(() => true);
     const storage = new TauriStorage(invoke);

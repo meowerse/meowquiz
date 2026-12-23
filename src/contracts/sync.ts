@@ -5,7 +5,7 @@ import type { SessionView } from "./session";
 
 export const SYNC_CHANNEL = "meowquiz-session";
 export const SYNC_STORAGE_KEY = "meowquiz:session-snapshot";
-export const SYNC_PROTOCOL_VERSION = 5;
+export const SYNC_PROTOCOL_VERSION = 6;
 
 export type SyncMessage =
   | { type: "hello"; version: number }
@@ -29,7 +29,16 @@ export type SyncMessage =
       seq: number;
       view: SessionView;
     }
-  | { type: "bye"; epoch: string; sessionId: string };
+  | { type: "bye"; epoch: string; sessionId: string }
+  /** Playback status from the player window: the only thing it may report about a video. */
+  | {
+      type: "viewer-video";
+      version: number;
+      hostId: string;
+      slot: string;
+      /** `blocked`: `play()` was refused. `dismiss`: big screen closed in that window. */
+      event: "blocked" | "dismiss";
+    };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -90,6 +99,22 @@ function isAudienceQuiz(value: unknown): boolean {
   );
 }
 
+function isVideoCue(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.slot === "string" &&
+    typeof value.playing === "boolean" &&
+    typeof value.time === "number" &&
+    Number.isFinite(value.time) &&
+    value.time >= 0 &&
+    isSafeSeq(value.cue) &&
+    typeof value.big === "boolean" &&
+    typeof value.volume === "number" &&
+    value.volume >= 0 &&
+    value.volume <= 1
+  );
+}
+
 export function isSessionView(value: unknown): value is SessionView {
   if (!isRecord(value)) return false;
   if (typeof value.sessionId !== "string" || !isSafeSeq(value.seq)) return false;
@@ -138,6 +163,8 @@ export function isSessionView(value: unknown): value is SessionView {
   ) {
     return false;
   }
+  if (value.hasVideo !== undefined && typeof value.hasVideo !== "boolean") return false;
+  if (value.video !== undefined && value.video !== null && !isVideoCue(value.video)) return false;
   if (value.timerEndsAt !== null && !Number.isFinite(value.timerEndsAt)) return false;
   // Absent from an older host build: treat as not waiting.
   if (typeof value.timerStartsAt === "number" && !Number.isFinite(value.timerStartsAt))
@@ -198,6 +225,13 @@ export function isSyncMessage(value: unknown): value is SyncMessage {
       return (
         value.version === SYNC_PROTOCOL_VERSION &&
         (value.hostId === undefined || typeof value.hostId === "string")
+      );
+    case "viewer-video":
+      return (
+        value.version === SYNC_PROTOCOL_VERSION &&
+        typeof value.hostId === "string" &&
+        typeof value.slot === "string" &&
+        (value.event === "blocked" || value.event === "dismiss")
       );
     case "snapshot":
     case "patch":

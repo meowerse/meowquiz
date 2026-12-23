@@ -31,7 +31,13 @@ export function decideMessage(
   leaseMs = HOST_LEASE_MS,
 ): LatchDecision {
   if (message.type === "hello") return { kind: "ignore" };
-  if (message.type === "viewer-ping" || message.type === "viewer-bye") return { kind: "ignore" };
+  if (
+    message.type === "viewer-ping" ||
+    message.type === "viewer-bye" ||
+    message.type === "viewer-video"
+  ) {
+    return { kind: "ignore" };
+  }
   if (message.type === "bye") {
     return latch && message.epoch === latch.epoch ? { kind: "clear" } : { kind: "ignore" };
   }
