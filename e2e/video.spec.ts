@@ -204,7 +204,7 @@ test("a backup from the browser carries the videos and the quiz", async ({ page 
   const downloading = page.waitForEvent("download");
   await page.getByTestId("export-backup").click();
   const download = await downloading;
-  expect(download.suggestedFilename()).toMatch(/^meowquiz-backup-[\d-]+\.mquiz$/);
+  expect(download.suggestedFilename()).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}T\d{6}\.mquiz$/);
   const names = Object.keys(unzipSync(readFileSync(await download.path())));
   expect(names.filter((name) => name.endsWith(".webm"))).toHaveLength(2);
   expect(names.some((name) => name.startsWith("quizzes/"))).toBe(true);
