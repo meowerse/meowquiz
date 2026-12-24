@@ -36,6 +36,12 @@ Questions (`text`, `answer`, and `options[*]`) remain plain strings inside schem
 
 The MeowQuiz editor inserts a token at the caret in the question, answer or any option, so images can sit before, between or after words. Choose `S`, `M` or `L` in the question card before importing. Images can also be dropped onto the editor; the token goes into the last focused field. Optional host-only `notes` live in the same quiz JSON, travel inside `.justquiz`, and never reach the projector payload.
 
+## Video
+
+`[[video:<24 hex>.mp4|webm]]` sits in the same strings as image tokens; the file is stored unchanged in `media/<quiz-id>/` under the first 24 hex characters of its SHA-256. Limits: 100 MiB per video, MP4 (H.264/AAC) or WebM, checked by container magic bytes; the editor also refuses a file the browser cannot load a picture from. A `.justquiz` holds up to 512 MiB, video entries uncompressed; import and backup restore reject a video whose name, size and container disagree. Videos stay on the device: online libraries, publishing, rooms and arena refuse a quiz that has one, and Godot cannot play it.
+
+Playback: the host issues one `VideoCue` (slot, playing, position, big screen, volume) inside the session view. The host screen mirrors the player window muted; without a player window it plays with sound itself. Nothing autoplays, and leaving or revealing a question drops the cue. The player window only reports a refused `play()` or a closed big screen (`viewer-video`).
+
 ## Image Import Pipeline (`MediaStore`)
 
 Both `Saves.import_media(quiz_id, source_path)` and `Saves.import_background(source_path)` run the same validated pipeline and return `OperationResult` with `data = <bare filename>`:
@@ -86,7 +92,7 @@ Behavior:
   an optional caller-supplied `keepRevisions` lease for one run; no production caller passes one.
 - Backups contain `media/`, `session.json` and `session-quiz/` snapshots together, so a
   restorable game keeps both its quiz content and its images.
-- Image headers (PNG/JPEG/WebP/GIF/BMP) are read before decoding; edges outside `1..8192` px, or an unreadable header, are rejected (`src/core/image-size.ts`). Backup (512 MiB), bundle (64 MiB) and legacy JSON (8 MiB) files are size-checked before they are read.
+- Image headers (PNG/JPEG/WebP/GIF/BMP) are read before decoding; edges outside `1..8192` px, or an unreadable header, are rejected (`src/core/image-size.ts`). Backup (512 MiB), bundle (512 MiB) and legacy JSON (8 MiB) files are size-checked before they are read.
 
 ## `.justquiz` Bundle Format & Security (`QuizBundle`)
 
@@ -127,7 +133,7 @@ A `.justquiz` file is a standard ZIP archive containing a single quiz and every 
 
 Security and integrity checks run **before** any file is written to disk:
 
-1. **Archive entry whitelist (Zip-Slip prevention)**: every ZIP entry is checked against the strict allowlist `{ "manifest.json", "quiz.json", "media/", "media/<safe_bare_filename>" }`. Entries containing `..`, `\`, `:`, leading `/`, `//`, control characters, nested subdirectories (`media/sub/a.webp`), non-image extensions, or duplicates are rejected immediately.
+1. **Archive entry whitelist (Zip-Slip prevention)**: every ZIP entry is checked against the strict allowlist `{ "manifest.json", "quiz.json", "media/", "media/<safe_bare_filename>" }`. Entries containing `..`, `\`, `:`, leading `/`, `//`, control characters, nested subdirectories (`media/sub/a.webp`), extensions other than images and video, or duplicates are rejected immediately.
 2. **Manifest & schema validation**: requires `format == "justgame.quiz"`, exact integer `format_version == 1`, exact integer `schema == 2` (in both `manifest.json` and `quiz.json`), and JSON sizes `<= 4 MiB`.
 3. **Quiz structure validation**: parses `QuizSet.from_variant()` and requires `validate_structure().is_empty()` (unfinished drafts are allowed).
 4. **Media completeness & decode verification**: verifies every file listed in `manifest.media` and every ref in `RichText.refs_from_quiz(quiz)` exists in the archive, has size `1 B .. 16 MiB`, passes magic-byte validation, and decodes cleanly into a `1..8192` px `Image`.

@@ -6,12 +6,12 @@ import {
   type StorageMeasure,
   type WriteGuard,
 } from "../contracts/storage";
-import { getTauriInvoke } from "./shell";
+import { frameBytes, getTauriInvoke } from "./shell";
 import { BrowserStorage } from "./browser-storage";
 import { MemoryStorage } from "./memory";
 import { stampOf } from "./persistence";
 
-type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+type Invoke = <T>(command: string, args?: Record<string, unknown> | Uint8Array) => Promise<T>;
 
 /** Desktop adapter over the portable `data/` folder, via the Rust commands. */
 export class TauriStorage implements StorageAdapter {
@@ -62,17 +62,14 @@ export class TauriStorage implements StorageAdapter {
   }
 
   async readBytes(path: string): Promise<Uint8Array | null> {
-    const bytes = await this.invoke<number[] | null>("read_bytes", {
+    const bytes = await this.invoke<ArrayBuffer | null>("read_bytes", {
       path: assertSafePath(path),
     });
     return bytes ? new Uint8Array(bytes) : null;
   }
 
   async writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void> {
-    await this.invoke<void>("write_bytes_atomic", {
-      path: assertSafePath(path),
-      bytes: Array.from(bytes),
-    });
+    await this.invoke<void>("write_bytes_atomic", frameBytes(assertSafePath(path), bytes));
   }
 
   async remove(path: string): Promise<void> {

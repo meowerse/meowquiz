@@ -3,7 +3,8 @@ import type { Quiz } from "../contracts/quiz";
 import { makeId, newSessionId, safeId } from "../core/ids";
 import { parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
 import { headerSizeAllowed } from "../core/image-size";
-import { refsFromQuiz } from "../core/rich-text";
+import { hasVideo, refsFromQuiz } from "../core/rich-text";
+import { MAX_VIDEO_BYTES, validVideo, VIDEO_NAME } from "../core/video";
 import type { StorageAdapter } from "../contracts/storage";
 import type { QuizLibrary } from "./library";
 import { t } from "../i18n";
@@ -13,7 +14,7 @@ class LimitError extends Error {}
 
 const MAX_JSON = 4 * 1024 * 1024;
 const MAX_MEDIA = 16 * 1024 * 1024;
-export const MAX_ARCHIVE = 64 * 1024 * 1024;
+export const MAX_ARCHIVE = 512 * 1024 * 1024;
 const MAX_ENTRIES = 400;
 const MEDIA_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:webp|png|jpg|jpeg)$/i;
 
@@ -81,7 +82,7 @@ function parseManifest(bytes: Uint8Array): Manifest {
 
 /** The Godot build reads only schema 2 and plays text and exactly-4-option questions; it loads anything else as invalid. */
 export function godotCannotPlay(quiz: Quiz): boolean {
-  if (quiz.schema > 2) return true;
+  if (quiz.schema > 2 || hasVideo(quiz)) return true;
   return quiz.themes.some((theme) =>
     theme.questions.some(
       (q) =>
@@ -117,7 +118,7 @@ export async function exportQuizBundle(
     ],
     "quiz.json": [strToU8(serializeQuizText(quiz)), { level: 6 }],
   };
-  // Images are already WebP/PNG/JPEG; storing them is much faster than
+  // Media is already compressed; storing it is much faster than
   // deflating compressed bytes and barely changes the archive size.
   const media = await Promise.all(
     refs.map(async (file) => {
@@ -126,6 +127,10 @@ export async function exportQuizBundle(
       return [file, bytes] as const;
     }),
   );
+  // Never write an archive the import below would refuse.
+  if (media.reduce((sum, [, bytes]) => sum + bytes.byteLength, 0) > MAX_ARCHIVE - MAX_JSON) {
+    throw new Error(t("err.archiveHugeUnpacked"));
+  }
   for (const [file, bytes] of media) {
     entries[`media/${file}`] = [bytes, { level: 0 }];
   }
@@ -161,6 +166,17 @@ export async function importQuizBundle(
         if (file.originalSize > MAX_ARCHIVE || seen > MAX_ARCHIVE) {
           throw new LimitError(t("err.archiveHugeUnpacked"));
         }
+        // Per type, before inflating: the archive cap alone lets quiz.json or an image reach it.
+        if (file.name === "manifest.json" || file.name === "quiz.json") {
+          if (file.originalSize > MAX_JSON) {
+            throw new LimitError(t("err.fileTooBig", { name: file.name }));
+          }
+        } else {
+          const name = file.name.slice("media/".length);
+          if (file.originalSize > (VIDEO_NAME.test(name) ? MAX_VIDEO_BYTES : MAX_MEDIA)) {
+            throw new LimitError(t("err.imageBadSize", { file: name }));
+          }
+        }
         return true;
       },
     });
@@ -179,10 +195,11 @@ export async function importQuizBundle(
     }
     if (!name.startsWith("media/")) throw new Error(t("err.archiveBadFile", { name }));
     const file = name.slice("media/".length);
-    if (!MEDIA_NAME.test(file) || file.includes("..")) {
+    const video = VIDEO_NAME.test(file);
+    if (!(video || MEDIA_NAME.test(file)) || file.includes("..")) {
       throw new Error(t("err.imageBadName", { file }));
     }
-    if (bytes.byteLength < 1 || bytes.byteLength > MAX_MEDIA) {
+    if (bytes.byteLength < 1 || bytes.byteLength > (video ? MAX_VIDEO_BYTES : MAX_MEDIA)) {
       throw new Error(t("err.imageBadSize", { file }));
     }
     total += bytes.byteLength;
@@ -212,6 +229,10 @@ export async function importQuizBundle(
     if (!refs.includes(file)) throw new Error(t("err.manifestExtraImage", { file }));
     const bytes = files[`media/${file}`];
     if (!bytes) throw new Error(t("err.archiveMissingImage", { file }));
+    if (VIDEO_NAME.test(file)) {
+      if (!validVideo(file, bytes)) throw new Error(t("err.videoCorrupt", { file }));
+      continue;
+    }
     if (!magic(file, bytes)) throw new Error(t("err.imageCorrupt", { file }));
     // Header before decode: a tiny file can declare a gigantic canvas.
     if (!headerSizeAllowed(bytes)) throw new Error(t("err.imageUndecodable", { file }));
@@ -220,6 +241,7 @@ export async function importQuizBundle(
   // Decode-check images in the browser so corrupt payloads never reach disk.
   if (typeof createImageBitmap === "function") {
     for (const file of refs) {
+      if (VIDEO_NAME.test(file)) continue;
       const bytes = files[`media/${file}`] ?? new Uint8Array();
       try {
         const bitmap = await createImageBitmap(new Blob([bytes.slice().buffer]));

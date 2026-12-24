@@ -64,6 +64,7 @@ describe("quizRefs / publicRefs (the projection rule)", () => {
     expect(refsValid([])).toBe(true);
     expect(refsValid([mediaName("q", 0, 0)])).toBe(true);
     expect(refsValid(["cat.webp"])).toBe(false); // legacy local name
+    expect(refsValid([`${"a".repeat(24)}.webm`])).toBe(false); // rooms carry no video
     expect(refsValid([`${"A".repeat(24)}.png`])).toBe(false); // upper case
     expect(refsValid([`${"a".repeat(23)}.png`])).toBe(false);
     expect(

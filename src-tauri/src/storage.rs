@@ -329,7 +329,12 @@ fn measure_dir_in(root: &Path, path: &str) -> Result<DirMeasure, String> {
     let target = safe_join(root, path)?;
     let mut files = 0;
     let mut bytes = 0;
-    if target.exists() {
+    if target.is_file() {
+        files = 1;
+        bytes = fs::metadata(&target)
+            .map_err(|error| error.to_string())?
+            .len();
+    } else if target.exists() {
         measure_tree(&target, &mut files, &mut bytes).map_err(|error| error.to_string())?;
     }
     Ok(DirMeasure { files, bytes })
@@ -434,8 +439,34 @@ fn save_export_in(filename: String, bytes: Vec<u8>) -> Result<String, String> {
     Ok(target.to_string_lossy().to_string())
 }
 
+/// Splits a raw IPC body: `u32` LE name length, the UTF-8 name, then the file bytes.
+fn unframe(body: &tauri::ipc::InvokeBody) -> Result<(String, Vec<u8>), String> {
+    let invalid = || "invalid binary request".to_string();
+    // After one custom-protocol failure Tauri falls back to postMessage, which delivers the
+    // same frame as a JSON array of numbers.
+    let frame: std::borrow::Cow<'_, [u8]> = match body {
+        tauri::ipc::InvokeBody::Raw(frame) => frame.into(),
+        tauri::ipc::InvokeBody::Json(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+            .collect::<Option<Vec<u8>>>()
+            .ok_or_else(invalid)?
+            .into(),
+        _ => return Err(invalid()),
+    };
+    let (head, rest) = frame.split_first_chunk::<4>().ok_or_else(invalid)?;
+    let length = u32::from_le_bytes(*head) as usize;
+    if length > rest.len() {
+        return Err(invalid());
+    }
+    let (name, bytes) = rest.split_at(length);
+    let name = std::str::from_utf8(name).map_err(|_| invalid())?;
+    Ok((name.to_string(), bytes.to_vec()))
+}
+
 #[tauri::command]
-pub async fn save_export(filename: String, bytes: Vec<u8>) -> Result<String, String> {
+pub async fn save_export(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let (filename, bytes) = unframe(request.body())?;
     run_blocking(move || save_export_in(filename, bytes)).await
 }
 
@@ -617,13 +648,21 @@ fn read_bytes_in(root: &Path, path: &str) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-#[tauri::command]
-pub async fn read_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
+async fn load_bytes(path: String) -> Result<Option<Vec<u8>>, String> {
     run_blocking(move || {
         let (root, _, _) = data_root();
         read_bytes_in(root, &path)
     })
     .await
+}
+
+/// Raw bytes back to the webview, or JSON `null` for a missing file.
+#[tauri::command]
+pub async fn read_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    Ok(match load_bytes(path).await? {
+        Some(bytes) => tauri::ipc::Response::new(bytes),
+        None => tauri::ipc::Response::new(tauri::ipc::InvokeResponseBody::Json("null".into())),
+    })
 }
 
 /// Write to `<name>.<pid>.<seq>.tmp`, fsync, then swap into place. The previous
@@ -753,13 +792,18 @@ fn write_bytes_atomic_in(root: &Path, path: &str, bytes: Vec<u8>) -> Result<(), 
     write_bytes_locked(&target, &bytes)
 }
 
-#[tauri::command]
-pub async fn write_bytes_atomic(path: String, bytes: Vec<u8>) -> Result<(), String> {
+async fn store_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
     run_blocking(move || {
         let (root, _, _) = data_root();
         write_bytes_atomic_in(root, &path, bytes)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn write_bytes_atomic(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let (path, bytes) = unframe(request.body())?;
+    store_bytes(path, bytes).await
 }
 
 fn parse_json_text(text: Option<&str>) -> Option<Value> {
@@ -1067,7 +1111,8 @@ pub async fn list_root() -> Result<Vec<String>, String> {
 }
 
 fn read_names(target: &Path) -> Result<Vec<String>, String> {
-    if !target.exists() {
+    // A file has no children, as in the web adapters.
+    if !target.is_dir() {
         return Ok(Vec::new());
     }
     let mut names = Vec::new();
@@ -1700,19 +1745,19 @@ mod tests {
             assert!(info.root.ends_with(&expected));
 
             let path = "quizzes/demo.json".to_string();
-            super::write_bytes_atomic(path.clone(), b"one".to_vec())
+            super::store_bytes(path.clone(), b"one".to_vec())
                 .await
                 .unwrap();
             assert_eq!(
-                super::read_bytes(path.clone()).await.unwrap(),
+                super::load_bytes(path.clone()).await.unwrap(),
                 Some(b"one".to_vec())
             );
 
-            super::write_bytes_atomic(path.clone(), b"two".to_vec())
+            super::store_bytes(path.clone(), b"two".to_vec())
                 .await
                 .unwrap();
             assert_eq!(
-                super::read_bytes(path.clone()).await.unwrap(),
+                super::load_bytes(path.clone()).await.unwrap(),
                 Some(b"two".to_vec())
             );
             assert_eq!(
@@ -1744,7 +1789,7 @@ mod tests {
             .await
             .is_ok());
             assert_eq!(
-                super::read_bytes("settings.json".to_string())
+                super::load_bytes("settings.json".to_string())
                     .await
                     .unwrap(),
                 Some(br#"{"savedAt":5}"#.to_vec())
@@ -1753,9 +1798,9 @@ mod tests {
             super::rename_entry(path.clone(), "quizzes/renamed.json".to_string())
                 .await
                 .unwrap();
-            assert_eq!(super::read_bytes(path).await.unwrap(), None);
+            assert_eq!(super::load_bytes(path).await.unwrap(), None);
             assert_eq!(
-                super::read_bytes("quizzes/renamed.json".to_string())
+                super::load_bytes("quizzes/renamed.json".to_string())
                     .await
                     .unwrap(),
                 Some(b"two".to_vec())
@@ -2265,5 +2310,45 @@ mod tests {
         assert!(!root.join(path).exists());
         assert!(super::remove_text_if_equal_in(&root, "../escape.json", "x").is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_measures_itself_and_has_no_children() {
+        let root = std::env::temp_dir().join(format!("meowquiz-measure-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), [1, 2, 3]).unwrap();
+        let measured = super::measure_dir_in(&root, "a.bin").unwrap();
+        assert_eq!((measured.files, measured.bytes), (1, 3));
+        assert!(super::read_names(&root.join("a.bin")).unwrap().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn raw_frames_split_into_name_and_bytes_and_reject_bad_lengths() {
+        use tauri::ipc::InvokeBody;
+        let mut frame = 5u32.to_le_bytes().to_vec();
+        frame.extend_from_slice("a/b.x".as_bytes());
+        frame.extend_from_slice(&[0, 255]);
+        assert_eq!(
+            super::unframe(&InvokeBody::Raw(frame)).unwrap(),
+            ("a/b.x".to_string(), vec![0, 255])
+        );
+        assert!(super::unframe(&InvokeBody::Raw(vec![9, 0, 0, 0, b'a'])).is_err());
+        assert!(super::unframe(&InvokeBody::Raw(vec![1])).is_err());
+        assert!(super::unframe(&InvokeBody::Json(serde_json::Value::Null)).is_err());
+        // The postMessage fallback sends the same frame as JSON numbers.
+        assert_eq!(
+            super::unframe(&InvokeBody::Json(serde_json::json!([
+                1, 0, 0, 0, 97, 0, 255
+            ])))
+            .unwrap(),
+            ("a".to_string(), vec![0, 255])
+        );
+        for bad in [
+            serde_json::json!([1, 0, 0, 0, 97, 256]),
+            serde_json::json!([1, 0, 0, 0, "a"]),
+        ] {
+            assert!(super::unframe(&InvokeBody::Json(bad)).is_err());
+        }
     }
 }

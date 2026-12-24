@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hostCommandSchema, settingsSchema } from "../src/contracts/arena";
-import { imageRefs } from "../src/core/rich-text";
+import { hasVideo, imageRefs } from "../src/core/rich-text";
 import { parseQuiz, validateQuiz } from "../src/core/quiz";
 import { createKeySchema, quizWireSchema } from "./protocol";
 
@@ -13,6 +13,7 @@ export const arenaCreateSchema = z.strictObject({
         t.questions.every((q) => q.type === "choice" || q.type === "multi"),
       ) &&
       !imageRefs(JSON.stringify(wire)).length &&
+      !hasVideo(wire) &&
       !validateQuiz(parseQuiz(wire, "arena")).length,
   ),
 });

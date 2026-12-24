@@ -1,5 +1,5 @@
 import type { Language } from "../i18n";
-import { idleView, type SessionView, type VerdictInfo } from "../contracts/session";
+import { idleView, type SessionView, type VerdictInfo, type VideoCue } from "../contracts/session";
 import {
   isSyncMessage,
   SYNC_CHANNEL,
@@ -32,11 +32,16 @@ export class HostLink {
   private viewerSeenAt = 0;
   private viewerConnected = false;
   private onViewerChange: ((connected: boolean) => void) | null = null;
+  private onVideo: ((slot: string, event: "blocked" | "failed" | "dismiss") => void) | null = null;
 
   /** The operator UI subscribes here to switch into split/cockpit mode. */
   setViewerListener(listener: ((connected: boolean) => void) | null): void {
     this.onViewerChange = listener;
     if (listener) listener(this.viewerConnected);
+  }
+
+  setVideoListener(listener: HostLink["onVideo"]): void {
+    this.onVideo = listener;
   }
 
   constructor() {
@@ -58,6 +63,10 @@ export class HostLink {
       // A stale-version viewer gets nothing; a `bye` would blank the current one.
       if (message.version === SYNC_PROTOCOL_VERSION && this.last)
         this.channel?.postMessage(this.last);
+      return;
+    }
+    if (message.type === "viewer-video") {
+      if (message.hostId === this.epoch) this.onVideo?.(message.slot, message.event);
       return;
     }
     if (message.type !== "viewer-ping" && message.type !== "viewer-bye") return;
@@ -107,14 +116,16 @@ export class HostLink {
       language: Language;
     },
     verdict: VerdictInfo | null = null,
+    /** Read on every publish, so heartbeats carry the live position for a late window. */
+    video: { has: boolean; cue: () => VideoCue | null } | null = null,
   ): void {
     if (session && session.sessionId !== this.sessionId) {
       this.sessionId = session.sessionId;
       this.seq = 0;
     }
     this.makeView = session
-      ? (seq) =>
-          createSessionView(
+      ? (seq) => ({
+          ...createSessionView(
             session,
             seq,
             appearance.themeMode,
@@ -129,7 +140,9 @@ export class HostLink {
             appearance.presenterScale,
             Date.now(),
             appearance.language,
-          )
+          ),
+          ...(video ? { hasVideo: video.has, video: video.cue() } : {}),
+        })
       : (seq) => {
           const view = idleView(this.sessionId, seq, appearance.themeMode);
           return {

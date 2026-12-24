@@ -47,7 +47,7 @@ describe("portable backup", () => {
   test("round-trips quizzes, media, wallpaper, settings and the session", async () => {
     const source = seeded();
     const backup = await exportBackup(source);
-    expect(backup.filename).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}\.mquiz$/);
+    expect(backup.filename).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}T\d{6}\.mquiz$/);
     expect(backup.files).toBe(5);
     expect(backup.bytes.byteLength).toBeGreaterThan(0);
 

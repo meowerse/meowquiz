@@ -15,7 +15,7 @@ test("a portable backup restores quizzes and settings in a fresh profile", async
   const downloadPromise = page.waitForEvent("download");
   await page.getByTestId("export-backup").click();
   const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}\.mquiz$/);
+  expect(download.suggestedFilename()).toMatch(/^meowquiz-backup-\d{4}-\d{2}-\d{2}T\d{6}\.mquiz$/);
   const path = await download.path();
   expect(path).not.toBeNull();
   if (!path) throw new Error("download path missing");

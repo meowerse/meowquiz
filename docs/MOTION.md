@@ -83,7 +83,7 @@ owns the countdown:
 
 | Mode                       | Owner                                              | Wire                                                                                                                            |
 | -------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Solo / local second window | the host window (`Date.now()`)                     | `VerdictInfo.returnAt/returnMs` in the BroadcastChannel view, `SYNC_PROTOCOL_VERSION` 5                                         |
+| Solo / local second window | the host window (`Date.now()`)                     | `VerdictInfo.returnAt/returnMs` in the BroadcastChannel view, `SYNC_PROTOCOL_VERSION` 6                                         |
 | Connected room             | the room (server clock, `award_points.autoReturn`) | same fields in the strict zod verdict; clients rebase `returnAt` like `timerEndsAt` and end the verdict locally at that instant |
 
 Any operator action wins: pointer or key on the host window, "Stay here", an open dialog, or the

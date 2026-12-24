@@ -1,4 +1,4 @@
-import { blockedOnline } from "./text-only";
+import { blockedMessage, blockedOnline } from "./text-only";
 import type { Quiz } from "../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { isCloudQuizId, isQuizId, makeId, newQuizId } from "../core/ids";
@@ -13,7 +13,7 @@ import {
   summaryText,
   validateQuiz,
 } from "../core/quiz";
-import { refsFromQuiz } from "../core/rich-text";
+import { hasVideo, refsFromQuiz } from "../core/rich-text";
 import { readSavedSession, redirectSavedSessionQuiz } from "./persistence";
 import { clearMediaCache } from "./media";
 import { migrateEditorDraftIds } from "./editor-drafts";
@@ -26,6 +26,7 @@ export interface QuizSummary {
   summary: string;
   playable: boolean;
   blockedOnline: boolean;
+  hasVideo: boolean;
   /** Made with a newer MeowQuiz: listed, never edited, played or pushed. */
   readOnly: boolean;
   errors: string[];
@@ -105,6 +106,7 @@ export class QuizLibrary {
               summary: summaryText(quiz),
               playable: isPlayable(quiz),
               blockedOnline: blockedOnline(quiz),
+              hasVideo: hasVideo(quiz),
               readOnly: isReadOnly(quiz),
               errors,
             } satisfies QuizSummary;
@@ -183,7 +185,7 @@ export class QuizLibrary {
 
   /** Check before staging attachments as well as at the final write boundary. */
   assertWritable(quiz: Quiz): void {
-    if (this.options.cloudWrite && blockedOnline(quiz)) throw new Error(t("online.textOnly"));
+    if (this.options.cloudWrite && blockedOnline(quiz)) throw new Error(blockedMessage(quiz));
   }
 
   private async prune(id: string, keep: Set<string>): Promise<void> {

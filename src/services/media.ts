@@ -1,6 +1,7 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { makeId } from "../core/ids";
 import { headerSizeAllowed, MAX_DECODE_EDGE } from "../core/image-size";
+import { MAX_VIDEO_BYTES, sniffVideo } from "../core/video";
 import { t } from "../i18n";
 
 export const MAX_MEDIA_EDGE = 2560;
@@ -13,6 +14,8 @@ export interface ImportedImage {
   file: string;
   token: string;
   path: string;
+  /** This call created the file; an identical one may already have been there. */
+  written: boolean;
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -94,13 +97,60 @@ export async function importImage(
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;
   const path = `${DATA_LAYOUT.media}/${makeId(quizId)}/${name}`;
-  if ((await storage.readBytes(path)) === null) {
-    await storage.writeBytesAtomic(path, bytes);
+  const written = (await storage.readBytes(path)) === null;
+  if (written) await storage.writeBytesAtomic(path, bytes);
+  return { file: name, token: `[[img:${name}|${size}]]`, path, written };
+}
+
+/** Rejects a container the browser cannot actually play (e.g. HEVC where unsupported). */
+export async function canPlayVideo(blob: Blob): Promise<boolean> {
+  const video = document.createElement("video");
+  const url = URL.createObjectURL(blob);
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 15_000);
+      const done = (ok: boolean): void => {
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      // videoWidth 0 = the audio decoded but the picture cannot.
+      video.addEventListener("loadedmetadata", () => done(video.videoWidth > 0));
+      video.addEventListener("error", () => done(false));
+      video.preload = "metadata";
+      video.src = url;
+    });
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
   }
-  return { file: name, token: `[[img:${name}|${size}]]`, path };
+}
+
+/** Stores an MP4/WebM as is (no transcoding), deduped by SHA-256. */
+export async function importVideo(
+  storage: StorageAdapter,
+  quizId: string,
+  file: File,
+  playable: (blob: Blob) => Promise<boolean> = canPlayVideo,
+): Promise<ImportedImage> {
+  if (file.size < 1 || file.size > MAX_VIDEO_BYTES) throw new Error(t("err.videoSize"));
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const ext = sniffVideo(bytes);
+  if (!ext) throw new Error(t("err.videoFormat"));
+  if (!(await playable(new Blob([bytes], { type: `video/${ext}` })))) {
+    throw new Error(t("err.videoUnplayable"));
+  }
+  const hash = await sha256Hex(bytes);
+  const name = `${hash.slice(0, 24)}.${ext}`;
+  const path = `${DATA_LAYOUT.media}/${makeId(quizId)}/${name}`;
+  const written = (await storage.readBytes(path)) === null;
+  if (written) await storage.writeBytesAtomic(path, bytes);
+  return { file: name, token: `[[video:${name}]]`, path, written };
 }
 
 function mimeFor(file: string): string {
+  if (file.endsWith(".mp4")) return "video/mp4";
+  if (file.endsWith(".webm")) return "video/webm";
   if (file.endsWith(".png")) return "image/png";
   if (file.endsWith(".jpg") || file.endsWith(".jpeg")) return "image/jpeg";
   return "image/webp";
@@ -144,7 +194,10 @@ export async function readMediaBlob(
   }
   const bytes = await storage.readBytes(`${DATA_LAYOUT.media}/${key}`);
   if (!bytes) return null;
-  const blob = new Blob([bytes.slice().buffer], { type: mimeFor(file) });
+  const type = mimeFor(file);
+  const blob = new Blob([bytes as Uint8Array<ArrayBuffer>], { type });
+  // Videos are too big to keep after their question closes.
+  if (type.startsWith("video/")) return blob;
   cache.entries.set(key, { blob, bytes: bytes.byteLength });
   cache.bytes += bytes.byteLength;
   while (cache.bytes > CACHE_LIMIT && cache.entries.size > 1) {

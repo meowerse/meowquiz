@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StorageAdapter } from "../contracts/storage";
 import type { Quiz } from "../contracts/quiz";
 import type { VerdictInfo } from "../contracts/session";
@@ -28,6 +28,8 @@ import {
   toggleViewer,
 } from "../services/shell";
 import { HostLink } from "../sync/host";
+import { hasVideo } from "../core/rich-text";
+import { useHostVideo } from "./video";
 import { completeSignIn, isSignInReturn, type SignInReturn } from "../sync/connected/session";
 import { useHostLock } from "../sync/lock";
 import { holdVerdict, newVerdict } from "../core/verdict-timer";
@@ -401,6 +403,20 @@ function HostApp({
     };
   }, [library, storage, scope, cloud?.sub, loadAttempt, maintainSnapshots]);
 
+  const video = useHostVideo(
+    `${session?.sessionId}:${session?.open?.themeIndex}:${session?.open?.questionIndex}:${session?.reveal}:${Boolean(verdict)}`,
+    viewerConnected,
+  );
+  const videoReport = useRef(video.report);
+  videoReport.current = video.report;
+  useEffect(() => {
+    const host = sessionHost();
+    host.setVideoListener((slot, event) => videoReport.current(slot, event));
+    return () => host.setVideoListener(null);
+  }, []);
+  // A quiz is edited outside a game, so the session object identifies its content.
+  const quizHasVideo = useMemo(() => hasVideo(session?.quiz), [session]);
+
   useEffect(() => {
     if (!ready) return;
     sessionHost().publish(
@@ -418,9 +434,12 @@ function HostApp({
         language: getLanguage(),
       },
       verdict,
+      { has: quizHasVideo, cue: video.live },
     );
   }, [
     session,
+    video.cue,
+    quizHasVideo,
     version,
     verdict,
     theme,
@@ -1014,6 +1033,7 @@ function HostApp({
         stage === "question" ? (
           <Question
             session={session}
+            video={video}
             viewerConnected={viewerConnected}
             presenter={presenter}
             onPresenter={togglePresenter}
@@ -1084,6 +1104,8 @@ function HostApp({
                   // Autostart only for a configured timer; the host still reads first.
                   if (
                     session.openQuestion(themeIndex, questionIndex) &&
+                    // The clock must not run over a video the host has not played yet.
+                    !hasVideo(session.currentQuestion) &&
                     settings.timerSeconds > 0 &&
                     settings.timerAutoDelay > 0
                   ) {

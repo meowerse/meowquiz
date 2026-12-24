@@ -87,6 +87,15 @@ describe("publish (PB01 PB02 PB04 PB05)", () => {
       ok: false,
       code: "MEDIA_NOT_ALLOWED",
     });
+    const clipDoc = quizDoc("Clip", `[[video:${"b".repeat(24)}.mp4]]`);
+    const clip = { uid: `q_${"9".repeat(32)}`, rev: 1, hash: await contentHash(clipDoc) };
+    t.db.exec(
+      `INSERT INTO revisions (sub, uid, rev, content_hash, doc, refs, bytes, created_at) VALUES ('${ALICE}', '${clip.uid}', 1, '${clip.hash}', '${JSON.stringify(clipDoc)}', '[]', 10, 1)`,
+    );
+    expect(await t.pub.publish(ALICE, t.input(clip))).toMatchObject({
+      ok: false,
+      code: "MEDIA_NOT_ALLOWED",
+    });
     const noTitle = await t.save(ALICE, quizDoc("Doc title", "x"));
     expect(
       await t.pub.publish(ALICE, t.input(noTitle, { title: "  ", credit: "   " })),

@@ -5,7 +5,7 @@ import { arenaDefaults } from "../../core/arena";
 import { enDemoQuiz, ruDemoQuiz } from "../../core/demo-quiz";
 import { serializeQuiz, validateQuiz } from "../../core/quiz";
 import { parseSnapshot } from "../../core/results";
-import { imageRefs } from "../../core/rich-text";
+import { hasVideo, imageRefs } from "../../core/rich-text";
 import { fmtDate, getLanguage, t } from "../../i18n";
 import { createArena, readSeat, rememberSeat, type Seat } from "../../services/arena-client";
 import { listResults, readResults, removeResults } from "../../services/arena-results";
@@ -62,7 +62,8 @@ export function Setup({
     quiz.themes.every((theme) =>
       theme.questions.every((q) => q.type === "choice" || q.type === "multi"),
     ) &&
-    !imageRefs(JSON.stringify(quiz)).length;
+    !imageRefs(JSON.stringify(quiz)).length &&
+    !hasVideo(quiz);
   const [useDemo, setDemo] = useState(!playable);
   const sample = demo();
   const selected = playable && !useDemo ? quiz : sample;

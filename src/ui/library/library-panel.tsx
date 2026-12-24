@@ -295,6 +295,9 @@ export function LibraryPanel(props: {
           <h3>{t("library.importTitle")}</h3>
           <p className="field-hint">{t("library.importHint")}</p>
           {textOnly ? <p className="field-hint">{t("online.textOnly")}</p> : null}
+          {local.some((q) => q.hasVideo) ? (
+            <p className="field-hint">{t("online.noVideo")}</p>
+          ) : null}
           {local.length === 0 ? <p className="field-hint">{t("library.importNone")}</p> : null}
           <ul className="library-list">
             {local.map((q) => (

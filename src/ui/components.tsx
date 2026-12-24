@@ -20,6 +20,7 @@ import { parseRichText } from "../core/rich-text";
 import { readMediaBlob } from "../services/media";
 import { Icon, type IconName } from "./icons";
 import { MediaSourceContext } from "./services-context";
+import { PreviewVideo, StageVideo, VideoContext } from "./video";
 import { useHistoryLayer } from "./navigation-react";
 import { t } from "../i18n";
 
@@ -323,21 +324,45 @@ export function RichText({
   quizId,
   className = "",
   zoomable = false,
+  video,
 }: {
   text: string;
   storage: StorageAdapter;
   quizId: string;
   className?: string;
   zoomable?: boolean;
+  /** Field id (`q`, `o0`, `a`) under which a video here can be played on a stage. */
+  video?: string;
 }) {
   const [preview, setPreview] = useState<string | null>(null);
   const runs = parseRichText(text);
+  const stage = useContext(VideoContext);
+  const staged = new Set<string>();
+  const videoRun = (file: string, key: string) => {
+    if (!stage) return <PreviewVideo key={key} file={file} storage={storage} quizId={quizId} />;
+    if (!video) {
+      return (
+        <span key={key} className="video-badge">
+          <Icon name="video" size={16} />
+          {t("video.label")}
+        </span>
+      );
+    }
+    // One slot per file, as `videoRefs` counts them: a repeated token renders once.
+    if (staged.has(file)) return null;
+    const slot = `${video}:${staged.size}`;
+    staged.add(file);
+    const props = { file, slot, storage, quizId, stage };
+    return <StageVideo key={key} {...props} />;
+  };
   return (
     <>
       <span className={className}>
         {runs.map((run, index) =>
           run.kind === "text" ? (
             <span key={index}>{run.text}</span>
+          ) : run.kind === "video" ? (
+            videoRun(run.file, `${run.file}-${index}`)
           ) : (
             <InlineImage
               key={`${run.file}-${index}`}

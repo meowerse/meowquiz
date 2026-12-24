@@ -11,6 +11,8 @@ import {
 } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
+import { videoRefs } from "../../core/rich-text";
+import { VideoBar, VideoContext, type HostVideo } from "../video";
 import { OPTION_LETTERS } from "../../core/text";
 import { optionAnswerText } from "../../core/quiz";
 import { t } from "../../i18n";
@@ -128,6 +130,7 @@ function TimerControl({
  */
 export function Question({
   session,
+  video,
   onReveal,
   onPick,
   onToggle,
@@ -145,6 +148,7 @@ export function Question({
   onTimerTick,
 }: {
   session: GameSession;
+  video: HostVideo;
   onReveal: () => void;
   onPick: (index: number) => void;
   onToggle: (index: number) => void;
@@ -339,7 +343,7 @@ export function Question({
               {LETTERS[index] ?? String(index + 1)}
             </span>
             <span className="option-text">
-              <RichText text={option} storage={storage} quizId={quiz.id} />
+              <RichText text={option} storage={storage} quizId={quiz.id} video={`o${index}`} />
             </span>
             {state === "is-correct" || state === "is-wrong" ? (
               <span className="option-outcome">
@@ -360,184 +364,231 @@ export function Question({
     </div>
   ) : null;
 
+  const videoSlots = [
+    ["q", question.text, t("video.question")] as const,
+    ...(optionsQuestion?.options ?? []).map(
+      (option, index) =>
+        [`o${index}`, option, t("video.option", { letter: LETTERS[index] ?? index + 1 })] as const,
+    ),
+    ...(session.reveal && !optionsQuestion ? [["a", answerText, t("video.answer")] as const] : []),
+  ].flatMap(([field, source, name]) =>
+    videoRefs(source).map((_, index, all) => ({
+      slot: `${field}:${index}`,
+      label: all.length > 1 ? t("video.nth", { name, n: index + 1 }) : name,
+    })),
+  );
+
   return (
-    <main className={`app question-screen ${viewerConnected ? "is-cockpit" : ""}`.trim()}>
-      {presenter ? (
-        <header className="toolbar">
-          <div className="toolbar-actions">
-            <TimerControl
-              session={session}
-              timerSeconds={timerSeconds}
-              onStart={onTimerStart}
-              onPause={onTimerPause}
-              onResume={onTimerResume}
-              onReset={onTimerReset}
-              onTick={onTimerTick}
-            />
-            <PresenterButton active onToggle={onPresenter} />
-          </div>
-        </header>
-      ) : (
-        <header className="toolbar">
-          <Button
-            variant="ghost"
-            icon="back"
-            onClick={() => (session.reveal ? setConfirmLeave(true) : onCancel())}
-          >
-            {t("question.toBoard")}
-          </Button>
-          <div className="toolbar-title-group">
-            <span className="hint">
-              {session.currentThemeName} ·{" "}
-              <span className="tabular">{t("ui.pointsShort", { value })}</span>
-            </span>
-            {viewerConnected ? (
-              <span className="viewer-status is-live" data-testid="viewer-status">
-                <span className="live-dot" aria-hidden="true" />
-                {t("board.projectorLive")}
-              </span>
-            ) : null}
-          </div>
-          <div className="toolbar-actions">
-            {session.currentTeam ? (
-              <span className="turn-chip turn-chip-inline">
-                <span className="turn-label">{t("question.answering")}</span>
-                <TeamDot colorIndex={session.currentTeam.colorIndex} />
-                <span className="turn-team">{session.currentTeam.name}</span>
-              </span>
-            ) : null}
-            <TimerControl
-              session={session}
-              timerSeconds={timerSeconds}
-              onStart={onTimerStart}
-              onPause={onTimerPause}
-              onResume={onTimerResume}
-              onReset={onTimerReset}
-              onTick={onTimerTick}
-            />
-            <IconButton
-              name="monitor"
-              label={deviceEntryLabel()}
-              onClick={(event) => {
-                // Blur so Enter/Space (reveal, confirm) cannot re-activate this button, and the
-                // Devices sheet, which restores focus on close, hands it back to the page.
-                event.currentTarget.blur();
-                onOpenViewer();
-              }}
-            />
-            {viewerConnected ? null : <PresenterButton active={false} onToggle={onPresenter} />}
-          </div>
-        </header>
-      )}
-
-      {viewerConnected ? (
-        <section className="cockpit" data-testid="host-cockpit">
-          <div className="cockpit-main">
-            <p className="eyebrow">{t("question.forPoints", { value })}</p>
-            <h1 className="question-text cockpit-question">
-              <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
-            </h1>
-            {options}
-            {!session.reveal && choice ? <p className="hint">{t("question.pickOption")}</p> : null}
-            {!session.reveal && multi ? <p className="hint">{t("question.pickOptions")}</p> : null}
-          </div>
-
-          <aside
-            className="host-card"
-            data-testid="host-answer"
-            aria-label={t("question.hostAnswer")}
-          >
-            <header className="host-card-head">
-              <span className="host-card-title">
-                <Icon name="eye" size={16} />
-                {t("question.hostOnly")}
-              </span>
-              <span
-                className={`host-card-state ${session.reveal ? "is-open" : ""}`.trim()}
-                data-testid="host-answer-state"
-              >
-                {session.reveal ? t("question.shownToAudience") : t("question.hiddenFromAudience")}
-              </span>
-            </header>
-            <p className="host-answer-text">
-              <RichText text={answerText} storage={storage} quizId={quiz.id} />
-            </p>
-            {multi && session.reveal && session.pickedCorrect !== null ? (
-              <p className="hint" data-testid="multi-picked-verdict">
-                {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
-              </p>
-            ) : null}
-            {question.notes ? (
-              <p className="host-notes" data-testid="host-notes">
-                <span>{t("question.note")}</span>
-                {question.notes}
-              </p>
-            ) : null}
-            <div className="host-card-actions">
-              {revealButton}
-              {verdictButtons}
+    <VideoContext.Provider value={video.stage}>
+      <main className={`app question-screen ${viewerConnected ? "is-cockpit" : ""}`.trim()}>
+        {presenter ? (
+          <header className="toolbar">
+            <div className="toolbar-actions">
+              <TimerControl
+                session={session}
+                timerSeconds={timerSeconds}
+                onStart={onTimerStart}
+                onPause={onTimerPause}
+                onResume={onTimerResume}
+                onReset={onTimerReset}
+                onTick={onTimerTick}
+              />
+              <PresenterButton active onToggle={onPresenter} />
             </div>
-            <p className="hint host-card-hint">{keyHint}</p>
-          </aside>
-        </section>
-      ) : (
-        <section className="question-stage" data-testid="question-stage">
-          <h1 className="question-text">
-            <RichText text={question.text} storage={storage} quizId={quiz.id} zoomable />
-          </h1>
+          </header>
+        ) : (
+          <header className="toolbar">
+            <Button
+              variant="ghost"
+              icon="back"
+              onClick={() => (session.reveal ? setConfirmLeave(true) : onCancel())}
+            >
+              {t("question.toBoard")}
+            </Button>
+            <div className="toolbar-title-group">
+              <span className="hint">
+                {session.currentThemeName} ·{" "}
+                <span className="tabular">{t("ui.pointsShort", { value })}</span>
+              </span>
+              {viewerConnected ? (
+                <span className="viewer-status is-live" data-testid="viewer-status">
+                  <span className="live-dot" aria-hidden="true" />
+                  {t("board.projectorLive")}
+                </span>
+              ) : null}
+            </div>
+            <div className="toolbar-actions">
+              {session.currentTeam ? (
+                <span className="turn-chip turn-chip-inline">
+                  <span className="turn-label">{t("question.answering")}</span>
+                  <TeamDot colorIndex={session.currentTeam.colorIndex} />
+                  <span className="turn-team">{session.currentTeam.name}</span>
+                </span>
+              ) : null}
+              <TimerControl
+                session={session}
+                timerSeconds={timerSeconds}
+                onStart={onTimerStart}
+                onPause={onTimerPause}
+                onResume={onTimerResume}
+                onReset={onTimerReset}
+                onTick={onTimerTick}
+              />
+              <IconButton
+                name="monitor"
+                label={deviceEntryLabel()}
+                onClick={(event) => {
+                  // Blur so Enter/Space (reveal, confirm) cannot re-activate this button, and the
+                  // Devices sheet, which restores focus on close, hands it back to the page.
+                  event.currentTarget.blur();
+                  onOpenViewer();
+                }}
+              />
+              {viewerConnected ? null : <PresenterButton active={false} onToggle={onPresenter} />}
+            </div>
+          </header>
+        )}
 
-          {options}
+        {viewerConnected ? (
+          <section className="cockpit" data-testid="host-cockpit">
+            <div className="cockpit-main">
+              <p className="eyebrow">{t("question.forPoints", { value })}</p>
+              <h1 className="question-text cockpit-question">
+                <RichText
+                  text={question.text}
+                  storage={storage}
+                  quizId={quiz.id}
+                  video="q"
+                  zoomable
+                />
+              </h1>
+              {options}
+              {!session.reveal && choice ? (
+                <p className="hint">{t("question.pickOption")}</p>
+              ) : null}
+              {!session.reveal && multi ? (
+                <p className="hint">{t("question.pickOptions")}</p>
+              ) : null}
+            </div>
 
-          {session.reveal ? (
-            question.type === "text" ? (
-              <div className="answer-panel" data-testid="answer-panel">
-                <p className="eyebrow">{t("editor.answer")}</p>
-                <p className="answer-text">
-                  <RichText text={answerText} storage={storage} quizId={quiz.id} zoomable />
+            <aside
+              className="host-card"
+              data-testid="host-answer"
+              aria-label={t("question.hostAnswer")}
+            >
+              <header className="host-card-head">
+                <span className="host-card-title">
+                  <Icon name="eye" size={16} />
+                  {t("question.hostOnly")}
+                </span>
+                <span
+                  className={`host-card-state ${session.reveal ? "is-open" : ""}`.trim()}
+                  data-testid="host-answer-state"
+                >
+                  {session.reveal
+                    ? t("question.shownToAudience")
+                    : t("question.hiddenFromAudience")}
+                </span>
+              </header>
+              <p className="host-answer-text">
+                <RichText
+                  text={answerText}
+                  storage={storage}
+                  quizId={quiz.id}
+                  {...(session.reveal && !optionsQuestion ? { video: "a" } : {})}
+                />
+              </p>
+              {multi && session.reveal && session.pickedCorrect !== null ? (
+                <p className="hint" data-testid="multi-picked-verdict">
+                  {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
                 </p>
-                {question.notes && !presenter ? (
-                  <p className="host-notes" data-testid="host-notes">
-                    <span>{t("question.hostNote")}</span>
-                    {question.notes}
-                  </p>
-                ) : null}
+              ) : null}
+              {question.notes ? (
+                <p className="host-notes" data-testid="host-notes">
+                  <span>{t("question.note")}</span>
+                  {question.notes}
+                </p>
+              ) : null}
+              <div className="host-card-actions">
+                {revealButton}
+                {verdictButtons}
               </div>
-            ) : (multi && session.pickedCorrect !== null) || (question.notes && !presenter) ? (
-              <div className="answer-panel answer-panel-compact" data-testid="answer-panel">
-                {multi && session.pickedCorrect !== null ? (
-                  <p className="hint" data-testid="multi-picked-verdict">
-                    {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
-                  </p>
-                ) : null}
-                {question.notes && !presenter ? (
-                  <p className="host-notes" data-testid="host-notes">
-                    <span>{t("question.hostNote")}</span>
-                    {question.notes}
-                  </p>
-                ) : null}
-              </div>
-            ) : null
-          ) : (
-            <div className="question-actions">{revealButton}</div>
-          )}
+              <p className="hint host-card-hint">{keyHint}</p>
+            </aside>
+          </section>
+        ) : (
+          <section className="question-stage" data-testid="question-stage">
+            <h1 className="question-text">
+              <RichText
+                text={question.text}
+                storage={storage}
+                quizId={quiz.id}
+                video="q"
+                zoomable
+              />
+            </h1>
 
-          {session.reveal ? verdictButtons : null}
-        </section>
-      )}
+            {options}
 
-      <Scoreboard teams={session.activeTeams} currentTeamId={session.currentTeamId} />
-      <ConfirmDialog
-        open={confirmLeave}
-        title={t("question.closeTitle")}
-        message={t("question.closeBody")}
-        confirmLabel={t("question.closeConfirm")}
-        tone="primary"
-        onConfirm={() => {
-          setConfirmLeave(false);
-          onResolve(false);
-        }}
-        onCancel={() => setConfirmLeave(false)}
-      />
-    </main>
+            {session.reveal ? (
+              question.type === "text" ? (
+                <div className="answer-panel" data-testid="answer-panel">
+                  <p className="eyebrow">{t("editor.answer")}</p>
+                  <p className="answer-text">
+                    <RichText
+                      text={answerText}
+                      storage={storage}
+                      quizId={quiz.id}
+                      video="a"
+                      zoomable
+                    />
+                  </p>
+                  {question.notes && !presenter ? (
+                    <p className="host-notes" data-testid="host-notes">
+                      <span>{t("question.hostNote")}</span>
+                      {question.notes}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (multi && session.pickedCorrect !== null) || (question.notes && !presenter) ? (
+                <div className="answer-panel answer-panel-compact" data-testid="answer-panel">
+                  {multi && session.pickedCorrect !== null ? (
+                    <p className="hint" data-testid="multi-picked-verdict">
+                      {session.pickedCorrect ? t("question.setMatch") : t("question.setMismatch")}
+                    </p>
+                  ) : null}
+                  {question.notes && !presenter ? (
+                    <p className="host-notes" data-testid="host-notes">
+                      <span>{t("question.hostNote")}</span>
+                      {question.notes}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null
+            ) : (
+              <div className="question-actions">{revealButton}</div>
+            )}
+
+            {session.reveal ? verdictButtons : null}
+          </section>
+        )}
+
+        {videoSlots.length > 0 ? <VideoBar video={video} slots={videoSlots} /> : null}
+
+        <Scoreboard teams={session.activeTeams} currentTeamId={session.currentTeamId} />
+        <ConfirmDialog
+          open={confirmLeave}
+          title={t("question.closeTitle")}
+          message={t("question.closeBody")}
+          confirmLabel={t("question.closeConfirm")}
+          tone="primary"
+          onConfirm={() => {
+            setConfirmLeave(false);
+            onResolve(false);
+          }}
+          onCancel={() => setConfirmLeave(false)}
+        />
+      </main>
+    </VideoContext.Provider>
   );
 }

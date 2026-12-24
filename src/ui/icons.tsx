@@ -36,9 +36,20 @@ export type IconName =
   | "undo"
   | "upload"
   | "users"
+  | "video"
+  | "volume"
+  | "restart"
   | "x";
 
 const PATHS: Record<IconName, ReactNode> = {
+  video: (
+    <>
+      <rect x="3" y="5" width="12" height="14" rx="2" />
+      <path d="M15 10l6-3v10l-6-3z" />
+    </>
+  ),
+  volume: <path d="M4 9h4l5-4v14l-5-4H4zM16.5 9a4 4 0 010 6M19 6.5a7.5 7.5 0 010 11" />,
+  restart: <path d="M6 5v14M19 5l-10 7 10 7z" />,
   archive: (
     <>
       <rect x="3" y="4" width="18" height="4" rx="1" />

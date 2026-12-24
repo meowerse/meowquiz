@@ -68,6 +68,13 @@ describe("commit (C01, C03, C05)", () => {
     expect(await store.account(SUB)).toEqual(before ?? null);
   });
 
+  test("a quiz with a video is refused: online copies carry images only", async () => {
+    const { lib } = makeLibrary();
+    const g = await gen(lib);
+    const withClip = doc("Clip", `[[video:${"a".repeat(24)}.webm]]`);
+    expect((await lib.put(SUB, uidOf(1), g, await body(withClip, 0))).ok).toBe(false);
+  });
+
   test("hash mismatch, invalid doc, size", async () => {
     const { lib } = makeLibrary();
     const g = await gen(lib);
