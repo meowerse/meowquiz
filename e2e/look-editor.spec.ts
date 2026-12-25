@@ -50,10 +50,10 @@ async function openEditorLook(page: Page): Promise<void> {
 /** Drops a fixture on an element the way a file manager would. */
 async function drop(page: Page, testId: string, name: string, type: string, base64: string) {
   const data = await page.evaluateHandle(
-    ([file, mime, bytes]) => {
+    ([file = "", mime = "", bytes = ""]) => {
       const transfer = new DataTransfer();
-      const raw = Uint8Array.from(atob(bytes!), (char) => char.charCodeAt(0));
-      transfer.items.add(new File([raw], file!, { type: mime! }));
+      const raw = Uint8Array.from(atob(bytes), (char) => char.charCodeAt(0));
+      transfer.items.add(new File([raw], file, { type: mime }));
       return transfer;
     },
     [name, type, base64],
@@ -167,13 +167,14 @@ test("a refused background keeps the old one", async ({ page }, testInfo) => {
     const canvas = document.createElement("canvas");
     canvas.width = 3842;
     canvas.height = 16;
-    const context = canvas.getContext("2d")!;
+    const context = canvas.getContext("2d");
     const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: "video/webm" });
     const parts: Blob[] = [];
     recorder.addEventListener("dataavailable", (event) => parts.push(event.data));
     const stopped = new Promise((done) => recorder.addEventListener("stop", done));
     recorder.start();
     for (let frame = 0; frame < 20; frame += 1) {
+      if (!context) break;
       context.fillStyle = frame % 2 ? "#000" : "#fff";
       context.fillRect(0, 0, 3842, 16);
       await new Promise((done) => requestAnimationFrame(done));
