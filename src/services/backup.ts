@@ -111,6 +111,14 @@ function weight({ path, size }: Entry): number {
   return size + Math.ceil(size / 16_000) * 5 + 3 * name + 96;
 }
 
+/** A question or background video: its name, size and content are checked. */
+function isStoredVideo(path: string): boolean {
+  const root = path.split("/")[0];
+  return (
+    (root === DATA_LAYOUT.media || root === DATA_LAYOUT.backgrounds) && /\.(mp4|webm)$/i.test(path)
+  );
+}
+
 /** Lists files with their sizes; contents are read later, one part at a time. */
 async function collect(
   storage: StorageAdapter,
@@ -121,7 +129,7 @@ async function collect(
   const add = async (path: string): Promise<void> => {
     if (!isAllowedPath(path)) return;
     // Restore refuses the whole archive over one such name, so it stays behind.
-    if (path.startsWith(`${DATA_LAYOUT.media}/`) && /\.(mp4|webm)$/i.test(path)) {
+    if (isStoredVideo(path)) {
       if (!VIDEO_NAME.test(path.slice(path.lastIndexOf("/") + 1))) {
         skipped.push(path);
         return;
@@ -428,7 +436,7 @@ export async function restoreBackup(
     const bytes = files[name];
     if (!bytes) throw new Error(t("err.archiveMissingFile", { name }));
     // Videos are a trust boundary: name, size and container must agree before anything is written.
-    if (name.startsWith(`${DATA_LAYOUT.media}/`) && /\.(mp4|webm)$/i.test(name)) {
+    if (isStoredVideo(name)) {
       const file = name.slice(name.lastIndexOf("/") + 1);
       if (!validVideo(file, bytes)) throw new Error(t("err.videoCorrupt", { file }));
     }

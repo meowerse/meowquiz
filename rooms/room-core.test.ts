@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { arenaCreateSchema } from "./arena-protocol";
 import { LIMITS, rebaseDeadline } from "./protocol";
 import { RoomCore, type Sql } from "./room-core";
 import {
@@ -1359,5 +1360,40 @@ describe("dynamic team management in a connected room", () => {
         bad.createRoom(JSON.stringify({ quiz: markedQuiz(), teams: ["A", "B", "C"], seed }), "s"),
       ).toEqual({ ok: false, code: "BAD_MESSAGE" });
     }
+  });
+});
+
+const arenaAccepts = (quiz: unknown) => arenaCreateSchema.shape.quiz.safeParse(quiz).success;
+
+describe("quiz look", () => {
+  const appearance = {
+    themeMode: "light",
+    backgroundColor: "#101828",
+    accentColor: "#ff8a00",
+    focusColor: "",
+    panelOpacity: 0.7,
+    backgroundDim: 0.8,
+  };
+
+  test("a room with no appearance of its own uses the quiz colours", () => {
+    const h = createHarness({ ...markedQuiz(), schema: 3, appearance });
+    expect(view(h.core)).toMatchObject({ ...appearance, backgroundImage: "" });
+  });
+
+  test("an Arena quiz with colours is accepted, with a background it is not", () => {
+    const wire = {
+      schema: 3,
+      title: "Arena",
+      version: "1.0.0",
+      themes: [
+        {
+          name: "T",
+          questions: [{ type: "choice", text: "Q", options: ["a", "b"], correct: 0 }],
+        },
+      ],
+    };
+    expect(arenaAccepts({ ...wire, appearance })).toBe(true);
+    const withMedia = { ...appearance, background: `[[img:${"a".repeat(24)}.webp]]` };
+    expect(arenaAccepts({ ...wire, appearance: withMedia })).toBe(false);
   });
 });

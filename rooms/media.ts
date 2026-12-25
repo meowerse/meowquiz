@@ -23,7 +23,7 @@ const refsOf = (...texts: (string | undefined)[]): string[] =>
  * notes. It is the library's own scan (`refsFromQuiz`), so the room pins exactly the names the
  * library keeps alive and counts (a notes-only image included).
  */
-export const quizRefs = (quiz: Pick<Quiz, "themes">): string[] => refsFromQuiz(quiz);
+export const quizRefs = (quiz: Pick<Quiz, "themes" | "extra">): string[] => refsFromQuiz(quiz);
 
 /** A quiz is pinnable when every ref is a library `MediaName` and there are at most 64. */
 export const refsValid = (refs: string[]): boolean =>

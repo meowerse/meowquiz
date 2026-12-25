@@ -22,6 +22,7 @@ import {
   summaryText,
   validateQuiz,
 } from "../../core/quiz";
+import type { QuizAppearance } from "../../core/appearance";
 import {
   exportQuizBundle,
   godotCannotPlay,
@@ -172,6 +173,8 @@ export function Editor({
   onUnknown,
 }: {
   onClose: () => void;
+  /** The app's current look and background, copied when a quiz turns on its own look. */
+  appLook?: { look: QuizAppearance; readBackground: () => Promise<Blob | null> };
   /** Opaque ref of the quiz named by the URL (`/editor/:ref`); null on `/library`. */
   initialRef: string | null;
   /** The open quiz changed: keep the URL in step (null = none / a new draft). */

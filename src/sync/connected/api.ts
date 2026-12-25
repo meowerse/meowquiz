@@ -1,7 +1,8 @@
 import { hasVideo } from "../../core/rich-text";
 import { blockedOnline } from "../../services/text-only";
 import type { AuthSession } from "./session";
-import { distributionHeld } from "../../core/quiz";
+import { roomQuiz } from "../../core/appearance";
+import { distributionHeld, parseQuiz, serializeQuiz } from "../../core/quiz";
 import { apiBase } from "./config";
 
 export class ApiError extends Error {
@@ -128,9 +129,15 @@ export async function createRoom(
   teams: string[],
   seed?: RoomSeed,
   retry: { key: string; token: string } = newCreateAttempt(),
+  keepLook = true,
 ): Promise<DeviceCreds> {
+  // A room never gets background media. Deterministic, so a retry sends the same body.
+  const sent =
+    typeof quiz === "object" && quiz !== null && "appearance" in quiz
+      ? serializeQuiz(roomQuiz(parseQuiz(quiz), keepLook))
+      : quiz;
   // Held until the compatibility guard is deployed (Addendum 8): a definitive local refusal, no request.
-  const doc = quiz as Parameters<typeof distributionHeld>[0];
+  const doc = sent as Parameters<typeof distributionHeld>[0];
   if (blockedOnline(doc)) throw new ApiError(422, hasVideo(doc) ? "VIDEO" : "TEXT_ONLY");
   if (Array.isArray(doc.themes) && distributionHeld(doc)) {
     throw new ApiError(422, "QUIZ_INVALID");
@@ -138,7 +145,7 @@ export async function createRoom(
   return (
     await call<DeviceCreds>("/api/rooms", {
       headers: { ...auth.headers(), "x-device-token": retry.token },
-      body: { quiz, teams, createKey: retry.key, ...(seed ? { seed } : {}) },
+      body: { quiz: sent, teams, createKey: retry.key, ...(seed ? { seed } : {}) },
     })
   ).body;
 }

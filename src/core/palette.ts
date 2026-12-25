@@ -249,3 +249,21 @@ export function resolveAppearance(
 
   return { mode, vars };
 }
+
+/**
+ * Lowest contrast of muted text on a panel when the background behind it is pure white or pure
+ * black (seen through the dimming layer): the worst a photo or video can do.
+ */
+export function worstContrast(input: AppearanceInput, dim: number): number {
+  const base = defaultBase(input.themeMode);
+  const { vars } = resolveAppearance(input, base);
+  const bg = vars["--bg"] ?? base.bg;
+  const surface = vars["--surface"] ?? base.surface;
+  const muted = vars["--muted"] ?? base.muted;
+  const opacity = Number(vars["--panel-opacity"] ?? 0.96);
+  return Math.min(
+    ...[toHex(WHITE), toHex(BLACK)].map((backdrop) =>
+      contrastRatio(muted, mix(mix(backdrop, bg, dim), surface, opacity)),
+    ),
+  );
+}
