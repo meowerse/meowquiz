@@ -1141,6 +1141,29 @@ export const en: Record<MsgKey, string> = {
   "teamMenu.errDuplicate": "That name is already used",
   "teamMenu.errLimit": "Limit reached: {max} teams",
   "teamMenu.removeUnavailable": "A team with history cannot be removed - archive it instead",
+
+  // Quiz look
+  "settings.quizLooks": "Use quiz looks",
+  "settings.quizLooksHint": "Quizzes with their own look replace this one while they are played.",
+  "settings.dropMedia": "Drop an image (PNG, JPEG, WebP) or a video (MP4, WebM)",
+  "settings.dropMediaHere": "Drop an image or a video here",
+  "settings.videoHint": "A video plays silently in a loop: MP4 or WebM, up to 50 MB and 3840 px.",
+  "look.title": "Quiz look",
+  "look.own": "Own look",
+  "look.off": "Uses the look of the app.",
+  "look.mode": "Mode",
+  "look.sample": "Sample",
+  "look.sampleTitle": "Title",
+  "look.sampleTile": "Tile",
+  "look.sampleButton": "Button",
+  "look.deviceMedia":
+    "The background stays on this device: an account library takes only the colors.",
+  "look.readability":
+    "Text may be hard to read over some backgrounds. Raise the dimming or the panel opacity.",
+  "look.useQuizLook": "Use the quiz look",
+  "err.pickBackground": "Choose an image or a video",
+  "err.backgroundVideoSize": "A background video must be between 1 byte and 50 MB",
+  "err.videoDimensions": "The longest side of a background video must be at most 3840 px",
 };
 
 export const enPlural: Record<PluralKey, PluralForms> = {

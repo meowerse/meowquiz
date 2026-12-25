@@ -117,7 +117,9 @@ for (const { locale, language } of LOCALES) {
         await expect(host).toHaveURL(/\/arena\?host=1$/);
         await host.getByTestId("arena-sign-in").click();
         await expect(host.getByTestId("arena-create")).toBeEnabled();
-        await expect(host.getByLabel(language === "ru" ? "Набор" : "Quiz")).toBeVisible();
+        await expect(
+          host.getByRole("combobox", { name: language === "ru" ? /^Набор/ : /^Quiz/ }),
+        ).toBeVisible();
         const importButton = host.getByRole("button", {
           name: language === "ru" ? "Открыть JSON" : "Open JSON",
         });

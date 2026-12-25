@@ -1,18 +1,15 @@
 import "../../styles/picker.css";
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type ChangeEvent,
-  type DragEvent,
   type KeyboardEvent as ReactKeyEvent,
 } from "react";
-import type { StorageAdapter, StorageInfo } from "../../contracts/storage";
-import { defaultBase } from "../../core/palette";
+import type { StorageInfo } from "../../contracts/storage";
 import { DEFAULT_SETTINGS, type Settings, type ThemeMode } from "../../core/settings";
 import { AUTO_RETURN_CHOICES } from "../../core/verdict-timer";
-import { importBackground, readBackgroundBlob } from "../../services/backgrounds";
+import { importBackground } from "../../services/backgrounds";
 import {
   downloadBytes,
   isTauri,
@@ -29,6 +26,7 @@ import {
   loadStorageStats,
   type StorageStats,
 } from "../../services/stats";
+import { AppearanceFields, Segmented, Switch } from "../appearance-fields";
 import { Button, ConfirmDialog, LockedHint, useDialogDismiss } from "../components";
 import { Icon, type IconName } from "../icons";
 import { useServices } from "../services-context";
@@ -61,107 +59,12 @@ const TIMER_MODE_TEXT = {
   },
 };
 
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-  testId = "theme-segmented",
-}: {
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (value: T) => void;
-  label: string;
-  testId?: string;
-}) {
-  return (
-    <div className="segmented" role="group" aria-label={label} data-testid={testId}>
-      {options.map((option) => (
-        <button
-          type="button"
-          key={option.value}
-          className={`segmented-option ${value === option.value ? "is-active" : ""}`.trim()}
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Switch({
-  checked,
-  onChange,
-  label,
-  hint,
-  testId,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  label: string;
-  hint?: string;
-  testId?: string;
-}) {
-  const id = useId();
-  const labelId = `${id}-label`;
-  const hintId = `${id}-hint`;
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-labelledby={labelId}
-      {...(hint ? { "aria-describedby": hintId } : {})}
-      className={`switch-row ${checked ? "is-on" : ""}`.trim()}
-      onClick={() => onChange(!checked)}
-      data-testid={testId}
-    >
-      <span className="switch-copy">
-        <span className="switch-label" id={labelId}>
-          {label}
-        </span>
-        {hint ? (
-          <span className="field-hint" id={hintId}>
-            {hint}
-          </span>
-        ) : null}
-      </span>
-      <span className="switch-track" aria-hidden="true">
-        <span className="switch-thumb" />
-      </span>
-    </button>
-  );
-}
-
 function restoreSummary(result: { quizzes: number; settings: boolean; session: boolean }): string {
   return (
     t("settings.restored", { quizzes: tn("plural.quizzes", result.quizzes) }) +
     (result.settings ? t("settings.restoredSettings") : "") +
     (result.session ? t("settings.restoredSession") : "")
   );
-}
-
-/** Live 16:9 wallpaper preview, including the scrim the projector will apply. */
-function useBackgroundPreview(storage: StorageAdapter, name: string) {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    setUrl(null);
-    if (!name) return undefined;
-    void readBackgroundBlob(storage, name).then((blob) => {
-      if (!active || !blob) return;
-      objectUrl = URL.createObjectURL(blob);
-      setUrl(objectUrl);
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [storage, name]);
-  return url;
 }
 
 type TabId = "general" | "game" | "look" | "data";
@@ -190,6 +93,7 @@ export function SettingsDialog({
   onToggleViewer,
   onRestored,
   onBeforeRestore,
+  onFlush,
   onClose,
 }: {
   open: boolean;
@@ -201,11 +105,12 @@ export function SettingsDialog({
   onRestored: () => Promise<void>;
   /** Flush queued session writes before the archive replaces session.json. */
   onBeforeRestore: () => Promise<void>;
+  /** Writes pending settings; false when a write failed. */
+  onFlush: () => Promise<boolean>;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const keysRef = useRef<HTMLDialogElement>(null);
-  const backgroundInput = useRef<HTMLInputElement>(null);
   const restoreInput = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
   const { storage, cloud } = useServices();
@@ -235,9 +140,6 @@ export function SettingsDialog({
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [lastExport, setLastExport] = useState("");
-  const [dragging, setDragging] = useState(false);
-  const previewUrl = useBackgroundPreview(storage, settings.backgroundImage);
-  const base = defaultBase(theme);
   const native = isTauri();
   const themeOptions: { value: ThemeMode; label: string }[] = [
     { value: "auto", label: t("settings.themeSystem") },
@@ -352,44 +254,36 @@ export function SettingsDialog({
     tabRefs.current[target.id]?.focus();
   };
 
+  // A video check takes a moment: apply its result to the settings as they are by then.
+  const latest = useRef(settings);
+  latest.current = settings;
+  const change = (next: Settings): void => {
+    latest.current = next;
+    onChange(next);
+  };
+  // The old file goes only once the settings that stopped naming it are on disk.
+  const dropBackground = async (name: string): Promise<void> => {
+    if (!name || !(await onFlush()) || latest.current.backgroundImage === name) return;
+    await storage.remove(`backgrounds/${name}`).catch(() => undefined);
+  };
+
   const acceptBackground = async (file: File): Promise<void> => {
-    if (!file.type.startsWith("image/") && !/\.(png|jpe?g|webp|bmp)$/i.test(file.name)) {
-      setError(t("settings.dropBackground"));
-      return;
-    }
-    try {
-      const name = await importBackground(storage, file);
-      setError("");
-      onChange({ ...settings, backgroundImage: name });
-    } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : t("settings.backgroundFailed"));
-    }
-  };
-
-  const onBackground = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file) await acceptBackground(file);
-  };
-
-  const onDropBackground = async (event: DragEvent<HTMLDivElement>): Promise<void> => {
-    event.preventDefault();
-    setDragging(false);
-    const file = event.dataTransfer.files?.[0];
-    if (file) await acceptBackground(file);
+    const name = await importBackground(storage, file);
+    const previous = latest.current.backgroundImage;
+    change({ ...latest.current, backgroundImage: name });
+    void dropBackground(previous);
   };
 
   const removeBackground = (): void => {
     const name = settings.backgroundImage;
-    if (name) void storage.remove(`backgrounds/${name}`).catch(() => undefined);
-    onChange({ ...settings, backgroundImage: "" });
+    change({ ...settings, backgroundImage: "" });
+    void dropBackground(name);
   };
 
   const resetSettings = (): void => {
-    if (settings.backgroundImage) {
-      void storage.remove(`backgrounds/${settings.backgroundImage}`).catch(() => undefined);
-    }
-    onChange({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId, language: settings.language });
+    const name = settings.backgroundImage;
+    change({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId, language: settings.language });
+    void dropBackground(name);
     void setWindowGeometry({
       width: DEFAULT_SETTINGS.windowWidth,
       height: DEFAULT_SETTINGS.windowHeight,
@@ -509,27 +403,6 @@ export function SettingsDialog({
       setBusy("");
     }
   };
-
-  const colorFields = [
-    {
-      key: "accentColor" as const,
-      label: t("settings.accent"),
-      fallback: base.accent,
-      testId: "accent-color",
-    },
-    {
-      key: "backgroundColor" as const,
-      label: t("settings.background"),
-      fallback: base.bg,
-      testId: "background-color",
-    },
-    {
-      key: "focusColor" as const,
-      label: t("settings.focus"),
-      fallback: base.focus,
-      testId: "focus-color",
-    },
-  ];
 
   const shortcuts: [string, string][] = [
     ["F10", t("settings.keyViewer")],
@@ -832,117 +705,30 @@ export function SettingsDialog({
                 tabIndex={0}
                 hidden={tab !== "look"}
               >
-                <label className="field">
-                  <span className="field-label">
-                    {t("settings.panelOpacity", {
-                      percent: Math.round(settings.panelOpacity * 100),
-                    })}
-                  </span>
-                  <input
-                    type="range"
-                    className="range"
-                    min="0.55"
-                    max="1"
-                    step="0.01"
-                    value={settings.panelOpacity}
-                    onChange={(event) =>
-                      onChange({ ...settings, panelOpacity: Number(event.target.value) })
-                    }
-                    data-testid="panel-opacity"
-                  />
-                  <span className="field-hint">{t("settings.dimHint")}</span>
-                </label>
-
-                <details className="settings-disclosure" data-testid="custom-colors">
-                  <summary>{t("settings.customColors")}</summary>
-                  <div className="settings-colors">
-                    {colorFields.map((field) => (
-                      <label className="color-field" key={field.key}>
-                        <span>{field.label}</span>
-                        <span className="color-control">
-                          <input
-                            type="color"
-                            className="color-input"
-                            data-testid={field.testId}
-                            value={settings[field.key] || field.fallback}
-                            onChange={(event) =>
-                              onChange({ ...settings, [field.key]: event.target.value })
-                            }
-                          />
-                          {settings[field.key] ? (
-                            <button
-                              type="button"
-                              className="color-reset"
-                              onClick={() => onChange({ ...settings, [field.key]: "" })}
-                            >
-                              {t("settings.auto")}
-                            </button>
-                          ) : null}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                  <p className="field-hint">{t("settings.contrastHint")}</p>
-                </details>
-
-                <h3 className="settings-heading">{t("settings.stageBackground")}</h3>
-                <div
-                  className={`background-preview ${dragging ? "is-dragging" : ""}`.trim()}
-                  data-testid="background-preview"
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    setDragging(true);
+                <Switch
+                  checked={settings.quizAppearance}
+                  onChange={(value) => onChange({ ...settings, quizAppearance: value })}
+                  label={t("settings.quizLooks")}
+                  hint={t("settings.quizLooksHint")}
+                  testId="quiz-looks"
+                />
+                <AppearanceFields
+                  look={{
+                    themeMode: theme,
+                    backgroundColor: settings.backgroundColor,
+                    accentColor: settings.accentColor,
+                    focusColor: settings.focusColor,
+                    panelOpacity: settings.panelOpacity,
+                    background: settings.backgroundImage,
+                    backgroundDim: settings.backgroundDim,
                   }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={(event) => void onDropBackground(event)}
-                >
-                  {previewUrl ? (
-                    <>
-                      <img src={previewUrl} alt={t("settings.backgroundPreview")} />
-                      <span
-                        className="background-preview-scrim"
-                        style={{ opacity: settings.backgroundDim }}
-                        aria-hidden="true"
-                      />
-                    </>
-                  ) : (
-                    <span className="background-preview-empty">{t("settings.noImage")}</span>
-                  )}
-                  <span className="background-preview-hint">{t("settings.dropHere")}</span>
-                </div>
-                <span className="field-label">{t("settings.ownImage")}</span>
-                <div className="media-row">
-                  <Button
-                    variant="secondary"
-                    icon="image"
-                    onClick={() => backgroundInput.current?.click()}
-                  >
-                    {t("settings.upload")}
-                  </Button>
-                  {settings.backgroundImage ? (
-                    <Button variant="danger" icon="trash" onClick={removeBackground}>
-                      {t("settings.remove")}
-                    </Button>
-                  ) : null}
-                </div>
-                {settings.backgroundImage ? (
-                  <label className="field">
-                    <span className="field-hint">
-                      {t("settings.dim", { percent: Math.round(settings.backgroundDim * 100) })}
-                    </span>
-                    <input
-                      type="range"
-                      className="range"
-                      min="0.5"
-                      max="0.85"
-                      step="0.01"
-                      value={settings.backgroundDim}
-                      onChange={(event) =>
-                        onChange({ ...settings, backgroundDim: Number(event.target.value) })
-                      }
-                    />
-                  </label>
-                ) : null}
+                  storage={storage}
+                  path={settings.backgroundImage ? `backgrounds/${settings.backgroundImage}` : ""}
+                  onChange={(patch) => onChange({ ...settings, ...patch })}
+                  onFile={acceptBackground}
+                  onRemove={removeBackground}
+                  active={open && tab === "look"}
+                />
               </div>
 
               <div
@@ -1090,16 +876,6 @@ export function SettingsDialog({
             </div>
           </div>
 
-          <input
-            ref={backgroundInput}
-            type="file"
-            accept=".png,.jpg,.jpeg,.webp,.bmp"
-            className="visually-hidden"
-            data-testid="background-input"
-            onChange={(event) => void onBackground(event)}
-            tabIndex={-1}
-            aria-hidden="true"
-          />
           <input
             ref={restoreInput}
             type="file"

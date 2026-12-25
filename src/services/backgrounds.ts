@@ -1,16 +1,36 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
-import { encodeImage, sha256Hex } from "./media";
+import {
+  BACKGROUND_VIDEO,
+  encodeImage,
+  mimeFor,
+  sha256Hex,
+  storeVideo,
+  type VideoProbe,
+} from "./media";
+import { parseStageRef } from "../core/appearance";
+import { sniffVideo } from "../core/video";
 import { t } from "../i18n";
 
-function mimeFor(file: string): string {
-  if (file.endsWith(".png")) return "image/png";
-  if (file.endsWith(".jpg") || file.endsWith(".jpeg")) return "image/jpeg";
-  return "image/webp";
-}
-
-/** Imports a stage wallpaper into `backgrounds/` with content-addressed dedupe. */
-export async function importBackground(storage: StorageAdapter, file: File): Promise<string> {
-  if (!file.type.startsWith("image/")) throw new Error(t("err.pickImage"));
+/** Imports a stage background (image or video) into `backgrounds/`; returns the bare name. */
+export async function importBackground(
+  storage: StorageAdapter,
+  file: File,
+  playable?: VideoProbe,
+): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    // By content: a dropped video may arrive without a MIME type.
+    if (!sniffVideo(new Uint8Array(await file.slice(0, 12).arrayBuffer()))) {
+      throw new Error(t("err.pickBackground"));
+    }
+    const video = await storeVideo(
+      storage,
+      DATA_LAYOUT.backgrounds,
+      file,
+      playable,
+      BACKGROUND_VIDEO,
+    );
+    return video.file;
+  }
   const { bytes, ext } = await encodeImage(file);
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;
@@ -19,6 +39,22 @@ export async function importBackground(storage: StorageAdapter, file: File): Pro
     await storage.writeBytesAtomic(path, bytes);
   }
   return name;
+}
+
+/** Reads what a `parseStageRef` value names; null when refused or missing. */
+export async function readStageBlob(
+  storage: StorageAdapter,
+  ref: string,
+): Promise<{ blob: Blob; video: boolean } | null> {
+  const stage = parseStageRef(ref);
+  if (!stage) return null;
+  const bytes = await storage.readBytes(stage.path);
+  if (!bytes) return null;
+  return {
+    // A Blob copies the view itself: no second copy of a 50 MB video first.
+    blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeFor(stage.path) }),
+    video: stage.video,
+  };
 }
 
 export async function readBackgroundBlob(

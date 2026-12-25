@@ -1,5 +1,7 @@
 import { imageRefs } from "../../core/rich-text";
 import { blockedMessage, blockedOnline, textOnly } from "../../services/text-only";
+import { roomQuiz } from "../../core/appearance";
+import { loadWorkspace } from "../../services/persistence";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QUIZ_LIMITS, type Quiz } from "../../contracts/quiz";
 import { serializeQuiz } from "../../core/quiz";
@@ -196,8 +198,16 @@ export function OnlinePanel({
               if (!source) return;
               const kept = (attempt.current ??= newCreateAttempt());
               try {
+                const { settings } = await loadWorkspace(storage);
                 const send = (): Promise<DeviceCreds> =>
-                  createRoom(auth, serializeQuiz(source), names, seed, kept);
+                  createRoom(
+                    auth,
+                    serializeQuiz(source),
+                    names,
+                    seed,
+                    kept,
+                    settings.quizAppearance,
+                  );
                 let creds: DeviceCreds;
                 try {
                   creds = await send();
@@ -356,9 +366,11 @@ function GoOnline({
     ),
   );
   const source = game?.quiz ?? quiz;
-  const wire = useMemo(() => (source ? serializeQuiz(source) : null), [source]);
-  if (!source || !wire) return <Notice inline message={t("connect.noQuiz")} />;
-  if (blockedOnline(source)) return <Notice inline message={blockedMessage(source)} />;
+  // What the room receives: the quiz without its background media (colours never affect checks).
+  const room = useMemo(() => (source ? roomQuiz(source, true) : null), [source]);
+  const wire = useMemo(() => (room ? serializeQuiz(room) : null), [room]);
+  if (!source || !room || !wire) return <Notice inline message={t("connect.noQuiz")} />;
+  if (blockedOnline(room)) return <Notice inline message={blockedMessage(room)} />;
   const count = source.themes.reduce((sum, theme) => sum + theme.questions.length, 0);
   if (game) {
     // The room keeps team names up to 40 characters; refuse instead of silently cutting them.

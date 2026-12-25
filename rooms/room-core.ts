@@ -5,6 +5,7 @@ import {
   type Appearance,
   type RoomGame,
 } from "../src/core/commands";
+import { quizAppearance } from "../src/core/appearance";
 import { MEDIA_NAME, publicRefs, quizRefs, refsValid } from "./media";
 import { SERVER_NEW_CONTENT } from "../src/contracts/quiz";
 import { distributionHeld, parseQuiz, serializeQuizText, validateQuiz } from "../src/core/quiz";
@@ -167,6 +168,14 @@ function canon(value: unknown): string {
 
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
+/** A room created without an appearance takes the quiz's own colours; media never reaches a room. */
+function quizRoomAppearance(quiz: Parameters<typeof quizAppearance>[0]): Appearance {
+  const look = quizAppearance(quiz);
+  if (!look) return DEFAULT_APPEARANCE;
+  const { background: _media, ...colours } = look;
+  return { ...DEFAULT_APPEARANCE, ...colours };
+}
+
 export class RoomCore {
   private quizCache: { rev: string; wire: ReturnType<typeof quizWireSchema.parse> } | null = null;
 
@@ -292,7 +301,7 @@ export class RoomCore {
     if (!refsValid(quizRefs(quiz))) return fail("QUIZ_INVALID");
 
     const now = this.env.now();
-    const appearance = parsed.data.appearance ?? DEFAULT_APPEARANCE;
+    const appearance = parsed.data.appearance ?? quizRoomAppearance(quiz);
     let session = GameSession.create(quiz, parsed.data.teams, newId());
     const seed = parsed.data.seed;
     if (seed) {

@@ -3,6 +3,7 @@ import tokens from "../../design/tokens.json";
 import { isLanguagePref, type LanguagePref } from "../i18n";
 import { normalizeHex } from "./palette";
 import { AUTO_RETURN_CHOICES, DEFAULT_AUTO_RETURN } from "./verdict-timer";
+import { VIDEO_NAME } from "./video";
 
 export type ThemeMode = "auto" | "dark" | "light";
 
@@ -15,7 +16,7 @@ export interface Settings {
   teamCount: number;
   reducedMotion: boolean;
   lastQuizId: string;
-  /** Bare file name under `backgrounds/`, empty when the canvas is plain. */
+  /** Bare image or video file name under `backgrounds/`, empty when the canvas is plain. */
   backgroundImage: string;
   /** Scrim over the wallpaper; floored so text always clears contrast. */
   backgroundDim: number;
@@ -23,6 +24,8 @@ export interface Settings {
   backgroundColor: string;
   accentColor: string;
   focusColor: string;
+  /** A quiz with its own look replaces the app look while it is played. */
+  quizAppearance: boolean;
   /** Desktop: create the projector window fullscreen on its monitor. */
   presenterFullscreen: boolean;
   /** One-time migration marker: old false values predate the fullscreen default. */
@@ -67,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
   backgroundColor: "",
   accentColor: "",
   focusColor: "",
+  quizAppearance: true,
   presenterFullscreen: true,
   presenterFullscreenMigrated: true,
   presenterMonitor: -1,
@@ -131,7 +135,10 @@ export function normalizeSettings(raw: unknown): Settings {
       : DEFAULT_SETTINGS.teamCount;
   const rawBackground = input.backgroundImage ?? input.background_image;
   const backgroundImage =
-    typeof rawBackground === "string" && BACKGROUND_NAME.test(rawBackground) ? rawBackground : "";
+    typeof rawBackground === "string" &&
+    (BACKGROUND_NAME.test(rawBackground) || VIDEO_NAME.test(rawBackground))
+      ? rawBackground
+      : "";
   const rawDim = input.backgroundDim ?? input.background_dim;
   const backgroundDim =
     typeof rawDim === "number" && Number.isFinite(rawDim)
@@ -186,6 +193,7 @@ export function normalizeSettings(raw: unknown): Settings {
     backgroundColor,
     accentColor,
     focusColor,
+    quizAppearance: input.quizAppearance !== false,
     presenterFullscreen: fullscreenMigrated ? storedFullscreen : true,
     presenterFullscreenMigrated: true,
     presenterMonitor: (() => {
@@ -241,6 +249,7 @@ export function serializeSettings(settings: Settings): string {
     presenterFullscreenMigrated: settings.presenterFullscreenMigrated ?? true,
     presenterMonitor: settings.presenterMonitor,
     presenterScale: settings.presenterScale,
+    quizAppearance: settings.quizAppearance,
     reducedMotion: settings.reducedMotion,
     schema: 1,
     teamCount: settings.teamCount,

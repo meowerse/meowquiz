@@ -1,7 +1,7 @@
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import { makeId } from "../core/ids";
 import { headerSizeAllowed, MAX_DECODE_EDGE } from "../core/image-size";
-import { MAX_VIDEO_BYTES, sniffVideo } from "../core/video";
+import { MAX_VIDEO_BYTES, sniffVideo, validVideo } from "../core/video";
 import { t } from "../i18n";
 
 export const MAX_MEDIA_EDGE = 2560;
@@ -102,20 +102,25 @@ export async function importImage(
   return { file: name, token: `[[img:${name}|${size}]]`, path, written };
 }
 
-/** Rejects a container the browser cannot actually play (e.g. HEVC where unsupported). */
-export async function canPlayVideo(blob: Blob): Promise<boolean> {
+/**
+ * Longest side of the picture in px, or 0 when the browser cannot actually play it (e.g. HEVC
+ * where unsupported).
+ */
+export async function canPlayVideo(blob: Blob): Promise<number> {
   const video = document.createElement("video");
   const url = URL.createObjectURL(blob);
   try {
-    return await new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), 15_000);
-      const done = (ok: boolean): void => {
+    return await new Promise<number>((resolve) => {
+      const timer = setTimeout(() => resolve(0), 15_000);
+      const done = (edge: number): void => {
         clearTimeout(timer);
-        resolve(ok);
+        resolve(edge);
       };
       // videoWidth 0 = the audio decoded but the picture cannot.
-      video.addEventListener("loadedmetadata", () => done(video.videoWidth > 0));
-      video.addEventListener("error", () => done(false));
+      video.addEventListener("loadedmetadata", () =>
+        done(video.videoWidth > 0 ? Math.max(video.videoWidth, video.videoHeight) : 0),
+      );
+      video.addEventListener("error", () => done(0));
       video.preload = "metadata";
       video.src = url;
     });
@@ -126,29 +131,74 @@ export async function canPlayVideo(blob: Blob): Promise<boolean> {
   }
 }
 
-/** Stores an MP4/WebM as is (no transcoding), deduped by SHA-256. */
-export async function importVideo(
+/** A falsy answer is unplayable; a number is the longest side, checked against `limits.edge`. */
+export type VideoProbe = (blob: Blob) => Promise<boolean | number>;
+
+/** Limits for a new background video. Imports and restores keep the general video limits. */
+export const BACKGROUND_VIDEO = { bytes: 50 * 1024 * 1024, edge: 3840 };
+
+/** Stores an MP4/WebM as is (no transcoding) in `dir`, deduped by SHA-256. */
+export async function storeVideo(
   storage: StorageAdapter,
-  quizId: string,
+  dir: string,
   file: File,
-  playable: (blob: Blob) => Promise<boolean> = canPlayVideo,
+  playable: VideoProbe = canPlayVideo,
+  limits?: { bytes: number; edge: number },
 ): Promise<ImportedImage> {
-  if (file.size < 1 || file.size > MAX_VIDEO_BYTES) throw new Error(t("err.videoSize"));
+  if (file.size < 1 || file.size > (limits?.bytes ?? MAX_VIDEO_BYTES)) {
+    throw new Error(t(limits ? "err.backgroundVideoSize" : "err.videoSize"));
+  }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const ext = sniffVideo(bytes);
   if (!ext) throw new Error(t("err.videoFormat"));
-  if (!(await playable(new Blob([bytes], { type: `video/${ext}` })))) {
-    throw new Error(t("err.videoUnplayable"));
+  const probed = await playable(new Blob([bytes], { type: `video/${ext}` }));
+  if (!probed) throw new Error(t("err.videoUnplayable"));
+  if (limits && typeof probed === "number" && probed > limits.edge) {
+    throw new Error(t("err.videoDimensions"));
   }
   const hash = await sha256Hex(bytes);
   const name = `${hash.slice(0, 24)}.${ext}`;
-  const path = `${DATA_LAYOUT.media}/${makeId(quizId)}/${name}`;
+  const path = `${dir}/${name}`;
   const written = (await storage.readBytes(path)) === null;
   if (written) await storage.writeBytesAtomic(path, bytes);
   return { file: name, token: `[[video:${name}]]`, path, written };
 }
 
-function mimeFor(file: string): string {
+/** Stores a video in the quiz's media folder. */
+export async function importVideo(
+  storage: StorageAdapter,
+  quizId: string,
+  file: File,
+  playable?: VideoProbe,
+  limits?: { bytes: number; edge: number },
+): Promise<ImportedImage> {
+  return storeVideo(storage, `${DATA_LAYOUT.media}/${makeId(quizId)}`, file, playable, limits);
+}
+
+/**
+ * Copies already-processed media (the app background) into a quiz's folder without re-encoding.
+ * Returns the bare file name.
+ */
+export async function storeMediaCopy(
+  storage: StorageAdapter,
+  quizId: string,
+  blob: Blob,
+  ext: string,
+): Promise<string> {
+  const suffix = ext.toLowerCase();
+  if (!/^(webp|png|jpg|jpeg|mp4|webm)$/.test(suffix)) throw new Error(t("err.pickBackground"));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const name = `${(await sha256Hex(bytes)).slice(0, 24)}.${suffix}`;
+  // Never store a video that bundle import or restore would refuse.
+  if ((suffix === "mp4" || suffix === "webm") && !validVideo(name, bytes)) {
+    throw new Error(t("err.videoCorrupt", { file: name }));
+  }
+  const path = `${DATA_LAYOUT.media}/${makeId(quizId)}/${name}`;
+  if ((await storage.readBytes(path)) === null) await storage.writeBytesAtomic(path, bytes);
+  return name;
+}
+
+export function mimeFor(file: string): string {
   if (file.endsWith(".mp4")) return "video/mp4";
   if (file.endsWith(".webm")) return "video/webm";
   if (file.endsWith(".png")) return "image/png";

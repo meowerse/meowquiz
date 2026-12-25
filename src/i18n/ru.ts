@@ -1147,6 +1147,28 @@ export const ru = {
   "teamMenu.errDuplicate": "Такое название уже есть",
   "teamMenu.errLimit": "Достигнут предел: {max} команд",
   "teamMenu.removeUnavailable": "Команду с историей нельзя удалить — уберите её в архив",
+
+  // Quiz look
+  "settings.quizLooks": "Оформление наборов",
+  "settings.quizLooksHint": "Набор со своим оформлением заменяет это на время игры.",
+  "settings.dropMedia": "Перетащите изображение (PNG, JPEG, WebP) или видео (MP4, WebM)",
+  "settings.dropMediaHere": "Перетащите сюда изображение или видео",
+  "settings.videoHint": "Видео идёт по кругу без звука: MP4 или WebM, до 50 МБ и 3840 px.",
+  "look.title": "Оформление набора",
+  "look.own": "Своё оформление",
+  "look.off": "Используется оформление приложения.",
+  "look.mode": "Режим",
+  "look.sample": "Пример",
+  "look.sampleTitle": "Заголовок",
+  "look.sampleTile": "Плитка",
+  "look.sampleButton": "Кнопка",
+  "look.deviceMedia": "Фон остаётся на устройстве: в библиотеку аккаунта попадают только цвета.",
+  "look.readability":
+    "На некоторых фонах текст может читаться плохо. Увеличьте затемнение или непрозрачность панелей.",
+  "look.useQuizLook": "Использовать оформление набора",
+  "err.pickBackground": "Выберите изображение или видео",
+  "err.backgroundVideoSize": "Фоновое видео должно быть от 1 байта до 50 МБ",
+  "err.videoDimensions": "Длинная сторона фонового видео должна быть не больше 3840 px",
 };
 
 /** Plural forms: Russian needs one/few/many. Use `tn()`; `{n}` is the count. */

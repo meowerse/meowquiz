@@ -282,3 +282,31 @@ describe("tenant isolation, quotas, read-only, erased (C10, C12, C16)", () => {
     expect(!r.ok && r.code).toBe("RETRY_LATER");
   });
 });
+
+const lookDoc = (background?: string) => ({
+  ...doc(),
+  schema: 3,
+  appearance: {
+    themeMode: "dark",
+    backgroundColor: "#101828",
+    ...(background && { background }),
+  },
+  ...(background && { requires: ["appearance-media"] }),
+});
+
+describe("quiz look", () => {
+  test("a colours-only look is stored as sent", async () => {
+    const { lib } = makeLibrary({ blob: null });
+    const g = await gen(lib);
+    val(await lib.put(SUB, uidOf(1), g, await body(lookDoc(), 0)));
+    expect(val(await lib.getQuiz(SUB, uidOf(1), null)).doc).toEqual(lookDoc());
+  });
+
+  test("the text-only library refuses a background", async () => {
+    const { lib } = makeLibrary({ blob: null });
+    const g = await gen(lib);
+    for (const file of [`[[img:${"a".repeat(24)}.webp]]`, `[[video:${"a".repeat(24)}.webm]]`]) {
+      expect((await lib.put(SUB, uidOf(1), g, await body(lookDoc(file), 0))).ok).toBe(false);
+    }
+  });
+});

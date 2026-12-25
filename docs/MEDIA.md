@@ -36,6 +36,10 @@ Questions (`text`, `answer`, and `options[*]`) remain plain strings inside schem
 
 The MeowQuiz editor inserts a token at the caret in the question, answer or any option, so images can sit before, between or after words. Choose `S`, `M` or `L` in the question card before importing. Images can also be dropped onto the editor; the token goes into the last focused field. Optional host-only `notes` live in the same quiz JSON, travel inside `.justquiz`, and never reach the projector payload.
 
+## Backgrounds
+
+The app background is an image or a video in `backgrounds/`; a quiz look's background is in the quiz's `media/<quiz-id>/` and is found by the same reference scan as question media, so export, import, duplicate, delete, pruning, saved games and backup carry it. A new background image goes through the question-image pipeline; a new background video is MP4 or WebM by content, at most 50 MiB and 3840 px on its longest side, and must be playable here. Imported and restored files keep the general video limits. Backup checks video name, size and container in `media/` and `backgrounds/`. Online libraries refuse a quiz whose look has a video (and, in the text-only deployment, an image); rooms and arena receive the quiz without the background. A background video is always silent.
+
 ## Video
 
 `[[video:<24 hex>.mp4|webm]]` sits in the same strings as image tokens; the file is stored unchanged in `media/<quiz-id>/` under the first 24 hex characters of its SHA-256. Limits: 100 MiB per video, MP4 (H.264/AAC) or WebM, checked by container magic bytes; the editor also refuses a file the browser cannot load a picture from. A `.justquiz` holds up to 512 MiB, video entries uncompressed; import and backup restore reject a video whose name, size and container disagree. Videos stay on the device: online libraries, publishing, rooms and arena refuse a quiz that has one, and Godot cannot play it.

@@ -131,13 +131,21 @@ export const SERVER_NEW_CONTENT: boolean = true;
  * lets its writes replace a head that uses them. Sent as CAPABILITY_HEADER on every library commit; absent or
  * short on one (an older client) means the Worker refuses a write that would drop that capability.
  */
-export const WRITER_CAPABILITIES: readonly string[] = ["options-variable", "question-multiple"];
+export const WRITER_CAPABILITIES: readonly string[] = [
+  "options-variable",
+  "question-multiple",
+  "appearance-media",
+];
 export const CAPABILITY_HEADER = "x-mq-capabilities";
 
 /**
  * Capabilities this client understands. A schema >= 3 document may declare `requires: string[]`;
  * any entry not listed here makes the quiz read-only ("made with a newer version").
  */
-export const KNOWN_CAPABILITIES: readonly string[] = ["options-variable", "question-multiple"];
+export const KNOWN_CAPABILITIES: readonly string[] = [
+  "options-variable",
+  "question-multiple",
+  "appearance-media",
+];
 
 export const CURRENT_CONTENT_VERSION = "1.0.0";

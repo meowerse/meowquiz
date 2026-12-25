@@ -53,6 +53,17 @@ body::after {
   pointer-events: none;
 }
 
+/* A video background: appended after body::before, so it paints over it and under the dimming. */
+.stage-background {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
 body::before {
   background-image: var(--bg-image, none);
   background-position: center;

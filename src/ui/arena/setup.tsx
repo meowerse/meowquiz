@@ -19,6 +19,7 @@ import {
 } from "../../sync/connected/api";
 import { currentAuth, loadSession, login, signInSynthetic } from "../../sync/connected/session";
 import { Button } from "../components";
+import { roomQuiz } from "../../core/appearance";
 import { useServices } from "../services-context";
 
 function demo() {
@@ -56,17 +57,20 @@ export function Setup({
   const presetHelpId = useId();
   const importInput = useRef<HTMLInputElement>(null);
   const attempt = useRef<ReturnType<typeof newCreateAttempt> | null>(null);
+  // Arena keeps its own design, so the copy only has to leave the background media behind.
+  const room = quiz && roomQuiz(quiz, true);
   const playable =
     quiz &&
+    room &&
     !validateQuiz(quiz).length &&
     quiz.themes.every((theme) =>
       theme.questions.every((q) => q.type === "choice" || q.type === "multi"),
     ) &&
-    !imageRefs(JSON.stringify(quiz)).length &&
-    !hasVideo(quiz);
+    !imageRefs(JSON.stringify(room)).length &&
+    !hasVideo(room);
   const [useDemo, setDemo] = useState(!playable);
   const sample = demo();
-  const selected = playable && !useDemo ? quiz : sample;
+  const selected = playable && !useDemo ? room : sample;
   const hostKey = (id: string) => `host:${auth?.sub}:${id}`;
   const recentKey = "mq:arena:last:" + auth?.sub;
   function saved(id: string) {

@@ -96,7 +96,10 @@ export const hasVideo = (value: unknown): boolean =>
  * shared by the library (GC refs, `refsPerQuiz`) and the rooms (pins, `MAX_MEDIA_REFS`), so a
  * notes-only image is kept alive by GC and counted against the cap on both sides.
  */
-export function refsFromQuiz(quiz: { themes: { questions: unknown[] }[] }): string[] {
+export function refsFromQuiz(quiz: {
+  themes: { questions: unknown[] }[];
+  extra?: Record<string, unknown>;
+}): string[] {
   const seen = new Set<string>();
   const refs: string[] = [];
   const add = (text: string): void => {
@@ -106,6 +109,9 @@ export function refsFromQuiz(quiz: { themes: { questions: unknown[] }[] }): stri
       refs.push(file);
     }
   };
+  // The quiz look's background (core/appearance.ts) lives in the same media folder.
+  const appearance = quiz.extra?.["appearance"] as { background?: unknown } | null | undefined;
+  if (typeof appearance?.background === "string") add(appearance.background);
   for (const theme of quiz.themes) {
     for (const raw of theme.questions) {
       if (typeof raw !== "object" || raw === null) continue;

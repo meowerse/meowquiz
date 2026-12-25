@@ -22,6 +22,8 @@ import {
   summaryText,
   validateQuiz,
 } from "../../core/quiz";
+import { withAppearance } from "../../core/appearance";
+import { QuizLookEditor, type AppLook, type AttachLookMedia } from "../appearance-fields";
 import {
   exportQuizBundle,
   godotCannotPlay,
@@ -170,8 +172,11 @@ export function Editor({
   initialRef,
   onRoute,
   onUnknown,
+  appLook,
 }: {
   onClose: () => void;
+  /** The app's current look and background, copied when a quiz turns on its own look. */
+  appLook?: AppLook;
   /** Opaque ref of the quiz named by the URL (`/editor/:ref`); null on `/library`. */
   initialRef: string | null;
   /** The open quiz changed: keep the URL in step (null = none / a new draft). */
@@ -239,6 +244,8 @@ export function Editor({
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const [mediaId, setMediaId] = useState("");
+  // Counts opened drafts: per-quiz panel state (errors, a running copy) must not follow a switch.
+  const [draftSeq, setDraftSeq] = useState(0);
   const mediaRef = useRef(mediaId);
   mediaRef.current = mediaId;
   const [activeTheme, setActiveTheme] = useState(0);
@@ -389,6 +396,7 @@ export function Editor({
         setDraft(initial);
         setSource({ id });
         setMediaId(id);
+        setDraftSeq((count) => count + 1);
         setActiveTheme(0);
         dirtyRef.current = false;
         setDirty(false);
@@ -894,6 +902,7 @@ export function Editor({
     setDraft(initial);
     setSource({ id: "" });
     setMediaId(`draft-${newSessionId()}`);
+    setDraftSeq((count) => count + 1);
     setActiveTheme(0);
     markDirty();
     routeRef.current(null);
@@ -1111,6 +1120,27 @@ export function Editor({
     }
   };
 
+  /** Same stale-draft rules as `insertImageFile`, for the quiz's own background. */
+  const attachLookMedia: AttachLookMedia = async (write, look) => {
+    if (!draft || saving || changing.current || paused) return;
+    const startedAt = editVer.current;
+    const folder = mediaId || previousId || `draft-${newSessionId()}`;
+    const imported = await write(folder);
+    if (latestDraft.current !== draft || startedAt !== editVer.current || saveRun.current) {
+      if (
+        imported.written &&
+        !saveRun.current &&
+        !JSON.stringify(latestDraft.current).includes(imported.file)
+      ) {
+        await storage.remove(imported.path);
+      }
+      setNotice({ message: t("editor.fieldChanged"), tone: "info" });
+      return;
+    }
+    if (!mediaId && !previousId) setMediaId(folder);
+    updateDraft(withAppearance(draft, look(imported.file)));
+  };
+
   const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1185,6 +1215,8 @@ export function Editor({
       className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
       onBlur={() => persistNow.current()}
       onDragOver={(event) => {
+        // The look's background picker takes its own files.
+        if (event.defaultPrevented) return setDraggingImage(false);
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         setDraggingImage(true);
@@ -1194,7 +1226,11 @@ export function Editor({
         if (related instanceof Node && event.currentTarget.contains(related)) return;
         setDraggingImage(false);
       }}
-      onDrop={(event) => (paused ? event.preventDefault() : void onDropImage(event))}
+      onDrop={(event) => {
+        if (event.defaultPrevented) return setDraggingImage(false);
+        if (paused) return event.preventDefault();
+        void onDropImage(event);
+      }}
     >
       {/* A file action or quiz switch replaces the open quiz: no typing or saving meanwhile.
           The notices stay outside, so screen readers still hear them. */}
@@ -1436,6 +1472,17 @@ export function Editor({
                     : ""}
                 </p>
               </Card>
+
+              <QuizLookEditor
+                key={draftSeq}
+                draft={draft}
+                storage={storage}
+                folder={mediaId || previousId}
+                appLook={appLook}
+                blocked={Boolean(cloud)}
+                update={updateDraft}
+                attach={attachLookMedia}
+              />
 
               <div className="theme-tabs">
                 <div className="theme-tablist" role="tablist" aria-label={t("editor.themes")}>
@@ -2370,6 +2417,7 @@ export function Editor({
           setDraft(restored);
           setSource({ id, orphan: Boolean(orphan) });
           setMediaId(held.mediaId);
+          setDraftSeq((count) => count + 1);
           revisionRef.current = held.revision;
           setRecovery(null);
           markDirty();
