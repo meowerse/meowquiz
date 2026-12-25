@@ -158,6 +158,9 @@ test("a failed look copy leaves later edits and another quiz alone", async ({ pa
   await page.getByTestId("editor-title").fill("typed during the copy");
   await page.getByTestId("editor-new").click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Подтвердить" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByTestId("editor-title")).toHaveValue("Новый набор");
+  await settled(page);
   await page.getByTestId("editor-title").fill("the other quiz");
   await openLook(page);
   await page.evaluate(() => (window as unknown as { failCopy: () => void }).failCopy());
