@@ -7,11 +7,14 @@ import { t } from "../../i18n";
 export function TeamSetup({
   quizTitle,
   teamCount,
+  quizLook,
   onBack,
   onStart,
 }: {
   quizTitle: string;
   teamCount: number;
+  /** Present only when the quiz has its own look; changes the saved setting at once. */
+  quizLook?: { on: boolean; onChange: (on: boolean) => void };
   onBack: () => void;
   onStart: (names: string[]) => void;
 }) {
@@ -81,6 +84,24 @@ export function TeamSetup({
             </label>
           ))}
         </div>
+
+        {quizLook ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={quizLook.on}
+            className={`switch-row ${quizLook.on ? "is-on" : ""}`.trim()}
+            onClick={() => quizLook.onChange(!quizLook.on)}
+            data-testid="team-quiz-look"
+          >
+            <span className="switch-copy">
+              <span className="switch-label">{t("look.useQuizLook")}</span>
+            </span>
+            <span className="switch-track" aria-hidden="true">
+              <span className="switch-thumb" />
+            </span>
+          </button>
+        ) : null}
 
         <div className="form-actions">
           <button type="submit" className="button button-primary" data-testid="start-quiz">

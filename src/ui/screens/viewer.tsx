@@ -3,7 +3,7 @@ import { VideoContext, type VideoStage } from "../video";
 import type { SessionView } from "../../contracts/session";
 import { useViewerSession } from "../../sync/viewer";
 import { applyAppearance } from "../../services/appearance";
-import { applyBackgroundVars, readBackgroundBlob } from "../../services/backgrounds";
+import { StageBackground } from "../stage-background";
 import { DENSE_TEAMS, Eyebrow, RichText, Scoreboard, TeamDot } from "../components";
 import { Icon } from "../icons";
 import { useServices } from "../services-context";
@@ -392,128 +392,132 @@ export function ViewerStage({
     view?.reducedMotion,
   ]);
 
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    applyBackgroundVars(null, 0);
-    const name = view?.backgroundImage ?? "";
-    if (!name) return undefined;
-    void readBackgroundBlob(storage, name).then((blob) => {
-      if (!active || !blob) return;
-      objectUrl = URL.createObjectURL(blob);
-      applyBackgroundVars(objectUrl, view?.backgroundDim ?? 0.6);
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      applyBackgroundVars(null, 0);
-    };
-  }, [storage, view?.backgroundImage, view?.backgroundDim]);
+  // Above both returns, so the clip does not restart between waiting and playing.
+  const background = (
+    <StageBackground
+      storage={storage}
+      source={view?.backgroundImage ?? ""}
+      dim={view?.backgroundDim ?? 0.6}
+      still={Boolean(view?.reducedMotion || view?.video?.playing)}
+    />
+  );
 
   if (!view || view.stage === "idle" || !view.quiz) {
     return (
-      <main className="viewer viewer-idle" data-testid="viewer-root" aria-label={t("ui.projector")}>
-        <FullscreenControl />
-        {stale ? <StaleBanner /> : null}
-        <div className="viewer-idle-body" data-testid="viewer-waiting">
-          <h1 className="viewer-display">{t("viewer.waitingTitle")}</h1>
-          <p className="hint">{t("viewer.waitingBody")}</p>
-          {onConnect ? (
-            <button
-              type="button"
-              className="button button-ghost"
-              data-testid="viewer-connect-room"
-              onClick={onConnect}
-            >
-              {t("viewer.connectRoom")}
-            </button>
-          ) : null}
-        </div>
-      </main>
+      <>
+        {background}
+        <main
+          className="viewer viewer-idle"
+          data-testid="viewer-root"
+          aria-label={t("ui.projector")}
+        >
+          <FullscreenControl />
+          {stale ? <StaleBanner /> : null}
+          <div className="viewer-idle-body" data-testid="viewer-waiting">
+            <h1 className="viewer-display">{t("viewer.waitingTitle")}</h1>
+            <p className="hint">{t("viewer.waitingBody")}</p>
+            {onConnect ? (
+              <button
+                type="button"
+                className="button button-ghost"
+                data-testid="viewer-connect-room"
+                onClick={onConnect}
+              >
+                {t("viewer.connectRoom")}
+              </button>
+            ) : null}
+          </div>
+        </main>
+      </>
     );
   }
 
   const isVerdict = view.stage === "verdict" && view.verdict !== null;
 
   return (
-    <main
-      className={`viewer ${isVerdict ? "viewer-verdict" : ""}`.trim()}
-      data-testid="viewer-root"
-      data-stage={view.stage}
-      aria-label={t("ui.projector")}
-    >
-      <FullscreenControl />
-      {stale ? <StaleBanner /> : null}
-      {/* The big screen is in the top layer and renders the gate itself. */}
-      {view.stage === "question" && view.video?.big ? null : gate}
+    <>
+      {background}
+      <main
+        className={`viewer ${isVerdict ? "viewer-verdict" : ""}`.trim()}
+        data-testid="viewer-root"
+        data-stage={view.stage}
+        aria-label={t("ui.projector")}
+      >
+        <FullscreenControl />
+        {stale ? <StaleBanner /> : null}
+        {/* The big screen is in the top layer and renders the gate itself. */}
+        {view.stage === "question" && view.video?.big ? null : gate}
 
-      {view.stage === "board" ? (
-        <header className="viewer-topbar">
-          <span className="viewer-quiz">{view.quiz.title}</span>
-          <span className="viewer-progress tabular">
-            {view.answered.length} / {view.totalQuestions}
-          </span>
-        </header>
-      ) : null}
-
-      <div className="viewer-body" aria-live="polite">
-        {view.stage === "question" ? (
-          <VideoContext.Provider value={videoStage}>
-            {/* Remounts per question, so nothing carries over. */}
-            <ViewerQuestion
-              key={`${view.sessionId}:${view.open?.themeIndex}:${view.open?.questionIndex}`}
-              view={view}
-            />
-          </VideoContext.Provider>
+        {view.stage === "board" ? (
+          <header className="viewer-topbar">
+            <span className="viewer-quiz">{view.quiz.title}</span>
+            <span className="viewer-progress tabular">
+              {view.answered.length} / {view.totalQuestions}
+            </span>
+          </header>
         ) : null}
-        {view.stage === "board" ? <ViewerBoard view={view} /> : null}
-        {isVerdict && view.verdict ? <Verdict verdict={view.verdict} readOnly /> : null}
-        {view.stage === "results" ? <ViewerResults view={view} /> : null}
-      </div>
 
-      {view.teams.length > 0 && view.stage !== "verdict" ? (
-        <footer className={`viewer-footer ${view.stage === "results" ? "is-results" : ""}`.trim()}>
-          {view.stage !== "results" ? (
-            <div className="viewer-status-row">
-              {view.stage === "question" && view.timerDuration > 0 ? (
-                <span
-                  className={`timer-chip viewer-timer tabular ${
-                    timerRemaining <= 0 ? "is-finished" : ""
-                  } ${timerWaiting ? "is-waiting" : ""} ${timerUrgent ? "is-urgent" : ""}`
-                    .replace(/\s+/g, " ")
-                    .trim()}
-                  data-testid="viewer-timer"
-                  role="timer"
-                  aria-live="off"
-                  data-timer-state={
-                    timerWaiting
-                      ? "waiting"
-                      : timerUrgent
-                        ? "urgent"
-                        : timerRemaining <= 0
-                          ? "done"
-                          : "idle"
-                  }
-                >
-                  <Icon name="timer" size={16} />
-                  {clockLabel(timerRemaining)}
-                  {timerWaiting ? <span>{VIEWER_TEXT.timerWaiting(waitSeconds)}</span> : null}
-                </span>
-              ) : null}
-              <div className="turn-chip">
-                <span className="turn-label">{t("board.turn")}</span>
-                {currentTeam ? (
-                  <>
-                    <TeamDot colorIndex={currentTeam.colorIndex} />
-                    <span className="turn-team">{currentTeam.name}</span>
-                  </>
-                ) : null}
-              </div>
-            </div>
+        <div className="viewer-body" aria-live="polite">
+          {view.stage === "question" ? (
+            <VideoContext.Provider value={videoStage}>
+              {/* Remounts per question, so nothing carries over. */}
+              <ViewerQuestion
+                key={`${view.sessionId}:${view.open?.themeIndex}:${view.open?.questionIndex}`}
+                view={view}
+              />
+            </VideoContext.Provider>
           ) : null}
-          <Scoreboard teams={view.teams} currentTeamId={view.currentTeamId} />
-        </footer>
-      ) : null}
-    </main>
+          {view.stage === "board" ? <ViewerBoard view={view} /> : null}
+          {isVerdict && view.verdict ? <Verdict verdict={view.verdict} readOnly /> : null}
+          {view.stage === "results" ? <ViewerResults view={view} /> : null}
+        </div>
+
+        {view.teams.length > 0 && view.stage !== "verdict" ? (
+          <footer
+            className={`viewer-footer ${view.stage === "results" ? "is-results" : ""}`.trim()}
+          >
+            {view.stage !== "results" ? (
+              <div className="viewer-status-row">
+                {view.stage === "question" && view.timerDuration > 0 ? (
+                  <span
+                    className={`timer-chip viewer-timer tabular ${
+                      timerRemaining <= 0 ? "is-finished" : ""
+                    } ${timerWaiting ? "is-waiting" : ""} ${timerUrgent ? "is-urgent" : ""}`
+                      .replace(/\s+/g, " ")
+                      .trim()}
+                    data-testid="viewer-timer"
+                    role="timer"
+                    aria-live="off"
+                    data-timer-state={
+                      timerWaiting
+                        ? "waiting"
+                        : timerUrgent
+                          ? "urgent"
+                          : timerRemaining <= 0
+                            ? "done"
+                            : "idle"
+                    }
+                  >
+                    <Icon name="timer" size={16} />
+                    {clockLabel(timerRemaining)}
+                    {timerWaiting ? <span>{VIEWER_TEXT.timerWaiting(waitSeconds)}</span> : null}
+                  </span>
+                ) : null}
+                <div className="turn-chip">
+                  <span className="turn-label">{t("board.turn")}</span>
+                  {currentTeam ? (
+                    <>
+                      <TeamDot colorIndex={currentTeam.colorIndex} />
+                      <span className="turn-team">{currentTeam.name}</span>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            <Scoreboard teams={view.teams} currentTeamId={view.currentTeamId} />
+          </footer>
+        ) : null}
+      </main>
+    </>
   );
 }

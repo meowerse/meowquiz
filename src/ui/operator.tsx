@@ -9,7 +9,9 @@ import { loadWorkspace, sessionQueue, settingsQueue } from "../services/persiste
 import { collectSessionSnapshots } from "../services/snapshot-gc";
 import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
-import { applyBackgroundVars, readBackgroundBlob } from "../services/backgrounds";
+import { readBackgroundBlob } from "../services/backgrounds";
+import { quizAppearance, stageLook } from "../core/appearance";
+import { StageBackground } from "./stage-background";
 import {
   getWindowGeometry,
   importGodotUserData,
@@ -415,20 +417,27 @@ function HostApp({
     return () => host.setVideoListener(null);
   }, []);
   // A quiz is edited outside a game, so the session object identifies its content.
-  const quizHasVideo = useMemo(() => hasVideo(session?.quiz), [session]);
+  // Themes only: a silent background video must not ask the projector for sound.
+  const quizHasVideo = useMemo(() => hasVideo(session?.quiz.themes), [session]);
+  const playLook = stageLook(settings, theme, session?.quiz ?? null);
+  const look = stageLook(
+    settings,
+    theme,
+    session?.quiz ?? (route.name === "setup" ? pendingQuiz : null),
+  );
 
   useEffect(() => {
     if (!ready) return;
     sessionHost().publish(
       session,
       {
-        themeMode: theme,
-        backgroundImage: settings.backgroundImage,
-        backgroundDim: settings.backgroundDim,
-        backgroundColor: settings.backgroundColor,
-        accentColor: settings.accentColor,
-        focusColor: settings.focusColor,
-        panelOpacity: settings.panelOpacity,
+        themeMode: playLook.themeMode,
+        backgroundImage: playLook.background,
+        backgroundDim: playLook.backgroundDim,
+        backgroundColor: playLook.backgroundColor,
+        accentColor: playLook.accentColor,
+        focusColor: playLook.focusColor,
+        panelOpacity: playLook.panelOpacity,
         presenterScale: settings.presenterScale,
         reducedMotion: settings.reducedMotion,
         language: getLanguage(),
@@ -442,13 +451,13 @@ function HostApp({
     quizHasVideo,
     version,
     verdict,
-    theme,
-    settings.backgroundImage,
-    settings.backgroundDim,
-    settings.backgroundColor,
-    settings.accentColor,
-    settings.focusColor,
-    settings.panelOpacity,
+    playLook.themeMode,
+    playLook.background,
+    playLook.backgroundDim,
+    playLook.backgroundColor,
+    playLook.accentColor,
+    playLook.focusColor,
+    playLook.panelOpacity,
     settings.presenterScale,
     settings.reducedMotion,
     language,
@@ -462,43 +471,29 @@ function HostApp({
   useEffect(() => {
     applyAppearance(
       {
-        themeMode: theme,
-        backgroundColor: settings.backgroundColor,
-        accentColor: settings.accentColor,
-        focusColor: settings.focusColor,
-        panelOpacity: settings.panelOpacity,
+        themeMode: look.themeMode,
+        backgroundColor: look.backgroundColor,
+        accentColor: look.accentColor,
+        focusColor: look.focusColor,
+        panelOpacity: look.panelOpacity,
       },
-      true,
+      // A quiz's colours never become the next start's first paint.
+      !look.fromQuiz,
       settings.themeMode,
     );
     document.documentElement.dataset.reducedMotion = settings.reducedMotion ? "true" : "false";
     document.documentElement.style.setProperty("--ui-scale", String(settings.uiScale));
   }, [
-    theme,
-    settings.backgroundColor,
-    settings.accentColor,
-    settings.focusColor,
-    settings.panelOpacity,
+    look.themeMode,
+    look.fromQuiz,
+    look.backgroundColor,
+    look.accentColor,
+    look.focusColor,
+    look.panelOpacity,
+    settings.themeMode,
     settings.uiScale,
     settings.reducedMotion,
   ]);
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | null = null;
-    applyBackgroundVars(null, 0);
-    if (!settings.backgroundImage) return undefined;
-    void readBackgroundBlob(storage, settings.backgroundImage).then((blob) => {
-      if (!active || !blob) return;
-      objectUrl = URL.createObjectURL(blob);
-      applyBackgroundVars(objectUrl, settings.backgroundDim);
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      applyBackgroundVars(null, 0);
-    };
-  }, [storage, settings.backgroundImage, settings.backgroundDim]);
 
   useEffect(() => {
     const query = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -961,6 +956,12 @@ function HostApp({
 
   return (
     <ServicesProvider storage={storage} cloud={cloud} requestSignOut={requestSignOut}>
+      <StageBackground
+        storage={storage}
+        source={look.background}
+        dim={look.backgroundDim}
+        still={settings.reducedMotion || viewerConnected || video.cue?.playing === true}
+      />
       <Notice
         message={notice?.message ?? ""}
         tone={notice?.tone ?? "info"}
@@ -988,6 +989,18 @@ function HostApp({
       ) : route.name === "library" || route.name === "editor" ? (
         <Suspense fallback={null}>
           <Editor
+            appLook={{
+              look: {
+                themeMode: theme,
+                backgroundColor: settings.backgroundColor,
+                accentColor: settings.accentColor,
+                focusColor: settings.focusColor,
+                panelOpacity: settings.panelOpacity,
+                background: settings.backgroundImage,
+                backgroundDim: settings.backgroundDim,
+              },
+              readBackground: () => readBackgroundBlob(storage, settings.backgroundImage),
+            }}
             initialRef={route.name === "editor" ? (route.ref ?? null) : null}
             onRoute={(id) => {
               // An unchanged route must not replace: that would close unrelated open dialogs.
@@ -1023,6 +1036,14 @@ function HostApp({
         <TeamSetup
           quizTitle={pendingQuiz.title}
           teamCount={settings.teamCount}
+          {...(quizAppearance(pendingQuiz)
+            ? {
+                quizLook: {
+                  on: settings.quizAppearance,
+                  onChange: (on: boolean) => updateSettings({ ...settings, quizAppearance: on }),
+                },
+              }
+            : {})}
           onBack={() => {
             setPendingQuiz(null);
             nav.back(HOME);
