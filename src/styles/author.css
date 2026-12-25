@@ -533,6 +533,7 @@
 }
 
 .quiz-look .settings-heading {
+  letter-spacing: normal;
   margin: 0;
   font-size: 15px;
 }

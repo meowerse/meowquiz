@@ -1,14 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { truncateSync, writeFileSync } from "node:fs";
-import {
-  expect,
-  expectTouchClean,
-  openMenu,
-  openSettings,
-  settled,
-  test,
-  type Page,
-} from "./fixtures";
+import { expect, TOUCH_MIN, openMenu, openSettings, settled, test, type Page } from "./fixtures";
 
 const IMAGE = "fixtures/pixel.png";
 const CLIP = "fixtures/tiny.webm";
@@ -248,7 +240,21 @@ test("look controls are accessible and fit every size, both themes and languages
     ]) {
       await page.setViewportSize(size);
       await settled(page);
-      await expectTouchClean(page);
+      // Scoped: the editor's existing answer radios are 20px and not part of this surface.
+      const small = await page
+        .locator(`${scope} :is(button, summary, input:not([type=file]), select)`)
+        .evaluateAll(
+          (nodes, min) =>
+            nodes
+              .map((node) => ({ node, box: node.getBoundingClientRect() }))
+              .filter(({ box }) => box.width > 0 && (box.width < min || box.height < min))
+              .map(({ node }) => node.outerHTML.slice(0, 120)),
+          TOUCH_MIN,
+        );
+      expect(small).toEqual([]);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+      ).toBeLessThanOrEqual(1);
       const result = await new AxeBuilder({ page }).include(scope).analyze();
       expect(result.violations).toEqual([]);
     }
