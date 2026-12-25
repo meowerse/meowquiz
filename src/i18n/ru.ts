@@ -306,6 +306,7 @@ export const ru = {
   "err.archiveEmptyOrHuge": "Архив пустой или слишком большой",
   "err.archiveTooManyFiles": "В архиве слишком много файлов",
   "err.archiveHugeUnpacked": "Архив слишком большой после распаковки",
+  "err.actionFailed": "Не удалось выполнить действие. Попробуйте ещё раз.",
   "err.zipUnreadable": "Не удалось прочитать ZIP-архив",
   "err.archiveNoBackupJson": "В архиве нет backup.json",
   "err.backupTooManyEntries": "В копии слишком много файлов",

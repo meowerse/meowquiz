@@ -303,6 +303,7 @@ export const en: Record<MsgKey, string> = {
   "err.archiveEmptyOrHuge": "The archive is empty or too large",
   "err.archiveTooManyFiles": "The archive contains too many files",
   "err.archiveHugeUnpacked": "The archive is too large once unpacked",
+  "err.actionFailed": "The action failed. Try again.",
   "err.zipUnreadable": "Could not read the ZIP archive",
   "err.archiveNoBackupJson": "backup.json is missing from the archive",
   "err.backupTooManyEntries": "The backup lists too many files",
