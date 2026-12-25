@@ -12,10 +12,17 @@ test("an account quiz blocks look media with a reason and still takes colours", 
   await cloudView(page);
   await createQuiz(page, "Цвета", "Вопрос");
 
+  await page.getByTestId("open-editor").click();
+  const item = page
+    .getByTestId("editor-list")
+    .locator(".quiz-list-item")
+    .filter({ hasText: "Цвета" });
+  await item.click();
+  await expect(item).toHaveClass(/\bis-active\b/);
   const look = page.getByTestId("quiz-look");
   await look.locator("> summary").click();
   await page.getByTestId("look-own").click();
-  await expect(look.getByText("Фон остаётся на этом устройстве", { exact: false })).toBeVisible();
+  await expect(look.getByText("Фон остаётся на устройстве", { exact: false })).toBeVisible();
   await expect(look.getByRole("button", { name: "Загрузить" })).toHaveCount(0);
   await page.getByTestId("look-mode").getByRole("button", { name: "Светлая" }).click();
   await page.getByTestId("editor-save").click();
