@@ -196,16 +196,16 @@ export function Editor({
   const handle = useRef<EditorHandle | null>(null);
   const attach = useCallback(
     async (uid: string): Promise<EditorHandle | null> => {
-      await handle.current?.release();
+      void handle.current?.release();
       handle.current = cloud ? await cloud.engine.openInEditor(uid) : null;
       return handle.current;
     },
     [cloud],
   );
-  const detach = useCallback(async (): Promise<void> => {
-    const old = handle.current;
+  // Never awaited: the uid is free at once, but `release()` may then fetch a waiting remote head.
+  const detach = useCallback((): void => {
+    void handle.current?.release();
     handle.current = null;
-    await old?.release();
   }, []);
   useEffect(() => () => void handle.current?.release(), []);
   const [summaries, setSummaries] = useState<QuizSummary[]>([]);
@@ -398,7 +398,7 @@ export function Editor({
         dirtyRef.current = false;
         setDirty(false);
         routeRef.current(id);
-        await old?.release();
+        void old?.release();
         return true;
       } catch {
         setNotice({ message: t("editor.openFailed"), tone: "danger" });
@@ -406,7 +406,7 @@ export function Editor({
       } finally {
         changing.current = false;
         setSwitching(false);
-        if (opened && opened !== handle.current) await opened.release();
+        if (opened && opened !== handle.current) void opened.release();
       }
     },
     [library, cloud, draftStore, history, clearJournal, discardDraftMedia],
@@ -748,8 +748,8 @@ export function Editor({
   };
 
   /** Closes the open quiz for real: a deep-linked editor stays mounted on /library. */
-  const closeEditor = async (): Promise<void> => {
-    const released = detach();
+  const closeEditor = (): void => {
+    detach();
     setPaused(null);
     history.start(null);
     journal.current = null;
@@ -757,7 +757,6 @@ export function Editor({
     setSource({ id: "" });
     setMediaId("");
     markClean();
-    await released;
     onClose();
   };
   const leaving = useRef(false);
@@ -782,7 +781,7 @@ export function Editor({
           discardDraftMedia(mediaId);
         }
       }
-      await closeEditor();
+      closeEditor();
     } finally {
       leaving.current = false;
     }
@@ -891,7 +890,7 @@ export function Editor({
     if (!clearJournal()) return;
     discardDraftMedia(mediaId);
     setPaused(null);
-    void detach();
+    detach();
     revisionRef.current = "";
     const initial = kind === "demo" ? createDemoQuiz() : createBlankQuiz();
     history.start({ quiz: initial, theme: 0 });
@@ -949,7 +948,7 @@ export function Editor({
           await library.remove(id);
           markClean();
           clearJournal();
-          await detach();
+          detach();
           setDraft(null);
           setSource({ id: "" });
           setMediaId("");
@@ -2391,7 +2390,7 @@ export function Editor({
           if (recovery.nextDraft && !clearJournal()) return;
           setPaused(null);
           if (!id || orphan) {
-            void detach();
+            detach();
             routeRef.current(null);
           } else if (handle.current && held.revision !== revisionRef.current) {
             // A recovered draft predates the file we opened. Force the engine's conflict-copy

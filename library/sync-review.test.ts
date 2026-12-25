@@ -155,10 +155,11 @@ describe("I-1: the editor draft comes from the engine's read (C1)", () => {
     const stale = await a.read(A); // what a separate load() would have returned
     await b.write(A, "T", "remote edit");
     await b.engine.syncNow();
-    const sync = a.engine.syncNow(); // queued before the registration: pulls the remote edit
+    const sync = a.engine.syncNow(); // running at the registration: the remote edit must wait
     const handle = await a.engine.openInEditor(A);
     await sync;
-    expect(handle.text).not.toBe(stale);
+    expect(handle.text).toBe(stale);
+    expect(a.engine.remoteChanged(A)).toBe(true);
     expect(handle.text).toBe(await a.read(A));
     expect(handle.openHash).toBe(await contentHash(JSON.parse(handle.text ?? "null")));
   });
