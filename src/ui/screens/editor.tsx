@@ -263,6 +263,9 @@ export function Editor({
   } | null>(null);
   const [search, setSearch] = useState("");
   const [saving, setSaving] = useState(false);
+  // One import, duplicate or delete at a time: a repeated click must not add a second copy.
+  const fileRunning = useRef(false);
+  const [fileBusy, setFileBusy] = useState(false);
   const saveFailed = useRef(false);
   const [confirm, setConfirm] = useState<{
     title: string;
@@ -330,7 +333,7 @@ export function Editor({
 
   const [paused, setPaused] = useState<Recovery | null>(null);
   const [switching, setSwitching] = useState(false);
-  useStageFocus("main.editor-screen", switching);
+  useStageFocus("main.editor-screen", switching || fileBusy);
   const changing = useRef(false);
   const openQuiz = useCallback(
     async (id: string): Promise<void> => {
@@ -751,7 +754,7 @@ export function Editor({
   };
   const leaving = useRef(false);
   const leave = async (action: "ask" | "save" | "discard" = "ask"): Promise<void> => {
-    if (leaving.current || changing.current) return;
+    if (leaving.current || changing.current || fileRunning.current) return;
     leaving.current = true;
     setAskToLeave(false);
     try {
@@ -780,7 +783,7 @@ export function Editor({
   leaveRef.current = leave;
   useEffect(() => {
     nav.setGuard(
-      () => dirtyRef.current,
+      () => dirtyRef.current || fileRunning.current,
       () => void leaveRef.current(),
     );
     return () => nav.setGuard(null);
@@ -851,6 +854,7 @@ export function Editor({
       return;
     event.preventDefault();
     if (document.querySelector("dialog[open]") || saving || changing.current || paused) return;
+    if (fileRunning.current) return;
     if (submit) void save();
     else moveHistory(redo || event.shiftKey ? "redo" : "undo");
   };
@@ -906,47 +910,56 @@ export function Editor({
     }
   };
 
+  const fileAction = async (message: string, work: () => Promise<void>): Promise<void> => {
+    if (fileRunning.current) return;
+    fileRunning.current = true;
+    setFileBusy(true);
+    setNotice({ message, tone: "info" });
+    try {
+      await work();
+    } catch (error) {
+      setNotice({ message: messageOf(error), tone: "danger" });
+    } finally {
+      fileRunning.current = false;
+      setFileBusy(false);
+    }
+  };
+
   const removeQuiz = (): void => {
     if (!previousId) return;
     const id = previousId;
     setConfirm({
       title: t("editor.deleteTitle"),
       message: t("editor.deleteBody", { id: draft?.title ?? id }),
-      run: () => {
-        void library
-          .remove(id)
-          .then(async () => {
-            markClean();
-            clearJournal();
-            await detach();
-            setDraft(null);
-            setSource({ id: "" });
-            setMediaId("");
-            markClean();
-            setNotice({ message: t("editor.deleted"), tone: "info" });
-            const list = await refresh();
-            const first = list[0];
-            if (first) await openQuiz(first.id);
-            else routeRef.current(null);
-          })
-          .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
-      },
+      run: () =>
+        void fileAction(t("editor.deleting"), async () => {
+          await library.remove(id);
+          markClean();
+          clearJournal();
+          await detach();
+          setDraft(null);
+          setSource({ id: "" });
+          setMediaId("");
+          markClean();
+          setNotice({ message: t("editor.deleted"), tone: "info" });
+          const list = await refresh();
+          const first = list[0];
+          if (first) await openQuiz(first.id);
+          else routeRef.current(null);
+        }),
     });
   };
 
   const duplicate = (): void => {
     if (!previousId) return;
     const sourceId = previousId;
-    const run = (): void => {
-      void library
-        .duplicate(sourceId)
-        .then(async (id) => {
-          await refresh();
-          await openQuiz(id);
-          setNotice({ message: t("editor.copied"), tone: "success" });
-        })
-        .catch((error: unknown) => setNotice({ message: messageOf(error), tone: "danger" }));
-    };
+    const run = (): void =>
+      void fileAction(t("editor.duplicating"), async () => {
+        const id = await library.duplicate(sourceId);
+        await refresh();
+        await openQuiz(id);
+        setNotice({ message: t("editor.copied"), tone: "success" });
+      });
     if (dirty) {
       setConfirm({
         title: t("editor.duplicateTitle"),
@@ -993,8 +1006,8 @@ export function Editor({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    const run = async (): Promise<void> => {
-      try {
+    const run = (): Promise<void> =>
+      fileAction(t("editor.importing"), async () => {
         const isJson = file.name.toLowerCase().endsWith(".json");
         if (file.size === 0 || file.size > (isJson ? MAX_LEGACY_FILE : MAX_ARCHIVE)) {
           throw new Error(isJson ? t("editor.fileEmpty8") : t("editor.fileEmpty64"));
@@ -1011,10 +1024,7 @@ export function Editor({
         await refresh();
         await openQuiz(imported.id);
         await announceImport(imported.id, imported.quiz.title);
-      } catch (error) {
-        setNotice({ message: messageOf(error), tone: "danger" });
-      }
-    };
+      });
     if (dirty) {
       setConfirm({
         title: t("editor.importTitle"),
@@ -1037,7 +1047,7 @@ export function Editor({
       end?: number;
     },
   ): Promise<void> => {
-    if (!draft || saving || changing.current || paused) return;
+    if (!draft || saving || changing.current || fileRunning.current || paused) return;
     const startedAt = editVer.current;
     try {
       const video = isVideoFile(file);
@@ -1184,7 +1194,8 @@ export function Editor({
       }}
       onDrop={(event) => (paused ? event.preventDefault() : void onDropImage(event))}
     >
-      <header className="toolbar">
+      {/* A running file action replaces the open quiz: no typing, saving or switching meanwhile. */}
+      <header className="toolbar" inert={fileBusy}>
         <Button variant="ghost" icon="back" onClick={() => void leave()}>
           {t("board.menu")}
         </Button>
@@ -1291,7 +1302,7 @@ export function Editor({
             : {})}
         />
       </div>
-      <div className="editor-grid" inert={Boolean(paused)}>
+      <div className="editor-grid" inert={Boolean(paused) || fileBusy}>
         <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
           <div className="search-row">
             <input
@@ -1339,7 +1350,7 @@ export function Editor({
               variant="ghost"
               className="editor-load-demo"
               data-testid="editor-load-demo"
-              disabled={saving}
+              disabled={saving || fileBusy}
               onClick={() => newQuiz("demo")}
             >
               {t("editor.loadDemo")}
@@ -1350,7 +1361,7 @@ export function Editor({
               variant="secondary"
               icon="plus"
               onClick={() => newQuiz()}
-              disabled={saving}
+              disabled={saving || fileBusy}
               data-testid="editor-new"
             >
               {t("editor.new")}
@@ -1360,7 +1371,7 @@ export function Editor({
               icon="copy"
               aria-label={t("editor.duplicateQuiz")}
               onClick={duplicate}
-              disabled={saving || !previousId}
+              disabled={saving || fileBusy || !previousId}
             >
               {t("editor.duplicate")}
             </Button>
@@ -1369,7 +1380,7 @@ export function Editor({
               icon="trash"
               aria-label={t("editor.deleteQuiz")}
               onClick={removeQuiz}
-              disabled={saving || !previousId}
+              disabled={saving || fileBusy || !previousId}
             >
               {t("ui.delete")}
             </Button>
@@ -1379,7 +1390,7 @@ export function Editor({
               aria-label={t("editor.importLabel")}
               onClick={() => bundleInput.current?.click()}
               // Bundle/legacy import always lands in This device (spec 2.6): switch space to import.
-              disabled={saving || Boolean(cloud)}
+              disabled={saving || fileBusy || Boolean(cloud)}
             >
               {t("editor.import")}
             </Button>

@@ -285,3 +285,21 @@ test("the editor imports a single old JSON file", async ({ page }) => {
   await expect(page.getByText("Импортирован «old-set»")).toBeVisible();
   await expect(page.getByTestId("editor-title")).toHaveValue("old-set");
 });
+
+test("a repeated import while one is running adds a single quiz", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await expect(page.getByTestId("editor-title")).toBeVisible();
+  // Two picks in the same tick: the second arrives while the first is still importing.
+  await page.getByTestId("bundle-input").evaluate((input: HTMLInputElement) => {
+    const json = JSON.stringify(["1.0.0", ["T", { type: 0, text: "Q", answer: "A" }]]);
+    for (let pick = 0; pick < 2; pick++) {
+      const data = new DataTransfer();
+      data.items.add(new File([json], "twice.json", { type: "application/json" }));
+      input.files = data.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await expect(page.getByText("Импортирован «twice»")).toBeVisible();
+  await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
+});
