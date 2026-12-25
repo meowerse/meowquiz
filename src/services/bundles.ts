@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, type Zippable } from "fflate";
-import { unzipOff, zipOff } from "./zip";
+import { unzipOff, zipOff, ZipWorkerError } from "./zip";
 import type { Quiz } from "../contracts/quiz";
 import { makeId, newSessionId, safeId } from "../core/ids";
 import { parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
@@ -184,7 +184,7 @@ export async function importQuizBundle(
     });
     files = await unzipOff(archive);
   } catch (error) {
-    if (error instanceof LimitError) throw error;
+    if (error instanceof LimitError || error instanceof ZipWorkerError) throw error;
     throw new Error(t("err.zipUnreadable"), { cause: error });
   }
 

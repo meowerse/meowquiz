@@ -306,6 +306,18 @@ test("a repeated import while one is running adds a single quiz", async ({ page 
   await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
 });
 
+test.describe("zip worker that cannot load", () => {
+  test.use({ serviceWorkers: "block" });
+  test("export says that it failed", async ({ page, context }) => {
+    await context.route("**/zip.worker*", (route) => route.abort());
+    await page.goto("/");
+    await page.getByTestId("open-editor").click();
+    await expect(page.getByTestId("editor-title")).toBeVisible();
+    await page.getByRole("button", { name: "Экспортировать .justquiz" }).click();
+    await expect(page.getByText("Не удалось выполнить действие")).toBeVisible();
+  });
+});
+
 test("delete cannot be pressed again while one is running", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("open-editor").click();

@@ -1183,7 +1183,6 @@ export function Editor({
   return (
     <main
       className={`app editor-screen ${draggingImage ? "is-drop-target" : ""}`.trim()}
-      inert={switching}
       onBlur={() => persistNow.current()}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
@@ -1197,8 +1196,9 @@ export function Editor({
       }}
       onDrop={(event) => (paused ? event.preventDefault() : void onDropImage(event))}
     >
-      {/* A running file action replaces the open quiz: no typing, saving or switching meanwhile. */}
-      <header className="toolbar" inert={fileBusy}>
+      {/* A file action or quiz switch replaces the open quiz: no typing or saving meanwhile.
+          The notices stay outside, so screen readers still hear them. */}
+      <header className="toolbar" inert={switching || fileBusy}>
         <Button variant="ghost" icon="back" onClick={() => void leave()}>
           {t("board.menu")}
         </Button>
@@ -1285,14 +1285,14 @@ export function Editor({
         <Notice
           inline
           message={switching && !fileBusy ? t("editor.opening") : (notice?.message ?? "")}
-          tone={notice?.tone ?? "info"}
-          {...(notice ? { onDismiss: () => setNotice(null) } : {})}
+          tone={switching && !fileBusy ? "info" : (notice?.tone ?? "info")}
+          {...(notice && !(switching && !fileBusy) ? { onDismiss: () => setNotice(null) } : {})}
         />
 
         <Notice
           inline
           message={
-            removed && !fileBusy
+            removed && !fileBusy && !switching
               ? t("editor.optionRemoved", { letter: OPTION_LETTERS[removed.index] ?? "" })
               : ""
           }
@@ -1305,7 +1305,7 @@ export function Editor({
             : {})}
         />
       </div>
-      <div className="editor-grid" inert={Boolean(paused) || fileBusy}>
+      <div className="editor-grid" inert={Boolean(paused) || switching || fileBusy}>
         <aside className="editor-sidebar" aria-label={t("editor.quizzes")}>
           <div className="search-row">
             <input
