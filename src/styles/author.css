@@ -510,3 +510,8 @@
     flex: 1 1 7rem;
   }
 }
+
+/* A locked region (file action, quiz switch, recovery dialog) must look locked. */
+.editor-screen [inert] {
+  opacity: 0.55;
+}
