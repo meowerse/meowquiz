@@ -665,12 +665,14 @@ export class SyncEngine {
       media.set(name, await this.need(this.o.api.getMedia(name)));
     }
     const head = { rev: got.head.rev, hash: got.head.hash ?? (await contentHash(got.doc)) };
-    await this.local(() => this.settle(uid, head, quiz, media, own));
+    if (!(await this.local(() => this.settle(uid, head, quiz, media, own))))
+      return this.download(uid);
   }
 
   /**
    * Under the file lock. The user may have opened, saved or deleted the quiz while it was fetched,
    * so the file is judged again: open waits (R1), a local edit becomes a conflict copy.
+   * False: a save meanwhile pruned an image this revision shares, so it must be fetched again.
    */
   private async settle(
     uid: string,
@@ -678,7 +680,7 @@ export class SyncEngine {
     quiz: Quiz,
     media: Map<string, Uint8Array>,
     own: string | undefined,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const entry = this.state.entries[uid];
     const f = await this.fileHash(uid);
     let copyUid: string | null = null;
@@ -686,6 +688,9 @@ export class SyncEngine {
     if (f?.invalid) this.detach(uid, "invalid local document");
     else if (f && f.hash === head.hash) this.link(uid, head);
     else if (!this.parked(uid, head)) {
+      const present = new Set([...media.keys(), ...(await this.o.storage.list(mediaDir(uid)))]);
+      if (refsFromQuiz(quiz).some((name) => MEDIA_NAME.test(name) && !present.has(name)))
+        return false;
       if (f && f.hash !== entry?.baseHash && f.hash !== own) {
         // The remote head wins the uid; the local text becomes a NEW cloud quiz.
         const local = await this.library.load(uid);
@@ -700,6 +705,7 @@ export class SyncEngine {
     await this.save();
     if (copyUid) this.o.onEvent?.({ kind: "conflict-copy", uid, copyUid });
     if (kept) this.o.onEvent?.({ kind: "edit-kept", uid });
+    return true;
   }
 
   /** Copies a quiz (doc + media) to a fresh uid. Media first, so a failed copy never leaves a dangling doc. */
@@ -770,16 +776,12 @@ export class SyncEngine {
     if (blockedOnline(doc)) return this.markNotSynced(uid, hasVideo(doc) ? "VIDEO" : "TEXT_ONLY");
     const names = refsFromQuiz(quiz);
     if (names.some((n) => !MEDIA_NAME.test(n))) {
-      if (this.open.has(uid)) return false; // normalising writes the file: not while it is open (R1)
       const fixed = await this.local(async () => {
-        if (!(await this.unchanged(uid, f.hash))) return "changed";
-        const next = await this.normaliseMedia(uid, quiz.title, f.text, names);
-        // Our own rewrite is not another writer: the open editor's next save stays a normal save.
-        const editor = this.open.get(uid);
-        if (next && editor?.openHash === f.hash) editor.openHash = next.hash;
-        return next;
+        // Normalising writes the file: not while it is open (R1), nor over a newer save.
+        if (this.open.has(uid) || !(await this.unchanged(uid, f.hash))) return "later";
+        return this.normaliseMedia(uid, quiz.title, f.text, names);
       });
-      if (fixed === "changed") return false; // saved or deleted meanwhile: the next round pushes that
+      if (fixed === "later") return false;
       if (!fixed) return this.markNotSynced(uid, "MEDIA_MISSING");
       return this.pushOne(uid, baseRev, fixed);
     }
@@ -885,9 +887,7 @@ export class SyncEngine {
     }
     if (r.code === "CONFLICT" && r.head) {
       if (r.head.deleted) delete this.state.entries[uid];
-      else {
-        await this.download(uid); // R4: edit beats delete
-      }
+      else await this.download(uid); // R4: edit beats delete
       await this.save();
       return true;
     }

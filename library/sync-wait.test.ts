@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { SyncApi } from "../src/contracts/library";
 import { contentHash } from "../src/core/content-hash";
 import { makeLibrary, SUB } from "./test-harness";
-import { device, libraryApi, PNG, uid } from "./test-sync";
+import { device, libraryApi, PNG, sha, uid } from "./test-sync";
 
 const A = uid(1);
 type Method = keyof SyncApi;
@@ -200,6 +200,45 @@ describe("a network answer is judged again before it touches a file", () => {
     expect(await a.read(A)).toContain("remote edit");
     expect((await a.storage.list(`media/${A}`)).length).toBe(1);
     expect(a.events).toContainEqual({ kind: "edit-kept", uid: A });
+  });
+
+  test("a save that drops an image the incoming revision still uses does not leave it missing", async () => {
+    const server = makeLibrary();
+    const a = slowDevice(server);
+    const b = device(server);
+    await a.write(A, "T", "base", PNG);
+    await a.engine.syncNow();
+    await b.engine.start();
+    const extra = Uint8Array.from([...PNG, 0]);
+    const shared = `${(await sha(PNG)).slice(0, 24)}.png`;
+    const fresh = `${(await sha(extra)).slice(0, 24)}.png`;
+    await b.storage.writeBytesAtomic(`media/${A}/${fresh}`, extra);
+    await b.write(A, "T", `remote edit [[img:${shared}|m]] [[img:${fresh}|m]]`);
+    await b.engine.syncNow();
+    const net = a.hold("getMedia"); // the first image is already here, only the second is fetched
+    const sync = a.engine.syncNow();
+    await net.reached;
+    await now(a.write(A, "T", "no image"));
+    net.go();
+    await sync;
+    expect(await a.read(A)).toContain("remote edit");
+    expect((await a.storage.list(`media/${A}`)).toSorted()).toEqual([shared, fresh].toSorted());
+    expect(holding(await files(a), "no image")).toBe(1);
+  });
+
+  test("a legacy image name is not rewritten under an editor opened as the push reads it", async () => {
+    const a = device(makeLibrary());
+    await a.storage.writeBytesAtomic(`media/${A}/old.png`, PNG);
+    await a.write(A, "T", "legacy [[img:old.png|m]]");
+    const read = a.storage.readText.bind(a.storage);
+    let handle: ReturnType<typeof a.engine.openInEditor> | undefined;
+    a.storage.readText = (path) => {
+      // The push has read the file; the editor's registration takes the lock first.
+      if (path === `quizzes/${A}.json`) handle ??= a.engine.openInEditor(A);
+      return read(path);
+    };
+    await a.engine.syncNow();
+    expect(await a.read(A)).toBe((await handle)?.text ?? "");
   });
 
   test("a failed fetch after closing keeps the waiting remote head for the next round", async () => {
