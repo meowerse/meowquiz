@@ -610,3 +610,8 @@
   background: var(--sample-accent);
   color: var(--sample-ink);
 }
+
+/* A locked region (file action, quiz switch, recovery dialog) must look locked. */
+.editor-screen [inert] {
+  opacity: 0.55;
+}
