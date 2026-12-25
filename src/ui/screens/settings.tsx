@@ -93,6 +93,7 @@ export function SettingsDialog({
   onToggleViewer,
   onRestored,
   onBeforeRestore,
+  onFlush,
   onClose,
 }: {
   open: boolean;
@@ -104,6 +105,8 @@ export function SettingsDialog({
   onRestored: () => Promise<void>;
   /** Flush queued session writes before the archive replaces session.json. */
   onBeforeRestore: () => Promise<void>;
+  /** Writes pending settings; false when a write failed. */
+  onFlush: () => Promise<boolean>;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -254,27 +257,33 @@ export function SettingsDialog({
   // A video check takes a moment: apply its result to the settings as they are by then.
   const latest = useRef(settings);
   latest.current = settings;
+  const change = (next: Settings): void => {
+    latest.current = next;
+    onChange(next);
+  };
+  // The old file goes only once the settings that stopped naming it are on disk.
+  const dropBackground = async (name: string): Promise<void> => {
+    if (!name || !(await onFlush()) || latest.current.backgroundImage === name) return;
+    await storage.remove(`backgrounds/${name}`).catch(() => undefined);
+  };
 
   const acceptBackground = async (file: File): Promise<void> => {
     const name = await importBackground(storage, file);
     const previous = latest.current.backgroundImage;
-    onChange({ ...latest.current, backgroundImage: name });
-    if (previous && previous !== name) {
-      void storage.remove(`backgrounds/${previous}`).catch(() => undefined);
-    }
+    change({ ...latest.current, backgroundImage: name });
+    void dropBackground(previous);
   };
 
   const removeBackground = (): void => {
     const name = settings.backgroundImage;
-    if (name) void storage.remove(`backgrounds/${name}`).catch(() => undefined);
-    onChange({ ...settings, backgroundImage: "" });
+    change({ ...settings, backgroundImage: "" });
+    void dropBackground(name);
   };
 
   const resetSettings = (): void => {
-    if (settings.backgroundImage) {
-      void storage.remove(`backgrounds/${settings.backgroundImage}`).catch(() => undefined);
-    }
-    onChange({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId, language: settings.language });
+    const name = settings.backgroundImage;
+    change({ ...DEFAULT_SETTINGS, lastQuizId: settings.lastQuizId, language: settings.language });
+    void dropBackground(name);
     void setWindowGeometry({
       width: DEFAULT_SETTINGS.windowWidth,
       height: DEFAULT_SETTINGS.windowHeight,

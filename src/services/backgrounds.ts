@@ -51,7 +51,8 @@ export async function readStageBlob(
   const bytes = await storage.readBytes(stage.path);
   if (!bytes) return null;
   return {
-    blob: new Blob([bytes.slice().buffer], { type: mimeFor(stage.path) }),
+    // A Blob copies the view itself: no second copy of a 50 MB video first.
+    blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mimeFor(stage.path) }),
     video: stage.video,
   };
 }

@@ -11,7 +11,7 @@ import { migrateLegacyData } from "../services/legacy";
 import { applyAppearance } from "../services/appearance";
 import { readBackgroundBlob } from "../services/backgrounds";
 import { quizAppearance, stageLook } from "../core/appearance";
-import { StageBackground } from "./stage-background";
+import { setQuestionPlaying, StageBackground } from "./stage-background";
 import {
   getWindowGeometry,
   importGodotUserData,
@@ -416,6 +416,8 @@ function HostApp({
     host.setVideoListener((slot, event) => videoReport.current(slot, event));
     return () => host.setVideoListener(null);
   }, []);
+  const questionPlaying = video.cue?.playing === true;
+  useEffect(() => setQuestionPlaying(questionPlaying), [questionPlaying]);
   // A quiz is edited outside a game, so the session object identifies its content.
   // Themes only: a silent background video must not ask the projector for sound.
   const quizHasVideo = useMemo(() => hasVideo(session?.quiz.themes), [session]);
@@ -960,7 +962,7 @@ function HostApp({
         storage={storage}
         source={look.background}
         dim={look.backgroundDim}
-        still={settings.reducedMotion || viewerConnected || video.cue?.playing === true}
+        still={settings.reducedMotion || viewerConnected || questionPlaying}
       />
       <Notice
         message={notice?.message ?? ""}
@@ -1386,6 +1388,7 @@ function HostApp({
         onToggleViewer={openProjector}
         onRestored={reloadWorkspace}
         onBeforeRestore={async () => void (await flushSaves())}
+        onFlush={flushSaves}
         onClose={() => {
           setSettingsOpen(false);
           void flushSaves();

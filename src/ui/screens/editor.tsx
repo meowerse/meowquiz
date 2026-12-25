@@ -244,6 +244,8 @@ export function Editor({
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const [mediaId, setMediaId] = useState("");
+  // Counts opened drafts: per-quiz panel state (errors, a running copy) must not follow a switch.
+  const [draftSeq, setDraftSeq] = useState(0);
   const mediaRef = useRef(mediaId);
   mediaRef.current = mediaId;
   const [activeTheme, setActiveTheme] = useState(0);
@@ -394,6 +396,7 @@ export function Editor({
         setDraft(initial);
         setSource({ id });
         setMediaId(id);
+        setDraftSeq((count) => count + 1);
         setActiveTheme(0);
         dirtyRef.current = false;
         setDirty(false);
@@ -899,6 +902,7 @@ export function Editor({
     setDraft(initial);
     setSource({ id: "" });
     setMediaId(`draft-${newSessionId()}`);
+    setDraftSeq((count) => count + 1);
     setActiveTheme(0);
     markDirty();
     routeRef.current(null);
@@ -1470,6 +1474,7 @@ export function Editor({
               </Card>
 
               <QuizLookEditor
+                key={draftSeq}
                 draft={draft}
                 storage={storage}
                 folder={mediaId || previousId}
@@ -2412,6 +2417,7 @@ export function Editor({
           setDraft(restored);
           setSource({ id, orphan: Boolean(orphan) });
           setMediaId(held.mediaId);
+          setDraftSeq((count) => count + 1);
           revisionRef.current = held.revision;
           setRecovery(null);
           markDirty();

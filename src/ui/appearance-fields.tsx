@@ -21,6 +21,13 @@ import { t } from "../i18n";
 import { readStageBlob } from "../services/backgrounds";
 import { BACKGROUND_VIDEO, importImage, importVideo, storeMediaCopy } from "../services/media";
 import { Button } from "./components";
+import {
+  claimDecoder,
+  decoderOwner,
+  isQuestionPlaying,
+  tooHeavy,
+  watchDecoder,
+} from "./stage-background";
 
 export function Segmented<T extends string>({
   value,
@@ -107,7 +114,9 @@ function watchStill(changed: () => void): () => void {
   observer.observe(document.documentElement, { attributeFilter: ["data-reduced-motion"] });
   media.addEventListener("change", changed);
   document.addEventListener("visibilitychange", changed);
+  const unwatch = watchDecoder(changed);
   return () => {
+    unwatch();
     observer.disconnect();
     media.removeEventListener("change", changed);
     document.removeEventListener("visibilitychange", changed);
@@ -115,13 +124,16 @@ function watchStill(changed: () => void): () => void {
 }
 
 const isStill = (): boolean =>
+  isQuestionPlaying() ||
   document.hidden ||
   document.documentElement.dataset.reducedMotion === "true" ||
   window.matchMedia(STILL_QUERY).matches;
 
 /** Loads one background; depends on the path alone, so dimming never re-reads the file. */
 function usePreview(storage: StorageAdapter, path: string) {
-  const [preview, setPreview] = useState<{ url: string; video: boolean } | null>(null);
+  const [preview, setPreview] = useState<{ url: string; video: boolean; bytes: number } | null>(
+    null,
+  );
   useEffect(() => {
     let active = true;
     let url = "";
@@ -131,7 +143,7 @@ function usePreview(storage: StorageAdapter, path: string) {
         (found) => {
           if (!active || !found) return;
           url = URL.createObjectURL(found.blob);
-          setPreview({ url, video: found.video });
+          setPreview({ url, video: found.video, bytes: found.blob.size });
         },
         () => undefined,
       );
@@ -144,16 +156,24 @@ function usePreview(storage: StorageAdapter, path: string) {
   return preview;
 }
 
-function PreviewVideo({ url }: { url: string }) {
+function PreviewVideo({ url, bytes }: { url: string; bytes: number }) {
   const ref = useRef<HTMLVideoElement>(null);
   const still = useSyncExternalStore(watchStill, isStill);
+  const [owner] = useState(() => ({}));
+  useEffect(() => claimDecoder(owner), [owner]);
+  const mine = useSyncExternalStore(watchDecoder, () => decoderOwner() === owner);
   useEffect(() => {
     const video = ref.current;
-    if (!video) return;
+    if (!video) return undefined;
     video.muted = true;
-    if (still) video.pause();
-    else void video.play().catch(() => undefined);
-  }, [url, still]);
+    const sync = (): void => {
+      if (still || !mine || tooHeavy(video, bytes)) video.pause();
+      else void video.play().catch(() => undefined);
+    };
+    sync();
+    video.addEventListener("loadedmetadata", sync);
+    return () => video.removeEventListener("loadedmetadata", sync);
+  }, [url, bytes, still, mine]);
   return (
     <video
       ref={ref}
@@ -331,7 +351,7 @@ export function AppearanceFields({
         {preview ? (
           <>
             {preview.video ? (
-              <PreviewVideo url={preview.url} />
+              <PreviewVideo url={preview.url} bytes={preview.bytes} />
             ) : (
               <img src={preview.url} alt={t("settings.backgroundPreview")} />
             )}
@@ -490,11 +510,17 @@ export function QuizLookEditor({
       update(withAppearance(draft, colours));
       return;
     }
+    // Through attach, which drops a look that arrives after an edit or a quiz switch.
+    const coloursOnly = () =>
+      attach(
+        async () => ({ file: "", path: "", written: false }),
+        () => colours,
+      );
     setCopying(true);
     try {
       const blob = await appLook.readBackground();
       if (!blob) {
-        update(withAppearance(draft, colours));
+        await coloursOnly();
         return;
       }
       await attach(
@@ -515,7 +541,7 @@ export function QuizLookEditor({
       );
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t("settings.backgroundFailed"));
-      update(withAppearance(draft, colours));
+      await coloursOnly();
     } finally {
       setCopying(false);
     }

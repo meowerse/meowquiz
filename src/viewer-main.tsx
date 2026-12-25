@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import type { StorageAdapter } from "./contracts/storage";
 import { createRoot } from "react-dom/client";
+import { SYNC_STORAGE_KEY } from "./contracts/sync";
 import { initLanguage } from "./i18n";
 import { createStorage } from "./services/storage";
 import { ServicesProvider } from "./ui/services-context";
@@ -62,11 +63,17 @@ function useSpaceStorage(): StorageAdapter {
         if (alive) setStorage((prev) => (prev === next || m.sameSpace(prev, next) ? prev : next));
       });
     };
+    // The host publishes after a library switch; a projector that stays unfocused hears that.
+    const onPublish = (event: StorageEvent): void => {
+      if (event.key === SYNC_STORAGE_KEY) refresh();
+    };
     refresh();
+    globalThis.addEventListener("storage", onPublish);
     globalThis.addEventListener("focus", refresh);
     return () => {
       alive = false;
       globalThis.removeEventListener("focus", refresh);
+      globalThis.removeEventListener("storage", onPublish);
     };
   }, []);
   return storage;

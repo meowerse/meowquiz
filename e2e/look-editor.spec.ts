@@ -124,12 +124,47 @@ test("a replaced app background leaves one file, and a video stands still when a
     .toEqual([expect.stringMatching(/\.webm$/)]);
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(false);
   expect(await video.evaluate((v: HTMLVideoElement) => v.muted)).toBe(true);
+  // One decoder: the stage behind the dialog holds its frame while the preview plays.
+  const stage = page.locator("video.stage-background");
+  await expect.poll(() => stage.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
 
   await openSettings(page, "general");
   await page.getByTestId("reduced-motion").click();
   await openSettings(page, "look");
   await expect(video).toBeVisible();
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
+});
+
+test("a failed look copy leaves later edits and another quiz alone", async ({ page }) => {
+  await openMenu(page);
+  await openSettings(page, "look");
+  await page.getByTestId("background-input").setInputFiles(IMAGE);
+  await expect.poll(() => storedKeys(page, "backgrounds/")).toHaveLength(1);
+  await page.getByRole("button", { name: "Готово" }).click();
+  await page.getByTestId("open-editor").click();
+  await openLook(page);
+  // The next copy hangs until the test rejects it.
+  await page.evaluate(() => {
+    const real = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = function () {
+      Blob.prototype.arrayBuffer = real;
+      return new Promise((_, reject) => {
+        Object.assign(window, { failCopy: () => reject(new Error("no space")) });
+      });
+    };
+  });
+  await page.getByTestId("look-own").click();
+  await page.waitForFunction(() => "failCopy" in window);
+  await page.getByTestId("editor-title").fill("typed during the copy");
+  await page.getByTestId("editor-new").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Удалить" }).click();
+  await page.getByTestId("editor-title").fill("the other quiz");
+  await openLook(page);
+  await page.evaluate(() => (window as unknown as { failCopy: () => void }).failCopy());
+  await settled(page);
+  await expect(page.getByTestId("editor-title")).toHaveValue("the other quiz");
+  await expect(page.getByTestId("look-own")).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("quiz-look").getByRole("alert")).toHaveCount(0);
 });
 
 test("a refused background keeps the old one", async ({ page }, testInfo) => {

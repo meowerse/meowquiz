@@ -1,6 +1,38 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { StorageAdapter } from "../contracts/storage";
 import { applyBackgroundVars, readStageBlob } from "../services/backgrounds";
+import { BACKGROUND_VIDEO } from "../services/media";
+
+// One background video decodes at a time: the newest preview wins over the stage and older
+// previews, and a question video holds them all.
+const previews: object[] = [];
+const watchers = new Set<() => void>();
+let questionPlaying = false;
+const changed = (): void => watchers.forEach((watch) => watch());
+
+export function watchDecoder(watch: () => void): () => void {
+  watchers.add(watch);
+  return () => void watchers.delete(watch);
+}
+export function claimDecoder(owner: object): () => void {
+  previews.push(owner);
+  changed();
+  return () => {
+    previews.splice(previews.indexOf(owner), 1);
+    changed();
+  };
+}
+export const decoderOwner = (): object | undefined => previews[previews.length - 1];
+export const isQuestionPlaying = (): boolean => questionPlaying;
+export function setQuestionPlaying(playing: boolean): void {
+  questionPlaying = playing;
+  changed();
+}
+
+/** An imported video over the limits for new ones stays a still frame. */
+export const tooHeavy = (video: HTMLVideoElement, bytes: number): boolean =>
+  bytes > BACKGROUND_VIDEO.bytes ||
+  Math.max(video.videoWidth, video.videoHeight) > BACKGROUND_VIDEO.edge;
 
 /**
  * The wallpaper of a window: an image through `--bg-image`, a video as a silent looping element
@@ -18,7 +50,12 @@ export const StageBackground = memo(function StageBackground({
   dim: number;
   still: boolean;
 }) {
-  const [shown, setShown] = useState<{ video: HTMLVideoElement | null } | null>(null);
+  const [shown, setShown] = useState<{ video: HTMLVideoElement | null; bytes: number } | null>(
+    null,
+  );
+  const held = useSyncExternalStore(watchDecoder, () => previews.length > 0);
+  const dimNow = useRef(dim);
+  dimNow.current = dim;
 
   useEffect(() => {
     let live = true;
@@ -39,8 +76,8 @@ export const StageBackground = memo(function StageBackground({
           if (!live || !found) return;
           url = URL.createObjectURL(found.blob);
           if (!found.video) {
-            applyBackgroundVars(url, 0);
-            setShown({ video: null });
+            applyBackgroundVars(url, dimNow.current);
+            setShown({ video: null, bytes: 0 });
             return;
           }
           video = document.createElement("video");
@@ -63,7 +100,8 @@ export const StageBackground = memo(function StageBackground({
           document.body.append(video);
           // The panel plates read --bg-image; a video has none, but the layer still counts as on.
           document.documentElement.style.setProperty("--bg-image-opacity", "1");
-          setShown({ video });
+          document.documentElement.style.setProperty("--bg-dim", String(dimNow.current));
+          setShown({ video, bytes: found.blob.size });
         })
         .catch(() => undefined);
     }
@@ -84,19 +122,24 @@ export const StageBackground = memo(function StageBackground({
     const video = shown?.video;
     if (!video) return undefined;
     const reduced = globalThis.matchMedia("(prefers-reduced-motion: reduce)");
+    const bytes = shown.bytes;
     const sync = (): void => {
-      if (still || reduced.matches || document.hidden) video.pause();
+      if (still || held || reduced.matches || document.hidden || tooHeavy(video, bytes)) {
+        video.pause();
+      }
       // A refused play() leaves the still frame.
       else void video.play().catch(() => undefined);
     };
     sync();
+    video.addEventListener("loadedmetadata", sync);
     reduced.addEventListener("change", sync);
     document.addEventListener("visibilitychange", sync);
     return () => {
+      video.removeEventListener("loadedmetadata", sync);
       reduced.removeEventListener("change", sync);
       document.removeEventListener("visibilitychange", sync);
     };
-  }, [shown, still]);
+  }, [shown, still, held]);
 
   return null;
 });
