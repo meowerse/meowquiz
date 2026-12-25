@@ -306,7 +306,7 @@ test("a repeated import while one is running adds a single quiz", async ({ page 
   await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
 });
 
-test("a second delete while one is running removes a single quiz", async ({ page }) => {
+test("delete cannot be pressed again while one is running", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("open-editor").click();
   await expect(page.getByTestId("editor-title")).toBeVisible();
@@ -319,17 +319,30 @@ test("a second delete while one is running removes a single quiz", async ({ page
   await expect(page.getByTestId("editor-title")).toHaveValue("gone");
   const titles = page.locator(".quiz-list-title");
   const before = await titles.count();
+  // A transaction held open makes the removal wait, as a slow disk would.
+  await page.evaluate(
+    () =>
+      new Promise<void>((held) => {
+        const open = indexedDB.open("meowquiz");
+        open.addEventListener("success", () => {
+          const store = open.result.transaction("files", "readwrite").objectStore("files");
+          let release = false;
+          Object.assign(globalThis, { releaseStorage: () => (release = true) });
+          const spin = (): void => {
+            held();
+            if (!release) store.count().addEventListener("success", spin);
+          };
+          store.count().addEventListener("success", spin);
+        });
+      }),
+  );
   const remove = page.getByRole("button", { name: "Удалить набор" });
   await remove.click();
-  const confirm = page.locator("dialog[open]").getByRole("button").last();
-  // Confirm and press Delete again in one task, before the removal can finish.
-  await confirm.evaluate((button: HTMLButtonElement) => {
-    const again = document.querySelector<HTMLButtonElement>('button[aria-label="Удалить набор"]');
-    button.click();
-    again?.click();
-  });
+  await page.locator("dialog[open]").getByRole("button").last().click();
+  await expect(page.getByText("Удаляем…")).toBeVisible();
+  await expect(remove).toBeDisabled();
+  await page.evaluate(() => (globalThis as unknown as { releaseStorage(): void }).releaseStorage());
   await expect(page.getByText("Набор удалён")).toBeVisible();
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
   await expect(titles).toHaveCount(before - 1);
   await page.reload();
   await expect(titles).toHaveCount(before - 1);
