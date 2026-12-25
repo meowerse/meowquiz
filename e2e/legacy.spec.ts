@@ -302,4 +302,35 @@ test("a repeated import while one is running adds a single quiz", async ({ page 
   });
   await expect(page.getByText("Импортирован «twice»")).toBeVisible();
   await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
+});
+
+test("a second delete while one is running removes a single quiz", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await expect(page.getByTestId("editor-title")).toBeVisible();
+  const json = JSON.stringify(["1.0.0", ["T", { type: 0, text: "Q", answer: "A" }]]);
+  await page.getByTestId("bundle-input").setInputFiles({
+    name: "gone.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(json),
+  });
+  await expect(page.getByTestId("editor-title")).toHaveValue("gone");
+  const titles = page.locator(".quiz-list-title");
+  const before = await titles.count();
+  const remove = page.getByRole("button", { name: "Удалить набор" });
+  await remove.click();
+  const confirm = page.locator("dialog[open]").getByRole("button").last();
+  // Confirm and press Delete again in one task, before the removal can finish.
+  await confirm.evaluate((button: HTMLButtonElement) => {
+    const again = document.querySelector<HTMLButtonElement>('button[aria-label="Удалить набор"]');
+    button.click();
+    again?.click();
+  });
+  await expect(page.getByText("Набор удалён")).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(titles).toHaveCount(before - 1);
+  await page.reload();
+  await expect(titles).toHaveCount(before - 1);
 });
