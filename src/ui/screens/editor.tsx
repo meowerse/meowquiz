@@ -22,7 +22,8 @@ import {
   summaryText,
   validateQuiz,
 } from "../../core/quiz";
-import type { QuizAppearance } from "../../core/appearance";
+import { withAppearance } from "../../core/appearance";
+import { QuizLookEditor, type AppLook, type AttachLookMedia } from "../appearance-fields";
 import {
   exportQuizBundle,
   godotCannotPlay,
@@ -171,10 +172,11 @@ export function Editor({
   initialRef,
   onRoute,
   onUnknown,
+  appLook,
 }: {
   onClose: () => void;
   /** The app's current look and background, copied when a quiz turns on its own look. */
-  appLook?: { look: QuizAppearance; readBackground: () => Promise<Blob | null> };
+  appLook?: AppLook;
   /** Opaque ref of the quiz named by the URL (`/editor/:ref`); null on `/library`. */
   initialRef: string | null;
   /** The open quiz changed: keep the URL in step (null = none / a new draft). */
@@ -1101,6 +1103,27 @@ export function Editor({
     }
   };
 
+  /** Same stale-draft rules as `insertImageFile`, for the quiz's own background. */
+  const attachLookMedia: AttachLookMedia = async (write, look) => {
+    if (!draft || saving || changing.current || paused) return;
+    const startedAt = editVer.current;
+    const folder = mediaId || previousId || `draft-${newSessionId()}`;
+    const imported = await write(folder);
+    if (latestDraft.current !== draft || startedAt !== editVer.current || saveRun.current) {
+      if (
+        imported.written &&
+        !saveRun.current &&
+        !JSON.stringify(latestDraft.current).includes(imported.file)
+      ) {
+        await storage.remove(imported.path);
+      }
+      setNotice({ message: t("editor.fieldChanged"), tone: "info" });
+      return;
+    }
+    if (!mediaId && !previousId) setMediaId(folder);
+    updateDraft(withAppearance(draft, look(imported.file)));
+  };
+
   const onFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1176,6 +1199,8 @@ export function Editor({
       inert={switching}
       onBlur={() => persistNow.current()}
       onDragOver={(event) => {
+        // The look's background picker takes its own files.
+        if (event.defaultPrevented) return setDraggingImage(false);
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         setDraggingImage(true);
@@ -1185,7 +1210,11 @@ export function Editor({
         if (related instanceof Node && event.currentTarget.contains(related)) return;
         setDraggingImage(false);
       }}
-      onDrop={(event) => (paused ? event.preventDefault() : void onDropImage(event))}
+      onDrop={(event) => {
+        if (event.defaultPrevented) return setDraggingImage(false);
+        if (paused) return event.preventDefault();
+        void onDropImage(event);
+      }}
     >
       <header className="toolbar">
         <Button variant="ghost" icon="back" onClick={() => void leave()}>
@@ -1425,6 +1454,16 @@ export function Editor({
                     : ""}
                 </p>
               </Card>
+
+              <QuizLookEditor
+                draft={draft}
+                storage={storage}
+                folder={mediaId || previousId}
+                appLook={appLook}
+                blocked={Boolean(cloud)}
+                update={updateDraft}
+                attach={attachLookMedia}
+              />
 
               <div className="theme-tabs">
                 <div className="theme-tablist" role="tablist" aria-label={t("editor.themes")}>

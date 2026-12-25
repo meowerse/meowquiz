@@ -365,3 +365,27 @@
     overflow: visible;
   }
 }
+
+/* Settings and the quiz look share one preview; a video fills it like the image does. */
+.background-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.background-preview > :is(img, video, .background-preview-scrim) {
+  position: absolute;
+  inset: 0;
+}
+
+.look-warning {
+  color: var(--warning-text);
+}
+
+.look-warning:empty {
+  position: absolute;
+}
+
+.background-preview {
+  flex-shrink: 0;
+}
