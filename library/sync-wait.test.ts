@@ -33,7 +33,7 @@ function slowDevice(server: ReturnType<typeof makeLibrary>) {
     held = { method, reached: resolve, gate };
     return { reached, go };
   };
-  return { ...device(server, { api }), hold };
+  return { ...device(server, { api }), faults, hold };
 }
 
 /** Fails instead of hanging when an editor action waits for the held network call. */
@@ -239,6 +239,81 @@ describe("a network answer is judged again before it touches a file", () => {
     };
     await a.engine.syncNow();
     expect(await a.read(A)).toBe((await handle)?.text ?? "");
+  });
+
+  for (const remote of ["edit", "delete"] as const)
+    test(`after a lost ack, a remote ${remote} parked by opening is applied on close`, async () => {
+      const server = makeLibrary();
+      const a = slowDevice(server);
+      const b = device(server);
+      await a.write(A, "T", "base");
+      await a.engine.syncNow();
+      a.faults.dropAck = 1;
+      await a.write(A, "T", "mine");
+      await a.engine.syncNow(); // rev 2 is stored, the ack is lost
+      expect(a.engine.syncState.entries[A]?.baseRev).toBe(1);
+      await b.engine.start();
+      if (remote === "edit") await b.write(A, "T", "remote edit");
+      else await b.engine.userLibrary().remove(A);
+      await b.engine.syncNow(); // rev 3
+      const net = a.hold(remote === "edit" ? "get" : "changes");
+      const sync = a.engine.syncNow();
+      await net.reached;
+      const handle = await now(a.engine.openInEditor(A));
+      net.go();
+      await sync;
+      expect(await a.read(A)).toBe(handle.text);
+      expect(a.engine.remoteChanged(A)).toBe(true);
+      await handle.release();
+      await a.engine.syncNow();
+      expect(await files(a)).toHaveLength(1);
+      if (remote === "edit") {
+        expect(await a.read(A)).toContain("remote edit");
+        expect(a.engine.syncState.entries[A]?.baseRev).toBe(3);
+        expect(a.events).toEqual([]);
+      } else {
+        // A delete erases the server's revisions, so nothing proves "mine" was stored: it is kept.
+        expect(await a.read(A)).toBeNull();
+        expect(holding(await files(a), "mine")).toBe(1);
+        expect(a.events.map((e) => e.kind)).toEqual(["edit-kept"]);
+      }
+    });
+
+  test("a push that meets a half-made duplicate waits for its image", async () => {
+    const server = makeLibrary();
+    const faults = { dropAck: 0, down: null, puts: 0, deletes: 0, mediaPuts: 0, mediaGets: 0 };
+    // The account already stores this image; ask for its bytes anyway.
+    const api: SyncApi = {
+      ...libraryApi(server.lib, SUB, faults),
+      missing: (names) => Promise.resolve({ ok: true, value: { missing: names } }),
+    };
+    const a = device(server, { api });
+    await a.write(A, "T", "base", PNG);
+    await a.engine.syncNow();
+    const { promise: gate, resolve: go } = Promise.withResolvers<void>();
+    const { promise: copying, resolve: reached } = Promise.withResolvers<void>();
+    const { promise: looked, resolve: missed } = Promise.withResolvers<void>();
+    const write = a.storage.writeBytesAtomic.bind(a.storage);
+    a.storage.writeBytesAtomic = async (path, bytes) => {
+      reached();
+      await gate;
+      await write(path, bytes);
+    };
+    const readBytes = a.storage.readBytes.bind(a.storage);
+    a.storage.readBytes = async (path) => {
+      const bytes = await readBytes(path);
+      if (!bytes) missed();
+      return bytes;
+    };
+    const copy = a.engine.userLibrary().duplicate(A);
+    await copying;
+    const sync = a.engine.syncNow();
+    await now(looked);
+    go();
+    const id = await copy;
+    await sync;
+    expect(a.events.filter((e) => e.kind === "not-synced")).toEqual([]);
+    expect(a.engine.syncState.entries[id]?.baseRev).toBe(1);
   });
 
   test("a failed fetch after closing keeps the waiting remote head for the next round", async () => {

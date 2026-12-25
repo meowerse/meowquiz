@@ -788,7 +788,9 @@ export class SyncEngine {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const missing = textOnly ? [] : (await this.need(this.o.api.missing(names))).missing;
       for (const name of missing) {
-        const bytes = await this.o.storage.readBytes(`${mediaDir(uid)}/${name}`);
+        const read = () => this.o.storage.readBytes(`${mediaDir(uid)}/${name}`);
+        // A duplicate writes its doc before its images: look again once it has let go of the lock.
+        const bytes = (await read()) ?? (await this.local(read));
         if (!bytes)
           return (await this.unchanged(uid, f.hash)) && this.markNotSynced(uid, "MEDIA_MISSING");
         await this.need(this.o.api.putMedia(name, bytes, await sha256Hex(bytes)));
@@ -842,7 +844,9 @@ export class SyncEngine {
     }
     const own = r.recent?.find((x) => x.hash === hash);
     if (own) {
-      this.state.entries[uid] = { baseRev: own.rev, baseHash: hash }; // accepted earlier; remote moved on: the pull fast-forwards
+      // Accepted earlier; the remote moved on. The cursor may be past that head already, so keep it.
+      const remote = { rev: head.rev, hash: head.deleted ? "" : (head.hash ?? "") };
+      this.state.entries[uid] = { baseRev: own.rev, baseHash: hash, remote };
       await this.save();
       return true;
     }
