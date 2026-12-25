@@ -285,3 +285,77 @@ test("the editor imports a single old JSON file", async ({ page }) => {
   await expect(page.getByText("Импортирован «old-set»")).toBeVisible();
   await expect(page.getByTestId("editor-title")).toHaveValue("old-set");
 });
+
+test("a repeated import while one is running adds a single quiz", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await expect(page.getByTestId("editor-title")).toBeVisible();
+  // Two picks in the same tick: the second arrives while the first is still importing.
+  await page.getByTestId("bundle-input").evaluate((input: HTMLInputElement) => {
+    const json = JSON.stringify(["1.0.0", ["T", { type: 0, text: "Q", answer: "A" }]]);
+    for (let pick = 0; pick < 2; pick++) {
+      const data = new DataTransfer();
+      data.items.add(new File([json], "twice.json", { type: "application/json" }));
+      input.files = data.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await expect(page.getByText("Импортирован «twice»")).toBeVisible();
+  await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator(".quiz-list-title", { hasText: "twice" })).toHaveCount(1);
+});
+
+test.describe("zip worker that cannot load", () => {
+  test.use({ serviceWorkers: "block" });
+  test("export says that it failed", async ({ page, context }) => {
+    await context.route("**/zip.worker*", (route) => route.abort());
+    await page.goto("/");
+    await page.getByTestId("open-editor").click();
+    await expect(page.getByTestId("editor-title")).toBeVisible();
+    await page.getByRole("button", { name: "Экспортировать .justquiz" }).click();
+    await expect(page.getByText("Не удалось выполнить действие")).toBeVisible();
+  });
+});
+
+test("delete cannot be pressed again while one is running", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-editor").click();
+  await expect(page.getByTestId("editor-title")).toBeVisible();
+  const json = JSON.stringify(["1.0.0", ["T", { type: 0, text: "Q", answer: "A" }]]);
+  await page.getByTestId("bundle-input").setInputFiles({
+    name: "gone.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(json),
+  });
+  await expect(page.getByTestId("editor-title")).toHaveValue("gone");
+  const titles = page.locator(".quiz-list-title");
+  const before = await titles.count();
+  // A transaction held open makes the removal wait, as a slow disk would.
+  await page.evaluate(
+    () =>
+      new Promise<void>((held) => {
+        const open = indexedDB.open("meowquiz");
+        open.addEventListener("success", () => {
+          const store = open.result.transaction("files", "readwrite").objectStore("files");
+          let release = false;
+          Object.assign(globalThis, { releaseStorage: () => (release = true) });
+          const spin = (): void => {
+            held();
+            if (!release) store.count().addEventListener("success", spin);
+          };
+          store.count().addEventListener("success", spin);
+        });
+      }),
+  );
+  const remove = page.getByRole("button", { name: "Удалить набор" });
+  await remove.click();
+  await page.locator("dialog[open]").getByRole("button").last().click();
+  await expect(page.getByText("Удаляем…")).toBeVisible();
+  await expect(remove).toBeDisabled();
+  await page.evaluate(() => (globalThis as unknown as { releaseStorage(): void }).releaseStorage());
+  await expect(page.getByText("Набор удалён")).toBeVisible();
+  await expect(titles).toHaveCount(before - 1);
+  await page.reload();
+  await expect(titles).toHaveCount(before - 1);
+});

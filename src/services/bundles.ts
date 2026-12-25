@@ -1,4 +1,5 @@
-import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { strFromU8, strToU8, unzipSync, type Zippable } from "fflate";
+import { unzipOff, zipOff, ZipWorkerError } from "./zip";
 import type { Quiz } from "../contracts/quiz";
 import { makeId, newSessionId, safeId } from "../core/ids";
 import { parseQuiz, serializeQuizText, validateStructure } from "../core/quiz";
@@ -135,7 +136,7 @@ export async function exportQuizBundle(
     entries[`media/${file}`] = [bytes, { level: 0 }];
   }
   return {
-    bytes: zipSync(entries, { level: 6 }),
+    bytes: await zipOff(entries),
     filename: `${safeId(quiz.title)}.justquiz`,
   };
 }
@@ -158,7 +159,8 @@ export async function importQuizBundle(
   try {
     // Central-directory filter: a tiny deflate bomb cannot allocate past the
     // archive cap before the size checks below run.
-    files = unzipSync(archive, {
+    // Nothing is inflated here: this pass applies the limits to the central directory alone.
+    unzipSync(archive, {
       filter: (file) => {
         count += 1;
         seen += file.originalSize;
@@ -177,11 +179,12 @@ export async function importQuizBundle(
             throw new LimitError(t("err.imageBadSize", { file: name }));
           }
         }
-        return true;
+        return false;
       },
     });
+    files = await unzipOff(archive);
   } catch (error) {
-    if (error instanceof LimitError) throw error;
+    if (error instanceof LimitError || error instanceof ZipWorkerError) throw error;
     throw new Error(t("err.zipUnreadable"), { cause: error });
   }
 

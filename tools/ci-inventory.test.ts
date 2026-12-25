@@ -584,9 +584,9 @@ describe("web verdict", () => {
 describe("current repository suites", () => {
   const root = join(import.meta.dir, "..");
   const expected = {
-    offline: { total: 272, files: 38, skipped: 0 },
+    offline: { total: 280, files: 39, skipped: 0 },
     connected: { total: 54, files: 10, skipped: 4 },
-    library: { total: 34, files: 13, skipped: 9 },
+    library: { total: 35, files: 14, skipped: 9 },
     "library-text": { total: 9, files: 3, skipped: 0 },
   } as const;
 

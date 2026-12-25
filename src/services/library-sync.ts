@@ -1,4 +1,5 @@
 import { blockedOnline, textOnly } from "./text-only";
+import type { Quiz } from "../contracts/quiz";
 import { DATA_LAYOUT, type StorageAdapter } from "../contracts/storage";
 import {
   isUid,
@@ -106,7 +107,7 @@ export interface Unsynced {
 
 export interface EditorHandle {
   readonly uid: string;
-  /** The file text read INSIDE the engine queue at registration: the editor builds its draft from it (C1). */
+  /** The file text read INSIDE the file lock at registration: the editor builds its draft from it (C1). */
   readonly text: string | null;
   openHash: string | null;
   release(): Promise<void>;
@@ -118,7 +119,10 @@ export class SyncEngine {
     EngineOptions;
   private readonly drafts: Promise<ReturnType<typeof editorDrafts>>;
   private state: SyncState;
+  /** Whole sync rounds, network included. Only this queue changes `state`. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Short sections that read, judge and write quiz files. Never held across the network. */
+  private files: Promise<unknown> = Promise.resolve();
   private readonly open = new Map<string, EditorHandle>();
   private timer: unknown = null;
   private backoff = 0;
@@ -153,8 +157,17 @@ export class SyncEngine {
     return draft?.mediaId === uid ? draft.quiz : null;
   };
 
-  /** The library the UI uses: stable ids, saves schedule a push. */
+  /** The library the UI uses: stable ids, saves schedule a push, writes take the file lock. */
   userLibrary(): QuizLibrary {
+    const inner = this.unlockedLibrary();
+    const library = this.unlockedLibrary();
+    library.save = (...args) => this.local(() => inner.save(...args));
+    library.remove = (id) => this.local(() => inner.remove(id));
+    library.duplicate = (id) => this.local(() => inner.duplicate(id));
+    return library;
+  }
+
+  private unlockedLibrary(): QuizLibrary {
     return new QuizLibrary(this.o.storage, {
       stableIds: true,
       mintId: this.o.mintUid,
@@ -165,7 +178,7 @@ export class SyncEngine {
   }
 
   /** A late discovery response cannot write into a locked or removed space. */
-  copyPublic(quiz: import("../contracts/quiz").Quiz) {
+  copyPublic(quiz: Quiz) {
     return this.run(async () => {
       if (this.stopped || this.status === "gone" || this.status === "signin")
         throw Error("session ended");
@@ -178,6 +191,13 @@ export class SyncEngine {
   private run<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.queue.then(fn, fn);
     this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Takes the file lock. Not reentrant: `fn` must not call `local`, `userLibrary()` or the network. */
+  private local<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.files.then(fn, fn);
+    this.files = next.catch(() => undefined);
     return next;
   }
 
@@ -266,10 +286,7 @@ export class SyncEngine {
   /** Startup: load the sidecar, reconcile deferred remotes (R1), then sync. */
   start(): Promise<void> {
     this.stopped = false;
-    return this.run(async () => {
-      await this.load();
-      for (const uid of Object.keys(this.state.entries)) await this.reconcileDeferred(uid);
-    }).then(() => this.syncNow());
+    return this.run(() => this.load()).then(() => this.syncNow());
   }
 
   /** Stops scheduling and resolves once the in-flight task has finished (nothing may write after a space is removed). */
@@ -277,7 +294,7 @@ export class SyncEngine {
     this.stopped = true;
     if (this.timer !== null) this.o.scheduler.clearTimeout(this.timer);
     this.timer = null;
-    return this.queue.then(() => undefined);
+    return this.queue.then(() => this.local(async () => undefined));
   }
 
   /** Debounced push after a local save (5 s). */
@@ -310,6 +327,7 @@ export class SyncEngine {
     for (let round = 0; round < 3; round += 1) {
       try {
         await this.pull();
+        for (const uid of Object.keys(this.state.entries)) await this.reconcileDeferred(uid);
         const pushed = await this.push();
         if (pushed) await this.pull();
         return;
@@ -391,20 +409,25 @@ export class SyncEngine {
 
   // ---- editor interplay (R1, R2) -----------------------------------------------------------------
 
-  /** While a uid is open the engine never writes its file; remote heads wait in `entry.remote`. */
+  /**
+   * While a uid is open the engine never writes its file; remote heads wait in `entry.remote`.
+   * Opening and closing take effect without the network; `release()` resolves only after a waiting
+   * remote head was tried, so the UI must not await it.
+   */
   openInEditor(uid: string): Promise<EditorHandle> {
-    return this.run(async () => {
+    return this.local(async () => {
       const f = await this.fileHash(uid);
       const handle: EditorHandle = {
         uid,
         text: f?.text ?? null,
         openHash: f?.hash ?? null,
-        release: () =>
-          this.run(async () => {
-            if (this.open.get(uid) !== handle) return;
-            this.open.delete(uid);
-            await this.reconcileDeferred(uid);
-          }).then(() => this.schedulePush()),
+        release: async () => {
+          await this.local(async () => {
+            if (this.open.get(uid) === handle) this.open.delete(uid);
+          });
+          if (this.remoteChanged(uid) && !this.open.has(uid)) await this.syncNow();
+          this.schedulePush();
+        },
       };
       this.open.set(uid, handle);
       return handle;
@@ -430,8 +453,8 @@ export class SyncEngine {
     quiz: Awaited<ReturnType<QuizLibrary["save"]>>["quiz"];
     conflicted: boolean;
   }> {
-    return this.run(async () => {
-      const lib = this.userLibrary();
+    return this.local(async () => {
+      const lib = this.unlockedLibrary();
       if (previousId) {
         if (!handle || handle.uid !== previousId || this.open.get(previousId) !== handle)
           throw new Error("EDITOR_HANDLE_INVALID");
@@ -500,7 +523,9 @@ export class SyncEngine {
     } while (page.more && after !== "");
     const changedGen = genChanged || (this.state.gen !== "" && this.state.gen !== first.gen);
     for (const uid of Object.keys(this.state.entries)) {
-      await this.judgeLinked(uid, heads.get(uid) ?? null, changedGen, reason);
+      const head = heads.get(uid) ?? null;
+      if (await this.local(() => this.judgeLinked(uid, head, changedGen, reason)))
+        await this.download(uid);
     }
     for (const head of heads.values()) {
       if (!this.state.entries[head.uid]) await this.applyHead(head);
@@ -510,98 +535,78 @@ export class SyncEngine {
     await this.save();
   }
 
-  private detach(uid: string, reason: string): void {
+  private detach(uid: string, reason: string): false {
     delete this.state.entries[uid];
     this.state.detached[uid] = reason;
     this.o.onEvent?.({ kind: "unlinked", uid, reason });
+    return false;
   }
 
+  /** Under the file lock. True: the head must be downloaded. */
   private async judgeLinked(
     uid: string,
     head: Head | null,
     genChanged: boolean,
     reason: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const entry = this.state.entries[uid];
-    if (!entry) return;
+    if (!entry) return false;
     const f = await this.fileHash(uid);
     if (f?.invalid) return this.detach(uid, "invalid local document");
     if (head && f && head.hash === f.hash) return this.link(uid, head); // R3
     const clean = f !== null && f.hash === entry.baseHash;
     if (head && !genChanged && clean && head.rev >= entry.baseRev) {
-      if (head.rev <= entry.baseRev) return;
-      if (this.open.has(uid)) entry.remote = { rev: head.rev, hash: head.hash ?? "" }; // R1
-      else await this.download(uid);
-      return;
+      if (head.rev <= entry.baseRev) return false;
+      return !this.parked(uid, head);
     }
     if (!head && !genChanged && clean) {
       if (this.open.has(uid)) entry.remote = { rev: entry.baseRev, hash: "" }; // R1: deleted remotely, wait
       else await this.removeLocal(uid);
-      return;
+      return false;
     }
-    this.detach(uid, genChanged ? "gen changed" : reason);
+    return this.detach(uid, genChanged ? "gen changed" : reason);
   }
 
-  private link(uid: string, head: { rev: number; hash: string | null }): void {
+  private link(uid: string, head: { rev: number; hash: string | null }): false {
     this.state.entries[uid] = { baseRev: head.rev, baseHash: head.hash ?? "" };
+    return false;
+  }
+
+  /**
+   * R1: the editor owns an open file, so the remote head waits. Without a link, a base of rev 0
+   * makes the next push a conflict that waits here too.
+   */
+  private parked(uid: string, head: { rev: number; hash: string | null }): boolean {
+    if (!this.open.has(uid)) return false;
+    const entry = (this.state.entries[uid] ??= { baseRev: 0, baseHash: "" });
+    entry.remote = { rev: head.rev, hash: head.hash ?? "" };
+    return true;
   }
 
   // ---- applying one remote head --------------------------------------------------------------------
 
   private async applyHead(head: Head): Promise<void> {
+    if (await this.local(() => this.judgeHead(head))) await this.download(head.uid);
+  }
+
+  /** Under the file lock. True: the head must be downloaded (`settle` then judges the file again). */
+  private async judgeHead(head: Head): Promise<boolean> {
     const uid = head.uid;
     const entry = this.state.entries[uid];
-    if (head.deleted) return this.applyTombstone(uid, head, entry);
-    if (this.state.detached[uid] !== undefined) return;
-    if (!entry) {
-      const f = await this.fileHash(uid);
-      if (f?.invalid) return this.detach(uid, "invalid local document");
-      if (f !== null && f.hash === head.hash) return this.link(uid, head); // R3: lost ack / crashed sidecar write
-      if (this.open.has(uid)) {
-        // R1: the editor owns the file. A base of rev 0 makes the next push a conflict that parks here too.
-        this.state.entries[uid] = {
-          baseRev: 0,
-          baseHash: "",
-          remote: { rev: head.rev, hash: head.hash ?? "" },
-        };
-        return;
-      }
-      if (f === null) return this.download(uid);
-      return this.conflictCopy(uid); // local file with no link, different content
+    if (head.deleted) {
+      await this.applyTombstone(uid, head, entry);
+      return false;
     }
-    if (head.rev <= entry.baseRev) return;
+    if (this.state.detached[uid] !== undefined) return false;
+    if (entry && head.rev <= entry.baseRev) return false;
     const f = await this.fileHash(uid);
     if (f?.invalid) return this.detach(uid, "invalid local document");
-    if (!f) {
-      // R4: a pending local delete loses to a remote edit
-      await this.download(uid);
-      this.o.onEvent?.({ kind: "edit-kept", uid });
-      return;
-    }
-    if (f.hash === head.hash) return this.link(uid, head);
-    if (this.open.has(uid)) {
-      entry.remote = { rev: head.rev, hash: head.hash ?? "" };
-      return;
-    }
-    if (f.hash === entry.baseHash) return this.download(uid);
-    if (await this.adoptByHistory(uid, f.hash, entry)) return this.download(uid);
-    return this.conflictCopy(uid);
+    if (f && f.hash === head.hash) return this.link(uid, head); // R3: lost ack / crashed sidecar write
+    if (entry && !f) return true; // R4: a pending local delete loses to a remote edit
+    return !this.parked(uid, head);
   }
 
-  /**
-   * Lost ack followed by a later remote edit: the local text IS an older revision of this quiz
-   * (the server accepted it). Re-base on that revision and fast-forward; no conflict copy (R3).
-   */
-  private async adoptByHistory(uid: string, hash: string, entry: SyncEntry): Promise<boolean> {
-    const r = await this.o.api.revisions(uid);
-    if (!r.ok) return false;
-    const own = r.value.find((x) => x.hash === hash && x.rev > entry.baseRev);
-    if (!own) return false;
-    entry.baseRev = own.rev;
-    entry.baseHash = hash;
-    return true;
-  }
-
+  /** Under the file lock. */
   private async applyTombstone(
     uid: string,
     head: Head,
@@ -609,7 +614,10 @@ export class SyncEngine {
   ): Promise<void> {
     if (!entry) return;
     const f = await this.fileHash(uid);
-    if (f?.invalid) return this.detach(uid, "invalid local document");
+    if (f?.invalid) {
+      this.detach(uid, "invalid local document");
+      return;
+    }
     if (!f) {
       delete this.state.entries[uid]; // we deleted it too
       return;
@@ -638,23 +646,66 @@ export class SyncEngine {
     await this.save();
   }
 
-  /** Downloads the head doc + missing media into the account space, then records the base. */
+  /** Fetches the head doc + missing media without the file lock, then settles them under it. */
   private async download(uid: string): Promise<void> {
+    const before = await this.fileHash(uid);
+    const entry = this.state.entries[uid];
+    // Our own earlier revision (a lost ack) is not a local edit.
+    let own: string | undefined;
+    if (entry && before && !before.invalid && before.hash !== entry.baseHash) {
+      const r = await this.o.api.revisions(uid);
+      if (r.ok) own = r.value.find((x) => x.hash === before.hash && x.rev > entry.baseRev)?.hash;
+    }
     const got = await this.need(this.o.api.get(uid));
     const quiz = parseQuiz(got.doc, uid);
+    const media = new Map<string, Uint8Array>();
     for (const name of refsFromQuiz(quiz)) {
       if (!MEDIA_NAME.test(name)) continue;
-      const path = `${mediaDir(uid)}/${name}`;
-      if ((await this.o.storage.readBytes(path)) !== null) continue;
-      const bytes = await this.need(this.o.api.getMedia(name));
-      await this.o.storage.writeBytesAtomic(path, bytes);
+      if ((await this.o.storage.readBytes(`${mediaDir(uid)}/${name}`)) !== null) continue;
+      media.set(name, await this.need(this.o.api.getMedia(name)));
     }
-    await this.library.save(quiz, uid);
-    this.state.entries[uid] = {
-      baseRev: got.head.rev,
-      baseHash: got.head.hash ?? (await contentHash(got.doc)),
-    };
+    const head = { rev: got.head.rev, hash: got.head.hash ?? (await contentHash(got.doc)) };
+    if (!(await this.local(() => this.settle(uid, head, quiz, media, own))))
+      return this.download(uid);
+  }
+
+  /**
+   * Under the file lock. The user may have opened, saved or deleted the quiz while it was fetched,
+   * so the file is judged again: open waits (R1), a local edit becomes a conflict copy.
+   * False: a save meanwhile pruned an image this revision shares, so it must be fetched again.
+   */
+  private async settle(
+    uid: string,
+    head: { rev: number; hash: string },
+    quiz: Quiz,
+    media: Map<string, Uint8Array>,
+    own: string | undefined,
+  ): Promise<boolean> {
+    const entry = this.state.entries[uid];
+    const f = await this.fileHash(uid);
+    let copyUid: string | null = null;
+    let kept = false;
+    if (f?.invalid) this.detach(uid, "invalid local document");
+    else if (f && f.hash === head.hash) this.link(uid, head);
+    else if (!this.parked(uid, head)) {
+      const present = new Set([...media.keys(), ...(await this.o.storage.list(mediaDir(uid)))]);
+      if (refsFromQuiz(quiz).some((name) => MEDIA_NAME.test(name) && !present.has(name)))
+        return false;
+      if (f && f.hash !== entry?.baseHash && f.hash !== own) {
+        // The remote head wins the uid; the local text becomes a NEW cloud quiz.
+        const local = await this.library.load(uid);
+        if (local) copyUid = await this.cloneAs(uid, this.conflictTitle(local.title));
+      }
+      for (const [name, bytes] of media)
+        await this.o.storage.writeBytesAtomic(`${mediaDir(uid)}/${name}`, bytes);
+      await this.library.save(quiz, uid);
+      kept = !f && !!entry?.baseRev; // R4
+      this.link(uid, head);
+    }
     await this.save();
+    if (copyUid) this.o.onEvent?.({ kind: "conflict-copy", uid, copyUid });
+    if (kept) this.o.onEvent?.({ kind: "edit-kept", uid });
+    return true;
   }
 
   /** Copies a quiz (doc + media) to a fresh uid. Media first, so a failed copy never leaves a dangling doc. */
@@ -669,31 +720,26 @@ export class SyncEngine {
     return (await this.library.save(title ? { ...local, title } : local, copyUid)).id;
   }
 
-  /** Whole-quiz conflict copy: remote head wins the uid, the local text becomes a NEW cloud quiz. */
-  private async conflictCopy(uid: string): Promise<void> {
-    const local = await this.library.load(uid);
-    const copyUid = local ? await this.cloneAs(uid, this.conflictTitle(local.title)) : null;
-    await this.download(uid);
-    if (copyUid) this.o.onEvent?.({ kind: "conflict-copy", uid, copyUid });
-  }
-
   // ---- deferred remotes (R1) -------------------------------------------------------------------------
 
+  /** The waiting head stays in `entry.remote` until it is applied, so a failed fetch is retried. */
   private async reconcileDeferred(uid: string): Promise<void> {
-    const entry = this.state.entries[uid];
-    const remote = entry?.remote;
-    if (!entry || !remote) return;
-    delete entry.remote;
-    const f = await this.fileHash(uid);
-    if (f?.invalid) return this.detach(uid, "invalid local document");
-    if (remote.hash === "") {
-      if (!f || f.hash === entry.baseHash) return this.removeLocal(uid);
-      return this.editBeatsDelete(uid);
-    }
-    if (f && f.hash === remote.hash) return this.link(uid, remote);
-    if (f && f.hash === entry.baseHash) return this.download(uid);
-    if (f) return this.conflictCopy(uid);
-    await this.download(uid);
+    if (!this.remoteChanged(uid)) return;
+    const fetch = await this.local(async () => {
+      const entry = this.state.entries[uid];
+      const remote = entry?.remote;
+      if (!entry || !remote || this.open.has(uid)) return false;
+      const f = await this.fileHash(uid);
+      if (f?.invalid) this.detach(uid, "invalid local document");
+      else if (remote.hash === "") {
+        if (!f || f.hash === entry.baseHash) await this.removeLocal(uid);
+        else await this.editBeatsDelete(uid);
+      } else if (f?.hash === remote.hash) this.link(uid, remote);
+      else return true;
+      await this.save();
+      return false;
+    });
+    if (fetch) await this.download(uid);
   }
 
   // ---- push ----------------------------------------------------------------------------------------
@@ -711,7 +757,8 @@ export class SyncEngine {
       if (await this.pushOne(uid, entry?.baseRev ?? 0, f)) pushed = true;
     }
     for (const uid of Object.keys(this.state.entries)) {
-      if (files.includes(uid) || this.open.has(uid)) continue; // an open quiz may simply be unsaved
+      // An open quiz may simply be unsaved; a waiting remote head is reconciled first.
+      if (files.includes(uid) || this.open.has(uid) || this.remoteChanged(uid)) continue;
       if (await this.pushDelete(uid)) pushed = true;
     }
     await this.countPending();
@@ -729,16 +776,23 @@ export class SyncEngine {
     if (blockedOnline(doc)) return this.markNotSynced(uid, hasVideo(doc) ? "VIDEO" : "TEXT_ONLY");
     const names = refsFromQuiz(quiz);
     if (names.some((n) => !MEDIA_NAME.test(n))) {
-      if (this.open.has(uid)) return false; // normalising writes the file: not while it is open (R1)
-      const fixed = await this.normaliseMedia(uid, quiz.title, f.text, names);
+      const fixed = await this.local(async () => {
+        // Normalising writes the file: not while it is open (R1), nor over a newer save.
+        if (this.open.has(uid) || !(await this.unchanged(uid, f.hash))) return "later";
+        return this.normaliseMedia(uid, quiz.title, f.text, names);
+      });
+      if (fixed === "later") return false;
       if (!fixed) return this.markNotSynced(uid, "MEDIA_MISSING");
       return this.pushOne(uid, baseRev, fixed);
     }
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const missing = textOnly ? [] : (await this.need(this.o.api.missing(names))).missing;
       for (const name of missing) {
-        const bytes = await this.o.storage.readBytes(`${mediaDir(uid)}/${name}`);
-        if (!bytes) return this.markNotSynced(uid, "MEDIA_MISSING");
+        const read = () => this.o.storage.readBytes(`${mediaDir(uid)}/${name}`);
+        // A duplicate writes its doc before its images: look again once it has let go of the lock.
+        const bytes = (await read()) ?? (await this.local(read));
+        if (!bytes)
+          return (await this.unchanged(uid, f.hash)) && this.markNotSynced(uid, "MEDIA_MISSING");
         await this.need(this.o.api.putMedia(name, bytes, await sha256Hex(bytes)));
       }
       const r = await this.o.api.put(uid, this.state.gen, { baseRev, hash: f.hash, doc });
@@ -765,6 +819,10 @@ export class SyncEngine {
     return this.markNotSynced(uid, "MEDIA_MISSING");
   }
 
+  private async unchanged(uid: string, hash: string): Promise<boolean> {
+    return (await this.fileHash(uid))?.hash === hash;
+  }
+
   private markNotSynced(uid: string, code: string): false {
     this.notSynced.set(uid, code);
     this.o.onEvent?.({ kind: "not-synced", uid, code });
@@ -786,27 +844,28 @@ export class SyncEngine {
     }
     const own = r.recent?.find((x) => x.hash === hash);
     if (own) {
-      this.state.entries[uid] = { baseRev: own.rev, baseHash: hash }; // accepted earlier; remote moved on: the pull fast-forwards
+      // Accepted earlier; the remote moved on. The cursor may be past that head already, so keep it.
+      const remote = { rev: head.rev, hash: head.deleted ? "" : (head.hash ?? "") };
+      this.state.entries[uid] = { baseRev: own.rev, baseHash: hash, remote };
       await this.save();
       return true;
     }
-    if (this.open.has(uid)) {
-      const entry = this.state.entries[uid];
-      if (entry) entry.remote = { rev: head.rev, hash: head.deleted ? "" : (head.hash ?? "") };
-      return false;
-    }
-    if (head.deleted) {
+    const next = await this.local(async () => {
+      if (this.open.has(uid)) {
+        const entry = this.state.entries[uid];
+        if (entry) entry.remote = { rev: head.rev, hash: head.deleted ? "" : (head.hash ?? "") };
+        return "waits";
+      }
+      if (!head.deleted) return "download";
       if (baseRev === 0) {
         // Never synced and the uid is a tombstone: nothing to keep-as-copy against; stop retrying (I-5).
         this.detach(uid, "deleted remotely");
         await this.save();
-        return true;
-      }
-      await this.editBeatsDelete(uid);
-      return true;
-    }
-    await this.conflictCopy(uid);
-    return true;
+      } else await this.editBeatsDelete(uid);
+      return "done";
+    });
+    if (next === "download") await this.download(uid);
+    return next !== "waits";
   }
 
   private async afterCreate(uid: string, acknowledged: string | null, sent: string): Promise<void> {
@@ -823,7 +882,7 @@ export class SyncEngine {
 
   private async pushDelete(uid: string): Promise<boolean> {
     const entry = this.state.entries[uid];
-    if (!entry) return false;
+    if (!entry || (await this.fileHash(uid))) return false;
     const r = await this.o.api.del(uid, entry.baseRev, this.state.gen);
     if (r.ok || r.code === "NOT_FOUND") {
       delete this.state.entries[uid];
@@ -832,10 +891,7 @@ export class SyncEngine {
     }
     if (r.code === "CONFLICT" && r.head) {
       if (r.head.deleted) delete this.state.entries[uid];
-      else {
-        await this.download(uid); // R4: edit beats delete
-        this.o.onEvent?.({ kind: "edit-kept", uid });
-      }
+      else await this.download(uid); // R4: edit beats delete
       await this.save();
       return true;
     }
