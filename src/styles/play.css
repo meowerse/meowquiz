@@ -207,6 +207,28 @@
   max-width: min(100%, 42ch);
 }
 
+.question-screen .question-stage .answer-panel,
+.question-screen .question-stage .options-grid {
+  max-width: min(100%, 1400px);
+}
+
+/* A large picture sits under the question on its own line, not inside the sentence. */
+.question-stage .inline-image-button:has(.inline-image-l) {
+  display: block;
+  margin: var(--space-sm) auto 0;
+}
+
+.question-stage .inline-image-l {
+  display: block;
+  margin: var(--space-sm) auto 0;
+  max-width: min(100%, 1400px);
+  max-height: 55vh;
+}
+
+.question-stage:has(.answer-panel) .question-text .inline-image-l {
+  max-height: 38vh;
+}
+
 .question-screen .toolbar-title-group .hint,
 .cockpit-main > .eyebrow,
 .viewer-question > .eyebrow {
