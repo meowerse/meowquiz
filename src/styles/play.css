@@ -212,21 +212,25 @@
   max-width: min(100%, 1400px);
 }
 
-/* A large picture sits under the question on its own line, not inside the sentence. */
-.question-stage .inline-image-button:has(.inline-image-l) {
+/* A large picture in the question sits on its own line, not inside the sentence. Answer, option
+   and phone-remote pictures keep the shared cap. */
+.question-text .inline-image-button:has(.inline-image-l) {
   display: block;
   margin: var(--space-sm) auto 0;
 }
 
-.question-stage .inline-image-l {
+.question-text .inline-image-l {
   display: block;
   margin: var(--space-sm) auto 0;
   max-width: min(100%, 1400px);
   max-height: 55vh;
 }
 
-.question-stage:has(.answer-panel) .question-text .inline-image-l {
-  max-height: 38vh;
+/* Less height when something else has to fit under the picture. */
+.question-stage:has(.answer-panel, .options-grid) .question-text .inline-image-l,
+.question-text:has(.stage-video) .inline-image-l,
+.cockpit-question .inline-image-l {
+  max-height: clamp(140px, calc(100vh - 560px), 36vh);
 }
 
 .question-screen .toolbar-title-group .hint,
