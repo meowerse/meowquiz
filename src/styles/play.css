@@ -202,6 +202,37 @@
   padding-block-start: clamp(20px, 6vh, 100px);
 }
 
+/* Long questions wrap on a wide line instead of growing into a scrolling column. */
+.question-screen .question-stage .question-text {
+  max-width: min(100%, 42ch);
+}
+
+.question-screen .question-stage .answer-panel,
+.question-screen .question-stage .options-grid {
+  max-width: min(100%, 1400px);
+}
+
+/* A large picture in the question sits on its own line, not inside the sentence. Answer, option
+   and phone-remote pictures keep the shared cap. */
+.question-text .inline-image-button:has(.inline-image-l) {
+  display: block;
+  margin: var(--space-sm) auto 0;
+}
+
+.question-text .inline-image-l {
+  display: block;
+  margin: var(--space-sm) auto 0;
+  max-width: min(100%, 1400px);
+  max-height: 55vh;
+}
+
+/* Less height when something else has to fit under the picture. */
+.question-stage:has(.answer-panel, .options-grid) .question-text .inline-image-l,
+.question-text:has(.stage-video) .inline-image-l,
+.cockpit-question .inline-image-l {
+  max-height: clamp(140px, calc(100vh - 560px), 36vh);
+}
+
 .question-screen .toolbar-title-group .hint,
 .cockpit-main > .eyebrow,
 .viewer-question > .eyebrow {
