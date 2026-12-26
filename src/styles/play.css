@@ -202,6 +202,11 @@
   padding-block-start: clamp(20px, 6vh, 100px);
 }
 
+/* Long questions wrap on a wide line instead of growing into a scrolling column. */
+.question-screen .question-stage .question-text {
+  max-width: min(100%, 42ch);
+}
+
 .question-screen .toolbar-title-group .hint,
 .cockpit-main > .eyebrow,
 .viewer-question > .eyebrow {
